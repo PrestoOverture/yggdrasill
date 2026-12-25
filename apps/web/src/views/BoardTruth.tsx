@@ -20,6 +20,8 @@ export type CoordinatorAsk = {
   store: CoordinatorRequestStore;
   projectId: string;
   onOpenAgentSettings: () => void;
+  /** Messages a coordinator that isn't running still owes an answer. */
+  waitingIds?: ReadonlySet<string>;
 };
 
 export function FrozenBindingNote({ rev, locale }: { rev: number | undefined; locale?: UiLocale }) {
@@ -44,17 +46,20 @@ export function CoordinatorAskButton({
   useSyncExternalStore(ask.store.subscribe, ask.store.snapshot, ask.store.snapshot);
   const state = ask.store.get(ask.projectId, requestKey);
   const done = state?.status === "sending" || state?.status === "sent";
+  const waiting = state?.status === "sent" && state.messageId !== undefined &&
+    ask.waitingIds?.has(state.messageId);
   return (
     <span className="board-ask">
       <button
         type="button"
         className="btn btn-sm btn-subtle"
         data-ask-key={requestKey}
-        data-ask-state={state?.status ?? "idle"}
+        data-ask-state={waiting ? "waiting" : state?.status ?? "idle"}
         aria-disabled={done || undefined}
         onClick={() => void ask.store.request(ask.projectId, requestKey, message)}
       >
-        {state?.status === "sent" ? text.sent : state?.status === "sending" ? text.sending : label}
+        {waiting ? text.waitingForCoordinator
+          : state?.status === "sent" ? text.sent : state?.status === "sending" ? text.sending : label}
       </button>
       {state?.status === "failed" && (
         <span className="board-ask-error" role="alert">
@@ -450,4 +455,6 @@ export type L0Truth = {
   showProjectProblems: boolean;
   onSelectFact: (fact: BoardFact["key"]) => void;
   ask?: CoordinatorAsk;
+  /** The conversation's notice about a coordinator that isn't running. */
+  coordinatorNotice?: ReactNode;
 };

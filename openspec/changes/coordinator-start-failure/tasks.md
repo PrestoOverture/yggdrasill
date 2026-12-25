@@ -9,11 +9,11 @@
 
 ## 2. Gemini: web
 
-- [ ] 2.1 Show the notice in the conversation, with "Try again" and the way to the agent settings, and the waiting note for a coordinator that isn't running; tests cover Success Condition 4
-- [ ] 2.2 Show the notice at L0 of the Board and the waiting state on request buttons; tests cover Success Condition 5
-- [ ] 2.3 Say the error in words in the header pill; a test covers both languages
-- [ ] 2.4 Give the demo each state, reachable by clicking or by a documented URL parameter, and list them in the handoff
-- [ ] 2.5 Run the full checks; all green
+- [x] 2.1 Show the notice in the conversation, with "Try again" and the way to the agent settings, and the waiting note for a coordinator that isn't running; tests cover Success Condition 4
+- [x] 2.2 Show the notice at L0 of the Board and the waiting state on request buttons; tests cover Success Condition 5
+- [x] 2.3 Say the error in words in the header pill; a test covers both languages
+- [x] 2.4 Give the demo each state, reachable by clicking or by a documented URL parameter, and list them in the handoff
+- [x] 2.5 Run the full checks; all green
 
 ## 3. Claude: review and acceptance
 

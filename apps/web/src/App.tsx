@@ -95,6 +95,7 @@ import {
   applyCoordinatorSessionStatus,
   applyM8Frame,
   applyRestConversationEntry,
+  applyCoordinatorStart,
   applyRestWorkItem,
   applySettingsSnapshot,
   applyTaskDetailSuccess,
@@ -137,6 +138,7 @@ import {
 import { jumpToApprovalCard } from "./views/approval-jump.js";
 import { BoardView } from "./views/BoardView.js";
 import { createCoordinatorRequestStore } from "./state/board-truth.js";
+import { createCoordinatorStartStore } from "./state/coordinator-trouble.js";
 import {
   createBoardM8IntentHandlersFromClient,
   shouldRefreshBoardForM8Update,
@@ -1049,13 +1051,14 @@ export function App({
   }
 
   // One store per client, so a request sent from the Board stays sent while the person moves around.
-  const sendToCoordinatorRef = useRef<(projectId: string, text: string) => Promise<void>>(async () => {});
+  const sendToCoordinatorRef = useRef<(projectId: string, text: string) => Promise<string | void>>(async () => {});
   sendToCoordinatorRef.current = async (projectId, text) => {
     if (!m8) throw new Error(STRINGS.board.m8.actionFailedFallback);
     // Not through the composer: what the person has drafted and anchored stays as it is.
     const payload = buildConversationMessagePayload(text, [], { route: "coordinator" });
     const entry = await m8.sendConversationMessage(projectId, payload);
     updateProjectM8State(projectId, state => applyRestConversationEntry(state, entry));
+    return entry.id;
   };
   const coordinatorRequests = useMemo(
     () => createCoordinatorRequestStore((projectId, text) => sendToCoordinatorRef.current(projectId, text)),
@@ -1066,6 +1069,17 @@ export function App({
   useEffect(() => {
     if (selectedProjectId && chosenCoordinatorKey) coordinatorRequests.clearNoCoordinator(selectedProjectId);
   }, [chosenCoordinatorKey, coordinatorRequests, selectedProjectId]);
+
+  const startCoordinatorRef = useRef<(projectId: string) => Promise<void>>(async () => {});
+  startCoordinatorRef.current = async projectId => {
+    if (!m8) throw new Error(STRINGS.board.m8.actionFailedFallback);
+    const response = await m8.startCoordinator(projectId);
+    updateProjectM8State(projectId, state => applyCoordinatorStart(state, response));
+  };
+  const coordinatorStarts = useMemo(
+    () => createCoordinatorStartStore(projectId => startCoordinatorRef.current(projectId)),
+    [m8],
+  );
 
   async function handleStopCoordinatorTurn(turnId: string) {
     if (!m8 || !selectedProjectId) {
@@ -1773,6 +1787,13 @@ export function App({
                 m8RefreshTick={m8BoardRefreshTick}
                 disconnected={isDisconnected}
                 coordinatorRequests={coordinatorRequests}
+                coordinatorStarts={coordinatorStarts}
+                conversation={activeM8State?.conversation}
+                onOpenProfilesSettings={() => {
+                  setSettingsInitialTab("profiles");
+                  setSettingsOpen(true);
+                  void refreshCatalog();
+                }}
                 onOpenAgentSettings={() => openAgentSettings("project")}
                 onSceneLoaded={scene => {
                   if (!selectedProjectId) return;
@@ -1853,6 +1874,7 @@ export function App({
                 agents={agents}
                 profileChecksByProfileId={profileChecksByProfileId}
                 composerAnchors={activeAnchors}
+                coordinatorStarts={coordinatorStarts}
                 onOpenAgentSettings={() => openAgentSettings("project")}
                 onOpenProfilesSettings={() => {
                   setSettingsInitialTab("profiles");

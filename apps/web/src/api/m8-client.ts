@@ -21,6 +21,7 @@ import {
   runWorkItemHostCheckRequestSchema,
   selectCoordinatorRequestSchema,
   selectCoordinatorResponseSchema,
+  startCoordinatorResponseSchema,
   sendConversationMessageRequestSchema,
   stopCoordinatorTurnRequestSchema,
   stopCoordinatorTurnResponseSchema,
@@ -47,6 +48,7 @@ import {
   type ResolveApprovalCardResponse,
   type RunWorkItemHostCheckRequest,
   type SelectCoordinatorRequest,
+  type StartCoordinatorResponse,
   type SelectCoordinatorResponse,
   type SendConversationMessageRequest,
   type StopCoordinatorTurnRequest,
@@ -104,6 +106,7 @@ export interface M8Client {
     projectId: string,
     payload: SelectCoordinatorRequest,
   ): Promise<SelectCoordinatorResult>;
+  startCoordinator(projectId: string): Promise<StartCoordinatorResponse>;
   resolveApprovalCard(
     projectId: string,
     cardId: string,
@@ -252,6 +255,11 @@ export function createHttpM8Client(token: string | null, options: HttpM8ClientOp
         body: JSON.stringify(body),
       });
       return stopCoordinatorTurnResponseSchema.parse(raw);
+    },
+
+    async startCoordinator(projectId) {
+      const raw = await requestJson(`${projectBase(projectId)}/conversation/start`, { method: "POST" });
+      return startCoordinatorResponseSchema.parse(raw);
     },
 
     async selectCoordinator(projectId, payload) {

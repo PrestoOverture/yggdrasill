@@ -5166,7 +5166,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     const enErrorHeader = renderHeader(errorCoordinator);
     const enErrorConv = renderConversation(errorCoordinator);
     expect(enErrorHeader).toContain('data-tone="danger"');
-    expect(enErrorHeader).not.toContain("m8-coordinator-pill-status");
+    expect(enErrorHeader).toContain(">Error</span>");
     expect(enErrorConv).toContain("m8-quota-error-banner");
     expect(enErrorConv).not.toContain("m8-coordinator-inactive-note");
 

@@ -1213,6 +1213,19 @@ export const STRINGS_EN = {
     switch_mode: "Switch mode",
     other: "Tool",
   },
+  coordinatorTrouble: {
+    notRunningTitle: "Coordinator isn't running",
+    waiting: (count: number) => count === 1
+      ? "1 message is waiting for the coordinator."
+      : `${count} messages are waiting for the coordinator.`,
+    tryAgain: "Try again",
+    startNow: "Start now",
+    starting: "Starting…",
+    notStarted: (reason: string) => `Not started: ${reason}`,
+    configurationChanged: "The coordinator's configuration changed. Select it again in agent settings.",
+    nothingWaiting: "No message is waiting any more.",
+    errorStatus: "Error",
+  },
   coordinatorActivity: {
     idle: "Coordinator idle",
     starting: "Starting…",
@@ -1380,6 +1393,7 @@ export const STRINGS_EN = {
     moreTests: (n: number) => `…and ${n} more`,
     sending: "Sending…",
     sent: "Sent to coordinator",
+    waitingForCoordinator: "Waiting for the coordinator",
     sendFailed: (reason: string) => `Not sent: ${reason}`,
     noCoordinator: "No coordinator is set up.",
     openAgentSettings: "Open agent settings",
@@ -2542,6 +2556,17 @@ export const STRINGS_ZH: StringsCatalog = {
     switch_mode: "切换模式",
     other: "工具",
   },
+  coordinatorTrouble: {
+    notRunningTitle: "主 Agent 未运行",
+    waiting: (count: number) => `${count} 条消息正在等待主 Agent。`,
+    tryAgain: "重试",
+    startNow: "立即启动",
+    starting: "启动中…",
+    notStarted: (reason: string) => `未启动：${reason}`,
+    configurationChanged: "主 Agent 的配置已变化。请在 Agent 设置中重新选择它。",
+    nothingWaiting: "已经没有等待中的消息。",
+    errorStatus: "出错",
+  },
   coordinatorActivity: {
     idle: "主 Agent 空闲",
     starting: "正在启动…",
@@ -2709,6 +2734,7 @@ export const STRINGS_ZH: StringsCatalog = {
     moreTests: (n: number) => `…另有 ${n} 个`,
     sending: "正在发送…",
     sent: "已发给主 Agent",
+    waitingForCoordinator: "正在等待主 Agent",
     sendFailed: (reason: string) => `没有发出：${reason}`,
     noCoordinator: "还没有设置主 Agent。",
     openAgentSettings: "打开 Agent 设置",

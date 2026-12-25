@@ -77,8 +77,9 @@ import {
 import { ConversationTaskRow } from "./ConversationTaskRow.js";
 import { candidateFrozenBindingRev } from "../state/board-truth.js";
 import { ConversationLiveBar, PendingDecisionsTray } from "./PendingDecisionsTray.js";
-import { AgentQuotaHint } from "./AgentQuotaHint.js";
 import { CopyMarkdownButton, MarkdownText, UserMessageText } from "./MarkdownText.js";
+import { CoordinatorNotice } from "./CoordinatorNotice.js";
+import type { CoordinatorStartStore } from "../state/coordinator-trouble.js";
 
 export function ClosedTaskOfferBanner({
   offer,
@@ -396,6 +397,7 @@ type ConversationViewProps = {
   onSelectCoordinator?: (profileId: string) => Promise<void>;
   onOpenAgentSettings?: () => void;
   onOpenProfilesSettings?: () => void;
+  coordinatorStarts?: CoordinatorStartStore;
   onLoadEarlier: () => Promise<void>;
   onSendMessage: SendConversationMessageFn;
   onStopCoordinatorTurn?: (turnId: string) => Promise<StopCoordinatorTurnResponse>;
@@ -433,6 +435,7 @@ export function ConversationView({
   initialRouteOverride = null,
   onOpenAgentSettings,
   onOpenProfilesSettings,
+  coordinatorStarts,
   onLoadEarlier,
   onSendMessage,
   onStopCoordinatorTurn,
@@ -826,21 +829,15 @@ export function ConversationView({
       data-disconnected={disconnected ? "true" : undefined}
     >
       {syncErrorBanner}
-      {activeCoordinator?.status === "error" && activeCoordinator.quotaError && (
-        <div className="inline-error m8-sync-error-banner m8-quota-error-banner" role="alert">
-          <div className="m8-quota-error-copy">
-            <strong>{STRINGS.coordinator.quotaExhaustedTitle}</strong>
-            <AgentQuotaHint {...activeCoordinator.quotaError} />
-          </div>
-          <button
-            type="button"
-            className="btn btn-sm btn-subtle"
-            onClick={onOpenProfilesSettings ?? openAgentSettings}
-          >
-            {STRINGS.coordinator.manageProfiles}
-          </button>
-        </div>
-      )}
+      <CoordinatorNotice
+        conversation={conversation}
+        placement="banner"
+        disconnected={disconnected}
+        store={coordinatorStarts}
+        onOpenAgentSettings={openAgentSettings}
+        onOpenProfilesSettings={onOpenProfilesSettings}
+        focusFallback=".m8-composer-box textarea"
+      />
       <div
         ref={streamRef}
         className="m8-transcript"
@@ -1265,19 +1262,30 @@ export function ConversationView({
           </div>
         )}
 
-        {coordinatorInactive && !needsCoordinator && (
-          <div
-            className="m8-coordinator-inactive-note"
-            role="status"
-            data-coordinator-status={coordinatorInactive.status}
+        {!needsCoordinator && (
+          <CoordinatorNotice
+            conversation={conversation}
+            placement="note"
+            disconnected={disconnected}
+            store={coordinatorStarts}
+            onOpenAgentSettings={openAgentSettings}
+            focusFallback=".m8-composer-box textarea"
           >
-            <span
-              className="m8-tone-dot"
-              data-tone={coordinatorInactive.tone}
-              aria-hidden="true"
-            />
-            <span>{coordinatorInactive.conversationNotice}</span>
-          </div>
+            {coordinatorInactive && (
+              <div
+                className="m8-coordinator-inactive-note"
+                role="status"
+                data-coordinator-status={coordinatorInactive.status}
+              >
+                <span
+                  className="m8-tone-dot"
+                  data-tone={coordinatorInactive.tone}
+                  aria-hidden="true"
+                />
+                <span>{coordinatorInactive.conversationNotice}</span>
+              </div>
+            )}
+          </CoordinatorNotice>
         )}
 
         {destinationChip && !needsCoordinator && (

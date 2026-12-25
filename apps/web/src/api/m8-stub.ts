@@ -43,6 +43,7 @@ import {
   type Profile,
   type Project,
   type ProjectConversation,
+  type ProjectCoordinator,
   type ProjectSettings,
   type PublicProfile,
   type Run,
@@ -58,6 +59,7 @@ import {
   markDemoBoardEdited,
   parseDemoBoardOptions,
   type DemoBoardOptions,
+  type DemoCoordinatorTrouble,
 } from "./m8-stub-board.js";
 import type { CoordinatorAgentInfo } from "../state/m8-coordinator.js";
 import {
@@ -113,6 +115,11 @@ export function parseDemoConfig(search: string): DemoConfig | null {
   const board = parseDemoBoardOptions(params);
   return { mode: "m8", projectId, taskId, view, ...(Object.keys(board).length > 0 && { board }) };
 }
+
+const TROUBLE_PROJECT = "records";
+const DEMO_START_MS = 400;
+const DEMO_REFUSED_MODEL = "Could not start the coordinator: the agent refused the selected model.";
+const DEMO_CHANGED = "Coordinator configuration changed. Select the coordinator again to confirm the provider";
 
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
@@ -4070,6 +4077,85 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
     const ready = workItemsByProject.get("records")?.find(item => item.id === "task-1");
     if (ready?.state === "ready") ready.frozenBindingRev = DEMO_FROZEN_BINDING_REV;
   }
+  // The one project whose coordinator the URL broke, and how. Cleared once it runs again.
+  let trouble: DemoCoordinatorTrouble | undefined =
+    boardOptions.coordinator === "none" || boardOptions.coordinator === "offline" ? undefined : boardOptions.coordinator;
+  function seedCoordinatorTrouble(kind: DemoCoordinatorTrouble) {
+    const conversation = conversationsByProject.get(TROUBLE_PROJECT)!;
+    const { profileId, model } = conversation.coordinator!;
+    const stopped = kind === "waiting" || kind === "changed";
+    const waitingIds = kind === "error-empty" ? [] : ["msg-waiting"];
+    if (waitingIds.length) {
+      const entries = getProjectEntries(TROUBLE_PROJECT);
+      entries.push({
+        id: "msg-waiting",
+        projectId: TROUBLE_PROJECT,
+        seq: (entries.at(-1)?.seq ?? 0) + 1,
+        createdAt: nextDemoTimestamp(TROUBLE_PROJECT),
+        kind: "message",
+        message: { role: "user", text: "Add a CSV import next to the export.", anchors: [] },
+      });
+    }
+    conversationsByProject.set(TROUBLE_PROJECT, {
+      ...conversation,
+      waitingMessageIds: waitingIds,
+      coordinator: {
+        profileId,
+        ...(model && { model }),
+        sessionId: null,
+        status: stopped ? "closed" : "error",
+        ...(kind.startsWith("error") && { detail: DEMO_REFUSED_MODEL }),
+        ...(kind === "quota" && {
+          quotaError: { model: model ?? profileId, hint: "Choose another model.", code: "choose_another_model" as const },
+        }),
+      },
+    });
+  }
+
+  /** Publishes the troubled coordinator's next state. */
+  function moveCoordinator(
+    status: ProjectCoordinator["status"],
+    waitingMessageIds: string[],
+    extra: Partial<ProjectCoordinator> = {},
+  ) {
+    const conversation = conversationsByProject.get(TROUBLE_PROJECT)!;
+    const { detail: _detail, quotaError: _quota, ...coordinator } = conversation.coordinator!;
+    const next: ProjectConversation = {
+      ...conversation,
+      waitingMessageIds,
+      coordinator: { ...coordinator, status, ...extra },
+    };
+    const revision = nextRev(TROUBLE_PROJECT);
+    conversationsByProject.set(TROUBLE_PROJECT, next);
+    emit({ type: "m8_conversation", revision, conversation: next });
+    return { revision, conversation: next };
+  }
+
+  /** The coordinator runs: every waiting message is answered once. */
+  function deliverWaiting() {
+    const waiting = conversationsByProject.get(TROUBLE_PROJECT)!.waitingMessageIds ?? [];
+    trouble = undefined;
+    const sessionId = `coordinator-${++nextIdCounter}`;
+    const { revision } = moveCoordinator("idle", [], { sessionId });
+    const entries = getProjectEntries(TROUBLE_PROJECT);
+    for (const entry of entries.filter(item => waiting.includes(item.id))) {
+      if (entry.kind !== "message" || entry.message.role !== "user") continue;
+      appendEntry(TROUBLE_PROJECT, {
+        id: `msg-${++nextIdCounter}`,
+        projectId: TROUBLE_PROJECT,
+        seq: (entries.at(-1)?.seq ?? 0) + 1,
+        createdAt: nextDemoTimestamp(TROUBLE_PROJECT),
+        kind: "message",
+        message: {
+          role: "coordinator",
+          text: `Received: "${entry.message.text.split("\n")[0]}". In demo mode, coordinator replies are simulated.`,
+          sessionId,
+          status: "complete",
+        },
+      }, revision);
+    }
+  }
+
   if (boardOptions.coordinator === "none") {
     for (const settings of settingsByProject.values()) {
       settings.coordinatorProfileId = null;
@@ -4124,6 +4210,8 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
     demoClockByProject.set(projectId, next);
     return new Date(next).toISOString();
   }
+
+  if (trouble) seedCoordinatorTrouble(trouble);
 
   const lastEmittedBoardM8Rev = new Map<string, number>();
   const seenCommitByProject = new Map<string, string | null>([["records", SHA_C]]);
@@ -4318,6 +4406,11 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
         );
       }
 
+      const queued = !targetTask && projectId === TROUBLE_PROJECT ? trouble : undefined;
+      if (queued === "changed") {
+        throw new ApiClientError(409, DEMO_CHANGED, "coordinator_configuration_changed");
+      }
+
       const rev = nextRev(projectId);
       const seq = (entries.at(-1)?.seq ?? 0) + 1;
       const msgId = `msg-${++nextIdCounter}`;
@@ -4383,6 +4476,17 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
         };
         appendEntry(projectId, routeCard, rev);
         updateWorkItem({ ...targetTask, updatedAt: now }, rev);
+        return userEntry;
+      }
+
+      if (queued && pendingApprovals.length === 0) {
+        const current = conversationsByProject.get(projectId)!;
+        const waiting = [...current.waitingMessageIds ?? [], msgId];
+        const { status, detail, quotaError } = current.coordinator!;
+        if (queued === "error-empty") trouble = "error";
+        moveCoordinator(status, waiting, { ...(detail && { detail }), ...(quotaError && { quotaError }) });
+        // As with a real server, a new message starts a coordinator that only stopped.
+        if (queued === "waiting") deliverWaiting();
         return userEntry;
       }
 
@@ -4467,6 +4571,30 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       });
     },
 
+    async startCoordinator(projectId) {
+      findProject(projectId);
+      await new Promise(resolve => setTimeout(resolve, DEMO_START_MS));
+      const conversation = conversationsByProject.get(projectId);
+      const status = conversation?.coordinator?.status;
+      if (status !== "error" && status !== "closed" && status !== "interrupted") {
+        throw new ApiClientError(409, "The coordinator is already starting or active", "coordinator_active");
+      }
+      const waiting = conversation!.waitingMessageIds ?? [];
+      if (!waiting.length) {
+        throw new ApiClientError(409, "No message is waiting for the coordinator", "no_waiting_messages");
+      }
+      if (trouble === "changed") {
+        throw new ApiClientError(409, DEMO_CHANGED, "coordinator_configuration_changed");
+      }
+      const response = moveCoordinator("starting", waiting);
+      setTimeout(() => {
+        // The refused model is refused again until another one is selected.
+        if (trouble === "error") moveCoordinator("error", waiting, { detail: DEMO_REFUSED_MODEL });
+        else deliverWaiting();
+      }, DEMO_START_MS * 2);
+      return response;
+    },
+
     async selectCoordinator(projectId, payload) {
       findProject(projectId);
       const settings = settingsByProject.get(projectId) ?? {
@@ -4527,13 +4655,21 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
         },
       });
       const prevConversation = conversationsByProject.get(projectId);
+      const waiting = prevConversation?.waitingMessageIds ?? [];
+      const previous = prevConversation?.coordinator;
+      const changed = previous?.profileId !== nextProfile.id || previous?.model !== payload.model;
+      if (projectId === TROUBLE_PROJECT && trouble && (changed || trouble === "changed")) {
+        trouble = waiting.length ? "waiting" : undefined;
+      }
+      // A waiting message is not delivered by selecting: the person starts the coordinator.
       const nextConversation: ProjectConversation = {
         projectId,
+        ...(waiting.length && { waitingMessageIds: waiting }),
         coordinator: {
           profileId: nextProfile.id,
           ...(payload.model ? { model: payload.model } : {}),
-          sessionId: `coordinator-${++nextIdCounter}`,
-          status: "idle",
+          sessionId: waiting.length ? null : `coordinator-${++nextIdCounter}`,
+          status: waiting.length ? "closed" : "idle",
         },
         ...(prevConversation?.acceptanceChecks
           ? { acceptanceChecks: prevConversation.acceptanceChecks }

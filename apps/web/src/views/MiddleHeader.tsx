@@ -49,6 +49,9 @@ export function MiddleHeader({
   canToggleRightPanel,
 }: MiddleHeaderProps) {
   const inactiveCoordinator = disconnected ? null : describeCoordinatorInactiveState(coordinator);
+  const trouble = !disconnected && coordinator?.status === "error" ? coordinator : null;
+  const errorLabel = STRINGS.coordinatorTrouble.errorStatus;
+  const errorReason = trouble?.quotaError ? STRINGS.coordinator.quotaExhaustedTitle : trouble?.detail;
   const effectiveChoice: AgentChoice | null =
     coordinatorChoice !== undefined
       ? coordinatorChoice
@@ -66,7 +69,9 @@ export function MiddleHeader({
     ? STRINGS.shell.disconnectedCoordinatorTitle
     : inactiveCoordinator
       ? inactiveCoordinator.headerTitle
-      : coordinator
+      : trouble
+        ? `${STRINGS.coordinator.statusPrefix}: ${errorLabel}${errorReason ? ` — ${errorReason}` : ""}`
+        : coordinator
         ? `${STRINGS.coordinator.statusPrefix}: ${coordinator.status}`
         : effectiveChoice
           ? STRINGS.agents.openAgentSettings
@@ -119,6 +124,9 @@ export function MiddleHeader({
               <span className="m8-coordinator-pill-status" data-coordinator-inactive="true">
                 {inactiveCoordinator.headerStatus}
               </span>
+            )}
+            {trouble && (
+              <span className="m8-coordinator-pill-status is-error">{errorLabel}</span>
             )}
           </button>
         )}
