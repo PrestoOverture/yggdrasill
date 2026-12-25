@@ -227,6 +227,25 @@ describe("publication", () => {
     expect(formatBoardSyncRefusal("Something else", { kind: "other" }, locale)).toBe("Something else");
   });
 
+  test.each(["en", "zh"] as UiLocale[])("an interrupted publication gives its own next step (%s)", locale => {
+    const boardPath = ".yggdrasill/board.json";
+    const refuse = (details: object) =>
+      formatBoardSyncRefusal("server text", { kind: "recovery_needed", paths: [boardPath], more: 0, ...details }, locale);
+    const ordinary = formatBoardSyncRefusal("", { kind: "local_changes", paths: [boardPath], more: 0 }, locale);
+    const restore = `git restore --staged --worktree ${boardPath}`;
+    expect(refuse({})).toContain(restore);
+    expect(refuse({ hasTracked: true })).toContain(restore);
+    expect(refuse({ hasTracked: false })).not.toContain("git restore");
+    expect(refuse({ expectedBranch: "main", currentBranch: "topic" })).toContain("main");
+    expect(refuse({ expectedBranch: "main", currentBranch: "topic" })).not.toContain("git restore");
+    for (const value of [refuse({}), refuse({ hasTracked: false }), refuse({ expectedBranch: "main" })]) {
+      expect(value).toContain(boardPath);
+      expect(value).not.toBe(ordinary);
+      expect(value).not.toContain("server text");
+      expect(/[\u4e00-\u9fff]/.test(value)).toBe(locale === "zh");
+    }
+  });
+
   test("a demo Board edit leaves something to commit", async () => {
     const demo = await loadDemo();
     await demo.runtime.api.moveBoardFeature("records", "links", { branchId: "records", place: 2 }, 4);

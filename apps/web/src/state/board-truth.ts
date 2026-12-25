@@ -218,6 +218,12 @@ export function formatBoardSyncRefusal(
 ): string {
   const text = getStrings(locale).boardTruth.refusals;
   const paths = formatMergeRefusalPaths(refusal?.paths, refusal?.more, locale);
+  if (refusal?.kind === "recovery_needed" && refusal.paths && paths) {
+    // The same next steps as the server's own message, which is only in English.
+    return text.interrupted(paths, refusal.expectedBranch ? text.interruptedBranch(refusal.expectedBranch)
+      : refusal.hasTracked === false ? text.interruptedUntracked
+      : text.interruptedRestore(`git restore --staged --worktree ${refusal.paths.join(" ")}`));
+  }
   if (paths) return text.paths(paths);
   if (refusal?.kind === "wrong_branch" && refusal.expectedBranch) return text.wrongBranch(refusal.expectedBranch);
   if (refusal?.kind === "git_operation") return text.gitOperation;
