@@ -21,7 +21,7 @@ When the coordinator's profile changed in place, for example to another endpoint
 2. A server test shows that selecting the same coordinator explicitly confirms it, and that a changed coordinator choice keeps today's behaviour.
 3. The refusal has its own code on messages and on the start request. When a wake or restart meets the changed profile without a message, the conversation reports it so that the web app can tell it from other errors.
 4. Web tests cover "Confirm and send": the draft and its anchors are kept, one click sends one message, a double click sends one, and a failed confirmation or a failed send keeps the draft and shows why.
-5. Web tests cover the same confirmation for a request button on the Board and for the notice from `coordinator-start-failure`.
+5. Web tests cover the same confirmation for a request button on the Board, for the notice from `coordinator-start-failure`, and for an answer or a redirect to the coordinator, in the conversation and on the Board.
 6. UI acceptance passes on the demo and on a live server with an edited profile.
 
 ## Capabilities

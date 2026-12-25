@@ -13,6 +13,13 @@ When a message is refused because the coordinator's configuration changed, the c
 - **WHEN** the person edits the draft instead of confirming
 - **THEN** nothing is confirmed, and the next send is refused in the same way
 
+### Requirement: Confirming an answer or redirect
+When an answer to the coordinator's question, a Task confirmation or a redirect to the coordinator is refused because its configuration changed, the card SHALL keep what the person entered or chose, say why, and offer to confirm and send it. Confirming sends it once.
+
+#### Scenario: Answer after an edited profile
+- **WHEN** the person answers the coordinator's question after the profile changed and confirms
+- **THEN** the answer is sent once and the question closes
+
 ### Requirement: Confirming from the error notice
 When the coordinator isn't running because its configuration changed, the coordinator notice SHALL say so and offer "Confirm and start" in place of "Try again" while messages wait.
 

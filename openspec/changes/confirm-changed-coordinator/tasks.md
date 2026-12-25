@@ -10,8 +10,9 @@
 
 - [ ] 2.1 Add "Confirm and send" to the refused message; tests cover Success Condition 4
 - [ ] 2.2 Add the same confirmation to the Board's request buttons and the coordinator notice; tests cover Success Condition 5
-- [ ] 2.3 Give the demo the changed-profile state, reachable by a documented URL parameter
-- [ ] 2.4 Run the full checks; all green
+- [ ] 2.3 Add it to refused answers, Task confirmations and redirects to the coordinator; tests cover the rest of Success Condition 5
+- [ ] 2.4 Give the demo the changed-profile state, reachable by a documented URL parameter
+- [ ] 2.5 Run the full checks; all green
 
 ## 3. Claude: review and acceptance
 
