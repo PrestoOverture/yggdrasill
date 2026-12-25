@@ -13,7 +13,7 @@
 
 - [x] 2.1 Review the diff and rerun the checks in the worktree and on `main`
 - [x] 2.2 Write the UI scenarios in `acceptance/`, including the coordinator approvals and blocked reviews from 35.1–35.3
-- [ ] 2.3 Another worker runs them in headless Chrome on the demo and on a live server; every step passes, with screenshots (2026-12-25: 18 pass, 6 fail, see `acceptance/report.md`; after group 3, rerun the failed steps and the ones group 3 touches)
+- [x] 2.3 Another worker runs them in headless Chrome on the demo and on a live server; every step passes, with screenshots (2026-12-25: first run 18 pass and 6 fail, `acceptance/report.md`; after group 3 the failed steps and the ones it touched all pass, `acceptance/report-2.md`)
 
 ## 3. Gemini: rework after acceptance
 
