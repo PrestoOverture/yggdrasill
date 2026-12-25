@@ -9,7 +9,7 @@ Not decided and not scheduled. When one is picked, it becomes a change and leave
 ## Found in use, not planned yet
 
 - **A commit made outside the app** turns the Board's badge amber only after the Board is loaded again.
-- **Coordinator leftovers:** after Stop, nothing marks the message that won't be answered; a model once set on a profile can't be cleared ("Invalid model ID"); the header pill sometimes shows the raw model ID.
+- **Coordinator leftovers:** after Stop, nothing marks the message that won't be answered; a model once set on a profile can't be cleared ("Invalid model ID"); the header pill sometimes shows the raw model ID, and its tooltip can keep an old error; a failed turn shows a raw reason, also as a coordinator reply; the keyboard focus is lost after Stop, after saving a new model in the settings, and after a double click on a notice button; the briefing lists each waiting message twice.
 - **Small Board leftovers:** "More ▸ Unmapped" dims every feature, and a branch with no verified sample doesn't mention its unverified ones. More are at the end of `openspec/changes/archive/2026-12-25-board-truth-ui/acceptance/report-2.md`.
 
 Other smaller findings from 2026-12-23 are under Findings in `openspec/changes/archive/2026-12-23-migrate-docs-to-specs/coverage/`.

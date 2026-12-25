@@ -123,7 +123,7 @@ The top header SHALL show the selected project's name, a Conversation ⇄ Board 
 - **THEN** the Task panel opens or closes
 
 ### Requirement: Coordinator status pill
-The top header SHALL show a clickable coordinator status pill displaying the effective coordinator and model (or a "No coordinator" badge when unset) that opens Settings → Agents. When the coordinator session is closed or interrupted, the pill SHALL show a localized "not running" indicator with a tooltip explaining that the next message starts it.
+The top header SHALL show a clickable coordinator status pill displaying the effective coordinator and model (or a "No coordinator" badge when unset) that opens Settings → Agents. When the coordinator session is closed or interrupted, the pill SHALL show a localized "not running" indicator with a tooltip explaining that the next message starts it. In an error it shows a localized error label, not only a colour, with the reason in the tooltip.
 
 #### Scenario: Clicking the coordinator pill
 - **WHEN** the person clicks the coordinator pill in the header
@@ -132,6 +132,10 @@ The top header SHALL show a clickable coordinator status pill displaying the eff
 #### Scenario: Coordinator is inactive after restart
 - **WHEN** the coordinator session is closed or interrupted
 - **THEN** the header pill displays a localized "not running" status indicator and tooltip explaining that the next message starts it
+
+#### Scenario: Coordinator failed to start
+- **WHEN** the coordinator is in an error
+- **THEN** the pill says so in words
 
 ### Requirement: Reconnecting feedback and recovery
 The sidebar SHALL show live connection status. When the live connection drops temporarily, the app SHALL display a Reconnecting top alert banner, stop live animations, label in-flight Tasks as disconnected with their last known state, retry automatically with growing delays, and refresh project state once reconnected.

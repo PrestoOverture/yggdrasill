@@ -1,5 +1,14 @@
 # Spec Delta
 
+## MODIFIED Requirements
+
+### Requirement: Starting a coordinator
+The server SHALL wait for a person message or the person's start after a changed selection, including across restart. It SHALL refuse a coordinator message without a configured choice and a switch while busy. A fresh session MUST support HTTP or stdio MCP and verify its required mode before briefing. The profile mode takes precedence over Claude's default and Codex's read-only mode. Other agents need an explicit mode.
+
+#### Scenario: Missing capability
+- **WHEN** the new coordinator supports neither MCP transport
+- **THEN** startup fails before the briefing
+
 ## ADDED Requirements
 
 ### Requirement: Waiting messages

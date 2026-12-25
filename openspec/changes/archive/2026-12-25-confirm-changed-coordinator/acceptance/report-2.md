@@ -40,3 +40,7 @@ Demo, every time:
 - After confirming an answer on the Board, the focus passes through the page body before it reaches the rail title.
 - Confirming a request silently closes the open coordinator question ("Replaced by your message"); its card vanishes from under the pointer.
 - Demo `changed-wake`, after a refused draft: the red banner says "Coordinator isn't running" and the count, with no reason (the reason is at the composer).
+
+## After the run (lead)
+
+Failure A is fixed in 28c6d55: the same guard now covers the conversation and a Task's panel. Checked with real mouse events in headless Chrome on the demo conversation, with the next card's "Allow once" under the second click. Before the fix, the second click approved it at 80, 300 and 500 ms; after it, never. A click after 1.2 s still works. Not repeated live, and not tried in a Task's panel.

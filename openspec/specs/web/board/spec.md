@@ -288,3 +288,24 @@ When the server reports that a sample was checked with an older binding, the L2 
 #### Scenario: Binding changed after the freeze
 - **WHEN** a sample's binding changed after its acceptance package was frozen at revision 4
 - **THEN** both places name revision 4
+
+### Requirement: Coordinator trouble on the Board
+At L0 the Board rail SHALL show the conversation's notice while the coordinator is in an error or a message waits for a coordinator that isn't running, with the same actions. While the coordinator starts, the rail says so. A request button whose message still waits says that it is waiting for the coordinator, not only that it was sent.
+
+#### Scenario: Request to a coordinator that can't start
+- **WHEN** the person clicks "Ask coordinator to configure" and the coordinator fails to start
+- **THEN** the Board shows that it isn't running and why, and the button says that the request is waiting
+
+### Requirement: Confirming from a request button
+When a request from the Board is refused because the coordinator's configuration changed, the button's failure SHALL say so and offer "Confirm and send". Confirming sends that request once and the Board stays open at the same place.
+
+#### Scenario: Ask to configure
+- **WHEN** the person clicks "Ask coordinator to configure" after the profile changed, then confirms
+- **THEN** the request appears once in the conversation and the button says that it was sent
+
+### Requirement: Double clicks
+The second click of a double click in the Board's rail, and in the same way in the conversation and a Task's panel, SHALL NOT act on anything that moved under the pointer after the first click. A later, separate click works as usual.
+
+#### Scenario: A card moves up
+- **WHEN** the person double clicks "Confirm and send" and an approval card moves to that place
+- **THEN** the request is sent once and the approval stays open

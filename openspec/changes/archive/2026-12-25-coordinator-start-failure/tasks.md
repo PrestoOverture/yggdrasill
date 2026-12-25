@@ -30,4 +30,4 @@
 ## 3. Claude: review and acceptance
 
 - [x] 3.1 Review both groups and rerun the checks in the worktrees and on `main`
-- [ ] 3.2 Write the UI scenarios in `acceptance/`; another worker runs them on the demo and live, together with those of `confirm-changed-coordinator`
+- [x] 3.2 Write the UI scenarios in `acceptance/`; another worker runs them on the demo and live, together with those of `confirm-changed-coordinator`

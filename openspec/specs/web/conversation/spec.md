@@ -14,11 +14,15 @@ When no coordinator is configured for the project, the conversation SHALL displa
 - **THEN** the conversation displays a prompt with an "Open agent settings" button and disables the composer input and Send button
 
 ### Requirement: Inactive coordinator status note
-When a configured coordinator is closed or interrupted, the conversation SHALL show a status note explaining that the next message starts it.
+When a configured coordinator is closed or interrupted, the conversation SHALL show a status note explaining that the next message starts it. When a message is already waiting, the note says so instead and offers to start the coordinator now.
 
 #### Scenario: Coordinator is closed after restart
 - **WHEN** the person opens a project whose configured coordinator is closed or interrupted
 - **THEN** the conversation displays a status note explaining that sending a message will start the coordinator
+
+#### Scenario: Message already waiting
+- **WHEN** the person corrects the coordinator's model after a failed start
+- **THEN** the note says that a message is waiting, and one click starts the coordinator with it
 
 ### Requirement: Coordinator quota error banner
 When the coordinator fails due to a quota limit, the conversation SHALL display an alert banner with localized guidance to switch models and a button that opens Settings → Profiles.
@@ -229,3 +233,39 @@ Submitting a short affirmative reply while an approval is pending (without choos
 #### Scenario: Typing "yes" while an approval is pending
 - **WHEN** an approval card is unresolved and the person submits `yes` without choosing Coordinator override
 - **THEN** the composer shows a nudge banner pointing to the pending approval card with buttons to jump to the card, send as text anyway, or dismiss
+
+### Requirement: Coordinator error notice
+When the coordinator is in an error other than a quota error, the conversation SHALL show a notice that it isn't running, with the server's reason, how many messages wait, and a button that opens the agent settings. While messages wait, it and the quota banner also offer "Try again". The button is disabled while the start runs, and a refusal is shown in the notice.
+
+#### Scenario: Unknown model
+- **WHEN** a message can't be delivered because the agent refuses the model
+- **THEN** the conversation says that the coordinator isn't running and why, and that the message is waiting
+
+#### Scenario: Try again
+- **WHEN** the person clicks "Try again" twice quickly
+- **THEN** one start request is sent, and the notice goes away once the coordinator runs
+
+### Requirement: Confirm and send
+When a message is refused because the coordinator's configuration changed, the composer SHALL keep the draft and its anchors, say that the profile changed since this project last used it, and offer "Confirm and send" and the agent settings. Confirming selects the same coordinator again and sends the message once. A failure keeps the draft and shows the reason.
+
+#### Scenario: Edited endpoint
+- **WHEN** the person sends a message after the coordinator's profile got another endpoint and clicks "Confirm and send"
+- **THEN** the message is sent once, and the coordinator starts with the new configuration
+
+#### Scenario: Not now
+- **WHEN** the person edits the draft instead of confirming
+- **THEN** nothing is confirmed, and the next send is refused in the same way
+
+### Requirement: Confirming an answer or redirect
+When an answer to the coordinator's question, a Task confirmation or a redirect to the coordinator is refused because its configuration changed, the card SHALL keep what the person entered or chose, say why, and offer to confirm and send it. Confirming sends it once.
+
+#### Scenario: Answer after an edited profile
+- **WHEN** the person answers the coordinator's question after the profile changed and confirms
+- **THEN** the answer is sent once and the question closes
+
+### Requirement: Confirming from the error notice
+When the coordinator isn't running because its configuration changed, the coordinator notice SHALL say so and offer "Confirm and start" in place of "Try again" while messages wait. While a refused draft offers "Confirm and send", the notice shows only the count, without a button of its own.
+
+#### Scenario: Changed while messages wait
+- **WHEN** a message waits and the profile changes before the coordinator starts
+- **THEN** one click confirms the coordinator and delivers the message once
