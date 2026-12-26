@@ -1188,6 +1188,7 @@ test("trust board: coverage gaps stay in the HUD and get_board, including focuse
     await commitBoardFixture(root);
     const compiled = await scene();
     expect(compiled.hud.coverageGap).toBe(21);
+    expect(compiled.hud.unmappedFiles).toEqual(paths);
     expect(compiled.rail.attention).toEqual([]);
     for (const featureId of [undefined, "card"]) {
       const read = await client.callTool({ name: "get_board", arguments: featureId ? { featureId } : {} });

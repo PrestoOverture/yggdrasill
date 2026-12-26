@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import {
-  reportProblem, resolveGraphPlaces, type Board, type BoardState, type BoardView, type FeatureView, type RunningBoardRun, type RunningBoardVerify,
+  MAX_SCENE_UNMAPPED_FILES, reportProblem, resolveGraphPlaces, type Board, type BoardState, type BoardView, type FeatureView, type RunningBoardRun, type RunningBoardVerify,
   type Sample, type SampleStatus, type SampleView, type TestResult, type UnlocatedResult,
 } from "@ygg/protocol";
 import { acceptanceLandHistory, withAcceptanceSamples } from "../acceptance/board-evidence.js";
@@ -47,7 +47,12 @@ export function hasLinkedTest(features: Board["features"]) {
   return features.some(feature => feature.samples.some(sample => sample.test));
 }
 
-export async function coverageGap(readGit: GitReader, { features, coverageIgnore }: Board): Promise<BoardView["coverageGap"]> {
+/** Agents get up to 20 example paths. */
+export const MAX_AGENT_UNMAPPED_FILES = 20;
+
+export async function coverageGap(
+  readGit: GitReader, { features, coverageIgnore }: Board, maxPaths = MAX_AGENT_UNMAPPED_FILES,
+): Promise<BoardView["coverageGap"]> {
   const list = (...pathspecs: string[]) =>
     readGit("ls-files", "-z", "--deduplicate", "--", ...pathspecs).then(gitFields);
   // Match each feature separately so its exclusions do not affect other features.
@@ -62,7 +67,7 @@ export async function coverageGap(readGit: GitReader, { features, coverageIgnore
     const name = posix.basename(path);
     return !excluded.has(path) && !isBoardMetadataPath(path) && !name.endsWith(".lock") && !lockfileNames.has(name);
   });
-  return { count: uncovered.length, paths: uncovered.slice(0, 20) };
+  return { count: uncovered.length, paths: uncovered.slice(0, maxPaths) };
 }
 
 function sampleStatusChanges(features: FeatureView[], lastSeen: NonNullable<BoardState["lastSeen"]>) {
@@ -145,7 +150,7 @@ export async function createBoardView(
   );
   const [changes, coverage, relations] = await Promise.all([
     sinceLastSeen(readGit, head, board, state.lastSeen),
-    coverageGap(readGit, board),
+    coverageGap(readGit, board, MAX_SCENE_UNMAPPED_FILES),
     viewBoardRelations(root, board),
   ]);
   const changedFeatures = new Set(changes.sinceLastSeen?.changedFeatureIds);
