@@ -808,7 +808,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
       projectState.write(id, tx => {
         const coordinator = tx.project.conversation.coordinator;
         // After a changed configuration this session gets no more prompts, so its status must not hide that reason.
-        // Nor does a limited one, and losing its process doesn't end the limit.
+        // The same goes for a usage limit until its reset time, also when the limited session loses its process.
         if (coordinator?.sessionId !== sessionId || coordinator.errorCode || quotaStands(coordinator)) return;
         // A failed prompt reports its reason in the error event before this one. An exit reports it here.
         const detail = event.status !== "error" || event.detail === "quota" ? event.detail
