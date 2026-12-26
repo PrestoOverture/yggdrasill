@@ -835,6 +835,7 @@ export const STRINGS_EN = {
     },
     messageBoxPlaceholder: "Message this Task directly… (Enter to send, Shift+Enter for newline)",
     readyFollowupNote: "Sending a follow-up to a ready Task clears its current candidate and starts a new turn.",
+    reviewWaitsForLimit: (time: string) => `Review waits for the usage limit, until ${time}`,
     reviewingFollowupNote:
       "Sending a follow-up to a Task under review supersedes the review and starts a new turn.",
     diffEmpty: "No diff patch available yet.",
@@ -2277,6 +2278,7 @@ export const STRINGS_ZH: StringsCatalog = {
     },
     messageBoxPlaceholder: "直接给此任务发消息…（Enter 发送，Shift+Enter 换行）",
     readyFollowupNote: "向已就绪任务追加消息会清除当前候选提交并开始新一轮执行。",
+    reviewWaitsForLimit: (time: string) => `审查等额度恢复，${time} 后继续`,
     reviewingFollowupNote: "向审查中的任务追加消息会取代当前审查并开始新一轮执行。",
     diffEmpty: "暂无差异补丁。",
     diffStatHeading: "改动统计",

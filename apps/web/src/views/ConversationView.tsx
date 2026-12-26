@@ -58,6 +58,7 @@ import {
   resolveTaskRowClockIntervalMs,
   type RoutedChipViewModel,
 } from "../state/m8-legibility.js";
+import { reviewLimitText } from "../state/review-limit.js";
 import { derivePendingDecisionsFromEntries } from "../state/m8-store.js";
 import {
   describeCoordinatorInactiveState,
@@ -637,6 +638,7 @@ export function ConversationView({
     [profileChecksByProfileId],
   );
 
+  const reviewLimit = reviewLimitText(conversation?.coordinator);
   const timeline = useMemo(
     () =>
       buildConversationTimeline({
@@ -649,6 +651,7 @@ export function ConversationView({
         checksByProfileId: profileChecksByProfileId,
         cachedModelNames,
         disconnected,
+        reviewLimit,
         nowMs: effectiveNowMs,
       }),
     [
@@ -661,6 +664,7 @@ export function ConversationView({
       profileChecksByProfileId,
       cachedModelNames,
       disconnected,
+      reviewLimit,
       effectiveNowMs,
     ],
   );

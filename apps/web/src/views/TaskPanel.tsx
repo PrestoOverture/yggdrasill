@@ -103,6 +103,8 @@ export type TaskPanelProps = {
   workerEvents: readonly AgentEvent[];
   workItems: readonly WorkItem[];
   conversationEntries?: readonly ConversationEntry[];
+  /** From `reviewLimitText`: shown while this Task's review waits for the usage limit. */
+  reviewLimit?: string | null;
   profiles?: readonly (Profile | PublicProfile)[];
   agents?: readonly Pick<AgentCatalogEntry, "id" | "name">[];
   profileChecksByProfileId?: ReadonlyMap<string, ProfileCheckResult>;
@@ -293,6 +295,7 @@ export function TaskPanel({
   workerEvents,
   workItems,
   conversationEntries = [],
+  reviewLimit,
   profiles,
   agents,
   profileChecksByProfileId,
@@ -375,8 +378,9 @@ export function TaskPanel({
         disconnected,
         mergeRefusal: activeMergeRefusal,
         mergeRebuild: activeMergeRebuild,
+        reviewLimit,
       }),
-    [workItem, disconnected, activeMergeRefusal, activeMergeRebuild],
+    [workItem, disconnected, activeMergeRefusal, activeMergeRebuild, reviewLimit],
   );
   const headerBase = useMemo(() => getWorkItemHeaderBase(workItem), [workItem]);
   const reviewBlockedByCardId = getReviewApprovalBlockerCardId(workItem);

@@ -85,12 +85,13 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   upkeepWake: (record: TaskRecord, upkeep: BoardUpkeep) => void;
   reviewWake: (project: Project, record: TaskRecord, nudge: boolean) => string;
   reviewStartPending: (projectId: string) => boolean;
+  quotaHolds: (projectId: string) => boolean;
   cancelStalledReview: (project: Project, turnId: string, sessionId: string) => void;
 }, waitingMs: number,
   dataDir: string, publishBoard: (projectId: string, rev: number) => void,
   acceptance: ReturnType<typeof createAcceptancePackages>) {
   const { db, date, now } = projectState;
-  const { wake, reviewWake, cancelStalledReview, reviewStartPending } = coordinator;
+  const { wake, reviewWake, cancelStalledReview, reviewStartPending, quotaHolds } = coordinator;
   const active = new Map<string, Promise<void>>();
   const integrations = new Map<string, { controller: AbortController; done: Promise<void> }>();
   const hostChecks = new Map<string, { controller: AbortController; done: Promise<void> }>();
@@ -841,7 +842,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     projectState.write(project.id, tx => {
       const { item, reworkFrom, reworkTree } = record;
       const coordinator = tx.project.conversation.coordinator;
-      const starting = reviewStartPending(project.id);
+      // A review also waits, not bound to a session, for the known reset time of a usage limit.
+      const starting = reviewStartPending(project.id) || quotaHolds(project.id);
       const replacement = record.acceptance && acceptance.replacement(project.id, record.acceptance);
       if (replacement) {
         queueRevision(tx, record, replacement.version, tree);
@@ -1827,8 +1829,9 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const id = project.id;
     const { conversation, turn: activeTurn } = db.project(id);
     const selected = conversation.coordinator;
+    const limited = quotaHolds(id);
     for (let record of records(id)) {
-      if (record.item.state !== "reviewing") continue;
+      if (record.item.state !== "reviewing" || limited) continue;
       let { review } = record;
       const finish = (reason: string) => projectState.write(id, tx => scheduleReady(tx, record, notReviewed(reason), false));
       if (review && !review.sessionId && coordinator.reviewStartPending(id)) continue;

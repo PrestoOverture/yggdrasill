@@ -25,6 +25,8 @@ export type CoordinatorTurn = {
   availableAt: number;
   /** Queued again after a turn that took it ended in an error. It never starts a new session by itself. */
   failed?: true;
+  /** A failed turn had taken part of this update. Unlike `failed`, it stays until the update is delivered. */
+  redelivered?: true;
   conversationMessageId?: string;
   // A briefing that delivered unanswered person messages in place of their queued user turns.
   carried?: { messageIds: string[]; throughSeq: number };

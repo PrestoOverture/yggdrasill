@@ -16,6 +16,7 @@ import { testAgentEnvironment } from "./server-env.js";
 
 const fixture = fileURLToPath(new URL("./fake-acp-agent.ts", import.meta.url));
 const testTimeout = 20_000;
+export const usageLimit = "You've hit your usage limit";
 export const profileId = "default:claude";
 export const refusedModel = "wrong-model";
 const skipReason = process.env.YGG_CONFINED === "1" ? "sandbox-exec cannot be nested under YGG_CONFINED=1" :
@@ -179,10 +180,20 @@ export const holdStartup = async (h: Harness) => {
 export const startupEntered = (h: Harness) => until("held startup", async () => await Bun.file(`${h.startupGate}.entered`).exists() || undefined);
 export const releaseStartup = (h: Harness) => rm(`${h.startupGate}.hold`);
 /** Every coordinator prompt fails with this API error, which also arrives as a reply, until `recoverTurns`. */
-export async function failTurns(h: Harness, reason = "API Error: 400 rejected", data?: unknown) {
+export async function failTurns(h: Harness, reason = "API Error: 400 rejected", data?: unknown, code?: number) {
+  if (code === undefined) await rm(`${h.briefingGate}.fail-code`, { force: true });
+  else await writeFile(`${h.briefingGate}.fail-code`, String(code));
   if (data === undefined) await rm(`${h.briefingGate}.fail-data`, { force: true });
   else await writeFile(`${h.briefingGate}.fail-data`, JSON.stringify(data));
   await writeFile(`${h.briefingGate}.fail`, reason);
 }
+/** The next turns fail as Claude's adapter reports a limit that resets then. Returns that time. */
+export async function limitUntil(h: Harness, ms: number) {
+  const seconds = Math.floor((Date.now() + ms) / 1000);
+  await failTurns(h, usageLimit, { errorKind: "rate_limit", rateLimit: { status: "rejected", resetsAt: seconds } });
+  return new Date(seconds * 1000).toISOString();
+}
+/** Only prompts that start with this text can fail. */
+export const failOnly = (h: Harness, prefix: string) => writeFile(`${h.briefingGate}.fail-only`, prefix);
 export const recoverTurns = (h: Harness) => rm(`${h.briefingGate}.fail`);
 export const carrying = (h: Harness, seq: number) => h.prompts().filter(({ text }) => text.includes(`Person message ${seq}\n`));

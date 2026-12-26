@@ -131,6 +131,7 @@ import {
 import { BoardRelationRail } from "./BoardRelationRail.js";
 import { CoordinatorNotice } from "./CoordinatorNotice.js";
 import { createRepeatClickGuard } from "../state/repeat-click.js";
+import { reviewLimitText } from "../state/review-limit.js";
 import { WithoutFeatureSection } from "./BoardWithoutFeature.js";
 import {
   splitWaitingReady,
@@ -690,7 +691,9 @@ export function L0AttentionRail({
   onShowApproval,
   disconnected = false,
   onTakeBack,
+  reviewLimit,
 }: {
+  reviewLimit?: string | null;
   onShowApproval?: (cardId: string) => void;
   disconnected?: boolean;
   onTakeBack?: TakeBackMergeFn;
@@ -859,6 +862,7 @@ export function L0AttentionRail({
         />
         <WithoutFeatureSection
           tasks={truth?.scene.m8?.withoutFeature ?? []}
+          reviewLimit={reviewLimit}
           workItemsById={workItemsById}
           onTakeBack={onTakeBack}
           disconnected={disconnected}
@@ -995,7 +999,10 @@ export function L1FeatureRail({
   disconnected = false,
   unbound = null,
   ask,
+  reviewLimit,
 }: {
+  /** From `reviewLimitText`: shown for a Task whose review waits for the usage limit. */
+  reviewLimit?: string | null;
   onTakeBack?: TakeBackMergeFn;
   disconnected?: boolean;
   unbound?: UnboundTestsView | null;
@@ -1274,19 +1281,21 @@ export function L1FeatureRail({
                     const mergeRebuild = liveItem
                       ? getActiveMergeRebuild(liveItem, conversationEntries)
                       : null;
+                    const limit = liveItem?.state === "reviewing" && !entry.blockedBy ? reviewLimit : null;
+                    const executing = entry.executing && !limit;
                     return (
                       <div key={entry.task.workItemId} className="board-m8-working-item">
                         <button
                           type="button"
                           className="board-pulse-link"
-                          data-executing={entry.executing ? "true" : "false"}
+                          data-executing={executing ? "true" : "false"}
                           disabled={!entry.task.openIntent.enabled}
                           title={`${entry.task.label} · ${entry.task.title}`}
                           onClick={() => void dispatchM8({ intent: entry.task.openIntent })}
                         >
                           <span
                             className="board-pulse-dot"
-                            data-executing={entry.executing ? "true" : "false"}
+                            data-executing={executing ? "true" : "false"}
                             aria-hidden="true"
                           />
                           <span className="board-m8-working-title">{entry.task.title}</span>
@@ -1319,6 +1328,7 @@ export function L1FeatureRail({
                             </button>
                           </div>
                         )}
+                        {limit && <div className="board-m8-coming-up-blocker board-m8-review-blocked-row" data-review-limit="true">{limit}</div>}
                         <MergeRebuildNotice rebuild={mergeRebuild} locale={rail.boardLocale} compact />
                         {liveItem?.pendingMerge && (
                           <WaitingMergeLine
@@ -2868,6 +2878,7 @@ export function BoardView({
     onOpenAgentSettings: () => onOpenAgentSettings?.(),
     waitingIds: heldMessageIds(conversation),
   };
+  const reviewLimit = reviewLimitText(conversation?.coordinator, uiLocale);
   const publication = buildBoardPublication(scene, uiLocale);
   const checkHealth = buildCheckHealthView(scene, uiLocale);
   const toggleFilter = (key: BoardFilterKey) => setActiveFilter(prev => toggleBoardFilter(prev, key));
@@ -3644,6 +3655,7 @@ export function BoardView({
                 mutationBusy={actionBusy}
                 workItemsById={workItemsById}
                 conversationEntries={conversationEntries}
+                reviewLimit={reviewLimit}
                 onDispatchIntent={intent => void dispatchIntent(intent)}
                 onDispatchM8={handleDispatchM8Intent}
                 onShowApproval={onShowApproval}
@@ -3667,6 +3679,7 @@ export function BoardView({
                 mutationBusy={actionBusy}
                 workItemsById={workItemsById}
                 conversationEntries={conversationEntries}
+                reviewLimit={reviewLimit}
                 onDispatchIntent={intent => void dispatchIntent(intent)}
                 onDispatchM8={handleDispatchM8Intent}
                 onShowApproval={onShowApproval}
@@ -3682,6 +3695,7 @@ export function BoardView({
                 mutationBusy={actionBusy}
                 workItemsById={workItemsById}
                 conversationEntries={conversationEntries}
+                reviewLimit={reviewLimit}
                 onDispatchIntent={intent => void dispatchIntent(intent)}
                 onDispatchM8={handleDispatchM8Intent}
                 onJumpToSession={onJumpToSession}
@@ -3700,6 +3714,7 @@ export function BoardView({
                 mutationBusy={actionBusy}
                 workItemsById={workItemsById}
                 conversationEntries={conversationEntries}
+                reviewLimit={reviewLimit}
                 onDispatchIntent={intent => void dispatchIntent(intent)}
                 onDispatchM8={handleDispatchM8Intent}
                 onShowApproval={onShowApproval}

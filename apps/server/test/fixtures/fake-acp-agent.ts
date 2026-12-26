@@ -370,12 +370,14 @@ const connection = new AgentApp()
 
     if (m8Role === "coordinator") {
       const failure = Bun.file(`${process.env.FAKE_COORDINATOR_BRIEFING_GATE}.fail`);
-      if (await failure.exists()) {
+      const only = Bun.file(`${process.env.FAKE_COORDINATOR_BRIEFING_GATE}.fail-only`);
+      if (await failure.exists() && (!await only.exists() || prompt.text.startsWith(await only.text()))) {
         // Adapters also stream the API's error text as a message before the prompt fails.
         const reason = await failure.text();
         await message(reason);
         const data = Bun.file(`${process.env.FAKE_COORDINATOR_BRIEFING_GATE}.fail-data`);
-        throw new RequestError(-32000, reason, await data.exists() ? await data.json() : undefined);
+        const code = Bun.file(`${process.env.FAKE_COORDINATOR_BRIEFING_GATE}.fail-code`);
+        throw new RequestError(await code.exists() ? await code.json() : -32000, reason, await data.exists() ? await data.json() : undefined);
       }
       const gatedTools = prompt.text.startsWith("M8 gated ");
       if (gatedTools || prompt.text.startsWith("M8 ")) {

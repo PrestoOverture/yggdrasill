@@ -62,6 +62,9 @@ const quotaPatterns = [
 ];
 const quotaCode = /^(?:429|insufficient_quota|quota_(?:exceeded|exhausted)|resource_exhausted|credit_balance_too_low|billing_hard_limit_reached|(?:rate|usage)_?limit(?:_?exceeded|_?reached|ed)?)$/i;
 
+/** The Agent Client Protocol reserves this code for an exhausted quota. Codex's adapter also sends it for a spend limit. */
+const acpQuotaCode = -32003;
+
 function hasQuotaCode(value: unknown) {
   if (typeof value === "string" || typeof value === "number") return quotaCode.test(String(value));
   if (!value || typeof value !== "object") return false;
@@ -74,7 +77,7 @@ export function isQuotaFailure(reason: string, error?: unknown): boolean {
   if (quotaPatterns.some(pattern => pattern.test(reason)) || quotaCode.test(reason.trim())) return true;
   if (!(error instanceof RequestError)) return false;
   const data = error.data;
-  if (hasQuotaCode(error.code) || hasQuotaCode(data)) return true;
+  if (error.code === acpQuotaCode || hasQuotaCode(error.code) || hasQuotaCode(data)) return true;
   if (!data || typeof data !== "object") return false;
   const { error: providerError, codexErrorInfo } = data as Record<string, unknown>;
   return hasQuotaCode(providerError) || hasQuotaCode(codexErrorInfo) ||
