@@ -747,6 +747,17 @@ export function ConversationView({
     el.scrollTop = el.scrollHeight;
   }, [entries]);
 
+  // Notes that appear above the composer take their room from the transcript, such as after Stop.
+  useEffect(() => {
+    const el = streamRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (stickToBottomRef.current) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   function jumpToCard(cardId: string) {
     if (onShowApproval) {
       onShowApproval(cardId);

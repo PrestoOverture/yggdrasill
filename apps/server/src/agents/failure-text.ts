@@ -35,7 +35,6 @@ export function readableFailure(text: string): string {
 /** Whether an agent's last message is the text of the error that ended its turn, and not the start of an answer. */
 export function repeatsFailure(message: string, error: string): boolean {
   if (!message.trim() || !error.trim() || message.length > maxTextChars) return false;
-  const reply = readableFailure(message);
-  const reason = readableFailure(error);
+  const [reply, reason] = [message, error].map(text => readableFailure(text.replace(/\s+/g, " "))) as [string, string];
   return reply === reason || (reply.length >= minRepeatedChars && reason.includes(reply));
 }

@@ -129,7 +129,7 @@ test("a readable failure has no technical prefix and no trailing data, unless no
 
 test("only a reply that is the error text repeats a failure", () => {
   const reason = 'Internal error: Request rejected: Overloaded: {"errorKind":"unknown"}';
-  for (const reply of ["Overloaded", "Request rejected", " Request rejected: Overloaded\n"]) expect(repeatsFailure(reply, reason)).toBeTrue();
+  for (const reply of ["Overloaded", "Request rejected", " Request rejected:\nOverloaded\n"]) expect(repeatsFailure(reply, reason)).toBeTrue();
   for (const reply of ["", "Re", "The export has three parts", "The API answered: Request rejected: Overloaded"]) {
     expect(repeatsFailure(reply, reason)).toBeFalse();
   }
