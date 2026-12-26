@@ -204,5 +204,7 @@ sandboxTest("a check with another model doesn't report it as the agent's default
     expect(claude).not.toHaveProperty("currentModel");
     expect(codex.currentModel).toBe("fixture-default");
     expect((await check(profileId)).currentModel).toBe("fixture-default");
+    // Once known, it stays known.
+    expect((await check(profileId, { model: "large" })).currentModel).toBe("fixture-default");
   } finally { await h.close(); }
 });

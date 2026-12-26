@@ -38,3 +38,14 @@ Extra: a double click on "Stop" (120 and 300 ms) left the focus in the composer 
 6. **The "Stopped." bar stays** after the queued message has been answered, until closed or reloaded.
 
 Whether 2–6 are older than this change was not checked.
+
+## Verdict (Claude, after review)
+
+**Accepted.** All eleven steps pass. Fixed after the run, with the test suites but not looked at in a browser again:
+
+- Problem 1: a check with another model keeps the default that an earlier check saw (with a test).
+- Problem 2: after "Save" the focus goes to the open settings tab.
+- Problem 3: "From" and "To" are Chinese now.
+- Problem 4: the state in the tooltip is in the interface language. The raw model ID stays there on purpose.
+
+Problems 5 and 6 are in `openspec/ideas.md`.

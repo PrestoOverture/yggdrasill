@@ -133,7 +133,12 @@ export function createProfileChecks(profiles: Profiles, launch: (id: string, mod
       const own = model === undefined ? config : launch(profileId);
       const ownModel = isDeepStrictEqual([config.args, config.effectiveEnv], [own.args, own.effectiveEnv]);
       const request = run(profileId, config).then(result => {
-        if (!ownModel) delete result.currentModel;
+        if (!ownModel) {
+          // The default that an earlier check saw still holds.
+          const known = cached(profileId)?.currentModel;
+          delete result.currentModel;
+          if (known) result.currentModel = known;
+        }
         if (pending.get(profileId) === request) cache.set(profileId, { key, model, result });
         return result;
       }).finally(() => {

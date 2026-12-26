@@ -15,6 +15,7 @@ import type {
   UpdateProjectSettingsRequest,
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
+import { focusIfLost } from "../state/board-truth.js";
 import {
   addWorkerDraftRow,
   completeConfirmedProjectCoordinatorSwitch,
@@ -228,6 +229,11 @@ export function AgentSettingsPanel({
       onDirtyChangeRef.current?.(false);
     };
   }, []);
+
+  // Saving disables the button that had the focus.
+  useEffect(() => {
+    if (!saving) focusIfLost(document, [".m8-settings-tab[aria-selected=\"true\"]"]);
+  }, [saving]);
 
   useEffect(() => {
     if (initialAppSettings !== null) {
@@ -652,14 +658,14 @@ export function AgentSettingsPanel({
                 <strong>{STRINGS.coordinator.providerChangeTitle}</strong>
                 <p>{STRINGS.coordinator.providerChangeBody}</p>
                 <div className="m8-kv-row">
-                  <span>From</span>
+                  <span>{STRINGS.coordinator.switchFrom}</span>
                   <strong>
                     {profileNames.get(pendingProviderChange.fromProfileId) ??
                       pendingProviderChange.fromProfileId}
                   </strong>
                 </div>
                 <div className="m8-kv-row">
-                  <span>To</span>
+                  <span>{STRINGS.coordinator.switchTo}</span>
                   <strong>
                     {profileNames.get(pendingProviderChange.toProfileId) ??
                       pendingProviderChange.toProfileId}

@@ -520,6 +520,8 @@ export const STRINGS_EN = {
     providerChangeTitle: "Switch coordinator provider?",
     providerChangeBody:
       "Switching providers starts a fresh coordinator session with a bounded project briefing (instructions, decisions, Board summary, open Tasks, and recent turns).",
+    switchFrom: "From",
+    switchTo: "To",
     confirmSwitch: "Confirm switch",
     cancelSwitch: "Cancel",
     incompatibleMcp: "Agent does not support MCP",
@@ -2001,6 +2003,8 @@ export const STRINGS_ZH: StringsCatalog = {
     providerChangeTitle: "切换主 Agent 提供方？",
     providerChangeBody:
       "切换提供方会携带项目简报（指令、决策、看板摘要、未完成任务与近期对话）开启新的主 Agent 会话。",
+    switchFrom: "原来",
+    switchTo: "改为",
     confirmSwitch: "确认切换",
     cancelSwitch: "取消",
     incompatibleMcp: "该 Agent 不支持 MCP",

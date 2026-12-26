@@ -80,7 +80,7 @@ export function MiddleHeader({
       : trouble
         ? `${STRINGS.coordinator.statusPrefix}: ${errorLabel}${errorReason ? ` — ${errorReason}` : ""}`
         : coordinator
-        ? `${STRINGS.coordinator.statusPrefix}: ${coordinator.status}`
+        ? `${STRINGS.coordinator.statusPrefix}: ${STRINGS.task.timeline.sessionStatus[coordinator.status]}`
         : effectiveChoice
           ? STRINGS.agents.openAgentSettings
           : undefined;
