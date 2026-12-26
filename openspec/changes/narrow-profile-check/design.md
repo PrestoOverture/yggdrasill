@@ -20,5 +20,8 @@ What the profile and `agents.json` set always counts.
 
 ## Consequences
 
+- AWS keys count even when nothing in the environment turns Bedrock on, because the agent's own settings file can. A tool that renews `AWS_SESSION_TOKEN` therefore still causes a question.
+- Telemetry addresses, such as `OTEL_EXPORTER_OTLP_ENDPOINT`, no longer count. They aren't the provider, and prompts go there only when the person turned that on.
+- The full path of `npx` is part of the command. A version manager that gives each terminal its own path still causes a question.
 - The stored fingerprints were made with the broad check, so a project with a Claude or Codex coordinator may ask once more after the update. We don't carry the old rule along for that.
 - A provider that Codex reads from its own `config.toml` can name any variable for its key. Neither the file nor that variable is checked. The file wasn't checked before either.
