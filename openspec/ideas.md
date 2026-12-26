@@ -14,7 +14,6 @@ Not decided and not scheduled. When one is picked, it becomes a change and leave
 
 - **Leftovers of results that can't be tied to a file:** a sample's history doesn't show such a run, so its newest entry can still say "passed"; the Problems filter dims the affected feature and counts 0.
 - **English in the Chinese interface:** "No first-parent base for this feature. Provide a base commit" on the sample panel.
-- **A restart can ask to confirm an unchanged agent.** The check for a changed profile covers every inherited variable that looks like a credential, so a token that a terminal sets per session triggers it. Reviews wait until the person confirms. Narrowing it is a security decision.
 - **The quota banner stays** after a restart and after the limit has reset, until the coordinator starts again.
 - **Four Tasks at once can time out each other's tests**, which costs retries and a question.
 - **What an Autonomous worker can still reach:** the network, Keychain items that command-line tools stored, and the command lines of other processes.
