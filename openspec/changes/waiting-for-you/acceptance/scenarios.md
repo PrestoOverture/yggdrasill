@@ -13,7 +13,7 @@ The rules are in `../../fewer-approvals/acceptance/scenarios.md`. The live steps
 | L5 | Type a message with a Chinese input method if possible, otherwise with composition events | No lost or doubled characters |
 | L6 | Run a Task that names no feature, for example "tidy the README" | The Board rail lists it as running |
 | L7 | Look at the Board right after the first Task's tests passed and before any test is linked | No "matches no sample" problem |
-| L8 | Add the clone of the finished project, run its tests on the Board | Features whose tests pass count as Merged and not as Planned |
+| L8 | Add the clone of the finished project, run its tests on the Board | Features whose agreed samples all pass count as Merged and not as Planned. A feature with only inferred samples stays Planned, as the spec says |
 | L9 | Look at the filters of the Board | No "Verified" while nobody set up hidden acceptance |
 
 ## Demo

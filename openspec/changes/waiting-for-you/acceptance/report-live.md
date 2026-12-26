@@ -23,3 +23,5 @@ Run on 2026-12-26 on the same server as [fewer approvals](../../fewer-approvals/
 3. Click the "Planned 1" filter: "Foundation" (API foundation) is the one left.
 
 **Cause:** both of its samples are inferred by the coordinator, and only agreed samples (`intent` or `verdict`) count (`apps/server/src/board/scene-cache.ts:153`). The code follows the change's spec ("At least one agreed sample is needed"), while the scenario says any feature whose tests pass. The planner should decide which is wrong. As it stands, a teammate sees a green feature counted as Planned.
+
+**Decision (planner, 2026-12-26):** the spec is right and the scenario's wording was wrong. Nobody agreed on an inferred sample, so it proves no planned behaviour. With the corrected wording L8 passes.
