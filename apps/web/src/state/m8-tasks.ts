@@ -772,6 +772,8 @@ export function getWorkItemStatusMeta(
     entries?: MergeRefusalSource;
     mergeRefusal?: ActiveMergeRefusal | null;
     mergeRebuild?: ActiveMergeRebuild | null;
+    /** From `reviewLimitText`: shown for a Task whose review waits for the usage limit. */
+    reviewLimit?: string | null;
   },
 ): WorkItemStatusMeta {
   const mergeRefusal =
@@ -782,9 +784,10 @@ export function getWorkItemStatusMeta(
     options?.mergeRebuild !== undefined
       ? options.mergeRebuild
       : getActiveMergeRebuild(item, options?.entries);
-  const live = getLiveWorkItemStatusMeta(item, mergeRefusal, mergeRebuild);
-  // An approval or question the Task waits on keeps its own label.
-  const base = item.pendingMerge && item.state !== "waiting" && !(item.state === "reviewing" && item.blockedBy)
+  const live = getLiveWorkItemStatusMeta(item, mergeRefusal, mergeRebuild, options?.reviewLimit);
+  // What the Task waits on keeps its own label.
+  const base = item.pendingMerge && item.state !== "waiting" &&
+    !(item.state === "reviewing" && (item.blockedBy || options?.reviewLimit))
     ? { label: STRINGS.mergeWait.status, tone: "active" as const }
     : live;
   if (!options?.disconnected) return base;
@@ -810,6 +813,7 @@ function getLiveWorkItemStatusMeta(
   item: WorkItem,
   mergeRefusal: ActiveMergeRefusal | null,
   mergeRebuild: ActiveMergeRebuild | null,
+  reviewLimit?: string | null,
 ): WorkItemStatusMeta {
   switch (item.state) {
     case "queued":
@@ -826,6 +830,7 @@ function getLiveWorkItemStatusMeta(
       if (item.blockedBy?.kind === "coordinator_approval") {
         return { label: STRINGS.approvalContext.reviewWaitingForApproval, tone: "warning" };
       }
+      if (reviewLimit) return { label: reviewLimit, tone: "neutral" };
       return { label: STRINGS.task.status.reviewing, tone: "active" };
     case "waiting": {
       if (item.wait.blocker) {

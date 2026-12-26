@@ -1329,6 +1329,8 @@ export function deriveTaskRowViewModel(params: {
   cachedModelNames?: ModelNameCache | null;
   duplicateTitle?: boolean;
   disconnected?: boolean;
+  /** From `reviewLimitText`: shown for a Task whose review waits for the usage limit. */
+  reviewLimit?: string | null;
   nowMs?: number;
   strings?: StringsCatalog;
 }): TaskRowViewModel {
@@ -1346,6 +1348,7 @@ export function deriveTaskRowViewModel(params: {
     cachedModelNames,
     duplicateTitle = false,
     disconnected = false,
+    reviewLimit = null,
     nowMs = Date.now(),
     strings = STRINGS,
   } = params;
@@ -1458,13 +1461,11 @@ export function deriveTaskRowViewModel(params: {
     tone = "stalled";
     statusLabel = getStallLabel(activeStall, strings);
   } else if (state === "reviewing") {
-    tone = "working";
+    tone = reviewLimit ? "queued" : "working";
     statusLabel = mergeRefusal
       ? strings.legibility.states.reviewingMergeRefused
-      : phase
-        ? getPhaseLabel(phase, strings)
-        : strings.legibility.states.reviewing;
-    animated = !disconnected;
+      : reviewLimit ?? (phase ? getPhaseLabel(phase, strings) : strings.legibility.states.reviewing);
+    animated = !disconnected && !reviewLimit;
   } else {
     // Working (including repairing)
     tone = "working";
@@ -1482,7 +1483,8 @@ export function deriveTaskRowViewModel(params: {
 
   // The click is remembered: quiet, and no longer Ready or waiting for the person.
   const pendingMerge = item?.pendingMerge ?? null;
-  if (pendingMerge && needsYouKind === null && reviewBlockedByCardId === null && !activeStall) {
+  if (pendingMerge && needsYouKind === null && reviewBlockedByCardId === null && !activeStall &&
+      !(state === "reviewing" && reviewLimit)) {
     tone = item?.state === "ready" ? "queued" : "working";
     statusLabel = waitingMergeText(pendingMerge, strings);
   }
@@ -1640,6 +1642,7 @@ export function buildConversationTimeline(params: {
   checksByProfileId?: ReadonlyMap<string, ProfileCheckResult>;
   cachedModelNames?: ModelNameCache | null;
   disconnected?: boolean;
+  reviewLimit?: string | null;
   nowMs?: number;
   strings?: StringsCatalog;
 }): readonly ConversationTimelineItem[] {
@@ -1653,6 +1656,7 @@ export function buildConversationTimeline(params: {
     checksByProfileId,
     cachedModelNames,
     disconnected = false,
+    reviewLimit,
     nowMs = Date.now(),
     strings = STRINGS,
   } = params;
@@ -1772,6 +1776,7 @@ export function buildConversationTimeline(params: {
           cachedModelNames,
           duplicateTitle,
           disconnected,
+          reviewLimit,
           nowMs,
           strings,
         });

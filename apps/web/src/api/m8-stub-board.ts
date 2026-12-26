@@ -16,7 +16,8 @@
  *   coordinator=quota                           quota used up while a message waits; a retry works.
  *                                               No reset time is known, so it says since when
  *   coordinator=quota-reset                     the same, with a reset time a minute ahead: then it
- *                                               ends by itself and the message still waits
+ *                                               ends by itself and the message still waits. The
+ *                                               reviews of #24 (Lookup) and #43 (no feature) wait too
  *   coordinator=quota-empty                     quota used up with nothing waiting; a new message waits
  *   coordinator=waiting                         not running with a message waiting; "Start now" works
  *   coordinator=waiting-slow                    the same, and a start takes ten seconds: time to see

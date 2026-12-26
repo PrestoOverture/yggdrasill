@@ -13,6 +13,8 @@ export type SidebarProps = {
   selectedProjectId: string | null;
   taskGroups: TaskSidebarGroups;
   conversationEntries?: readonly ConversationEntry[];
+  /** From `reviewLimitText`: shown for a Task whose review waits for the usage limit. */
+  reviewLimit?: string | null;
   selectedTaskId: string | null;
   selectedFilePath: string | null;
   sidebarMode: SidebarDisplayMode;
@@ -38,6 +40,7 @@ function TaskGroupList({
   title,
   items,
   conversationEntries,
+  reviewLimit,
   selectedTaskId,
   disconnected,
   onSelectTask,
@@ -45,6 +48,7 @@ function TaskGroupList({
   title: string;
   items: readonly WorkItem[];
   conversationEntries?: readonly ConversationEntry[];
+  reviewLimit?: string | null;
   selectedTaskId: string | null;
   disconnected: boolean;
   onSelectTask: (taskId: string) => void;
@@ -58,7 +62,7 @@ function TaskGroupList({
       </div>
       <ul className="m8-sidebar-list">
         {items.map(item => {
-          const meta = getWorkItemStatusMeta(item, { disconnected, entries: conversationEntries });
+          const meta = getWorkItemStatusMeta(item, { disconnected, entries: conversationEntries, reviewLimit });
           const active = item.id === selectedTaskId;
           return (
             <li key={item.id}>
@@ -90,6 +94,7 @@ export function SidebarContent({
   selectedProjectId,
   taskGroups,
   conversationEntries,
+  reviewLimit,
   selectedTaskId,
   selectedFilePath,
   onSelectProject,
@@ -247,6 +252,7 @@ export function SidebarContent({
                     : STRINGS.sidebar.groups.working
                 }
                 items={taskGroups.working}
+                reviewLimit={reviewLimit}
                 conversationEntries={conversationEntries}
                 selectedTaskId={selectedTaskId}
                 disconnected={disconnected}

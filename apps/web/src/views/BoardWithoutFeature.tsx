@@ -12,7 +12,10 @@ export function WithoutFeatureSection({
   onShowApproval,
   workItemsById,
   onTakeBack,
+  reviewLimit,
 }: {
+  /** From `reviewLimitText`: shown for a Task whose review waits for the usage limit. */
+  reviewLimit?: string | null;
   workItemsById?: ReadonlyMap<string, WorkItem>;
   onTakeBack?: TakeBackMergeFn;
   tasks: readonly BoardM8WithoutFeature[];
@@ -30,6 +33,7 @@ export function WithoutFeatureSection({
         {tasks.map(task => {
           const running = task.state.code === "working" || task.state.code === "reviewing" || task.state.code === "landing";
           const live = workItemsById?.get(task.workItemId);
+          const limit = (live?.state ?? task.state.code) === "reviewing" && !task.blockedBy ? reviewLimit : null;
           const pendingMerge = live ? live.pendingMerge : task.pendingMerge;
           return (
             <li key={task.workItemId} className="board-m8-coming-up-item" data-without-feature={task.workItemId}>
@@ -44,14 +48,14 @@ export function WithoutFeatureSection({
                   {running && (
                     <span
                       className="board-pulse-dot board-without-feature-dot"
-                      data-executing={task.executing && !disconnected ? "true" : "false"}
+                      data-executing={task.executing && !limit && !disconnected ? "true" : "false"}
                       aria-hidden="true"
                     />
                   )}
                   <span className="board-m8-task-number">{task.label}</span>
                   <span className="board-m8-task-title">{task.title}</span>
                 </button>
-                <span className="board-m8-state-pill">{task.state.text}</span>
+                {!limit && <span className="board-m8-state-pill">{task.state.text}</span>}
               </div>
               {pendingMerge && (
                 <WaitingMergeLine
@@ -62,7 +66,8 @@ export function WithoutFeatureSection({
                   locale={locale}
                 />
               )}
-              {running && !task.executing && !task.blockedBy && (
+              {limit && <div className="board-m8-coming-up-blocker" data-review-limit="true">{limit}</div>}
+              {running && !task.executing && !task.blockedBy && !limit && (
                 <div className="board-m8-coming-up-blocker">{strings.waiting.notRunning}</div>
               )}
               {task.blockedBy?.kind === "coordinator_approval" && (

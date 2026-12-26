@@ -4211,6 +4211,19 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
     }));
   }
 
+  if (boardOptions.coordinator === "quota-reset") {
+    // Two reviews wait for the reset: one for a Task with a feature and one without. No approval holds them up.
+    const items = workItemsByProject.get(TROUBLE_PROJECT) ?? [];
+    const index = items.findIndex(item => item.id === "task-24");
+    if (index >= 0) {
+      const { blockedBy: _blockedBy, ...reviewing } = items[index] as Extract<WorkItem, { state: "reviewing" }>;
+      items[index] = reviewing;
+      items.push({ ...reviewing, id: "limit-1", number: 43, title: "Pin the Node version", featureIds: [] });
+    }
+    entriesByProject.set(TROUBLE_PROJECT,
+      (entriesByProject.get(TROUBLE_PROJECT) ?? []).filter(entry => entry.id !== "approval-review-24"));
+  }
+
   if (boardOptions.decisions === "none") {
     const items = workItemsByProject.get("records") ?? [];
     workItemsByProject.set("records", items.filter(item => item.state !== "ready"));
