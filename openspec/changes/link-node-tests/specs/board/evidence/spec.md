@@ -21,7 +21,7 @@ The server SHALL count and identify Node tests that are not inside a suite under
 ## MODIFIED Requirements
 
 ### Requirement: Failure kinds
-The Board SHALL distinguish assertion failures from test errors. An error wins when a JUnit case reports both. In Bun reports only failures explicitly marked as assertion errors count as assertions. In Node reports only failures caused by an assertion error do; load failures, hooks, timeouts and other exceptions are errors.
+The Board SHALL distinguish assertion failures from test errors. An error wins when a JUnit case reports both. In Bun reports only failures explicitly marked as assertion errors count as assertions. In Node reports only failures caused by an assertion error do; load failures, hooks, timeouts and other exceptions are errors. A failing Node test marked `todo` counts as skipped, because it doesn’t fail Node’s run.
 
 #### Scenario: Error after failure
 - **WHEN** a case has both an assertion failure and an error
@@ -30,3 +30,7 @@ The Board SHALL distinguish assertion failures from test errors. An error wins w
 #### Scenario: Node exception
 - **WHEN** a Node test throws a TypeError
 - **THEN** the case fails with the error classification
+
+#### Scenario: Node todo
+- **WHEN** a Node test marked `todo` fails and the command exits zero
+- **THEN** the case is skipped and no failure is counted

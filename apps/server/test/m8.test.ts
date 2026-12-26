@@ -35,6 +35,7 @@ import { candidatePatch, taskDiffLimit } from "../src/m8/task-git.js";
 import { workerAdapter } from "../src/m8/worker-adapter.js";
 import { createTaskWorktree } from "../src/orchestration/worktrees.js";
 import { openStore } from "../src/store/index.js";
+import { node, nodeTestCommand } from "./fixtures/node-project.js";
 import { testAgentEnvironment } from "./fixtures/server-env.js";
 import { isolateServerTemp } from "./fixtures/temp-root.js";
 import { FakePackageEngine, keepGreen, newRed } from "./fixtures/fake-package-engine.js";
@@ -5091,6 +5092,47 @@ for (const [kind, outcome, verdict, state] of [
     } finally { await h.close(); }
   }, 25_000);
 }
+
+if (node) sandboxTest("a confined Task check and its control identify the results of Node's own test runner", async () => {
+  const h = await harness();
+  try {
+    const file = "behaviour.test.mjs";
+    const path = join(h.root, checkoutBoard);
+    const board = JSON.parse(await readFile(path, "utf8"));
+    board.features[0].paths.push(file);
+    board.features[0].samples = ["case", "suite > throws on the base", "parent > child"]
+      .map(name => ({ id: name.split(" ")[0], text: name, layer: "intent", test: { file, name } }));
+    await writeFile(path, JSON.stringify({ ...board, testCommand: nodeTestCommand(), testTimeoutSec: 10 }));
+    await commitFiles(h.root, "Configure Node's test runner");
+    await enableRevertControl(h);
+    await h.select();
+    await h.create({ title: "Add Node tests", brief: "node tests", featureIds: ["one"] });
+    const item = await h.ready(1);
+    expect(item.checks).toMatchObject({ outcome: "passed", counts: { passed: 3, failed: 0, skipped: 0 } });
+    expect(item.checks).not.toHaveProperty("reportProblem");
+    expect(item.falsification).toMatchObject({ outcome: "completed", counts: { falsified: 1, error: 1, unfalsified: 1, missing: 0 } });
+    expect(new Map(item.falsification?.cases.map(result => [`${result.file} ${result.name}`, result.verdict]))).toEqual(new Map([
+      [`${file} case`, "falsified"], [`${file} suite > throws on the base`, "error"], [`${file} parent > child`, "unfalsified"],
+    ]));
+    await h.land(item);
+    await h.card("task_landed");
+    const landed = await readFalsificationBoard(h);
+    expect(landed.lastRun).toMatchObject({ source: "land", commit: item.candidateSha, resultCount: 3 });
+    expect(landed.features[0].samples.map(sample => [sample.status, sample.verification?.state])).toEqual([
+      ["passed_unfalsified", "verified"], ["passed_unfalsified", "error"], ["passed_unfalsified", "unfalsified"],
+    ]);
+
+    // Verify runs the same confined check on HEAD.
+    const verify = { featureId: "one", sampleId: "case" };
+    const { verifyId } = boardVerifyResponseSchema.parse(await h.api("POST", `${h.base}/board/verify`, 202, verify));
+    const verified = await until("Verify completion", async () => {
+      const view = await readFalsificationBoard(h);
+      return view.runningVerify ? undefined : view;
+    });
+    expect(verified.lastRun).toMatchObject({ id: verifyId, source: "verify", resultCount: 3 });
+    expect(verified.features[0].samples[0]).toMatchObject({ status: "passed_unfalsified", verification: { state: "verified" } });
+  } finally { await h.close(); }
+}, 25_000);
 
 sandboxTest("M9 Verify pins committed HEAD and the first-parent base and locks out other Board runs", async () => {
   const h = await harness();

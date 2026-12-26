@@ -4,6 +4,7 @@ import type { TestIdentity, TestResult, WorkItemCheckCounts } from "@ygg/protoco
 import { SaxesParser } from "saxes";
 import { testDeclaration } from "./body-hash.js";
 import { readTestSource, reportFile, within } from "./files.js";
+import { locateNodeCases, type UnlocatedCase } from "./node-results.js";
 
 export type ParseJUnitOptions = {
   testCwd?: string;
@@ -22,6 +23,18 @@ function junitParser() {
     hasRoot = true;
   });
   return parser;
+}
+
+// Older versions of Node's reporter escape quotes twice.
+const nodeText = (text: string) => text.replaceAll("&quot;", '"');
+
+/** Node reports every failure alike. Its text shows the kind of the test's failure and then, one level deeper, the cause. */
+function nodeFailureKind(type: string | undefined, text: string): NonNullable<TestResult["failureKind"]> {
+  if (type !== "testCodeFailure") return "error";
+  // The message comes first and could contain the same words, so the last match is the real one.
+  const cause = text.split("\n  failureType: 'testCodeFailure',\n  cause: ").slice(1).at(-1)
+    ?? text.split(" failureType: 'testCodeFailure', cause: ").slice(1).at(-1);
+  return cause && /^\[?(?:Error \[)?\w*AssertionError\b/.test(cause) ? "assertion" : "error";
 }
 
 export function parseJUnit(xml: string, root: string, options: ParseJUnitOptions = {}): TestResult[] {
@@ -67,47 +80,59 @@ export function parseJUnitReport(xml: string, root: string, options: ParseJUnitO
   }
 
   const cases: JUnitCase[] = [];
+  const unlocated: UnlocatedCase[] = [];
   const counts: WorkItemCheckCounts = { passed: 0, failed: 0, skipped: 0 };
-  const suites: { name?: string; file?: string }[] = [];
+  const suites: { name?: string; file?: string; node: boolean }[] = [];
   const tags: string[] = [];
   const parser = junitParser();
   let current: JUnitCase | undefined;
-  let failure: { message?: string; text: string } | undefined;
+  let failure: { message?: string; text: string; nodeType?: string } | undefined;
   let bun = false;
+  let bareRoot = false;
+  let node = false;
 
   parser.on("opentag", ({ name, attributes }) => {
     const parent = tags.at(-1);
     tags.push(name);
     if (name === "testsuites" && !parent) {
       bun = attributes.name === "bun test";
+      bareRoot = !Object.keys(attributes).length;
     } else if (name === "testsuite") {
-      suites.push({ name: attributes.name, file: attributes.file || suites.at(-1)?.file });
-    } else if (name === "testcase" && parent === "testsuite") {
-      const className = attributes.classname;
+      suites.push({ name: attributes.name, file: attributes.file || suites.at(-1)?.file,
+        node: bareRoot && attributes.disabled !== undefined });
+    } else if (name === "testcase" && (parent === "testsuite" || parent === "testsuites")) {
+      // Node gives the root no attributes, its suites a `disabled` count and every case this class, which names nothing.
+      node = attributes.classname === "test" && (suites.at(-1)?.node ?? bareRoot);
+      const className = node ? undefined : attributes.classname;
       const classFile = className && /[\\/]|\.[cm]?[jt]sx?$/.test(className) ? className : undefined;
       const suiteFile = suites.at(-1)?.file;
       const rawFile = attributes.file || suiteFile || classFile;
       const file = rawFile ? resolveFile(rawFile) : undefined;
 
       const parents = suites.flatMap(suite => {
+        if (node) return suite.name ? [nodeText(suite.name)] : [];
         // Bun wraps each file's tests in a suite named after that file.
         const suitePath = suite.file ? resolveFile(suite.file) : file;
         return suite.name && resolveFile(suite.name) !== suitePath ? [suite.name] : [];
       });
       if (!parents.length && className && !classFile) parents.push(className);
-      const fullName = attributes.name ? [...parents, attributes.name].join(" > ") : undefined;
+      const title = node && attributes.name ? nodeText(attributes.name) : attributes.name;
+      const fullName = title ? [...parents, title].join(" > ") : undefined;
       const duration = Number(attributes.time);
       current = { file, name: fullName, status: "passed" };
       // Preserve the boundary when an expanded case contains the suite separator.
-      if (attributes.name?.includes(" > ")) current.caseName = attributes.name;
+      if (title?.includes(" > ")) current.caseName = title;
+      if (node && !rawFile && title) unlocated.push({ result: current, path: [...parents, title] });
       if (Number.isFinite(duration) && duration >= 0) current.durationMs = duration * 1000;
     } else if (current && parent === "testcase" && (name === "failure" || name === "error")) {
+      // A failing `todo` test doesn't fail Node's run.
+      if (node && current.status === "skipped") return;
       current.status = "failed";
       // An error takes precedence when the same case reports both kinds.
       const kind = name === "error" || (bun && attributes.type !== "AssertionError") ? "error" : "assertion";
       if (current.failureKind !== "error" || kind === "error") {
         current.failureKind = kind;
-        failure = { message: attributes.message, text: "" };
+        failure = { message: attributes.message, text: "", ...(node && { nodeType: attributes.type ?? "" }) };
       }
     } else if (current && parent === "testcase" && name === "skipped" && current.status !== "failed") {
       current.status = "skipped";
@@ -123,19 +148,20 @@ export function parseJUnitReport(xml: string, root: string, options: ParseJUnitO
     tags.pop();
     if (name === "testsuite") suites.pop();
     if (current && failure && tags.at(-1) === "testcase" && (name === "failure" || name === "error")) {
-      const message = failure.message || failure.text.trim();
+      if (failure.nodeType !== undefined) current.failureKind = nodeFailureKind(failure.nodeType, failure.text);
+      const message = failure.nodeType !== undefined && failure.message ? nodeText(failure.message) : failure.message || failure.text.trim();
       if (message) current.message = message;
       else delete current.message;
       failure = undefined;
     }
-    if (name === "testcase" && tags.at(-1) === "testsuite" && current) {
+    if (name === "testcase" && tags.at(-1) !== "testcase" && current) {
       counts[current.status]++;
       cases.push(current);
       current = undefined;
     }
   });
   parser.write(xml).close();
-  return { counts, cases };
+  return { counts, cases, unlocated };
 }
 
 const SUITE_SEPARATOR = " > ";
@@ -222,8 +248,9 @@ export async function validateReport(read: () => Promise<string | undefined>, ro
     const xml = await read();
     if (xml === undefined) return { problem: reportProblem("missing") };
     if (!xml.trim()) return { problem: reportProblem("empty") };
-    const report = parseJUnitReport(xml, root, { testCwd, sampleFiles: bindings.map(test => test.file) });
+    const { unlocated, ...report } = parseJUnitReport(xml, root, { testCwd, sampleFiles: bindings.map(test => test.file) });
     if (!report.cases.length) return { report, problem: reportProblem("empty") };
+    const unidentified = await locateNodeCases(root, testCwd, unlocated);
     // Before the first test is linked, no result can match and there is nothing to repair.
     if (!bindings.length) return { report };
     const results = report.cases.filter((row): row is TestResult => Boolean(row.file && row.name));
@@ -234,7 +261,9 @@ export async function validateReport(read: () => Promise<string | undefined>, ro
       const matcher = await boundTestMatcher(test, () => readTestSource(root, file).catch(() => undefined));
       if (boundTestResult(results, { file, name: test.name }, matcher)) return { report };
     }
-    return { report, problem: reportProblem("unmatched") };
+    const problem = reportProblem("unmatched");
+    if (unidentified) problem.text += ` ${unidentified}`;
+    return { report, problem };
   } catch {
     return { problem: reportProblem("invalid") };
   }

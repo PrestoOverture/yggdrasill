@@ -572,6 +572,17 @@ const connection = new AgentApp()
         }
         await writeFile(fileTask[2], `worker file: ${fileTask[2]}\n`);
         await message(`Worker wrote ${fileTask[2]}`);
+      } else if (brief === "node tests") {
+        await writeFile("tracked.txt", "new behaviour\n");
+        await writeFile("behaviour.test.mjs", `import assert from "node:assert/strict";
+          import { readFileSync } from "node:fs";
+          import { describe, it, test } from "node:test";
+          const changed = readFileSync("tracked.txt", "utf8").trim() === "new behaviour";
+          test("case", () => assert.ok(changed));
+          describe("suite", () => it("throws on the base", () => { if (!changed) throw new TypeError("control error"); }));
+          test("parent", async t => { await t.test("child", () => assert.equal(1, 1)); });
+        `);
+        await message("Worker added Node tests");
       } else if (brief?.startsWith("m9:")) {
         const kind = brief.slice(3);
         const changed = 'readFileSync("tracked.txt", "utf8").trim() === "new behaviour"';
