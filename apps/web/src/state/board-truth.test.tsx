@@ -4,12 +4,12 @@ import type { BoardScene, BoardSyncIntent, ConversationCardEntry } from "@ygg/pr
 import { ApiClientError } from "../api/client.js";
 import { createM8StubRuntime, parseDemoConfig } from "../api/m8-stub.js";
 import { DEMO_ACCEPTANCE_UNAVAILABLE, type DemoBoardOptions } from "../api/m8-stub-board.js";
-import { setUiLocale, type UiLocale } from "../i18n/strings.js";
+import { getStrings, setUiLocale, type UiLocale } from "../i18n/strings.js";
 import { BoardHealthBadge, BoardPublicationBadge, CoordinatorAskButton, UnboundTests } from "../views/BoardTruth.js";
 import { L0AttentionRail, L2SampleRail } from "../views/BoardView.js";
 import { ConversationCardView, type CardActionCallbacks } from "../views/ConversationCardView.js";
 import { buildBoardFilterHud, doesFeatureMatchBoardFilter, type BoardFilterKey } from "./board-filters.js";
-import { buildL0RailViewModel, buildL2RailViewModel } from "./board-scene.js";
+import { buildHudViewModel, buildL0RailViewModel, buildL2RailViewModel, localizeBoardReason } from "./board-scene.js";
 import {
   buildBoardPublication,
   buildCheckHealthView,
@@ -261,6 +261,7 @@ describe("check health", () => {
   test.each([
     ["missing", "Checks not set up", "Ask coordinator to configure", "检查还没配置"],
     ["report", "No test report", "Ask coordinator to fix", "没有测试报告"],
+    ["unlocated", "Some test results can't be tied to a file", "Ask coordinator to fix", "有些测试结果对不上文件"],
     ["runner", "The check run failed", "Ask coordinator to fix", "检查运行出错"],
   ] as const)("%s", async (checks, title, action, zhTitle) => {
     const { scene } = await loadDemo({ checks });
@@ -269,6 +270,33 @@ describe("check health", () => {
     expect(health.message.length).toBeGreaterThan(20);
     expect(buildCheckHealthView(scene, "zh")!.title).toBe(zhTitle);
     expect(text(renderToStaticMarkup(<BoardHealthBadge health={health} locale="en" />))).toContain(title);
+  });
+});
+
+describe("results without a file", () => {
+  test("the problem names the test and its files, is listed under Problems and explains the sample", async () => {
+    const { scene } = await loadDemo({ checks: "unlocated" });
+    const health = buildCheckHealthView(scene, "en")!;
+    for (const part of ["saves trimmed title", "test/edit.test.ts", "test/title.test.ts", "1 of 2 failed"]) {
+      expect(health.detail).toContain(part);
+      expect(health.message).toContain(part);
+    }
+    for (const locale of ["en", "zh"] as const) {
+      const title = getStrings(locale).boardTruth.reportProblems.unlocated;
+      expect(buildProjectProblems(scene, locale).map(problem => problem.text)).toContain(title);
+      const [reason] = scene.rail.features.find(feature => feature.featureId === "edit")!.samples.items[0]!.reasons;
+      expect(reason!.code).toBe("result_not_located");
+      expect(getStrings(locale).board.reasons.result_not_located).toBe(localizeBoardReason(reason!, locale).text);
+      expect(/[\u4e00-\u9fff]/.test(localizeBoardReason(reason!, locale).text)).toBe(locale === "zh");
+    }
+  });
+
+  test("a run that exited zero isn't called failed for it", async () => {
+    const { scene } = await loadDemo({ checks: "unlocated" });
+    const lastRun = { ...scene.hud.lastRun!, exitCode: 0 };
+    const hud = buildHudViewModel({ ...scene, hud: { ...scene.hud, lastRun } }, "all");
+    expect(hud.lastRun?.isFailure).toBe(false);
+    expect(hud.lastRun?.text).toContain("Last run completed");
   });
 });
 

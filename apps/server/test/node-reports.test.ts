@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { TestIdentity } from "@ygg/protocol";
 import { bodyHash, inspectTestBinding } from "../src/board/body-hash.js";
 import * as files from "../src/board/files.js";
-import { validateReport } from "../src/board/junit.js";
+import { recordedResults, validateReport } from "../src/board/junit.js";
 import { runCommand } from "../src/board/run.js";
 import { compareCases, identifiedCases } from "../src/m8/falsification.js";
 import { initRepository, node, nodeProject, nodeTestCommand, writeFiles } from "./fixtures/node-project.js";
@@ -29,10 +29,10 @@ const other = "test/other.test.mjs";
 const passed = (file: string | undefined, name: string) => ({ file, name, status: "passed" });
 const failed = (file: string, name: string, failureKind: string) => ({ file, name, status: "failed", failureKind });
 
-/** What `nodeProject` reports. Only Node 24.12 and later say which file the repeated name belongs to. */
-const expected = (repeated: readonly (string | undefined)[]) => [
+/** What `nodeProject` reports. "same name" is in two files and passes in both, so it needs no file in the report. */
+const expected = [
   failed(hooks, "with a broken hook > never starts", "error"),
-  passed(repeated[0], "same name"),
+  passed(hooks, "same name"),
   passed(hooks, "hooks > same title"),
   failed("test/load.test.mjs", "test/load.test.mjs", "error"),
   passed(math, "adds"),
@@ -50,7 +50,7 @@ const expected = (repeated: readonly (string | undefined)[]) => [
   passed(math, "outer > inner > runs case 2"),
   passed(math, "parent > child"),
   passed(math, "parent > middle > leaf"),
-  passed(repeated[1], "same name"),
+  passed(other, "same name"),
   passed(other, "other > same title"),
 ];
 
@@ -70,12 +70,12 @@ const suite = (name: string, body: string) =>
   `<testsuite name="${name}" time="0.001" disabled="0" errors="0" tests="1" failures="0" skipped="0" hostname="fixture">${body}</testsuite>`;
 const report = (...cases: string[]) => `<?xml version="1.0" encoding="utf-8"?>\n<testsuites>\n${cases.join("\n")}\n</testsuites>\n`;
 
-for (const [version, repeated] of [["24.6", [undefined, undefined]], ["24.12", [hooks, other]]] as const) {
+for (const version of ["24.6", "24.12"]) {
   test(`a Node ${version} report gives every result its file, full name and kind`, async () => {
     await withProject(nodeProject, async root => {
       const xml = (await readFile(new URL(`./fixtures/node-${version}-junit.xml`, import.meta.url), "utf8")).replaceAll("/repo/", `${root}/`);
       const result = await read(xml, root, [{ file: math, name: "parent > middle > leaf" }]);
-      expect(result.cases as unknown[]).toEqual(expected(repeated));
+      expect(result.cases as unknown[]).toEqual(expected);
       expect(result.counts).toEqual({ passed: 11, failed: 8, skipped: 2 });
       expect(result.problem).toBeUndefined();
     });
@@ -87,25 +87,72 @@ test.skipIf(!node)("the installed Node's own output gives the same results", asy
     const path = join(root, "..", "report.xml");
     expect(await runCommand(nodeTestCommand(), root, path, 15_000)).toMatchObject({ exitCode: 1 });
     const xml = await readFile(path, "utf8");
-    const reported = / file="/.test(xml);
     const result = await read(xml, root, [{ file: math, name: "adds" }]);
-    expect(sorted(result.cases)).toEqual(sorted(expected(reported ? [hooks, other] : [undefined, undefined])));
+    expect(sorted(result.cases)).toEqual(sorted(expected));
     expect(result.problem).toBeUndefined();
   });
 }, 20_000);
 
-test("a full name in two files stays unidentified, is counted and is explained", async () => {
+const failure = (message: string, kind = "assertion") => `<failure type="testCodeFailure" message="${message}">
+[Error [ERR_TEST_FAILURE]: ${message}] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: ${kind === "assertion" ? "AssertionError [ERR_ASSERTION]" : "TypeError"}: ${message}
+}</failure>`;
+
+test("results of a name in two files that ended the same way go to both files, without what can't be assigned", async () => {
   await withProject(nodeProject, async root => {
-    const xml = report(testcase("same name"), testcase("same name"));
-    const result = await read(xml, root, [{ file: other, name: "same name" }]);
-    expect(result.counts).toEqual({ passed: 2, failed: 0, skipped: 0 });
-    expect(result.cases.map(({ file }) => file)).toEqual([undefined, undefined]);
-    expect(result.problem?.kind).toBe("unmatched");
-    expect(result.problem?.text).toContain(`"same name" (${hooks}, ${other})`);
-    expect(result.problem?.text).toContain("in more than one file");
-    // Nothing needs an explanation before the first test is linked.
-    expect((await read(xml, root)).problem).toBeUndefined();
+    const cases = async (...bodies: string[]) => (await validateReport(async () =>
+      report(...bodies.map(body => testcase("same name", body))), root, undefined, [{ file: other, name: "same name" }]));
+    const both = (fields: object) => [hooks, other].map(file => ({ file, name: "same name", ...fields }));
+
+    const passing = await cases("", "");
+    expect(passing.problem).toBeUndefined();
+    expect(passing.report?.counts).toEqual({ passed: 2, failed: 0, skipped: 0 });
+    expect(passing.report?.cases as unknown[]).toEqual(both({ status: "passed" }));
+    expect((await cases("<skipped/>", "<skipped/>")).report?.cases as unknown[]).toEqual(both({ status: "skipped" }));
+
+    const failing = { status: "failed", failureKind: "assertion" };
+    expect((await cases(failure("1 !== 2"), failure("1 !== 2"))).report?.cases as unknown[]).toEqual(both({ ...failing, message: "1 !== 2" }));
+    expect((await cases(failure("1 !== 2"), failure("1 !== 3"))).report?.cases as unknown[]).toEqual(both(failing));
   });
+});
+
+test("a name that one file declares twice needs a result for each declaration", async () => {
+  await withProject({ "a.test.js": 'test("one", () => {}); test("one", () => {});', "b.test.js": 'test("one", () => {});' }, async root => {
+    const files = async (count: number) =>
+      (await read(report(...Array.from({ length: count }, () => testcase("one"))), root)).cases.map(({ file }) => file);
+    // Two results can both come from a.test.js, in a run without b.test.js.
+    expect(await files(2)).toEqual([undefined, undefined]);
+    expect(await files(3)).toEqual(["a.test.js", "a.test.js", "b.test.js"]);
+  });
+});
+
+test("results of a name in two files that can't be told apart keep both candidate files and are explained", async () => {
+  await withProject(nodeProject, async root => {
+    for (const bodies of [["", failure("no")], ["", "<skipped/>"], [failure("no"), failure("no", "error")], [""], ["", "", ""]]) {
+      const { report: junit, problem } = await validateReport(async () => report(...bodies.map(body => testcase("same name", body))),
+        root, undefined, [{ file: other, name: "same name" }]);
+      const { results, unlocatedResults } = recordedResults(junit!.cases);
+      expect(results).toEqual([]);
+      expect(unlocatedResults).toHaveLength(bodies.length);
+      for (const row of unlocatedResults!) expect(row).toMatchObject({ name: "same name", files: [hooks, other] });
+      expect(problem?.kind).toBe("unmatched");
+      expect(problem?.text).toContain(`"same name" (${hooks}, ${other})`);
+    }
+    const mixed = report(testcase("same name"), testcase("same name", failure("no")));
+    expect(recordedResults((await validateReport(async () => mixed, root, undefined, [])).report!.cases).unlocatedResults).toEqual([
+      { name: "same name", files: [hooks, other], status: "passed" },
+      { name: "same name", files: [hooks, other], status: "failed", failureKind: "assertion", message: "no" },
+    ]);
+    // Nothing needs an explanation before the first test is linked.
+    expect((await read(mixed, root)).problem).toBeUndefined();
+  });
+});
+
+test("check results stored by an earlier version have no candidate files", () => {
+  expect(recordedResults([{ name: "same name", status: "passed", durationMs: 1 }, { status: "passed" }, { file: other, name: "kept", status: "passed" }]))
+    .toEqual({ results: [{ file: other, name: "kept", status: "passed" }], unlocatedResults: [{ name: "same name", files: [], status: "passed" }] });
 });
 
 test("the innermost level that any file declares decides", async () => {
@@ -116,7 +163,8 @@ test("the innermost level that any file declares decides", async () => {
       describe("b", () => it("only a", () => {}));`,
   }, async root => {
     const { cases, problem } = await read(report(
-      suite("shared", testcase("case 1") + testcase("only a")),
+      // Two equal results for two files prove nothing here: both can come from one file's loop.
+      suite("shared", testcase("case 1") + testcase("case 1") + testcase("only a")),
       suite("a", suite("deep", testcase("case 1"))),
       suite("b", testcase("only a")),
       // A title alone never identifies a file.
@@ -125,13 +173,14 @@ test("the innermost level that any file declares decides", async () => {
     ), root, [{ file: "a.test.js", name: "absent" }]);
     expect(cases.map(({ file, name }) => [file, name])).toEqual([
       [undefined, "shared > case 1"],
+      [undefined, "shared > case 1"],
       ["a.test.js", "shared > only a"],
       ["a.test.js", "a > deep > case 1"],
       ["b.test.js", "b > only a"],
       [undefined, "only a"],
       [undefined, "nowhere > only a"],
     ]);
-    expect(problem?.text).toContain('"shared" (a.test.js, b.test.js)');
+    expect(problem?.text).toContain('"shared > case 1" (a.test.js, b.test.js)');
   });
 });
 

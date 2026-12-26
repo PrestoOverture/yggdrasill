@@ -5,6 +5,7 @@
  *   sync=pending | blocked | diverged | moved   unpublished edits; a refused commit; two versions;
  *                                               two versions that change while the choices are open
  *   checks=missing | report | runner            checks not set up; no test report; the run timed out
+ *   checks=unlocated                            a failed result whose name is in two test files
  *   coordinator=none | offline                  no coordinator; a request that fails to send
  *
  * These also work without `view=board` (coordinator-start-failure):
@@ -45,7 +46,7 @@
  *   merge=waiting                               #19 rebuilds and merges by itself, #18 waits for it,
  *                                               and #14 fell back: it needs a new click
  */
-import { boardSyncSchema, type BoardSync, type BoardSyncIntent, type BoardView } from "@ygg/protocol";
+import { boardSyncSchema, reportProblem, type BoardSync, type BoardSyncIntent, type BoardView } from "@ygg/protocol";
 import { formatBoardSyncRefusal, type BoardSyncActionResult } from "../state/board-truth.js";
 
 export type DemoCoordinatorTrouble =
@@ -54,7 +55,7 @@ export type DemoCoordinatorTrouble =
 
 export type DemoBoardOptions = {
   sync?: "pending" | "blocked" | "diverged" | "moved";
-  checks?: "missing" | "report" | "runner";
+  checks?: "missing" | "report" | "unlocated" | "runner";
   coordinator?: "none" | "offline" | DemoCoordinatorTrouble;
   decisions?: "none" | "confirm";
   setup?: "new";
@@ -67,7 +68,7 @@ export type DemoBoardOptions = {
 
 const CHOICES = {
   sync: ["pending", "blocked", "diverged", "moved"],
-  checks: ["missing", "report", "runner"],
+  checks: ["missing", "report", "unlocated", "runner"],
   coordinator: ["none", "offline", "error", "error-empty", "quota", "quota-empty", "waiting", "waiting-slow", "changed", "changed-wake", "changed-busy"],
   decisions: ["none", "confirm"],
   setup: ["new"],
@@ -125,6 +126,21 @@ export function applyDemoBoard(view: BoardView, options: DemoBoardOptions): void
   if (options.checks === "missing") view.hasTestCommand = false;
   if (options.checks === "report" && view.lastRun) {
     view.lastRun.reportProblem = { kind: "missing", text: "The test command finished without writing a JUnit report." };
+  }
+  if (options.checks === "unlocated" && view.lastRun) {
+    const name = "saves trimmed title", files = ["test/edit.test.ts", "test/title.test.ts"];
+    view.lastRun.exitCode = 1;
+    view.lastRun.reportProblem = reportProblem("unlocated", view.language, [
+      { name, files, status: "passed" }, { name, files, status: "failed", failureKind: "assertion" },
+    ]);
+    for (const feature of view.features) {
+      for (const sample of feature.samples) {
+        if (sample.test?.name !== name) continue;
+        sample.status = "untested";
+        sample.reasons = ["result_not_located"];
+        if (feature.status.startsWith("passed")) feature.status = "untested";
+      }
+    }
   }
   if (options.checks === "runner" && view.lastRun) {
     view.lastRun.timedOut = true;

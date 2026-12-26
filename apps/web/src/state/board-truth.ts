@@ -34,13 +34,17 @@ export type ProjectProblem = {
 /** Problems no feature can show, so the Problems filter has to list them. */
 export function buildProjectProblems(scene: BoardScene, locale: UiLocale = getUiLocale()): ProjectProblem[] {
   const text = getStrings(locale).boardTruth;
+  const health = scene.hud.checkHealth;
   const seen = new Set<string>();
   return (scene.m8?.problems ?? []).flatMap((problem): ProjectProblem[] => {
     if (problem.featureIds.length) return [];
     const key = `${problem.kind}:${problem.task?.workItemId ?? ""}`;
     if (seen.has(key)) return [];
     seen.add(key);
-    return [{ key, text: text.problemKinds[problem.kind], ...(problem.task && { task: problem.task }) }];
+    // The Board's own report problem has a title that says more than its kind.
+    const title = problem.kind === "report_problem" && !problem.task && health?.state === "report_problem"
+      ? text.reportProblems[health.kind] : text.problemKinds[problem.kind];
+    return [{ key, text: title, ...(problem.task && { task: problem.task }) }];
   });
 }
 

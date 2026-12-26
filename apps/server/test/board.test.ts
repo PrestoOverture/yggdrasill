@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   compileBoardScene, boardIntentSchema, boardSampleSceneSchema, boardSceneSchema, boardStateSchema, boardTestRunResponseSchema, boardViewSchema, resolveGraphPlaces,
-  type AcceptanceRunReport, type Board, type BoardRun, type Sample,
+  reportProblem, type AcceptanceRunReport, type Board, type BoardRun, type Sample,
 } from "@ygg/protocol";
 import { makeAcceptanceLand } from "../src/acceptance/board-evidence.js";
 import type { PackageVersion } from "../src/acceptance/packages.js";
@@ -1159,25 +1159,29 @@ test("repeated", () => {});
     expect(passing).toMatchObject({ exitCode: 0 });
     expect(passing).not.toHaveProperty("reportProblem");
     expect((await statuses()).slice(0, 3)).toEqual(["passed_unfalsified", "passed_unfalsified", "passed_unfalsified"]);
-    // From 24.12 on Node says which file a repeated name is in.
-    const repeated = passing.results.some(result => result.name === "repeated") ? "passed_unfalsified" : "untested";
-    expect((await statuses())[3]).toBe(repeated);
+    expect((await statuses())[3]).toBe("passed_unfalsified");
+    expect((await api.get()).lastRun?.resultCount).toBe(5);
 
     await write(root, "pkg/sum.mjs", "export const sum = (a, b) => a - b;\n");
     await commit(root, "Break the sum");
     expect(await api.run()).toMatchObject({ exitCode: 1 });
     const broken = await api.get();
-    expect(broken.features[0].samples.map(sample => sample.status)).toEqual(["failed", "passed_unfalsified", "failed", repeated]);
+    expect(broken.features[0].samples.map(sample => sample.status)).toEqual(["failed", "passed_unfalsified", "failed", "passed_unfalsified"]);
     expect(broken.features[0].samples[0].result).toMatchObject({ failureKind: "assertion" });
 
-    if (repeated === "untested") {
-      board.features[0].samples = board.features[0].samples.slice(3);
-      await write(root, ".yggdrasill/board.json", JSON.stringify(board));
-      await commit(root, "Link only the repeated name");
-      await api.run();
-      const { lastRun } = await api.get();
-      expect(lastRun?.reportProblem?.kind).toBe("unmatched");
-      expect(lastRun?.reportProblem?.text).toContain(`"repeated" (pkg/test/more.test.mjs, ${file})`);
+    await write(root, "pkg/test/more.test.mjs", 'import { test } from "node:test";\ntest("repeated", () => { throw new Error("no"); });\n');
+    await commit(root, "Break one of the repeated tests");
+    const { unlocatedResults } = await api.run();
+    const mixed = await api.get();
+    expect(mixed.lastRun?.resultCount).toBe(5);
+    // From 24.12 on Node says which file a repeated name is in.
+    if (unlocatedResults) {
+      expect(mixed.features[0].samples[3]).toMatchObject({ status: "untested", reasons: ["result_not_located"] });
+      expect(mixed.lastRun?.reportProblem?.kind).toBe("unlocated");
+      expect(mixed.lastRun?.reportProblem?.text).toContain(`"repeated" (pkg/test/more.test.mjs, ${file}), 1 of 2 failed`);
+    } else {
+      expect(mixed.features[0].samples[3].status).toBe("passed_unfalsified");
+      expect(mixed.lastRun).not.toHaveProperty("reportProblem");
     }
   });
 }, 30_000);
@@ -1655,6 +1659,104 @@ test("binding a formerly unmatched result clears the live warning and keeps the 
     expect(view.features[0].status).toBe("passed_unfalsified");
     expect(compileBoardScene(view).hud.checkHealth).toBeUndefined();
     expect(readBoardState(await boardStatePath(repo)).runs[0].reportProblem?.kind).toBe("unmatched");
+  });
+});
+
+/** What Node before 24.12 writes for top-level tests. */
+const nodeXml = (...cases: [name: string, outcome?: "failed" | "skipped"][]) => `<testsuites>${cases.map(([name, outcome]) =>
+  `<testcase name="${name}" time="0.001" classname="test">${outcome === "skipped" ? "<skipped/>" : outcome ?
+    `<failure type="testCodeFailure" message="no">\n  failureType: 'testCodeFailure',\n  cause: AssertionError: no</failure>` : ""}</testcase>`).join("")}</testsuites>`;
+
+test("results that can't be tied to a file are counted, and named once one failed or a linked sample needs them", async () => {
+  await withRepository(async ({ root, folder, board, store }) => {
+    const names = { cart: ["cart.test.js", "adds"], a: ["a.test.js", "starts empty"], b: ["b.test.js", "starts empty"] };
+    for (const [file, name] of Object.values(names)) await write(root, file, `test("${name}", () => {});`);
+    const link = (...ids: (keyof typeof names)[]) => ids.map((id): Sample =>
+      ({ id, text: id, layer: "intent", test: { file: names[id][0], name: names[id][1] } }));
+    const report = join(folder, "report.xml");
+    const api = boardApi(store, root);
+    const run = async (samples: Sample[], xml: string, exitCode = 0, language?: string) => {
+      await writeFile(report, xml);
+      await write(root, ".yggdrasill/board.json", JSON.stringify({ ...board, language,
+        testCommand: `cat '${report}' > "$YGG_JUNIT_PATH"; exit ${exitCode}`, features: [{ ...board.features[0], samples }] }));
+      await gitLine(root, "add", "-A");
+      await gitLine(root, "-c", "core.hooksPath=/dev/null", "commit", "--quiet", "--no-gpg-sign", "--allow-empty", "-m", "Next run");
+      const recorded = await api.run();
+      const view = await api.get();
+      const scene = compileBoardScene(view);
+      return { recorded, view, scene, health: scene.hud.checkHealth, line: scene.hud.lastRun?.text,
+        samples: view.features[0].samples.map(({ status, reasons }) => [status, ...reasons]) };
+    };
+    const adds = ["adds"] as [string], empty = ["starts empty"] as [string];
+    const broken: [string, "failed"] = ["starts empty", "failed"];
+    const all = link("cart", "a", "b");
+    const passed = ["passed_unfalsified"], lost = ["untested", "result_not_located"];
+
+    const equal = await run(all, nodeXml(adds, empty, empty));
+    expect(equal.samples).toEqual([passed, passed, passed]);
+    expect([equal.view.lastRun?.resultCount, equal.health]).toEqual([3, undefined]);
+    const bothBroken = await run(all, nodeXml(adds, broken, broken), 1);
+    expect(bothBroken.samples).toEqual([passed, ["failed"], ["failed"]]);
+    expect([bothBroken.view.lastRun?.resultCount, bothBroken.health]).toEqual([3, undefined]);
+
+    const mixed = await run(all, nodeXml(adds, empty, broken), 1);
+    expect(mixed.samples).toEqual([passed, lost, lost]);
+    expect(mixed.view.lastRun?.resultCount).toBe(3);
+    expect(mixed.health).toMatchObject({ state: "report_problem", kind: "unlocated" });
+    expect(mixed.health?.text).toContain('"starts empty" (a.test.js, b.test.js), 1 of 2 failed');
+    // The recorded run holds the facts and no text about them.
+    expect(mixed.recorded.unlocatedResults).toHaveLength(2);
+    expect(mixed.recorded).not.toHaveProperty("reportProblem");
+    // Nothing takes them for evidence.
+    expect(mixed.view.unboundTests).toBeUndefined();
+    expect(mixed.view.unscopedFailures).toBeUndefined();
+
+    // A failure is named without a linked sample, also when no source declares it or no test is linked at all.
+    const failure = await run(link("cart"), nodeXml(adds, empty, broken), 1);
+    expect(failure.health?.text).toContain('"starts empty" (a.test.js, b.test.js), 1 of 2 failed');
+    const undeclared = await run(link("cart"), nodeXml(adds, ["made in a loop", "failed"], ["quiet"]), 1);
+    expect(undeclared.health).toMatchObject({ kind: "unlocated" });
+    expect(undeclared.health?.text).toContain('"made in a loop", failed');
+    expect(undeclared.health?.text).not.toContain("quiet");
+    expect((await run([unbound], nodeXml(broken), 1)).health).toMatchObject({ kind: "unlocated" });
+
+    // Without a failure and a linked sample there is nothing to report.
+    const quiet = await run(link("cart"), nodeXml(adds, empty, ["starts empty", "skipped"], ["made in a loop"]));
+    expect([quiet.health, quiet.view.lastRun?.resultCount]).toEqual([undefined, 4]);
+
+    // A passing run with a different number of results isn't a failed one, in the Board's language.
+    const uneven = await run(all, nodeXml(adds, empty), 0, "zh");
+    expect(uneven.samples).toEqual([passed, lost, lost]);
+    expect(uneven.health).toEqual({ state: "report_problem", ...reportProblem("unlocated", "zh", uneven.recorded.unlocatedResults) });
+    expect(uneven.line).toContain("上次运行已完成");
+    expect(uneven.line).toContain("2 条结果");
+    expect(uneven.scene.rail.features[0].samples.items[1].reasons).toEqual([
+      { code: "result_not_located", text: "测试运行了，但无法确定结果属于哪个文件。" }]);
+
+    // When nothing matches at all, that comes first and still names the repeated tests.
+    const nothing = await run(link("a"), nodeXml(empty));
+    expect(nothing.samples).toEqual([lost]);
+    expect(nothing.health).toMatchObject({ kind: "unmatched" });
+    expect(nothing.health?.text).toContain('"starts empty" (a.test.js, b.test.js)');
+    expect(nothing.recorded).toMatchObject({ exitCode: 0, reportProblem: { kind: "unmatched" } });
+    expect(nothing.recorded).not.toHaveProperty("error");
+    expect(nothing.line).toContain("Last run completed");
+  });
+}, 60_000);
+
+test("a report problem follows the Board's language, and an unmatched one stored as an error no longer fails the run", async () => {
+  await withRepository(async ({ root, board }) => {
+    const head = await commit(root, "Tests");
+    const base = { id: "old", commit: head, startedAt: "today", dirty: false, exitCode: 0, results: [] };
+    const read = async (kind: "missing" | "unmatched") => compileBoardScene(await createBoardView(root, { ...board, language: "zh" },
+      { runs: [{ ...base, error: "Old text", reportProblem: { kind, text: "Old text" } }] }, new Map())).hud;
+    const missing = await read("missing");
+    expect(missing.checkHealth?.text).toBe(reportProblem("missing", "zh").text);
+    expect(missing.lastRun?.text).toContain("上次运行失败");
+    expect(missing.lastRun?.error).toBe(reportProblem("missing", "zh").text);
+    const unmatched = await read("unmatched");
+    expect(unmatched.checkHealth?.text).toBe(reportProblem("unmatched", "zh").text);
+    expect(unmatched.lastRun?.text).toContain("上次运行已完成");
   });
 });
 

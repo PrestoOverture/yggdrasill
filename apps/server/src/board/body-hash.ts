@@ -250,9 +250,10 @@ function nodeDeclarations(tree: ts.SourceFile): NodeDeclaration[] {
   return found;
 }
 
-export function declaredNodeNames(file: string, source: string): Set<string> {
+/** One name for each declaration, so a name that a file declares twice is there twice. */
+export function declaredNodeNames(file: string, source: string): string[] {
   const tree = parseTestSource(file, source);
-  return new Set(tree && nodeDeclarations(tree).map(({ name }) => name));
+  return tree ? nodeDeclarations(tree).map(({ name }) => name) : [];
 }
 
 export function testBodies(file: string, source: string) {
