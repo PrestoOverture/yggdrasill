@@ -143,6 +143,27 @@ mergeTest("a click taken back during the rebuild ends there, and the rebuild sti
   expect(takeBackMergeRefusedSchema.parse(late.body).code).toBe("merge_started");
 });
 
+mergeTest("a click taken back is forgotten once the checks fail or the Task gets a message, so only a mere recheck names it", async h => {
+  await h.worker("test ! -f two.txt || mv two.txt renamed.txt");
+  const { server } = await waiting(h, { first: { "breaks.txt": "" } });
+  expect((await server.takeBack(2)).status).toBe(200);
+  expect(await server.task(2)).toMatchObject({ state: "working", phase: "checking", mergeFallback: { code: "taken_back" } });
+  await h.releaseChecks();
+  expect((await server.state(2, "interrupted")).mergeFallback).toBeUndefined();
+  await server.message(2, "Use another file name");
+  expect((await server.state(2, "ready")).mergeFallback).toBeUndefined();
+
+  await h.commit({ "three.txt": "three\n" });
+  await h.holdChecks();
+  await server.click(2);
+  await server.when(2, "waits for its rebuild", item => item.pendingMerge !== undefined && item.phase === "checking");
+  expect((await server.takeBack(2)).body).toMatchObject({ mergeFallback: { code: "taken_back" } });
+  await server.message(2, "Does it also work offline?");
+  expect((await server.task(2)).mergeFallback).toBeUndefined();
+  await h.releaseChecks();
+  expect((await server.state(2, "ready")).mergeFallback).toBeUndefined();
+});
+
 mergeTest("taking back the click that others wait for lets them go on", async h => {
   for (const name of ["one", "two", "three"]) await h.finished(`Add ${name}`, { [`${name}.txt`]: `${name}\n` });
   const server = await h.start();
