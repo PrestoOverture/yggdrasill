@@ -18,6 +18,8 @@ import { STRINGS } from "../i18n/strings.js";
 type MoveFeatureDialogProps = {
   scene: BoardScene;
   featureId: string;
+  /** The one-column Tree shows full names, the map its short ones; the dialog says the same. */
+  fullNames?: boolean;
   busy: boolean;
   onConfirmMove: (slot: BoardSlot) => Promise<void>;
   onClose: () => void;
@@ -43,11 +45,12 @@ function optionKindLabel(option: MovePlaceOption): string | null {
 export function MoveFeatureDialog({
   scene,
   featureId,
+  fullNames = false,
   busy,
   onConfirmMove,
   onClose,
 }: MoveFeatureDialogProps) {
-  const grid = useMemo(() => buildMoveSlotOptions(scene, featureId), [scene, featureId]);
+  const grid = useMemo(() => buildMoveSlotOptions(scene, featureId, fullNames), [scene, featureId, fullNames]);
   const [focusedSlot, setFocusedSlot] = useState<BoardSlot | null>(() => {
     const firstEnabled = grid.options.find(option => !option.disabled);
     return firstEnabled?.slot ?? grid.options[0]?.slot ?? null;
@@ -55,9 +58,10 @@ export function MoveFeatureDialog({
   const cellRefs = useRef(new Map<string, HTMLButtonElement | null>());
 
   useEffect(() => {
-    if (!focusedSlot) return;
+    // It opens while its own intent is still busy, and a disabled button can't take the focus.
+    if (!focusedSlot || busy) return;
     cellRefs.current.get(slotKey(focusedSlot))?.focus();
-  }, [focusedSlot]);
+  }, [focusedSlot, busy]);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {

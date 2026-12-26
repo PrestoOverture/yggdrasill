@@ -1570,16 +1570,14 @@ describe("Live-page rework findings (Findings 1-5)", () => {
     // Tree nodes use the unified SampleDotGlyph shapes, never StatusIcon (clock / dashed tick)
     const trunkFn = boardViewText.slice(
       boardViewText.indexOf("function TrunkNode("),
-      boardViewText.indexOf("function BranchNode("),
+      boardViewText.indexOf("const openTaskIntent"),
     );
-    const branchFn = boardViewText.slice(
-      boardViewText.indexOf("function BranchNode("),
-      boardViewText.indexOf("function FeatureNode("),
+    const treeNodesText = readFileSync(resolve(import.meta.dir, "../views/BoardTreeNodes.tsx"), "utf8");
+    const branchFn = treeNodesText.slice(
+      treeNodesText.indexOf("function BranchNode("),
+      treeNodesText.indexOf("function FeatureNode("),
     );
-    const featureFn = boardViewText.slice(
-      boardViewText.indexOf("function FeatureNode("),
-      boardViewText.indexOf("function L0AttentionRail("),
-    );
+    const featureFn = treeNodesText.slice(treeNodesText.indexOf("function FeatureNode("));
     expect(trunkFn).not.toContain("<StatusIcon");
     expect(branchFn).not.toContain("<StatusIcon");
     expect(featureFn).not.toContain("<StatusIcon");

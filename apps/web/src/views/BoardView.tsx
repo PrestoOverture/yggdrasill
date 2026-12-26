@@ -1,6 +1,5 @@
 import type { BoardM8Intent } from "@ygg/protocol";
 import {
-  Fragment,
   useCallback,
   useEffect,
   useId,
@@ -59,11 +58,14 @@ import {
   getTreeNodeActivationIntent,
   initialBoardNav,
   isBoardHeaderCompact,
+  isTreeList,
   layoutBoardScene,
   mergeBoardViewportMeasurement,
   moveTreeFocus,
+  moveTreeListFocus,
   readBoardViewportMeasurement,
   reconcileTreeFocus,
+  reconcileTreeListFocus,
   reduceBoardNav,
   resolveBoardLayoutInput,
   resolveSampleMetadata,
@@ -77,15 +79,11 @@ import {
   type BoardNavState,
   type BoardSlot,
   type BoardViewportMeasurement,
-  type BranchNodeViewModel,
   type BranchRailViewModel,
-  type FeatureNodeViewModel,
   type L0RailViewModel,
   type L1RailViewModel,
   type L2RailViewModel,
   type LayerVisual,
-  type PositionedBranch,
-  type PositionedFeature,
   type PositionedTrunkNode,
   type TreeArrowKey,
   createBoardSceneSyncController,
@@ -154,10 +152,14 @@ import {
 } from "./BoardM8Cards.js";
 import { taskConfirmationsByCardId } from "../state/task-confirmation.js";
 import { MergeRebuildNotice } from "./CheckEvidence.js";
-import { BoardNodeMarkers, ConcernIcon, ConcernMarker, FeatureName, FeatureSignal, SampleDotGlyph, StatusIcon, StatusTokenBadge, TreeStatusGlyph } from "./BoardNodeContent.js";
+import { ConcernIcon, ConcernMarker, SampleDotGlyph, SampleTooltipContent, StatusIcon, StatusTokenBadge, TreeStatusGlyph } from "./BoardNodeContent.js";
 import type { TaskPanelTab } from "./ConversationCardView.js";
+import { BoardTreeList } from "./BoardTreeList.js";
+import { BranchNode, FeatureNode } from "./BoardTreeNodes.js";
 import { DraftBoardDialog } from "./DraftBoardDialog.js";
 import { MoveFeatureDialog } from "./MoveFeatureDialog.js";
+
+export { FeatureNode };
 
 type BoardViewProps = {
   api: ApiClient;
@@ -405,278 +407,6 @@ function TrunkNode({
         />
       )}
     </button>
-  );
-}
-
-function BranchNode({
-  branch,
-  positioned,
-  selected,
-  highlighted,
-  leaderHighlighted,
-  tabIndex,
-  setNodeRef,
-  onDispatchIntent,
-  onKeyDown,
-  onMouseEnter,
-  onMouseLeave,
-  onFocus,
-  subtitleLines,
-}: {
-  subtitleLines?: number;
-  branch: BranchNodeViewModel;
-  positioned: PositionedBranch;
-  selected: boolean;
-  highlighted: boolean;
-  leaderHighlighted: boolean;
-  tabIndex: 0 | -1;
-  setNodeRef: (el: HTMLElement | null) => void;
-  onDispatchIntent: (intent: BoardIntent) => void;
-  onKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>) => void;
-  onMouseEnter: () => void;
-  onMouseLeave: () => void;
-  onFocus: () => void;
-}) {
-  return (
-    <button
-      ref={setNodeRef}
-      type="button"
-      role="treeitem"
-      tabIndex={tabIndex}
-      className={[
-        "board-tree-branch",
-        selected ? "is-selected" : "",
-        highlighted ? "is-path-highlighted" : "",
-      ]
-        .filter(Boolean)
-        .join(" ")}
-      data-branch-id={branch.branchId}
-      data-salience={branch.effectiveSalience}
-      data-board-status={branch.status.token.code}
-      disabled={!branch.selectIntent?.enabled}
-      title={branch.selectIntent?.disabledReason ?? `${branch.fullName} · ${branch.statusLine}`}
-      aria-label={branch.ariaLabel}
-      aria-selected={selected}
-      style={{
-        left: `${positioned.pxRect.left}px`,
-        top: `${positioned.pxRect.top}px`,
-        width: `${positioned.pxRect.width}px`,
-        height: `${positioned.pxRect.height}px`,
-      }}
-      onClick={() => {
-        if (branch.selectIntent) onDispatchIntent(branch.selectIntent);
-      }}
-      onKeyDown={onKeyDown}
-      onMouseEnter={onMouseEnter}
-      onMouseLeave={onMouseLeave}
-      onFocus={onFocus}
-    >
-      <div className="board-tree-branch-line-1">
-        <span className="board-tree-status-mark" data-board-status={branch.status.token.code}>
-          <TreeStatusGlyph visual={branch.status.dotVisual} />
-        </span>
-        <span className="board-tree-branch-name" title={branch.fullName}>
-          {branch.name}
-        </span>
-        {branch.hasOutgoingEdges && (
-          <span
-            className={`board-tree-leader ${leaderHighlighted ? "is-path-highlighted" : ""}`}
-            data-salience={branch.effectiveSalience}
-            aria-hidden="true"
-          />
-        )}
-      </div>
-      <span
-        className="board-tree-branch-status"
-        title={branch.statusLine}
-        style={subtitleLines === undefined ? undefined : { maxHeight: `${subtitleLines * 12}px` }}
-      >
-        {branch.statusLine.split(" · ").map((part, index, parts) => (
-          <Fragment key={part}>
-            <span>{index < parts.length - 1 ? `${part} ·` : part}</span>{" "}
-          </Fragment>
-        ))}
-      </span>
-    </button>
-  );
-}
-
-export function FeatureNode({
-  feature,
-  positioned,
-  selected,
-  highlighted,
-  leaderHighlighted,
-  tabIndex,
-  mutationBusy,
-  isDragging,
-  isDropTarget,
-  setNodeRef,
-  onDispatchIntent,
-  onKeyDown,
-  onMouseEnter,
-  onMouseLeave,
-  onFocus,
-  onDragStart,
-  onDragOver,
-  onDragLeave,
-  onDrop,
-  onDragEnd,
-}: {
-  feature: FeatureNodeViewModel;
-  positioned: PositionedFeature;
-  selected: boolean;
-  highlighted: boolean;
-  leaderHighlighted: boolean;
-  tabIndex: 0 | -1;
-  mutationBusy: boolean;
-  isDragging: boolean;
-  isDropTarget: boolean;
-  setNodeRef: (el: HTMLElement | null) => void;
-  onDispatchIntent: (intent: BoardIntent) => void;
-  onKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>) => void;
-  onMouseEnter: () => void;
-  onMouseLeave: () => void;
-  onFocus: () => void;
-  onDragStart: (event: DragEvent<HTMLDivElement>) => void;
-  onDragOver: (event: DragEvent<HTMLDivElement>) => void;
-  onDragLeave: () => void;
-  onDrop: (event: DragEvent<HTMLDivElement>) => void;
-  onDragEnd: () => void;
-}) {
-  const line1 = feature.visibleLines.find(line => line.line === 1);
-  const rawLine2 = feature.visibleLines.find(line => line.line === 2);
-  const line2 =
-    rawLine2 &&
-    !(rawLine2.signal.code === "active" && feature.nodeMarks.workMark?.kind === "working")
-      ? rawLine2
-      : undefined;
-  const canDrag = Boolean(feature.moveIntent?.enabled && !mutationBusy);
-
-  return (
-    <div
-      className={[
-        "board-tree-feature",
-        line2 ? "has-signal" : "",
-        selected ? "is-selected" : "",
-        highlighted ? "is-path-highlighted" : "",
-        isDragging ? "is-dragging" : "",
-        isDropTarget ? "is-drop-target" : "",
-      ]
-        .filter(Boolean)
-        .join(" ")}
-      data-feature-id={feature.featureId}
-      data-salience={feature.effectiveSalience}
-      data-board-status={line1?.status.token.code ?? "untested"}
-      data-work-status={feature.workStatus.isWorking ? "working" : undefined}
-      data-executing={feature.workStatus.isExecuting ? "true" : "false"}
-      data-planned={feature.workStatus.isPlanned ? "true" : undefined}
-      data-merged={feature.workStatus.isMerged ? "true" : undefined}
-      data-problem={feature.workStatus.isProblem ? "true" : undefined}
-      data-verified={feature.workStatus.isVerified ? "true" : undefined}
-      data-filter-dimmed={feature.filterDimmed ? "true" : undefined}
-      data-filter-match={feature.filterMatch ? "true" : undefined}
-      style={{
-        left: `${positioned.pxRect.left}px`,
-        top: `${positioned.pxRect.top}px`,
-        width: `${positioned.pxRect.width}px`,
-        height: `${positioned.pxRect.height}px`,
-      }}
-      draggable={canDrag}
-      onDragStart={onDragStart}
-      onDragOver={onDragOver}
-      onDragLeave={onDragLeave}
-      onDrop={onDrop}
-      onDragEnd={onDragEnd}
-    >
-      <button
-        ref={setNodeRef}
-        type="button"
-        role="treeitem"
-        tabIndex={tabIndex}
-        className="board-tree-feature-btn"
-        disabled={!feature.selectIntent?.enabled}
-        title={feature.selectIntent?.disabledReason ?? feature.fullTitle}
-        aria-label={feature.ariaLabel}
-        aria-selected={selected}
-        onClick={() => {
-          if (feature.selectIntent) onDispatchIntent(feature.selectIntent);
-        }}
-        onKeyDown={onKeyDown}
-        onMouseEnter={onMouseEnter}
-        onMouseLeave={onMouseLeave}
-        onFocus={onFocus}
-      >
-        {line1 && (
-          <div className="board-tree-feature-line-1">
-            {feature.nodeMarks.evidenceMark.kind === "concern" ? (
-              <span
-                className="board-tree-status-mark board-concern-status-mark"
-                data-concern={feature.nodeMarks.evidenceMark.code}
-                data-emphasized={feature.nodeMarks.evidenceMark.emphasized}
-                data-evidence-mark="concern"
-                role="img"
-                aria-label={feature.nodeMarks.evidenceMark.label}
-                title={feature.nodeMarks.evidenceMark.label}
-              >
-                <ConcernIcon />
-              </span>
-            ) : (
-              <span
-                className="board-tree-status-mark"
-                data-board-status={feature.nodeMarks.evidenceMark.code}
-                data-evidence-mark="status"
-                role="img"
-                aria-label={feature.nodeMarks.evidenceMark.label}
-                title={feature.nodeMarks.evidenceMark.label}
-              >
-                <TreeStatusGlyph visual={feature.nodeMarks.evidenceMark.dotVisual} />
-              </span>
-            )}
-            <FeatureName className="board-tree-feature-name" fullTitle={feature.fullTitle} name={line1.title} />
-            <BoardNodeMarkers nodeMarks={feature.nodeMarks} />
-            {feature.hasOutgoingTwig && feature.nodeMarks.showSamples && (
-              <span
-                className={`board-tree-leader ${leaderHighlighted ? "is-path-highlighted" : ""}`}
-                data-salience={feature.effectiveSalience}
-                aria-hidden="true"
-              />
-            )}
-          </div>
-        )}
-
-        {line2 && (
-          <FeatureSignal
-            className="board-tree-feature-signal"
-            textClassName="board-tree-feature-signal-text"
-            signal={line2.signal}
-            showTitle
-            executing={feature.workStatus.isExecuting}
-          />
-        )}
-      </button>
-
-      {feature.moveIntent && (
-        <button
-          type="button"
-          tabIndex={-1}
-          className="btn btn-sm btn-subtle board-feature-move-btn"
-          draggable={false}
-          disabled={!feature.moveIntent.enabled || mutationBusy}
-          title={
-            localizeBoardDisabledReason(feature.moveIntent.disabledReason) ??
-            STRINGS.board.moveFeatureHint
-          }
-          aria-label={`${STRINGS.board.moveButton} ${feature.fullTitle}`}
-          onClick={event => {
-            event.stopPropagation();
-            if (feature.moveIntent) onDispatchIntent(feature.moveIntent);
-          }}
-        >
-          {STRINGS.board.moveButton}
-        </button>
-      )}
-    </div>
   );
 }
 
@@ -2384,6 +2114,7 @@ export function BoardView({
       mapClientWidthPx: input.mapClientWidthPx,
     });
   }, [scene, viewport]);
+  const treeAsList = Boolean(layout && isTreeList(layout.areas));
   const headerVm = useMemo(
     () =>
       scene
@@ -2407,18 +2138,27 @@ export function BoardView({
     [scene, lens],
   );
   const effectiveRovingNode = useMemo(
-    () => reconcileTreeFocus(rovingNode, scene),
-    [rovingNode, scene],
+    () => (treeAsList ? reconcileTreeListFocus : reconcileTreeFocus)(rovingNode, scene),
+    [rovingNode, scene, treeAsList],
   );
+  // The nodes are other elements in the other layout, so the keyboard focus has to follow.
+  const keepTreeFocusRef = useRef(false);
+  keepTreeFocusRef.current = treeHasFocus;
+  useLayoutEffect(() => {
+    if (!keepTreeFocusRef.current) return;
+    treeNodeRefs.current.get(treeNodeKey(effectiveRovingNode))?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [treeAsList]);
   const selectedTreeNode = useMemo(() => getSelectedTreeNode(nav), [nav]);
   const revealedSampleFeatureIds = useMemo(
     () =>
       getRevealedSampleFeatureIds({
         selectedNode: selectedTreeNode,
-        hoveredNode,
+        // In one column samples take a row, so rows would move under the mouse.
+        hoveredNode: treeAsList ? null : hoveredNode,
         focusedNode: treeHasFocus ? effectiveRovingNode : null,
       }),
-    [selectedTreeNode, hoveredNode, treeHasFocus, effectiveRovingNode],
+    [selectedTreeNode, hoveredNode, treeHasFocus, effectiveRovingNode, treeAsList],
   );
   const featureNodeVms = useMemo(
     () =>
@@ -2725,6 +2465,18 @@ export function BoardView({
     });
   }
 
+  // After the Move dialog the focus returns to the feature, wherever it is now.
+  const movedFeatureIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (moveDialogTarget) {
+      movedFeatureIdRef.current = moveDialogTarget.featureId;
+      return;
+    }
+    const featureId = movedFeatureIdRef.current;
+    movedFeatureIdRef.current = null;
+    if (featureId) treeNodeRefs.current.get(treeNodeKey({ kind: "feature", featureId }))?.focus();
+  }, [moveDialogTarget]);
+
   const registerTreeRef = useCallback(
     (key: string) => (el: HTMLElement | SVGGElement | null) => {
       if (el) treeNodeRefs.current.set(key, el);
@@ -2747,7 +2499,7 @@ export function BoardView({
       event.key === "End"
     ) {
       event.preventDefault();
-      const next = moveTreeFocus(scene, node, event.key as TreeArrowKey);
+      const next = (treeAsList ? moveTreeListFocus : moveTreeFocus)(scene, node, event.key as TreeArrowKey);
       setRovingNode(next);
       setTreeHasFocus(true);
       treeNodeRefs.current.get(treeNodeKey(next))?.focus();
@@ -3260,7 +3012,32 @@ export function BoardView({
             </div>
           ) : (
             <>
-              {layout && (
+              {layout && treeAsList && (
+                <BoardTreeList
+                  label={`Feature tree for ${project.name}`}
+                  scene={scene}
+                  branches={branchNodeVms}
+                  features={featureNodeVms}
+                  selectedNode={selectedTreeNode}
+                  focusedNode={treeHasFocus ? effectiveRovingNode : null}
+                  tabStop={effectiveRovingNode}
+                  highlightPath={highlightPath}
+                  mutationBusy={actionBusy}
+                  tooltip={activeSampleTooltip && { id: tooltipId, meta: activeSampleTooltip.meta }}
+                  registerRef={registerTreeRef}
+                  onDispatchIntent={intent => void dispatchIntent(intent)}
+                  onKeyDown={handleTreeKeyDown}
+                  onHover={(node, inside) =>
+                    setHoveredNode(prev => (inside ? node : sameTreeNode(prev, node) ? null : prev))
+                  }
+                  onFocusNode={node => {
+                    setTreeHasFocus(true);
+                    setRovingNode(node);
+                  }}
+                  onLeave={() => setTreeHasFocus(false)}
+                />
+              )}
+              {layout && !treeAsList && (
                 <div
                   className={`board-map-canvas ${draggingFeatureId ? "is-dragging-feature" : ""}`}
                   role="tree"
@@ -3619,22 +3396,7 @@ export function BoardView({
                         maxWidth: `${activeSampleTooltip.position.maxWidthPx}px`,
                       }}
                     >
-                      <div className="board-sample-tooltip-top">
-                        <span className="board-sample-tooltip-text">
-                          {activeSampleTooltip.meta.text}
-                        </span>
-                        <StatusTokenBadge
-                          token={activeSampleTooltip.meta.status.token}
-                          visual={activeSampleTooltip.meta.status.visual}
-                          locale={uiLocale}
-                          compact
-                        />
-                      </div>
-                      {activeSampleTooltip.meta.detailLine && (
-                        <div className="board-sample-tooltip-reason">
-                          {activeSampleTooltip.meta.detailLine}
-                        </div>
-                      )}
+                      <SampleTooltipContent meta={activeSampleTooltip.meta} />
                     </div>
                   )}
                 </div>
@@ -3822,6 +3584,7 @@ export function BoardView({
         <MoveFeatureDialog
           scene={scene}
           featureId={moveDialogTarget.featureId}
+          fullNames={treeAsList && view === "tree"}
           busy={actionBusy}
           onConfirmMove={async slot => {
             await dispatchIntent({

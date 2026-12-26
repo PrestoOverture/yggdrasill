@@ -1,6 +1,7 @@
 import {
   BOARD_TREE_STATUS_MARK_BOX_PX,
   type SampleDotVisual,
+  type SampleTooltipViewModel,
   type StatusVisual,
 } from "../state/board-tree.js";
 import { getStrings, type UiLocale } from "../i18n/strings.js";
@@ -264,6 +265,18 @@ export function StatusTokenBadge({
       <StatusIcon visual={visual} />
       {!symbolOnly && <span className="board-status-pill-text">{displayText}</span>}
     </span>
+  );
+}
+
+export function SampleTooltipContent({ meta }: { meta: SampleTooltipViewModel }) {
+  return (
+    <>
+      <div className="board-sample-tooltip-top">
+        <span className="board-sample-tooltip-text">{meta.text}</span>
+        <StatusTokenBadge token={meta.status.token} visual={meta.status.visual} compact />
+      </div>
+      {meta.detailLine && <div className="board-sample-tooltip-reason">{meta.detailLine}</div>}
+    </>
   );
 }
 

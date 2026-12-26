@@ -2356,7 +2356,13 @@ export function buildRailViewModel(
 /**
  * Builds one column per branch listing occupied places, retained gaps, and the next place (§3.2 & §7).
  */
-export function buildMoveSlotOptions(scene: BoardScene, featureId: string): MoveSlotGrid {
+export function buildMoveSlotOptions(
+  scene: BoardScene,
+  featureId: string,
+  fullNames: boolean = false,
+): MoveSlotGrid {
+  const titles = new Map(fullNames ? scene.rail.features.map(feature => [feature.featureId, feature.title]) : []);
+  const nameOf = (feature: { featureId: string; name: string }) => titles.get(feature.featureId) ?? feature.name;
   const strings = getStrings(getUiLocale()).board.moveDialog;
   const branchNames = new Map(scene.rail.branches.map(branch => [branch.branchId, branch.name]));
   const columns: MoveBranchColumn[] = [];
@@ -2386,7 +2392,7 @@ export function buildMoveSlotOptions(scene: BoardScene, featureId: string): Move
             ? "next"
             : "gap";
 
-      const label = occupant ? occupant.name : kind === "next" ? strings.nextPlace : strings.emptyPlace;
+      const label = occupant ? nameOf(occupant) : kind === "next" ? strings.nextPlace : strings.emptyPlace;
 
       const option: MovePlaceOption = {
         slot: { branchId, place },
@@ -2410,11 +2416,10 @@ export function buildMoveSlotOptions(scene: BoardScene, featureId: string): Move
     });
   });
 
-  const featureTitle =
-    scene.map.features.find(feature => feature.featureId === featureId)?.name ?? featureId;
+  const moved = scene.map.features.find(feature => feature.featureId === featureId);
 
   return {
-    featureTitle,
+    featureTitle: moved ? nameOf(moved) : featureId,
     columns,
     options,
   };
