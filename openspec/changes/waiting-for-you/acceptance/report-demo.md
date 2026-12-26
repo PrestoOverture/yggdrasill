@@ -36,3 +36,16 @@ Cause: tab A goes into the back/forward cache still holding the "speaker" Web Lo
 - The Board's "Working" filter says 0 while two Tasks without a feature run (`demo-d5-quiet-1440.jpg`).
 - The Conversation / Board switch has the English `aria-label` "Workspace mode" in Chinese (`apps/web/src/views/MiddleHeader.tsx:137`; older than this change).
 - The demo asks `/api/auth/session`, which Vite proxies to port 4317 unless `YGG_PORT` says otherwise, so a demo server can reach a live server on that port.
+
+## Rerun
+
+2026-12-26 on commit `ee26963`, same setup, back/forward cache on. **The two-tab defect is fixed.** Tab A, opened first, leaves and tab B stays; `window.Notification` is the same stand-in. In every run A came back from the cache (`pageshow` with `persisted`).
+
+| Run | Result | Notifications |
+|---|---|---|
+| A goes to another site, a `data:` page, or another URL of the app; the item arrives while it is away (3 runs) | pass | exactly one, from B |
+| Then A goes back and both tabs are hidden (same 3 runs) | pass | still exactly one; A's own late copy of the item stays silent (`demo-rerun-d4-a-back.jpg`) |
+| A leaves and comes back before the item arrives, then both are hidden | pass | exactly one |
+| The same, then B is closed | pass | exactly one, from A, so A takes its turn again |
+
+Not rechecked, as decided: D1 (the tray height stays; it is meant for a handful of Ready Tasks) and D6 (the Board keeps its own language by design).
