@@ -10,7 +10,7 @@ import { acceptanceFailed, acceptanceFailingCount, acceptanceSummary } from "../
 import { BoardError, gitLine, openRepository } from "../board/git.js";
 import { committedBoard } from "../board/files.js";
 import { currentBoardRef } from "../board/ref.js";
-import type { JUnitCase } from "../board/junit.js";
+import { recordedResults, type JUnitCase } from "../board/junit.js";
 import { appendBoardRun, boardStatePath } from "../board/state.js";
 import { boardUpkeep, type BoardUpkeep } from "../board/upkeep.js";
 import { makeBoardVerification } from "../board/verification.js";
@@ -24,7 +24,7 @@ import {
   buildCandidate, changedPaths, checkCandidate, checkHostCandidate, IntegrationConflict, IntegrationConflictMarkers,
   removeHostCheck, removeIntegration, targetTip,
 } from "./integration.js";
-import { falsifyCandidate, identifiedCases, summarizeFalsification } from "./falsification.js";
+import { falsifyCandidate, summarizeFalsification } from "./falsification.js";
 import { settleCheckoutUpdate } from "./checkout-recovery.js";
 import { advanceCandidate, candidateLanded, LandRefusal, type CheckoutUpdate } from "./land.js";
 import type { ProjectStateManager, ProjectStateWrite } from "./project-state.js";
@@ -1335,7 +1335,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const run: BoardRun | undefined = integrationId && checks.outcome !== "unavailable" && (cases || checks.reportProblem) ? {
       id: `land-${integrationId}`, commit: candidateSha, source: "land", dirty: false,
       startedAt: record.acceptance ? item.updatedAt : new Date().toISOString(),
-      exitCode: checks.exitCode, reportProblem: checks.reportProblem, results: identifiedCases(cases || undefined),
+      exitCode: checks.exitCode, reportProblem: checks.reportProblem, ...recordedResults(cases || []),
     } : undefined;
     const falsification = run && integrationId && !record.packageExposed && !record.suppressAcceptanceProof
       ? db.falsifications.get(id, candidateSha, targetSha, integrationId) : undefined;

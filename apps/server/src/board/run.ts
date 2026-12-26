@@ -9,7 +9,7 @@ import {
 import { noBrowserEnv } from "../no-browser.js";
 import { boardDir, boardPath, isMissing } from "./files.js";
 import { BoardError, git, gitLine, parsePorcelainDirtyFiles, repositoryEnv, type Repository } from "./git.js";
-import { validateReport } from "./junit.js";
+import { recordedResults, validateReport } from "./junit.js";
 import { appendBoardRun, boardStatePath } from "./state.js";
 
 export class BoardRunConflictError extends BoardError {
@@ -213,8 +213,10 @@ export async function startBoardTestRun(
           ? await boardPath(repo.commonDir, relative(repo.commonDir, report))
           : await boardPath(repo.root, board.junitPath);
         return readChangedReport(safeReport, before);
-      }, root, board.testCwd, bindings);
-      const error = outcome.timedOut ? undefined : outcome.error ?? problem?.text;
+      }, root, board.testCwd, bindings, board.language);
+      // Results that match no sample don't make a passing command a failed run.
+      const reportError = problem?.kind === "unmatched" ? undefined : problem?.text;
+      const error = outcome.timedOut ? undefined : outcome.error ?? reportError;
       const run: BoardRun = {
         id,
         commit,
@@ -226,7 +228,7 @@ export async function startBoardTestRun(
         ...(error ? { error } : {}),
         ...(problem && { reportProblem: problem }),
         ...(outcome.exitCode !== 0 && !junit?.counts.failed && { runnerError: true }),
-        results: junit?.cases.filter((row): row is BoardRun["results"][number] => Boolean(row.file && row.name)) ?? [],
+        ...recordedResults(junit?.cases ?? []),
       };
       appendBoardRun(statePath, run);
       recordedRun = run;

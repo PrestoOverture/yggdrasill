@@ -10,7 +10,7 @@ import {
   type BoardScene, DEFAULT_CONVERSATION_PAGE_SIZE, acceptanceFailedConfirmationRequiredSchema, acceptanceStatusOutputSchema, apiErrorSchema, boardSampleSceneSchema,
   boardSceneSchema, boardVerifyResponseSchema, boardViewSchema, checksUnavailableConfirmationRequiredSchema, conversationMessageEntrySchema,
   eventEnvelopeSchema, m8InvalidRequestBodySchema,
-  MAX_MESSAGE_TEXT_LENGTH, m8ServerMessageSchema, projectConversationResponseSchema, projectSchema, projectSettingsResponseSchema,
+  MAX_MESSAGE_TEXT_LENGTH, m8ServerMessageSchema, projectConversationResponseSchema, projectSchema, projectSettingsResponseSchema, reportProblem,
   partialChecksConfirmationRequiredSchema, providerChangeConfirmationRequiredSchema, reassignWorkItemResponseSchema, resolveApprovalCardResponseSchema,
   selectCoordinatorResponseSchema, sessionInfoSchema, stopCoordinatorTurnResponseSchema, taskUnavailableSchema, taskOutcomesResponseSchema, unreviewedConfirmationRequiredSchema,
   workItemCandidateChangedSchema, workItemDetailResponseSchema, workItemListResponseSchema,
@@ -7694,12 +7694,12 @@ for (const [kind, xml] of [
     const path = join(h.root, checkoutBoard);
     const board = JSON.parse(await readFile(path, "utf8"));
     board.features[0].samples = [{ id: "linked", layer: "intent", text: "works", test: { file: "public.ts", name: "works" } }];
-    await writeFile(path, JSON.stringify(board));
+    await writeFile(path, JSON.stringify({ ...board, language: "zh" }));
     await h.configureChecks(xml ? `printf '%s' '${xml}' > "$YGG_JUNIT_PATH"` : "true");
     await h.select();
     await h.create({ title: "Check report", brief: "quick", featureIds: ["one"] });
     const ready = await h.ready(1);
-    expect(ready.checks).toMatchObject({ outcome: "passed", reportProblem: { kind } });
+    expect(ready.checks).toMatchObject({ outcome: "passed", reportProblem: reportProblem(kind, "zh") });
     const scene = (await h.boardScene()).scene;
     expect(scene.m8?.ready[0].checks).toMatchObject({ reportProblem: { kind } });
     expect(scene.hud.checkHealth).toMatchObject({ state: "report_problem", kind });
@@ -7709,6 +7709,40 @@ for (const [kind, xml] of [
     expect((await h.boardScene()).scene.hud.checkHealth).toMatchObject({ state: "report_problem", kind });
   } finally { await h.close(); }
 }, testTimeout);
+
+sandboxTest("results that can't be tied to a file reach the Board after Merge and Verify", async () => {
+  const h = await harness();
+  try {
+    const path = join(h.root, checkoutBoard);
+    const board = JSON.parse(await readFile(path, "utf8"));
+    const samples = { cart: ["cart.test.js", "adds"], a: ["a.test.js", "starts empty"], b: ["b.test.js", "starts empty"] };
+    for (const [file, name] of Object.values(samples)) await writeFile(join(h.root, file), `test("${name}", () => {});`);
+    board.features[0].samples = Object.entries(samples).map(([id, [file, name]]) => ({ id, layer: "intent", text: id, test: { file, name } }));
+    await writeFile(path, JSON.stringify(board));
+    const xml = ["adds", "starts empty"].map(name => `<testcase name="${name}" time="0.001" classname="test"/>`).join("");
+    const target = await h.configureChecks(`printf '%s' '<testsuites>${xml}</testsuites>' > "$YGG_JUNIT_PATH"`);
+    await h.select();
+    await h.create({ title: "Check report", brief: "quick", featureIds: ["one"] });
+    const ready = await h.ready(1);
+    expect(ready.checks).toMatchObject({ outcome: "passed", counts: { passed: 2, failed: 0, skipped: 0 } });
+    await h.land(ready);
+    await h.item(1, item => item.state === "landed");
+
+    const expectBoard = async (run: object) => {
+      const { scene } = await h.boardScene();
+      expect(scene.hud.lastRun).toMatchObject({ ...run, resultCount: 2 });
+      expect(scene.hud.checkHealth).toMatchObject({ state: "report_problem", kind: "unlocated" });
+      expect(scene.hud.checkHealth?.text).toContain('"starts empty" (a.test.js, b.test.js)');
+      expect(scene.rail.features[0].samples.items.map(sample => sample.reasons.map(({ code }) => code)))
+        .toEqual([[], ["result_not_located"], ["result_not_located"]]);
+    };
+    await expectBoard({ source: "land", commit: ready.candidateSha });
+    const { verifyId } = boardVerifyResponseSchema.parse(await h.api("POST", `${h.base}/board/verify`, 202,
+      { featureId: "one", sampleId: "cart", baseSha: target }));
+    await until("Verify completion", async () => (await h.boardScene()).scene.hud.runningVerify ? undefined : true);
+    await expectBoard({ source: "verify", id: verifyId });
+  } finally { await h.close(); }
+}, 25_000);
 
 sandboxTest("two merges persist one upkeep wake with public test identities, paths and coverage gaps", async () => {
   const h = await harness();

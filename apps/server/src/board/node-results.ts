@@ -65,41 +65,51 @@ async function declaringFiles(root: string, cwd: string, cases: readonly Unlocat
   return declared;
 }
 
+const sameInAll = <T>(values: readonly T[]) => values.every(value => value === values[0]);
+
+/** As many results as files, all with one outcome: whichever belongs to which file, each file's test ended that way. */
+function shareOutcome(results: readonly JUnitCase[], files: readonly string[]) {
+  if (results.length !== files.length || !sameInAll(results.map(result => result.status)) ||
+      !sameInAll(results.map(result => result.failureKind))) return;
+  const sameMessage = sameInAll(results.map(result => result.message));
+  const sameTitle = sameInAll(results.map(result => result.caseName));
+  for (const [index, result] of results.entries()) {
+    result.file = files[index];
+    delete result.candidates;
+    delete result.durationMs;
+    if (!sameMessage) delete result.message;
+    if (!sameTitle) delete result.caseName;
+  }
+}
+
 /**
  * Before 24.12 Node's JUnit reporter drops the file of each test. Find it in the sources under the test directory:
- * the innermost level of the full name that any file declares decides, and only when a single file declares it.
- * Sets the file of the results it finds and explains the others.
+ * the innermost level of the full name that any file declares decides. Sets the file of the results that only one file
+ * can own or whose files all share one outcome, and the candidate files of the others.
  */
 export async function locateNodeCases(root: string, testCwd: string | undefined, cases: readonly UnlocatedCase[]) {
   if (!cases.length) return;
   const cwd = resolve(root, testCwd ?? ".");
-  const repeated = new Map<string, string[]>();
-  let unknown = 0;
   const declared = await declaringFiles(root, cwd, cases).catch(() => new Map<string, string[]>());
+  const repeated = new Map<string, JUnitCase[]>();
   for (const { result, path } of cases) {
-    let name = "";
-    let owners: string[] | undefined;
-    for (let depth = path.length; depth > 0 && !owners; depth--) {
-      name = path.slice(0, depth).join(" > ");
-      owners = declared.get(name);
-    }
+    const names = path.map((_, level) => path.slice(0, path.length - level).join(" > "));
+    const name = names.find(name => declared.has(name));
+    const owners = name === undefined ? undefined : declared.get(name);
     if (owners?.length === 1) result.file = owners[0];
-    else if (owners) repeated.set(name, owners);
-    else {
+    else if (owners) {
+      result.candidates = owners;
+      // An enclosing suite in several files says nothing about how many of them declare this test.
+      if (name === names[0]) {
+        const same = repeated.get(name);
+        if (same) same.push(result);
+        else repeated.set(name, [result]);
+      }
+    } else {
       // Node reports a file that fails to load, or has no tests, as a test named after its path.
       const file = path.length === 1 && scriptFile.test(path[0]) ? reportFile(root, path[0], cwd) : undefined;
       if (file && await readScript(root, file) !== undefined) result.file = file;
-      else unknown++;
     }
   }
-  if (repeated.size) {
-    const shown = [...repeated].slice(0, 3).map(([name, files]) =>
-      `${JSON.stringify(name.length > 120 ? `${name.slice(0, 120)}…` : name)} (${files.slice(0, 3).join(", ")}${files.length > 3 ? ", …" : ""})`);
-    return `Node did not report the test files, and ${repeated.size === 1 ? "this name is" : "these names are"} in more than one file: ${
-      shown.join("; ")}${repeated.size > 3 ? `; and ${repeated.size - 3} more` : ""}. ` +
-      "Use different names, put each file's tests in its own describe, or use Node 24.12 or later.";
-  }
-  if (unknown) {
-    return `Node did not report the test files, and no test source declares the ${unknown === 1 ? "name of 1 result" : `names of ${unknown} results`}.`;
-  }
+  for (const [name, results] of repeated) shareOutcome(results, declared.get(name)!);
 }

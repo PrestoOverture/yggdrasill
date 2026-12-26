@@ -120,6 +120,7 @@ export function boardCheck(board: Board | undefined) {
     cwd: board?.testCwd ?? ".",
     timeoutSec: board?.testTimeoutSec ?? DEFAULT_TEST_TIMEOUT_SEC,
     junitPath: board?.junitPath,
+    ...(board?.language && { language: board.language }),
     bindings: board?.features.flatMap(feature => feature.samples.flatMap(sample => sample.test ? [sample.test] : [])) ?? [],
   } : undefined;
 }
@@ -537,7 +538,7 @@ async function runCandidateCheck(path: string, candidateSha: string, check: Retu
       env, launcher: runtime.launcher, signal, output,
     });
     const { report: junit, problem } = await validateReport(async () =>
-      readChangedReport(await boardPath(reportRoot, reportName), before), path, relative(path, directory), check.bindings);
+      readChangedReport(await boardPath(reportRoot, reportName), before), path, relative(path, directory), check.bindings, check.language);
     if (junit) onReport?.(junit.cases);
     const counts = junit?.counts;
     const finished = { ...fields, finishedAt: date(), setup: setupEvidence, ...(problem && { reportProblem: problem }), ...(counts && { counts }) };

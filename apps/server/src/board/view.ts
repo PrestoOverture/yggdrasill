@@ -1,13 +1,13 @@
 import { posix } from "node:path";
 import {
-  resolveGraphPlaces, type Board, type BoardState, type BoardView, type FeatureView, type RunningBoardRun, type RunningBoardVerify,
-  type Sample, type SampleStatus, type SampleView, type TestResult,
+  reportProblem, resolveGraphPlaces, type Board, type BoardState, type BoardView, type FeatureView, type RunningBoardRun, type RunningBoardVerify,
+  type Sample, type SampleStatus, type SampleView, type TestResult, type UnlocatedResult,
 } from "@ygg/protocol";
 import { acceptanceLandHistory, withAcceptanceSamples } from "../acceptance/board-evidence.js";
 import { bodyHash } from "./body-hash.js";
 import { readTestSource, reportFile } from "./files.js";
 import { createGitReader, gitFields, gitLine, isBoardMetadataPath, isCommitId } from "./git.js";
-import { boundTestMatcher, boundTestResult, reportProblem } from "./junit.js";
+import { boundTestMatcher, boundTestResult } from "./junit.js";
 import { matchFeatureFiles, matchFeaturesByPaths } from "./pathspecs.js";
 import { viewBoardRelations } from "./relations.js";
 import { boardVerificationReader, matchesBinding, type BoardVerificationRecord } from "./verification.js";
@@ -156,6 +156,8 @@ export async function createBoardView(
     resultsByFile.set(result.file, results);
   }
 
+  const unlocated = run?.unlocatedResults ?? [];
+  const reportedUnlocated = new Set(unlocated.filter(result => result.status === "failed"));
   const matchedResults = new Set<TestResult>();
   const features: FeatureView[] = await Promise.all(board.features.map(async feature => {
     const featureDirty = dirtyEverywhere || dirtyFeatures.has(feature.id);
@@ -177,6 +179,9 @@ export async function createBoardView(
       const matches = matchesBinding({ file: file ?? "", name: test.name }, matcher);
       const boundResults = results?.filter(matches) ?? [];
       for (const row of boundResults) matchedResults.add(row);
+      const possible: UnlocatedResult[] = file && !result
+        ? unlocated.filter(row => row.name === test.name && row.files.includes(file)) : [];
+      for (const row of possible) reportedUnlocated.add(row);
       const acceptance = await readAcceptance(feature, sample.id, file, changes?.current, boundResults, matches);
       const revert = acceptance?.verification.state === "verified" ? undefined :
         await readRevert({ featureId: feature.id, sampleId: sample.id }, test, file, feature.paths, changes?.current, boundResults, matches);
@@ -184,7 +189,8 @@ export async function createBoardView(
       const bound = { ...sample, ...(verification && { verification }) };
       if (acceptance?.status === "failed") return { ...bound, ...acceptance };
       if (!run || !result || !changes || !file) {
-        return { ...bound, status: "untested", reasons: [run ? "not_in_last_run" : "no_run_yet"] };
+        const reason = !run ? "no_run_yet" : possible.length ? "result_not_located" : "not_in_last_run";
+        return { ...bound, status: "untested", reasons: [reason] };
       }
 
       const evidence = { ...bound, result, runCommit: run.commit };
@@ -234,11 +240,17 @@ export async function createBoardView(
       else if (!matchedResults.has(row)) unscopedFailures.push(test);
     }
   }
-  // Bindings change without a new run, so whether the retained results match is decided here and not by the record.
-  const stored = run?.reportProblem?.kind === "unmatched";
-  const unmatched = hasLinkedTest(board.features) && !matchedResults.size && (stored || Boolean(run?.results.length));
-  const resolved = stored && !unmatched;
-  const problem = resolved ? undefined : run?.reportProblem ?? (unmatched ? reportProblem("unmatched") : undefined);
+  // Bindings change without a new run, so whether the retained results match or matter is decided here and not by the record.
+  const stored = run?.reportProblem;
+  const unmatched = hasLinkedTest(board.features) && !matchedResults.size &&
+    (stored?.kind === "unmatched" || Boolean(run?.results.length || unlocated.length));
+  const kind = stored && stored.kind !== "unmatched" ? stored.kind : unmatched ? "unmatched" : reportedUnlocated.size ? "unlocated" : undefined;
+  // Every result of a reported name counts, so that the text can say how many of them failed.
+  const reportedNames = new Set([...reportedUnlocated].map(result => result.name));
+  const problem = kind && reportProblem(kind, board.language,
+    kind === "unmatched" ? unlocated : unlocated.filter(result => reportedNames.has(result.name)));
+  // A run's error can repeat its report problem. Results that match no sample are no error, also in older runs.
+  const runError = !stored || run?.error !== stored.text ? run?.error : stored.kind === "unmatched" ? undefined : problem?.text;
   const statusChanges = state.lastSeen ? sampleStatusChanges(features, state.lastSeen) : [];
   return {
     head,
@@ -267,11 +279,11 @@ export async function createBoardView(
         exitCode: run.exitCode,
         ...(run.timedOut !== undefined && { timedOut: run.timedOut }),
         ...(run.timeoutSec !== undefined && { timeoutSec: run.timeoutSec }),
-        ...(run.error !== undefined && !(resolved && run.error === run.reportProblem?.text) && { error: run.error }),
+        ...(runError !== undefined && { error: runError }),
         ...(run.source && { source: run.source }),
         ...(problem && { reportProblem: problem }),
         ...(run.runnerError && { runnerError: true }),
-        resultCount: run.results.length,
+        resultCount: run.results.length + unlocated.length,
       },
     }),
     ...(runningRun && { runningRun }),

@@ -1,6 +1,8 @@
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
-import type { TestIdentity, TestResult, WorkItemCheckCounts } from "@ygg/protocol";
+import {
+  reportProblem, type BoardRun, type TestIdentity, type TestResult, type UnlocatedResult, type WorkItemCheckCounts,
+} from "@ygg/protocol";
 import { SaxesParser } from "saxes";
 import { testDeclaration } from "./body-hash.js";
 import { readTestSource, reportFile, within } from "./files.js";
@@ -11,7 +13,10 @@ export type ParseJUnitOptions = {
   sampleFiles?: readonly string[];
 };
 
-export type JUnitCase = Omit<TestResult, "file" | "name"> & Partial<Pick<TestResult, "file" | "name">>;
+export type JUnitCase = Omit<TestResult, "file" | "name"> & Partial<Pick<TestResult, "file" | "name">> & {
+  /** The files that could own a result without a file. */
+  candidates?: string[];
+};
 
 function junitParser() {
   const parser = new SaxesParser();
@@ -230,30 +235,31 @@ export function boundTestResult(
   };
 }
 
-const problems = {
-  missing: "The check did not write a fresh JUnit report.",
-  empty: "The JUnit report contains no test cases.",
-  invalid: "The JUnit report could not be read as valid XML test results.",
-  unmatched: "No JUnit test case matched a Board sample. Check file paths, names and bindings.",
-};
-
-export function reportProblem(kind: keyof typeof problems) {
-  return { kind, text: problems[kind] };
+/** What a run keeps of its report: the results with a file, and the named ones that can't be tied to one. */
+export function recordedResults(cases: readonly JUnitCase[]): Pick<BoardRun, "results" | "unlocatedResults"> {
+  const unlocated = cases.flatMap(({ file, name, candidates, status, failureKind, message }): UnlocatedResult[] =>
+    file || !name ? [] : [{
+      name, files: candidates ?? [], status, ...(failureKind && { failureKind }), ...(message !== undefined && { message }),
+    }]);
+  return {
+    results: cases.filter((row): row is TestResult => Boolean(row.file && row.name)),
+    ...(unlocated.length && { unlocatedResults: unlocated }),
+  };
 }
 
 /** A suite can pass as a command while providing no evidence for any Board sample. */
 export async function validateReport(read: () => Promise<string | undefined>, root: string,
-  testCwd: string | undefined, bindings: TestIdentity[]) {
+  testCwd: string | undefined, bindings: TestIdentity[], language?: string) {
   try {
     const xml = await read();
-    if (xml === undefined) return { problem: reportProblem("missing") };
-    if (!xml.trim()) return { problem: reportProblem("empty") };
+    if (xml === undefined) return { problem: reportProblem("missing", language) };
+    if (!xml.trim()) return { problem: reportProblem("empty", language) };
     const { unlocated, ...report } = parseJUnitReport(xml, root, { testCwd, sampleFiles: bindings.map(test => test.file) });
-    if (!report.cases.length) return { report, problem: reportProblem("empty") };
-    const unidentified = await locateNodeCases(root, testCwd, unlocated);
+    if (!report.cases.length) return { report, problem: reportProblem("empty", language) };
+    await locateNodeCases(root, testCwd, unlocated);
     // Before the first test is linked, no result can match and there is nothing to repair.
     if (!bindings.length) return { report };
-    const results = report.cases.filter((row): row is TestResult => Boolean(row.file && row.name));
+    const { results, unlocatedResults } = recordedResults(report.cases);
     const files = new Set(results.map(result => result.file));
     for (const test of bindings) {
       const file = reportFile(root, test.file);
@@ -261,10 +267,8 @@ export async function validateReport(read: () => Promise<string | undefined>, ro
       const matcher = await boundTestMatcher(test, () => readTestSource(root, file).catch(() => undefined));
       if (boundTestResult(results, { file, name: test.name }, matcher)) return { report };
     }
-    const problem = reportProblem("unmatched");
-    if (unidentified) problem.text += ` ${unidentified}`;
-    return { report, problem };
+    return { report, problem: reportProblem("unmatched", language, unlocatedResults) };
   } catch {
-    return { problem: reportProblem("invalid") };
+    return { problem: reportProblem("invalid", language) };
   }
 }

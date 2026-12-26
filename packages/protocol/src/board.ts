@@ -125,8 +125,20 @@ export const testResultSchema = testIdentitySchema.extend({
   message: "Only failed test results can include a failure kind",
 });
 
+/** A named result that the report ties to no file. It is counted, but it is never evidence for a sample. */
+export const unlocatedResultSchema = z.object({
+  name: z.string(),
+  /** The files that could own it. Empty when no source declares its name. */
+  files: z.array(z.string()),
+  status: testResultSchema.shape.status,
+  failureKind: testResultFailureKindSchema.optional(),
+  message: z.string().optional(),
+});
+export type UnlocatedResult = z.infer<typeof unlocatedResultSchema>;
+
 export const reportProblemSchema = z.object({
-  kind: z.enum(["missing", "empty", "invalid", "unmatched"]), text: z.string(),
+  /** `unlocated` is decided when the Board is read, so runs and checks never store it. */
+  kind: z.enum(["missing", "empty", "invalid", "unmatched", "unlocated"]), text: z.string(),
 });
 export type ReportProblem = z.infer<typeof reportProblemSchema>;
 export const checkHealthSchema = z.discriminatedUnion("state", [
@@ -169,6 +181,7 @@ export const boardRunSchema = boardRunBaseSchema.extend({
   dirty: z.boolean(),
   dirtyFiles: z.array(z.string()).optional(),
   results: z.array(testResultSchema),
+  unlocatedResults: z.array(unlocatedResultSchema).optional(),
 });
 
 export const sampleStatusSchema = z.enum(["failed", "passed_unfalsified", "stale", "untested", "passed_verified"]);

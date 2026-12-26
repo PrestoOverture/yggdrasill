@@ -3,14 +3,14 @@ import type { BoardRun, BoardVerifyRequest, Feature, Project } from "@ygg/protoc
 import { acceptanceLandHistory, mappedOutcome, withAcceptanceSamples } from "../acceptance/board-evidence.js";
 import type { createAcceptancePackages } from "../acceptance/packages.js";
 import { candidateDiffFlags, isTestPath } from "../m8/diff-flags.js";
-import { falsificationRecord, falsifyCommit, finishedWithReport, identifiedCases } from "../m8/falsification.js";
+import { falsificationRecord, falsifyCommit, finishedWithReport } from "../m8/falsification.js";
 import { boardCheck, checkConfinedCommit, removeIntegration } from "../m8/integration.js";
 import { createIntegrationWorktree } from "../orchestration/worktrees.js";
 import type { Store } from "../store/index.js";
 import { committedBoard, validateRelativeBoardPath } from "./files.js";
 import { BoardError, git, gitFields, gitLine, isBoardMetadataPath, type Repository } from "./git.js";
 import { currentBoardRef } from "./ref.js";
-import type { JUnitCase } from "./junit.js";
+import { recordedResults, type JUnitCase } from "./junit.js";
 import { assertBoardTestIdle, claimBoardVerify, getRunningBoardVerify } from "./run.js";
 import { appendBoardRun, boardStatePath } from "./state.js";
 import { makeBoardVerification } from "./verification.js";
@@ -133,7 +133,7 @@ export function createBoardVerifier(store: Store, dataDir: string, acceptance?: 
             run = { id, startedAt, commit: head, source: "verify", dirty: false,
               exitCode: "exitCode" in checks ? checks.exitCode : null,
               reportProblem: "reportProblem" in checks ? checks.reportProblem : undefined,
-              results: identifiedCases(results).map(({ message, ...result }) => result) };
+              ...recordedResults(results.map(({ message, ...result }) => result)) };
           }
           if (!results || !run) {
             falsification = falsificationRecord(date, "error", checks.outcome === "timed_out" ?

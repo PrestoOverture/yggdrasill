@@ -6,7 +6,7 @@ import {
   relationViewSchema, resolveBoardRowSpans, runningBoardVerifySchema, SAMPLES_PER_ROW, sampleStatusSchema, sampleVerificationSchema,
   testResultFailureKindSchema, testResultSchema,
   UNSORTED_BRANCH_ID, validBoardRelations,
-  type Behaviour, type BoardView, type FeatureView, type SampleStatus, type SampleView,
+  type Behaviour, type BoardView, type FeatureView, type ReportProblem, type SampleStatus, type SampleView, type UnlocatedResult,
 } from "./board.js";
 import { resolveGraphPlaces } from "./board-graph-places.js";
 import {
@@ -272,6 +272,7 @@ const TEXT = {
       run_had_uncommitted_changes: "The test run included uncommitted changes.",
       no_test_bound: "No test is bound to this sample.",
       not_in_last_run: "The test was absent from the last run.",
+      result_not_located: "The test ran, but its result can't be tied to this file.",
       skipped: "The test was skipped.",
       no_run_yet: "The tests have not run yet.",
     },
@@ -284,6 +285,23 @@ const TEXT = {
       sourceMissing: "Source not found.", bindingAuthor: "Binding author unknown.",
       result: { passed: "passed", failed: "failed", skipped: "skipped" },
       structureProof: (sha: string) => `Acceptance (structure) @${sha.slice(0, 7)}`,
+    },
+    reportProblems: {
+      missing: "The check did not write a fresh JUnit report.",
+      empty: "The JUnit report contains no test cases.",
+      invalid: "The JUnit report could not be read as valid XML test results.",
+      unmatched: "No JUnit test case matched a Board sample. Check file paths, names and bindings.",
+    },
+    unlocated: {
+      test: (name: string, files: string, failed: number, total: number) =>
+        `${name}${files && ` (${files})`}${!failed ? "" : total === 1 ? ", failed" : `, ${failed} of ${total} failed`}`,
+      list: (tests: string[], more: number) => `${tests.join("; ")}${more ? `; and ${more} more` : ""}`,
+      repeated: (tests: string, count: number) =>
+        `Node's report doesn't say which file ${count === 1 ? "this test is" : "these tests are"} in, and more than one fits: ${tests}. ` +
+        "Use different names, put each file's tests in its own describe, or use Node 24.12 or later.",
+      undeclared: (tests: string, count: number) =>
+        `The report doesn't say which file ${count === 1 ? "this test is" : "these tests are"} in: ${tests}. ` +
+        "Use a report that names the file. Node's does from version 24.12.",
     },
     reasonUnavailable: "The reason is unavailable.",
     unsorted: "Unsorted",
@@ -329,6 +347,7 @@ const TEXT = {
       run_had_uncommitted_changes: "测试运行时有未提交的更改。",
       no_test_bound: "此样例尚未绑定测试。",
       not_in_last_run: "上次运行未包含此测试。",
+      result_not_located: "测试运行了，但无法确定结果属于哪个文件。",
       skipped: "此测试被跳过了。",
       no_run_yet: "尚未运行测试。",
     },
@@ -341,6 +360,22 @@ const TEXT = {
       sourceMissing: "未找到测试源码。", bindingAuthor: "绑定者未知。",
       result: { passed: "通过", failed: "失败", skipped: "跳过" },
       structureProof: (sha: string) => `验收（结构）@${sha.slice(0, 7)}`,
+    },
+    reportProblems: {
+      missing: "检查没有写出新的 JUnit 报告。",
+      empty: "JUnit 报告里没有测试用例。",
+      invalid: "JUnit 报告不是有效的 XML 测试结果，无法读取。",
+      unmatched: "JUnit 报告里没有测试用例对得上看板样例。请检查文件路径、名称和绑定。",
+    },
+    unlocated: {
+      test: (name: string, files: string, failed: number, total: number) =>
+        `${name}${files && `（${files}）`}${!failed ? "" : total === 1 ? "，失败" : `，${total} 个结果中 ${failed} 个失败`}`,
+      list: (tests: string[], more: number) => `${tests.join("；")}${more ? `；还有 ${more} 个` : ""}`,
+      repeated: (tests: string) =>
+        `Node 的报告没有写明测试在哪个文件，而符合的文件不止一个：${tests}。` +
+        "请改用不同的名称，把每个文件的测试放进各自的 describe，或使用 Node 24.12 及以上版本。",
+      undeclared: (tests: string) =>
+        `报告没有写明测试在哪个文件：${tests}。请使用写明文件的报告，Node 从 24.12 版起会写明。`,
     },
     reasonUnavailable: "原因未知。",
     unsorted: "未分类",
@@ -386,6 +421,38 @@ function sceneText(language?: string): SceneText {
 
 export function boardSampleSceneText(language?: string) {
   return sceneText(language).sampleScene;
+}
+
+const MAX_UNLOCATED_SHOWN = 3;
+
+function unlocatedText(results: readonly UnlocatedResult[], text: SceneText["unlocated"]) {
+  const tests = new Map<string, { name: string; files: string[]; failed: number; total: number }>();
+  for (const { name, files, status } of results) {
+    const key = JSON.stringify([name, files]);
+    const test = tests.get(key) ?? { name, files, failed: 0, total: 0 };
+    test.total++;
+    if (status === "failed") test.failed++;
+    tests.set(key, test);
+  }
+  const failedFirst = [...tests.values()].sort((a, b) => Number(b.failed > 0) - Number(a.failed > 0));
+  const shorten = (name: string) => JSON.stringify(name.length > 120 ? `${name.slice(0, 120)}…` : name);
+  const describe = (group: typeof failedFirst, sentence: (tests: string, count: number) => string) => {
+    if (!group.length) return [];
+    const shown = group.slice(0, MAX_UNLOCATED_SHOWN).map(({ name, files, failed, total }) => text.test(shorten(name),
+      files.slice(0, MAX_UNLOCATED_SHOWN).join(", ") + (files.length > MAX_UNLOCATED_SHOWN ? ", …" : ""), failed, total));
+    return [sentence(text.list(shown, group.length - shown.length), group.length)];
+  };
+  return [
+    ...describe(failedFirst.filter(test => test.files.length), text.repeated),
+    ...describe(failedFirst.filter(test => !test.files.length), text.undeclared),
+  ].join(" ");
+}
+
+/** `unlocated` holds the results the text should name. Only the kinds about matching use it. */
+export function reportProblem(kind: ReportProblem["kind"], language?: string, unlocated: readonly UnlocatedResult[] = []): ReportProblem {
+  const text = sceneText(language);
+  const named = kind === "unmatched" || kind === "unlocated" ? unlocatedText(unlocated, text.unlocated) : "";
+  return { kind, text: [kind === "unlocated" ? "" : text.reportProblems[kind], named].filter(Boolean).join(" ") };
 }
 
 function statusToken(code: SampleStatus, text: SceneText) {
