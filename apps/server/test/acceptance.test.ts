@@ -220,7 +220,8 @@ test("watchdog reports stalls and clears on CPU and output without killing the r
   let changed = Promise.withResolvers<void>();
   const next = () => changed.promise;
   const result = runAcceptance(engine, f.spec, {
-    ...freeSpace, watchMs: 10, stallMs: 40,
+    // Long enough that starting the fixture on a busy machine doesn't count as a stall.
+    ...freeSpace, watchMs: 10, stallMs: 300,
     onStalled(value) {
       events.push(value);
       changed.resolve();

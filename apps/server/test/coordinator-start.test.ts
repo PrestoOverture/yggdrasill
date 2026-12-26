@@ -157,6 +157,9 @@ sandboxTest("an answer restored after an interrupted briefing waits again", asyn
     await h.restart();
     const answer = await h.api("POST", `${h.path}/cards/${card.id}/answer`, 202, { text: "CSV" });
     await until("carried answer", () => h.store.m8.project(h.project.id).turn?.carried);
+    // The turn starts before the agent has seen the gate. Removing it earlier would let the briefing finish.
+    await until("held briefing", () => h.store.listSessions(h.project.id).some(({ id }) =>
+      h.store.replayEvents(0, id).some(({ event }) => event.kind === "agent_message" && event.text.startsWith("Acknowledging the briefing"))) || undefined);
     expect((await h.conversation()).waitingMessageIds).toEqual([]);
     await rm(h.briefingGate);
     await holdStartup(h);
