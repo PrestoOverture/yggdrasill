@@ -75,3 +75,13 @@ Claude is one equal seat, not a chair with a veto.
 - Flag security issues (local server exposed to other origins, path traversal, command injection via agent commands, secrets leaking to the client).
 - Work that needs a live check with real agents has it as a Success Condition. Claude runs it and records the result in the change's `acceptance/` folder.
 - **UI acceptance before handing anything to the person.** For every change the person will see, Claude writes concrete scenarios (steps + expected result, including the clicks a real user would try: expand / collapse, switch settings mid-run, several items at once) in the change's `acceptance/` folder. Gemini runs them in a real browser (headless Chrome) against the demo stub and, where behaviour depends on the server or agents, a live server on a clone of `main` with a fresh data dir, started with `YGG_NO_FOLDER_PICKER=1` so no folder window opens on the person's screen; it reports pass / fail per step with screenshots. Claude reads the report and screenshots; failures go back as rework before the person is asked to test.
+
+## Cleaning up
+
+What a change, an acceptance run or a dogfood run leaves behind is deleted as soon as it is no longer needed, without waiting for the person to ask. At the latest it is gone when the change is archived; check at the end of a session.
+
+- **Worktrees:** once a worker's branch is merged and no rework is expected, `git worktree remove` it and `git branch -d` its branch.
+- **Acceptance and dogfood runs:** first commit what is worth keeping (report, notes, the screenshots it cites) to the change's folder. Then delete the run's folder with its project, data dir, browser profile and app clone, stop its server and browser, and delete its T3 project.
+- **Session logs:** delete the folders in `~/.claude/projects` that belong to removed worktrees and runs. Never delete the one of this repository: it holds the memory.
+
+Before deleting, look: no uncommitted or unmerged work, no report that exists only there, nothing still running. If one of these holds, or something wasn't made by this project's work, keep it and tell the person. `~/projects/conduit` stays; it is the starting project for dogfood runs.
