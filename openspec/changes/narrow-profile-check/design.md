@@ -6,6 +6,8 @@ Claude Code and Codex get a list of the inherited variables that decide where th
 
 Some variables on the lists weren't covered by the broad check, such as `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `HTTPS_PROXY`. They change where the context goes, so they count now.
 
+The vendors' tables leave some out, so the lists also take the variables that the pinned adapters and the agent versions they install read for the same purpose, such as `OPENAI_ORGANIZATION` and `AWS_WEB_IDENTITY_TOKEN_FILE`. `HOME` is on both lists: without `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, it decides which login is used.
+
 A list belongs to the built-in launch command. If `agents.json` changes the command or its arguments, we don't know what runs, and the broad check applies. So it does for all other agents, several of which read the keys of many providers. A list for one of them can be added when it is needed.
 
 What the profile and `agents.json` set always counts.
