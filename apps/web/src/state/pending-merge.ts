@@ -13,6 +13,15 @@ export function waitingMergeText(pending: PendingMerge, strings: StringsCatalog 
     : strings.mergeWait.lineAfter(pending.afterTaskNumber);
 }
 
+/**
+ * The person took the click back while the rebuild runs on: nobody changes anything, and Merge returns at Ready.
+ * The server drops the code once the checks fail or the Task gets a message.
+ */
+export function isCheckedAgain(item: WorkItem | null | undefined): boolean {
+  return item?.mergeFallback?.code === "taken_back" &&
+    (item.state === "reviewing" || (item.state === "working" && item.phase !== "worker" && item.phase !== "repairing"));
+}
+
 /** One line why the earlier click did not merge; null when the person took it back and knows why. */
 export function mergeFallbackText(
   fallback: MergeFallback | null | undefined,

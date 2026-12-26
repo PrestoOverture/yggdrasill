@@ -219,7 +219,7 @@ export function ConversationTaskRow({
       data-task-tone={row.tone}
       data-merge-refused={visibleMergeRefusal ? "true" : undefined}
       data-merge-rebuilding={visibleMergeRebuild ? "true" : undefined}
-      data-merge-waiting={row.pendingMerge && !row.isMerging ? "true" : undefined}
+      data-merge-waiting={(row.pendingMerge || row.checkedAgain) && !row.isMerging ? "true" : undefined}
       data-task-animated={row.animated && !disconnected ? "true" : "false"}
     >
       <div className="m8-live-task-row">

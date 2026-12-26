@@ -3,10 +3,10 @@ import type { ConversationEntry, WorkItem } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import type { PendingLandConfirmation } from "../state/m8-checks.js";
 import { getActiveMergeRebuild, getActiveMergeRefusal } from "../state/m8-tasks.js";
-import { waitingMergeText } from "../state/pending-merge.js";
+import { isCheckedAgain, waitingMergeText } from "../state/pending-merge.js";
 import type { ReadyLine } from "../state/waiting.js";
 import { LandConfirmationBox, MergeRebuildNotice, MergeRefusalNotice } from "./CheckEvidence.js";
-import { MergeFallbackLine, TakeBackButton, type TakeBackMergeFn } from "./PendingMerge.js";
+import { CheckedAgainLine, MergeFallbackLine, TakeBackButton, type TakeBackMergeFn } from "./PendingMerge.js";
 import { WaitingTime } from "./WaitingTime.js";
 
 type ReadyTaskLinesProps = {
@@ -40,12 +40,13 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
         const rebuild = merging ? null : getActiveMergeRebuild(item, props.entries);
         const confirmation = confirmingId === item.id ? props.confirmation!.confirmation : null;
         const pending = merging ? undefined : item.pendingMerge;
+        const checkedAgain = !merging && !pending && isCheckedAgain(item);
         return (
           <li
             key={item.id}
             className="m8-tray-ready"
             data-tray-ready={item.id}
-            data-merge-waiting={pending ? "true" : undefined}
+            data-merge-waiting={pending || checkedAgain ? "true" : undefined}
           >
             <div className="m8-tray-ready-line">
               <button
@@ -61,6 +62,8 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
                   <span role="status">{waitingMergeText(pending)}</span>
                   <TakeBackButton taskId={item.id} onTakeBack={props.onTakeBack} disabled={props.disconnected} />
                 </div>
+              ) : checkedAgain ? (
+                <CheckedAgainLine item={item} />
               ) : (
                 <>
                   <WaitingTime since={item.state === "ready" ? item.readyAt : undefined} />

@@ -43,6 +43,7 @@ export const STRINGS_EN = {
     takeBack: "Take back",
     takeBackTitle: "Take back your Merge click",
     takeBackFailed: "Couldn't take the merge back. Try again.",
+    checkedAgain: "Checks run again, then you can merge",
     alreadyStarted: "The merge has already started.",
     sectionTitle: "Merging by itself",
     status: "Merge queued",
@@ -1489,7 +1490,10 @@ export const STRINGS_EN = {
     stale: "Stale",
     untested: "Untested",
     changed: "Changed",
-    unmapped: "Unmapped",
+    unmapped: "Unmapped files",
+    unmappedTitle: (count: number) =>
+      count === 0 ? "Every file belongs to a feature" : count === 1 ? "1 file belongs to no feature" : `${count} files belong to no feature`,
+    unmappedMore: (count: number) => `and ${count} more`,
   },
   boardStatus: {
     working: "Working",
@@ -1530,6 +1534,7 @@ export const STRINGS_ZH: StringsCatalog = {
     takeBack: "撤回",
     takeBackTitle: "撤回这次合并点击",
     takeBackFailed: "没能撤回合并，请再试一次。",
+    checkedAgain: "正在重新检查，通过后可以合并",
     alreadyStarted: "合并已经开始。",
     sectionTitle: "自动合并中",
     status: "等待自动合并",
@@ -2907,7 +2912,9 @@ export const STRINGS_ZH: StringsCatalog = {
     stale: "待重检",
     untested: "未测试",
     changed: "已变更",
-    unmapped: "未映射",
+    unmapped: "未归属的文件",
+    unmappedTitle: (count: number) => count === 0 ? "每个文件都属于某个功能" : `${count} 个文件不属于任何功能`,
+    unmappedMore: (count: number) => `还有 ${count} 个`,
   },
   boardStatus: {
     working: "进行中",

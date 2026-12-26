@@ -5,6 +5,7 @@ import { createInterface } from "node:readline";
 import { MAX_LAND_REFUSAL_PATHS, type LandRefusalDetails, type Project, type WorkItem } from "@ygg/protocol";
 import { isMissing } from "../board/files.js";
 import { git, gitFields, gitLine, repositoryEnv } from "../board/git.js";
+import { movingBranch } from "../board/watch.js";
 import { ApiError } from "../http/errors.js";
 import { targetRef, targetTip } from "./integration.js";
 
@@ -215,16 +216,20 @@ async function updateCheckout(root: string, from: string, to: string) {
   }
 }
 
-async function advanceCheckout(root: string, item: CheckoutUpdate, beforeChange: () => void) {
-  await checkCheckoutIndex(root, item);
-  await checkBeforeAdvance(root, item);
-  beforeChange();
-  await updateCheckout(root, item.targetSha, item.candidateSha);
+/** Moves the branch and the checkout together. `verify` adds conditions to the same ref transaction. */
+async function advanceCheckout(root: string, item: CheckoutUpdate, beforeChange: () => void, verify = "") {
+  const { targetSha, candidateSha } = item;
+  await movingBranch(root, targetSha, candidateSha, () =>
+    withLockedHead(root, item, `update HEAD ${candidateSha} ${targetSha}${verify}`, async () => {
+      await checkCheckoutIndex(root, item);
+      await checkBeforeAdvance(root, item);
+      beforeChange();
+      await updateCheckout(root, targetSha, candidateSha);
+    }));
 }
 
 export async function advanceBoard(root: string, item: CheckoutUpdate, ref: string, expectedRefSha: string, beforeChange: () => void) {
-  await withLockedHead(root, item, `update HEAD ${item.candidateSha} ${item.targetSha}\nverify ${ref} ${expectedRefSha}`,
-    () => advanceCheckout(root, item, beforeChange));
+  await advanceCheckout(root, item, beforeChange, `\nverify ${ref} ${expectedRefSha}`);
 }
 
 export async function advanceCandidate(project: Project, item: Landable, beforeChange: () => void): Promise<
@@ -234,8 +239,7 @@ export async function advanceCandidate(project: Project, item: Landable, beforeC
   const targetSha = await targetTip(project, item);
   if (targetSha !== item.targetSha) return { kind: "moved", targetSha };
   await git(root, "merge-base", "--is-ancestor", item.targetSha, item.candidateSha);
-  await withLockedHead(root, item, `update HEAD ${item.candidateSha} ${item.targetSha}`,
-    () => advanceCheckout(root, item, beforeChange));
+  await advanceCheckout(root, item, beforeChange);
   return { kind: "landed" };
 }
 

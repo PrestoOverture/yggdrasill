@@ -415,6 +415,15 @@ test("branch verification counts whole features only", () => {
     .toBe("1 项");
 });
 
+test("the scene lists the first 50 unmapped files next to their count, and a scene without the list still parses", () => {
+  const paths = Array.from({ length: 60 }, (_, index) => `docs/${index}.md`);
+  const { hud } = compileBoardScene({ ...view(), coverageGap: { count: 80, paths } });
+  expect(hud).toMatchObject({ coverageGap: 80, unmappedFiles: paths.slice(0, 50) });
+  const covered = compileBoardScene(view());
+  expect(covered.hud).not.toHaveProperty("unmappedFiles");
+  expect(boardSceneSchema.parse(covered)).toEqual(covered);
+});
+
 test("running verification disables every run-tests intent and preserves tree and Graph geometry", async () => {
   const facts = boardViewSchema.parse(await fixtureFile("relations", "view").json());
   const idle = compileBoardScene(facts);
