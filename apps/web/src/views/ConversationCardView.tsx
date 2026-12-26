@@ -15,6 +15,7 @@ import type { ConversationCardEntry, TaskOutcome, WorkItem, WorkItemDetailRespon
 import { wasForceLanded } from "../state/m8-acceptance.js";
 import { MergeFallbackLine, WaitingMergeLine, type TakeBackMergeFn } from "./PendingMerge.js";
 import { formatTaskRebuildingDetail } from "../state/m8-tasks.js";
+import { stripCheckOutput } from "../state/terminal-text.js";
 import { STRINGS } from "../i18n/strings.js";
 import { WaitingTime } from "./WaitingTime.js";
 import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
@@ -345,7 +346,7 @@ export function ConversationCardView({
           );
         })()}
       </header>
-      {card.kind === "acceptance_blocked" && <p>{card.detail}</p>}
+      {card.kind === "acceptance_blocked" && <p>{stripCheckOutput(card.detail)}</p>}
 
       {card.kind === "task_created" && actions.kind === "task_created" && (
         <div className="m8-card-body">
@@ -689,10 +690,10 @@ export function ConversationCardView({
                 </code>
               </div>
               <div className="m8-card-error-text">
-                {formatMergeRefusalReason({
+                {stripCheckOutput(formatMergeRefusalReason({
                   refusal: card.failure.refusal,
                   reason: card.detail,
-                })}
+                }))}
               </div>
               {!refusalMergedLater && (
                 <div className="m8-card-actions">
@@ -777,7 +778,7 @@ export function ConversationCardView({
                 className="m8-card-error-text"
                 data-merge-conflict={cardMergeConflict ? "true" : undefined}
               >
-                {cardMergeConflict ? cardMergeConflict.label : card.detail}
+                {cardMergeConflict ? cardMergeConflict.label : stripCheckOutput(card.detail)}
               </div>
               <div className="m8-card-actions">
                 <button

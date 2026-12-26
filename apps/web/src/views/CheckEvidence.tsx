@@ -35,6 +35,7 @@ import {
   type PendingHostCheckConfirmation,
   type PendingLandConfirmation,
 } from "../state/m8-checks.js";
+import { stripCheckOutput, stripControlCodes } from "../state/terminal-text.js";
 
 export function CheckStatusPill({
   checks,
@@ -131,7 +132,7 @@ export function ConflictMarkersEvidence({
   summary: ConflictMarkersSummary;
   detail?: string;
 }) {
-  const trimmedDetail = detail?.trim();
+  const trimmedDetail = detail && stripCheckOutput(detail).trim();
   const showDetail = Boolean(trimmedDetail && trimmedDetail !== summary.headline);
   return (
     <div className="m8-conflict-markers-block" data-failure-kind="conflict_markers">
@@ -215,7 +216,7 @@ export function HostCheckDetailBlock({
       data-host-check-detail="true"
       data-outcome={hostCheck.outcome}
     >
-      {detail}
+      {stripCheckOutput(detail)}
     </p>
   );
 }
@@ -250,7 +251,7 @@ export function CheckSetupEvidence({
           )}
         </span>
       </div>
-      <code className="m8-setup-command">{setup.command}</code>
+      <code className="m8-setup-command">{stripControlCodes(setup.command)}</code>
     </div>
   );
 }
@@ -364,7 +365,7 @@ export function CheckDetailsCard({
         <CheckSetupEvidence setup={checkSetup} />
         <div className="m8-kv-row">
           <span>{STRINGS.task.checksCommandLabel}</span>
-          <code>{check.command}</code>
+          <code>{stripControlCodes(check.command)}</code>
         </div>
         <div className="m8-kv-row">
           <span>{STRINGS.task.checksCwdLabel}</span>
@@ -391,7 +392,7 @@ export function CheckDetailsCard({
         </div>
       </div>
       {boundary === "confined" && check.detail && (
-        <pre className="board-failure-box">{check.detail}</pre>
+        <pre className="board-failure-box">{stripCheckOutput(check.detail)}</pre>
       )}
     </div>
   );
@@ -699,7 +700,7 @@ export function FalsificationEvidence({
       {vm.provisionalLabel && (
         <div className="m8-falsification-provisional">{vm.provisionalLabel}</div>
       )}
-      {vm.reason && <div className="m8-falsification-reason">{vm.reason}</div>}
+      {vm.reason && <div className="m8-falsification-reason">{stripCheckOutput(vm.reason)}</div>}
       {vm.scopedToTask && vm.taskHeadline ? (
         <>
           <div className="m8-falsification-headline">{vm.taskHeadline}</div>
@@ -836,7 +837,7 @@ export function MergeRefusalNotice({
 }) {
   if (!refusal) return null;
   const strings = getStrings(locale);
-  const formattedReason = formatMergeRefusalReason(refusal, strings);
+  const formattedReason = stripCheckOutput(formatMergeRefusalReason(refusal, strings));
   return (
     <div
       className={`m8-merge-refusal-notice ${compact ? "is-compact" : ""}`}

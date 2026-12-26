@@ -2624,7 +2624,7 @@ describe("M8 host checks, Land refusals, setup evidence, and effective mode (13.
       autonomy: "ask",
     });
     expect(formatWorkItemEffectiveModeTitle(getWorkItemEffectiveMode(claudeManual)!)).toBe(
-      "Mode: Ask — Manual (default)",
+      "Mode: Ask — Manual",
     );
 
     const claudeAuto = makeWorkItem({
@@ -2672,7 +2672,7 @@ describe("M8 host checks, Land refusals, setup evidence, and effective mode (13.
       autonomy: "ask",
     });
     expect(formatWorkItemEffectiveModeTitle(getWorkItemEffectiveMode(emptyNameMode)!)).toBe(
-      "Mode: Ask — default",
+      "Mode: Ask",
     );
 
     const otherAgentMode = makeWorkItem({

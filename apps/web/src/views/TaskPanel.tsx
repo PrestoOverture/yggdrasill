@@ -16,10 +16,12 @@ import type {
 import { STRINGS } from "../i18n/strings.js";
 import { readCachedModelDisplayNames } from "../state/agent-settings.js";
 import type { AgentCatalogEntry } from "../state/catalog.js";
+import { singleCommand, stripControlCodes } from "../state/terminal-text.js";
 import { resolveTaskWorkerMark } from "../state/worker-mark.js";
 import { createRepeatClickGuard } from "../state/repeat-click.js";
 import { AgentQuotaHint } from "./AgentQuotaHint.js";
 import { CopyMarkdownButton, MarkdownText, UserMessageText } from "./MarkdownText.js";
+import { CollapsibleCommand } from "./M8DecisionControls.js";
 import { WorkerMark } from "./WorkerMark.js";
 import { isCheckingAcceptance } from "../state/m8-acceptance.js";
 import { formatShortSha } from "../state/board.js";
@@ -59,6 +61,7 @@ import {
   resolveVisibleDiscardConfirmation,
   type PendingDiscardConfirmation,
 } from "../state/m8-tasks.js";
+import { analyzeApprovalCommand } from "../state/m8-legibility.js";
 import {
   formatSendError,
   isConnectionDisconnected,
@@ -158,6 +161,29 @@ function planIcon(status: PlanEntry["status"]): string {
   }
 }
 
+/** The command of a message that is only a command and longer than its two-line preview. */
+function longCommandOf(text: string): string | null {
+  const command = singleCommand(stripControlCodes(text));
+  return command !== null && analyzeApprovalCommand(command).isLong ? command : null;
+}
+
+function ToolCallTitle({ title: rawTitle }: { title: string }) {
+  const title = stripControlCodes(rawTitle);
+  if (!analyzeApprovalCommand(title).isLong) return <span className="tool-title">{title}</span>;
+  return <CollapsibleCommand commandText={singleCommand(title) ?? title} />;
+}
+
+function AgentMessage({ text, final }: { text: string; final: boolean }) {
+  const command = final ? longCommandOf(text) : null;
+  if (command === null) return <MarkdownText text={text} streaming={!final} />;
+  return (
+    <div className="md-root">
+      <CollapsibleCommand commandText={command} />
+      <CopyMarkdownButton text={text} />
+    </div>
+  );
+}
+
 export function WorkerTimelineItem({
   item,
   disconnected = false,
@@ -170,13 +196,13 @@ export function WorkerTimelineItem({
       return (
         <details className="thought-block">
           <summary className="thought-summary">
-            {item.title || STRINGS.task.timeline.subagent}{" "}
+            {item.title ? stripControlCodes(item.title) : STRINGS.task.timeline.subagent}{" "}
             {item.status && (
               <span className="meta-pill">{STRINGS.task.timeline.subagentStatus[item.status]}</span>
             )}
           </summary>
           <div className="subagent-stream">
-            {item.description && <div className="thought-text">{item.description}</div>}
+            {item.description && <div className="thought-text">{stripControlCodes(item.description)}</div>}
             {item.items.map(child => (
               <WorkerTimelineItem key={child.key} item={child} disconnected={disconnected} />
             ))}
@@ -198,7 +224,7 @@ export function WorkerTimelineItem({
                 <span className="plan-icon" aria-hidden="true">
                   {planIcon(entry.status)}
                 </span>
-                <span className="plan-content">{entry.content}</span>
+                <span className="plan-content">{stripControlCodes(entry.content)}</span>
               </li>
             ))}
           </ul>
@@ -216,7 +242,7 @@ export function WorkerTimelineItem({
       return (
         <div className={`msg msg-agent ${item.final || disconnected ? "" : "is-streaming"}`}>
           <div className="msg-text">
-            <MarkdownText text={item.text} streaming={!item.final} />
+            <AgentMessage text={item.text} final={item.final} />
             {!item.final && !disconnected && <span className="stream-caret" aria-label="Streaming" />}
           </div>
         </div>
@@ -225,14 +251,14 @@ export function WorkerTimelineItem({
       return (
         <details className="thought-block">
           <summary className="thought-summary">{STRINGS.task.timeline.thought}</summary>
-          <div className="thought-text">{item.text}</div>
+          <div className="thought-text">{stripControlCodes(item.text)}</div>
         </details>
       );
     case "tool_call":
       return (
         <div className="tool-card" data-tool-status={item.status}>
           <div className="tool-header">
-            <span className="tool-title">{item.title || item.toolCallId}</span>
+            <ToolCallTitle title={item.title || item.toolCallId} />
             <span className="tool-status" data-tool-status={item.status}>
               {STRINGS.task.timeline.toolStatus[item.status] ?? item.status.replace("_", " ")}
             </span>
@@ -241,7 +267,7 @@ export function WorkerTimelineItem({
             <div className="tool-locations">
               {item.locations.map((loc, idx) => (
                 <code key={`${loc}-${idx}`} className="loc-chip">
-                  {loc}
+                  {stripControlCodes(loc)}
                 </code>
               ))}
             </div>
@@ -249,7 +275,7 @@ export function WorkerTimelineItem({
           {item.output !== undefined && item.output !== "" && (
             <details className="tool-output">
               <summary>{STRINGS.task.timeline.output}</summary>
-              <pre>{item.output}</pre>
+              <pre>{stripControlCodes(item.output)}</pre>
             </details>
           )}
         </div>
@@ -260,13 +286,13 @@ export function WorkerTimelineItem({
           <strong>
             {STRINGS.task.timeline.sessionStatus[item.status] ?? item.status.replace("_", " ")}:
           </strong>{" "}
-          {item.detail}
+          {item.detail && stripControlCodes(item.detail)}
         </div>
       );
     case "error":
       return (
         <div className="event-error" role="alert">
-          {item.message}
+          {stripControlCodes(item.message)}
           {item.quota && <AgentQuotaHint {...item.quota} />}
         </div>
       );
@@ -771,7 +797,7 @@ export function TaskPanel({
                     </>
                   ) : (
                     <>
-                      <strong>{STRINGS.task.waitHeading}:</strong> {workItem.wait.detail}
+                      <strong>{STRINGS.task.waitHeading}:</strong> {stripControlCodes(workItem.wait.detail)}
                     </>
                   )}
                 </div>
@@ -785,7 +811,7 @@ export function TaskPanel({
                 </div>
               )}
               {workItem.detail && !activeConflictMarkers && !activeMergeRefusal && !activeMergeRebuild && !workItem.pendingMerge && (
-                <div className="muted-note">{workItem.detail}</div>
+                <div className="muted-note">{stripControlCodes(workItem.detail)}</div>
               )}
             </div>
 
@@ -793,7 +819,9 @@ export function TaskPanel({
 
             {taskMessages.length > 0 && (
               <div className="m8-task-messages">
-                {taskMessages.map(msg => (
+                {taskMessages.map(msg => {
+                  const command = longCommandOf(msg.text);
+                  return (
                   <div key={msg.id} className="m8-task-msg">
                     <div className="m8-msg-header">
                       <span className="msg-label">
@@ -811,14 +839,17 @@ export function TaskPanel({
                       )}
                     </div>
                     <div className="msg-text">
-                      {msg.source === "coordinator" ? (
+                      {command !== null ? (
+                        <CollapsibleCommand commandText={command} />
+                      ) : msg.source === "coordinator" ? (
                         <MarkdownText text={msg.text} showCopy={false} />
                       ) : (
                         <UserMessageText text={msg.text} />
                       )}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 

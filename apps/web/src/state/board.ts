@@ -13,6 +13,7 @@ import {
 import type { AgentCatalogEntry, ProfileChoice } from "./catalog.js";
 
 export * from "./board-scene.js";
+export * from "./board-tree-list.js";
 
 export type BoardWsMessage = {
   type: "board";

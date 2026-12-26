@@ -1173,6 +1173,18 @@ pre {
   word-break: break-word;
 }
 
+.tool-header > .m8-thread-command {
+  flex: 1;
+}
+
+.tool-header:has(> .m8-thread-command) {
+  align-items: flex-start;
+}
+
+.tool-header .m8-approval-command-pre {
+  background: var(--surface);
+}
+
 .tool-badges {
   display: flex;
   align-items: center;
@@ -3224,6 +3236,130 @@ pre {
   margin-left: auto;
   font-size: 11px;
   color: var(--text-subtle);
+}
+
+/* The Tree in one column, where three have no room */
+.board-tree-list {
+  padding: 8px 12px 16px;
+}
+
+.board-list-branch + .board-list-branch {
+  margin-top: 10px;
+}
+
+.board-list-features {
+  margin-left: 9px;
+  padding-left: 9px;
+  border-left: 1.5px solid var(--border-strong);
+}
+
+.board-tree-list .board-tree-branch,
+.board-tree-list .board-tree-feature {
+  position: relative;
+  width: 100%;
+}
+
+.board-tree-list .board-tree-branch {
+  display: block;
+  padding: 6px 4px;
+}
+
+.board-tree-list .board-tree-feature {
+  flex-direction: row;
+  align-items: center;
+}
+
+.board-tree-list .board-tree-feature-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 36px;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  padding: 5px 4px;
+}
+
+.board-tree-list .board-tree-branch-name,
+.board-tree-list .board-tree-feature-name,
+.board-tree-list .board-tree-feature.has-signal .board-tree-feature-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.board-tree-list .board-tree-branch-status,
+.board-tree-list .board-tree-feature-signal {
+  position: static;
+  margin: 2px 0 0 16px;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.board-tree-list .board-tree-branch-status {
+  display: block;
+}
+
+.board-tree-list .board-feature-move-btn {
+  position: static;
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.board-tree-list .board-tree-feature.is-selected .board-feature-move-btn {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+/* One ring around the row and its Move button */
+.board-tree-list .board-tree-feature-btn:focus-visible {
+  outline: none;
+}
+
+.board-tree-list .board-tree-feature:has(> .board-tree-feature-btn:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.board-list-samples {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  padding: 0 4px 4px 12px;
+}
+
+.board-view .board-list-samples[data-filter-dimmed="true"] {
+  opacity: 0.24;
+}
+
+.board-list-samples .board-sample-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.board-list-samples .board-sample-dot:is(.is-selected, .is-focused, :focus-visible) {
+  outline: 1.5px solid var(--accent);
+  outline-offset: -4px;
+}
+
+.board-list-samples .board-sample-tooltip {
+  top: 100%;
+  left: 12px;
+  right: 0;
 }
 
 /* Keyboard Move Dialog */

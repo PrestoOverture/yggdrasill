@@ -1,4 +1,5 @@
 import type { BoardIntent, BoardScene, SampleStatus } from "@ygg/protocol";
+import { stripCheckOutput } from "./terminal-text.js";
 
 export const BOARD_MIN_PX_PER_GU = 24;
 export const BOARD_MAX_PX_PER_GU = 38;
@@ -491,7 +492,7 @@ export function resolveSampleMetadata(
 
   const text = railSample?.text ?? sampleId;
   const primaryReason = railSample?.reasons[0]?.text ?? null;
-  const detailLine = primaryReason ?? railSample?.summary ?? null;
+  const detailLine = primaryReason ?? (railSample?.summary ? stripCheckOutput(railSample.summary) : null);
 
   return {
     featureId,

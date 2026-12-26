@@ -583,6 +583,11 @@ export function getWorkItemEffectiveMode(item: WorkItem): WorkItemEffectiveModeM
  * adapter mode name and ID when mapped to a person-facing autonomy label.
  */
 export function formatWorkItemEffectiveModeTitle(mode: WorkItemEffectiveModeMeta): string {
+  // The id "default" says nothing next to "Ask".
+  if (mode.autonomy === "ask" && mode.id === "default") {
+    const adapterName = mode.rawLabel.toLowerCase() === "default" ? "" : ` — ${mode.rawLabel}`;
+    return `${STRINGS.task.effectiveModeLabel}: ${mode.label}${adapterName}`;
+  }
   if (mode.rawLabel && mode.rawLabel !== mode.label) {
     const adapterDetail = mode.rawLabel !== mode.id ? `${mode.rawLabel} (${mode.id})` : mode.id;
     return `${STRINGS.task.effectiveModeLabel}: ${mode.label} — ${adapterDetail}`;

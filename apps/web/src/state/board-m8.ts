@@ -230,6 +230,7 @@ export function deriveBoardSceneLocale(scene: BoardScene): UiLocale {
  * Translate known compiler-generated disabled reasons into the active UI locale
  * while preserving custom/unknown reasons verbatim.
  */
+/** The interface-language text of a server message the web app knows. Others stay as they are. */
 export function localizeBoardDisabledReason(
   reason: string | null | undefined,
   locale: UiLocale = getUiLocale(),
@@ -262,6 +263,8 @@ export function localizeBoardDisabledReason(
     case "There are no relations on this board yet.":
     case "此看板暂无功能关系。":
       return strings.board.railControls.noRelations;
+    case "No first-parent base for this feature. Provide a base commit":
+      return strings.board.disabledReasons.noBaseCommit;
     default:
       return reason;
   }

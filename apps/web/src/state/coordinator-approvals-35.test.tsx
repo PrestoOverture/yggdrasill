@@ -457,7 +457,7 @@ describe("35.2 SC4: coded notices are localized with an English fallback", () =>
     expect(formatModeNote(modeEvent.kind === "status" ? modeEvent.modeNote : undefined, STRINGS_ZH)).toBe(
       "有效模式：自主（bypassPermissions）",
     );
-    expect(formatModeNote({ code: "effective_mode", mode: "default" }, STRINGS_EN)).toBe("Effective mode: Ask (default)");
+    expect(formatModeNote({ code: "effective_mode", mode: "default" }, STRINGS_EN)).toBe("Effective mode: Ask");
     expect(formatModeNote({ code: "effective_mode", mode: "custom-mode" }, STRINGS_ZH)).toBe("有效模式：custom-mode");
 
     // Default STRINGS proxy in ZH must still emit fullwidth parentheses (never ASCII parens).
@@ -469,7 +469,7 @@ describe("35.2 SC4: coded notices are localized with an English fallback", () =>
       "有效模式：自主（bypassPermissions）",
     );
     expect(formatModeNote({ code: "effective_mode", mode: "default" }, STRINGS)).toBe(
-      "有效模式：询问（default）",
+      "有效模式：询问",
     );
 
     const vm = deriveSessionViewModel(session, [modeEvent]);
@@ -508,7 +508,7 @@ describe("35.2 SC4: coded notices are localized with an English fallback", () =>
         { code: "effective_mode", mode: "default" },
         STRINGS_ZH,
       ),
-    ).toBe("context not restored. 有效模式：询问（default）");
+    ).toBe("context not restored. 有效模式：询问");
 
     // Shared mode-ID map matches Task effectiveMode classification.
     for (const [id, expected] of [
