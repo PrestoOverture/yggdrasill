@@ -11,12 +11,11 @@ Not decided and not scheduled. When one is picked, it becomes a change and leave
 - **Small Board leftovers** are at the end of `openspec/changes/archive/2026-12-25-board-truth-ui/acceptance/report-2.md`.
 
 - **Leftovers of results that can't be tied to a file:** a sample's history doesn't show such a run, so its newest entry can still say "passed"; the Problems filter dims the affected feature and counts 0.
-- **English in the Chinese interface:** "No first-parent base for this feature. Provide a base commit" on the sample panel.
 - **Four Tasks at once can time out each other's tests**, which costs retries and a question.
 - **What an Autonomous worker can still reach:** the network, Keychain items that command-line tools stored, and the command lines of other processes.
 - **Merge leftover:** links to tests made after the last merge are committed with the next one.
-- **Small conversation leftovers:** failed checks show terminal colour codes; a very long command can't be collapsed in the Task thread; a Task in Ask mode says "Ask (default)"; the answer to a `#n` message appears late in the conversation; a half-written message is recognised as sent by its text only; "Ask an agent" leaves the Board.
-- **The Board at 400 px** has overlapping feature names, and its Working filter doesn't count Tasks without a feature.
+- **Small conversation leftovers:** the answer to a `#n` message appears late in the conversation; a half-written message is recognised as sent by its text only; "Ask an agent" leaves the Board.
+- **The Board's Working filter** doesn't count Tasks without a feature.
 
 Other smaller findings from 2026-12-23 are under Findings in `openspec/changes/archive/2026-12-23-migrate-docs-to-specs/coverage/`.
 
