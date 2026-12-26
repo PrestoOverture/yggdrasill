@@ -8,6 +8,8 @@ A change has a kind and, for a variable, its name: agent, command, service addre
 
 The server sends kinds and names, and the web app writes the sentence. Up to three changes are shown, then a count.
 
+A closed or interrupted coordinator now reports the change also when no message waits. Otherwise the conversation would say that the next message starts it, and that message would be refused.
+
 ## When a quota error ends
 
 The pinned Claude adapter reports the time at which the limit resets with a rate-limit failure (`rateLimit.resetsAt` in the error's data). The server keeps it when it is there and plausible: in the future and at most eight days ahead. If the failure says that the plan's limit still has room (`status` is `allowed` or `allowed_warning`), its reset time belongs to another limit and is dropped.

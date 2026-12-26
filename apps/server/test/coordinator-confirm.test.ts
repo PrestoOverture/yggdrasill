@@ -367,9 +367,12 @@ sandboxTest("an edited profile is reported while a message waits, without a star
     expect((await h.start()).coordinator?.errorCode).toBeUndefined();
     expect((await h.status("idle")).waitingMessageIds).toEqual([]);
     expect(carrying(h, sent.seq)).toHaveLength(1);
-    // With nothing waiting, an edit is not reported before something meets it.
+    // With nothing waiting it is reported once the coordinator isn't running, because the next message won't start it.
     await edit(h, profileId, "third");
+    expect((await h.conversation()).coordinator?.errorCode).toBeUndefined();
     await h.restart();
+    expect(await h.conversation()).toMatchObject({ coordinator: { status: "closed", ...reported }, waitingMessageIds: [] });
+    await edit(h, profileId);
     expect((await h.conversation()).coordinator?.errorCode).toBeUndefined();
   } finally { await h.close(); }
 });

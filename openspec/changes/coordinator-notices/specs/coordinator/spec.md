@@ -21,3 +21,16 @@ A coordinator's quota error with a known reset time SHALL last until that time, 
 #### Scenario: Still limited
 - **WHEN** the server restarts before the known reset time
 - **THEN** the conversation still reports the quota error
+
+## MODIFIED Requirements
+
+### Requirement: Changed configuration while messages wait
+While a coordinator is closed or interrupted, or messages wait for one that isn't running, the conversation SHALL report a changed configuration without a refused start first. An earlier error keeps its reason: next to that report while messages wait, alone when nothing does. Undoing the edit clears the report, and a coordinator that stopped only because of the change then counts as not running instead of failed.
+
+#### Scenario: Profile edited while a message waits
+- **WHEN** a message waits for a coordinator that isn't running and the person edits its profile
+- **THEN** the conversation reports that the configuration needs confirmation, also after a reload or a server restart, until the person confirms or undoes the edit
+
+#### Scenario: Profile edited with nothing waiting
+- **WHEN** the person edits the profile of a closed coordinator and no message waits
+- **THEN** the conversation reports that the configuration needs confirmation, and nothing says that the next message starts the coordinator

@@ -18,9 +18,13 @@ export function createProjectState(store: Store, publish: (frame: M8ServerUpdate
   const db = store.m8;
   const date = (ms = now()) => new Date(ms).toISOString();
 
-  /** Whether the next start depends on the confirmed configuration: a message waits for it, or a start already met a change. */
+  /**
+   * Whether the conversation has to say that the configuration changed: the next message would start the coordinator, or a
+   * message or an earlier start already waits for it. An error with nothing waiting keeps its own reason.
+   */
   function awaitsStart({ conversation: { coordinator } }: ProjectState, waitingMessageIds: string[]) {
-    return Boolean(coordinator && notRunning.has(coordinator.status) && (coordinator.errorCode || waitingMessageIds.length));
+    return Boolean(coordinator && notRunning.has(coordinator.status) &&
+      (coordinator.status !== "error" || coordinator.errorCode || waitingMessageIds.length));
   }
 
   const isChanged = ({ provider }: ProjectState, current: ProviderConfiguration) => current.fingerprint !== provider;
