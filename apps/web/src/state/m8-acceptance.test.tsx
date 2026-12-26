@@ -736,6 +736,11 @@ test("Chinese UI locale (?lang=zh) renders acceptance, confirmation, settings, c
   expect(codedHintHtml).toContain(STRINGS.coordinator.quotaHints.choose_another_model);
   expect(codedHintHtml).not.toContain(codedQuota.hint);
 
+  for (const [locale, shown] of [["en", "Agent default"], ["zh", "Agent 默认"]] as const) {
+    const html = renderToStaticMarkup(<AgentQuotaHint {...codedQuota} model="agent default" locale={locale} />);
+    expect(html).toContain(`<strong>${shown}</strong>`);
+  }
+
   const legacyQuota = { model: "claude-sonnet-4", hint: "Legacy server quota hint" };
   const legacyHintHtml = renderToStaticMarkup(<AgentQuotaHint {...legacyQuota} />);
   expect(legacyHintHtml).toContain("模型： <strong>claude-sonnet-4</strong>");

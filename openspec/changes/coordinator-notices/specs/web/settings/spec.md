@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Agents whose check failed
-In Settings → Agents, Claude Code and Codex SHALL stay selectable as coordinator when their check failed, shown as "Unverified" with the reason. Every other installed agent whose check failed or returned nothing, and which therefore can't be chosen, SHALL be listed under "Couldn't be checked (N)" with the reason and Recheck.
+In Settings → Agents, Claude Code and Codex SHALL stay selectable as coordinator when their check failed, shown as "Unverified" with the reason. Every other installed agent whose check failed or returned nothing, and which therefore can't be the coordinator, SHALL be listed under "Couldn't be checked (N)" with the reason and Recheck.
 
 #### Scenario: Failed check of Claude Code
 - **WHEN** the check of Claude Code ends with an error

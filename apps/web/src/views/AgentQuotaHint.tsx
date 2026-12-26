@@ -6,13 +6,15 @@ type Props = NonNullable<ProjectCoordinator["quotaError"]> & { locale?: UiLocale
 
 /** Says when the limit resets, or else since when it was reached. */
 export function AgentQuotaHint({ model, hint, code, resetsAt, since, locale = getUiLocale() }: Props) {
-  const text = getStrings(locale).coordinator;
+  const { coordinator: text, agents } = getStrings(locale);
+  // The server's name for a session without a chosen model.
+  const shownModel = model === "agent default" ? agents.agentDefaultModel : model;
   const resets = resetsAt ? formatLimitTime(resetsAt, { reset: true, locale }) : null;
   const reached = !resets && since ? formatLimitTime(since, { locale }) : null;
   return (
     <div className="m8-quota-hint">
       <div>
-        {text.quotaModelLabel} <strong>{model}</strong>
+        {text.quotaModelLabel} <strong>{shownModel}</strong>
       </div>
       <div>{formatQuotaHint({ hint, code })}</div>
       {resets && (

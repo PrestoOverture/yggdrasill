@@ -42,3 +42,11 @@ The English replies in the shots ("Acknowledged", "You've hit your usage limit")
 1. **An agent that "couldn't be checked" can still be picked as a Worker.** While Gemini CLI was listed under "Couldn't be checked (1)", the Workers row offered "Claude Code / Codex / Gemini CLI". The new requirement says such agents "can't be chosen"; if that means only the coordinator, the wording should say so. Seen in the page text; a closed native list doesn't show in a screenshot.
 2. **The banner can end up to a minute before the time it shows.** The time is rounded up to the next minute (`formatLimitTime`): a reset at 00:19:21 reads "00:20", and the banner was gone at 00:19:26. It looks deliberate.
 3. **The reset time is visible in the header only on hover.** The header says "Error"; the time is in the tooltip. Step 5 passes on the tooltip.
+
+## Verdict (Claude, after review)
+
+**Accepted after one fix.** Step 10: the web app now shows the server's "agent default" as "Agent 默认" in the banner, with a test in both languages.
+
+- Problem 1: the server lets an agent with a failed check be a worker, so the requirement now says that such an agent can't be the coordinator.
+- Problem 2 is intended: at the shown minute the limit has reset for certain.
+- Problem 3 stays: the banner below the header gives the time in full.
