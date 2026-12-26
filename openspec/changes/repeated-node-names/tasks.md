@@ -16,4 +16,4 @@
 ## 3. Claude: review and acceptance
 
 - [x] 3.1 Review the diff and rerun the checks in the worktree and on `main`
-- [ ] 3.2 Browser check with `acceptance/scenarios.md`; record it in `acceptance/`
+- [x] 3.2 Browser check with `acceptance/scenarios.md`; record it in `acceptance/`

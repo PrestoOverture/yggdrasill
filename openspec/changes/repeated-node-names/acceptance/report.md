@@ -101,3 +101,7 @@ A failing test whose name no source declares literally (`test("adds " + n + " pr
 2. **A sample's history does not show the run that could not be tied.** In step 2 the newest history entry was still "passed · e1faab9", under source that now shows the broken assertion. Only the status and reason say that a later run happened. (`shots/s2-sample1.png`)
 3. **The Problems filter dims the affected feature.** With the filter on, Lists was greyed out like Cart, although its samples are what the problem is about. The filter read "Problems 0" beside a visible problem. (`shots/s3-filter.png`)
 4. **English in the 中文 UI:** "No first-parent base for this feature. Provide a base commit" on the sample panel. The previous change's report already noted it. (`shots/s9-sample1.png`)
+
+## Verdict (Claude, after review)
+
+**Accepted.** The four problems don't break a requirement. The small ones went to `openspec/ideas.md`; a result that can't be tied to a file is left out of the unbound list on purpose, because no file is known to bind it to.
