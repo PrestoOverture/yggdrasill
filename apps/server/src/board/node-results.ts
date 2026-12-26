@@ -14,7 +14,8 @@ const readBatch = 32;
 
 // A string literal that starts a call's arguments, such as the title in `test("adds", ...)`. The lookahead consumes only the
 // parenthesis, so a stray quote in a comment can't hide the calls after it.
-const firstLiteral = new RegExp(String.raw`\((?=\s*(?:(?:\/\/[^\n]*|\/\*(?:[^*]|\*(?!\/))*\*\/)\s*)*` +
+// A line comment must match up to its line break: otherwise a rule such as `//////` can be split in exponentially many ways.
+const firstLiteral = new RegExp(String.raw`\((?=\s*(?:(?:\/\/[^\n]*\n|\/\*(?:[^*]|\*(?!\/))*\*\/)\s*)*` +
   String.raw`(?:"((?:\\[\s\S]|[^"\\\n])*)"|'((?:\\[\s\S]|[^'\\\n])*)'|` + "`((?:\\\\[\\s\\S]|[^`\\\\])*)`))", "g");
 
 const simpleEscapes: Record<string, string> = { n: "\n", r: "\r", t: "\t" };

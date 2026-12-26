@@ -187,6 +187,18 @@ test("titles are found however Node lets a file write them", async () => {
   });
 });
 
+test("a long comment rule before a title neither hides it nor slows the search", async () => {
+  await withProject({
+    "a.test.js": `test(\n${`  ${"/".repeat(100)}\n`.repeat(3)}  "one", () => {});`,
+    "b.test.js": `${`run( ${"/".repeat(100)}\n  value);\n`.repeat(200)}test("two", () => {});`,
+  }, async root => {
+    const start = performance.now();
+    const { cases } = await read(report(testcase("one"), testcase("two")), root);
+    expect(cases.map(({ file }) => file)).toEqual(["a.test.js", "b.test.js"]);
+    expect(performance.now() - start).toBeLessThan(2_000);
+  });
+});
+
 test("only sources under the test directory count, never ignored files, node_modules, symlinks or deleted files", async () => {
   const source = 'test("one", () => {});\n';
   await withProject({
