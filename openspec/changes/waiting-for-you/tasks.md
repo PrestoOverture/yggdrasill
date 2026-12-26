@@ -20,4 +20,4 @@
 ## 3. Claude: review and acceptance
 
 - [x] 3.1 Review both groups and rerun the checks in the worktrees and on `main`
-- [ ] 3.2 UI acceptance on the demo and a live server with two projects
+- [x] 3.2 UI acceptance on the demo and a live server with two projects
