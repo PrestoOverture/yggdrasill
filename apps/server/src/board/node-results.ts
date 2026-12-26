@@ -1,0 +1,105 @@
+import { lstat } from "node:fs/promises";
+import { resolve } from "node:path";
+import { declaredNodeNames } from "./body-hash.js";
+import { readTestSource, reportFile } from "./files.js";
+import { git, gitFields } from "./git.js";
+import type { JUnitCase } from "./junit.js";
+
+/** A Node result without a file. The path holds the titles from the outermost suite or test to its own. */
+export type UnlocatedCase = { result: JUnitCase; path: string[] };
+
+const extensions = ["js", "cjs", "mjs", "jsx", "ts", "cts", "mts", "tsx"];
+const scriptFile = /\.[cm]?[jt]sx?$/;
+const readBatch = 32;
+
+// A string literal that starts a call's arguments, such as the title in `test("adds", ...)`. The lookahead consumes only the
+// parenthesis, so a stray quote in a comment can't hide the calls after it.
+// A line comment must match up to its line break: otherwise a rule such as `//////` can be split in exponentially many ways.
+const firstLiteral = new RegExp(String.raw`\((?=\s*(?:(?:\/\/[^\n]*\n|\/\*(?:[^*]|\*(?!\/))*\*\/)\s*)*` +
+  String.raw`(?:"((?:\\[\s\S]|[^"\\\n])*)"|'((?:\\[\s\S]|[^'\\\n])*)'|` + "`((?:\\\\[\\s\\S]|[^`\\\\])*)`))", "g");
+
+const simpleEscapes: Record<string, string> = { n: "\n", r: "\r", t: "\t" };
+
+/** Cheap scan that decides whether a source is worth parsing. It may say yes too often, never too rarely. */
+function mayDeclare(source: string, titles: ReadonlySet<string>) {
+  for (const [, double, single, template] of source.matchAll(firstLiteral)) {
+    const raw = double ?? single ?? template;
+    if (titles.has(raw)) return true;
+    if (!raw.includes("\\")) continue;
+    // The parser resolves the rarer escapes: code points, line continuations, \b, \f and \v.
+    if (/\\[ux\d\r\nbfv]/.test(raw)) return true;
+    if (titles.has(raw.replace(/\\(.)/g, (_, char: string) => simpleEscapes[char] ?? char))) return true;
+  }
+  return false;
+}
+
+async function readScript(root: string, file: string) {
+  try {
+    // A symlink is another name for a source that is listed itself or lies outside the checkout.
+    if ((await lstat(resolve(root, file))).isFile()) return await readTestSource(root, file);
+  } catch {
+    // A listed file can be deleted or unreadable. It declares nothing then.
+  }
+}
+
+async function declaringFiles(root: string, cwd: string, cases: readonly UnlocatedCase[]) {
+  const titles = new Set(cases.flatMap(({ path }) => path));
+  const files = gitFields(await git(cwd, "-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others", "--deduplicate",
+    "--exclude-standard", "--exclude=node_modules", "--", ...extensions.map(extension => `*.${extension}`)))
+    .filter(file => !file.split("/").includes("node_modules"))
+    .flatMap(file => reportFile(root, file, cwd) ?? []);
+  const declared = new Map<string, string[]>();
+  for (let start = 0; start < files.length; start += readBatch) {
+    const batch = files.slice(start, start + readBatch);
+    const sources = await Promise.all(batch.map(file => readScript(root, file)));
+    for (const [index, source] of sources.entries()) {
+      if (source === undefined || !mayDeclare(source, titles)) continue;
+      const file = batch[index];
+      for (const name of declaredNodeNames(file, source)) {
+        const owners = declared.get(name);
+        if (owners) owners.push(file);
+        else declared.set(name, [file]);
+      }
+    }
+  }
+  return declared;
+}
+
+/**
+ * Before 24.12 Node's JUnit reporter drops the file of each test. Find it in the sources under the test directory:
+ * the innermost level of the full name that any file declares decides, and only when a single file declares it.
+ * Sets the file of the results it finds and explains the others.
+ */
+export async function locateNodeCases(root: string, testCwd: string | undefined, cases: readonly UnlocatedCase[]) {
+  if (!cases.length) return;
+  const cwd = resolve(root, testCwd ?? ".");
+  const repeated = new Map<string, string[]>();
+  let unknown = 0;
+  const declared = await declaringFiles(root, cwd, cases).catch(() => new Map<string, string[]>());
+  for (const { result, path } of cases) {
+    let name = "";
+    let owners: string[] | undefined;
+    for (let depth = path.length; depth > 0 && !owners; depth--) {
+      name = path.slice(0, depth).join(" > ");
+      owners = declared.get(name);
+    }
+    if (owners?.length === 1) result.file = owners[0];
+    else if (owners) repeated.set(name, owners);
+    else {
+      // Node reports a file that fails to load, or has no tests, as a test named after its path.
+      const file = path.length === 1 && scriptFile.test(path[0]) ? reportFile(root, path[0], cwd) : undefined;
+      if (file && await readScript(root, file) !== undefined) result.file = file;
+      else unknown++;
+    }
+  }
+  if (repeated.size) {
+    const shown = [...repeated].slice(0, 3).map(([name, files]) =>
+      `${JSON.stringify(name.length > 120 ? `${name.slice(0, 120)}…` : name)} (${files.slice(0, 3).join(", ")}${files.length > 3 ? ", …" : ""})`);
+    return `Node did not report the test files, and ${repeated.size === 1 ? "this name is" : "these names are"} in more than one file: ${
+      shown.join("; ")}${repeated.size > 3 ? `; and ${repeated.size - 3} more` : ""}. ` +
+      "Use different names, put each file's tests in its own describe, or use Node 24.12 or later.";
+  }
+  if (unknown) {
+    return `Node did not report the test files, and no test source declares the ${unknown === 1 ? "name of 1 result" : `names of ${unknown} results`}.`;
+  }
+}

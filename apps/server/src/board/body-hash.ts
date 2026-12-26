@@ -30,9 +30,9 @@ export function testSourceBlock(file: string, source: string, name: string) {
 
 function findTestCall(tree: ts.SourceFile, name: string) {
   const { declarations } = testDeclarations(tree);
-  const exact = declarations.filter(test => test.name === name);
-  const matches = exact.length ? exact : declarations.filter(test =>
-    !test.parameterized && test.title === name.split(" > ").at(-1));
+  let matches = declarations.filter(test => test.name === name);
+  if (!matches.length) matches = nodeDeclarations(tree).filter(test => !test.suite && test.name === name);
+  if (!matches.length) matches = declarations.filter(test => !test.parameterized && test.title === name.split(" > ").at(-1));
   if (matches.length !== 1) return;
   const { node, parameterized } = matches[0];
   const children = node.getChildren(tree);
@@ -158,6 +158,103 @@ function testDeclarations(tree: ts.SourceFile) {
   return { declarations, complete };
 }
 
+type TestDeclaration = ReturnType<typeof testDeclarations>["declarations"][number];
+type NodeDeclaration = TestDeclaration & { name: string; suite: boolean };
+
+/** Local names for the exports of `node:test`, and the names whose properties are those exports. */
+function nodeTestNames(tree: ts.SourceFile) {
+  const kinds = new Map([["describe", "suite"], ["suite", "suite"], ["test", "test"], ["it", "test"]]);
+  const exported = new Map(kinds);
+  const modules = new Set(["test", "it"]);
+  const isNodeTest = (node: ts.Node | undefined) => node && ts.isStringLiteralLike(node) && node.text === "node:test";
+  const addModule = (name: string) => {
+    kinds.set(name, "test");
+    modules.add(name);
+  };
+  const addExport = (name: string, local: string) => {
+    if (name === "default") addModule(local);
+    const kind = exported.get(name);
+    if (kind) kinds.set(local, kind);
+  };
+  for (const statement of tree.statements) {
+    if (ts.isImportDeclaration(statement) && isNodeTest(statement.moduleSpecifier)) {
+      const clause = statement.importClause;
+      if (clause?.name) addModule(clause.name.text);
+      const bindings = clause?.namedBindings;
+      if (bindings && ts.isNamespaceImport(bindings)) addModule(bindings.name.text);
+      else if (bindings) for (const { name, propertyName } of bindings.elements) addExport((propertyName ?? name).text, name.text);
+    } else if (ts.isVariableStatement(statement)) {
+      for (const { name, initializer } of statement.declarationList.declarations) {
+        if (!initializer || !ts.isCallExpression(initializer) || !ts.isIdentifier(initializer.expression)
+            || initializer.expression.text !== "require" || !isNodeTest(initializer.arguments[0])) continue;
+        if (ts.isIdentifier(name)) addModule(name.text);
+        else if (ts.isObjectBindingPattern(name)) {
+          for (const element of name.elements) {
+            if (!ts.isIdentifier(element.name)) continue;
+            const property = element.propertyName ?? element.name;
+            if (ts.isIdentifier(property)) addExport(property.text, element.name.text);
+          }
+        }
+      }
+    }
+  }
+  return { kinds, exported, modules };
+}
+
+/**
+ * Suites and tests named the way Node's runner reports them. Beyond `testDeclarations` it knows `suite`, options before
+ * the callback, tests inside a test and subtests (`t.test`). It is separate because stored body hashes depend on the other.
+ */
+function nodeDeclarations(tree: ts.SourceFile): NodeDeclaration[] {
+  const found: NodeDeclaration[] = [];
+  const { kinds, exported, modules } = nodeTestNames(tree);
+  const wrappers = testWrappers(tree);
+  type Path = string[] | undefined;
+  type Contexts = ReadonlyMap<string, Path>;
+
+  function callKind(callee: ts.Expression, path: Path, contexts: Contexts): { suite: boolean; parent: Path } | undefined {
+    if (ts.isIdentifier(callee)) {
+      const kind = kinds.get(callee.text) ?? (wrappers.names.has(callee.text) ? "test" : undefined);
+      return kind && !contexts.has(callee.text) ? { suite: kind === "suite", parent: path } : undefined;
+    }
+    if (!ts.isPropertyAccessExpression(callee)) return;
+    const { expression, name: { text: property } } = callee;
+    if (property === "only" || property === "skip" || property === "todo") return callKind(expression, path, contexts);
+    if (!ts.isIdentifier(expression)) return;
+    if (contexts.has(expression.text)) {
+      return property === "test" ? { suite: false, parent: contexts.get(expression.text) } : undefined;
+    }
+    const kind = modules.has(expression.text) ? exported.get(property) : undefined;
+    if (kind) return { suite: kind === "suite", parent: path };
+  }
+
+  function visit(node: ts.Node, path: Path, contexts: Contexts) {
+    if (wrappers.definitions.has(node)) return;
+    const call = ts.isCallExpression(node) ? callKind(node.expression, path, contexts) : undefined;
+    if (!call || !ts.isCallExpression(node)) {
+      ts.forEachChild(node, child => visit(child, path, contexts));
+      return;
+    }
+    const [label] = node.arguments;
+    const title = label && ts.isStringLiteralLike(label) ? label.text : undefined;
+    const own = call.parent && title !== undefined ? [...call.parent, title] : undefined;
+    if (own && title !== undefined) found.push({ title, name: own.join(" > "), node, parameterized: false, suite: call.suite });
+    const callback = [...node.arguments].reverse().find(arg => ts.isArrowFunction(arg) || ts.isFunctionExpression(arg));
+    ts.forEachChild(node, child => {
+      if (child !== callback) return visit(child, path, contexts);
+      const context = (child as ts.ArrowFunction | ts.FunctionExpression).parameters[0]?.name;
+      visit(child, own, context && ts.isIdentifier(context) ? new Map(contexts).set(context.text, own) : contexts);
+    });
+  }
+  visit(tree, [], new Map());
+  return found;
+}
+
+export function declaredNodeNames(file: string, source: string): Set<string> {
+  const tree = parseTestSource(file, source);
+  return new Set(tree && nodeDeclarations(tree).map(({ name }) => name));
+}
+
 export function testBodies(file: string, source: string) {
   const tree = parseTestSource(file, source);
   if (!tree) return;
@@ -174,7 +271,8 @@ export function testBodies(file: string, source: string) {
 export function testDeclaration(file: string, source: string, name: string) {
   const tree = parseTestSource(file, source);
   if (!tree) return;
-  const matches = testDeclarations(tree).declarations.filter(test => test.name === name);
+  const matches: TestDeclaration[] = testDeclarations(tree).declarations.filter(test => test.name === name);
+  if (!matches.length) matches.push(...nodeDeclarations(tree).filter(test => !test.suite && test.name === name));
   return matches.find(test => test.parameterized) ?? matches[0];
 }
 
@@ -203,7 +301,8 @@ export function inspectTestBinding(file: string, source: string, name: string):
   if (!tree) return { verified: false };
 
   const { declarations, complete } = testDeclarations(tree);
-  const names = new Set(declarations.flatMap(test => test.name === undefined ? [] : [test.name]));
+  const names = new Set([...declarations, ...nodeDeclarations(tree).filter(test => !test.suite)]
+    .flatMap(test => test.name === undefined ? [] : [test.name]));
 
   if (names.has(name)) return { verified: complete, bodyHash: hashTestBody(tree, name) };
   if (!complete) return { verified: false };

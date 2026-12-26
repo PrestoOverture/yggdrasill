@@ -1,0 +1,216 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+	<testsuite name="with a broken hook" time="0.006253" disabled="0" errors="0" tests="1" failures="1" skipped="0" timestamp="2026-12-26T00:00:00.000Z" hostname="fixture">
+		<testcase name="never starts" time="0.005766" classname="test" file="/repo/test/hooks.test.mjs" failure="failed running beforeEach hook">
+			<failure type="hookFailed" message="failed running beforeEach hook">
+Error [ERR_TEST_FAILURE]: failed running beforeEach hook
+    at async Promise.all (index 0) {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'hookFailed',
+  cause: AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(false)
+  
+      at TestContext.&lt;anonymous> (file:///repo/test/hooks.test.mjs:4:27)
+      at TestHook.runInAsyncScope (node:async_hooks:214:14)
+      at TestHook.run (node:internal/test_runner/test:1081:25)
+      at TestHook.run (node:internal/test_runner/test:1396:18)
+      at Suite.runHook (node:internal/test_runner/test:999:20)
+      at Test.run (node:internal/test_runner/test:1056:27)
+      at Test.start (node:internal/test_runner/test:978:17)
+      at node:internal/test_runner/test:1483:71
+      at node:internal/per_context/primordials:483:82
+      at new Promise (&lt;anonymous>) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+}
+			</failure>
+		</testcase>
+	</testsuite>
+	<testcase name="same name" time="0.000070" classname="test" file="/repo/test/hooks.test.mjs"/>
+	<testsuite name="hooks" time="0.000129" disabled="0" errors="0" tests="1" failures="0" skipped="0" timestamp="2026-12-26T00:00:00.000Z" hostname="fixture">
+		<testcase name="same title" time="0.000072" classname="test" file="/repo/test/hooks.test.mjs"/>
+	</testsuite>
+	<testcase name="test/load.test.mjs" time="0.039657" classname="test" file="/repo/test/load.test.mjs" failure="test failed">
+		<failure type="testCodeFailure" message="test failed">
+[Error: test failed] { code: 'ERR_TEST_FAILURE', failureType: 'testCodeFailure', cause: 'test failed', exitCode: 1, signal: null }
+		</failure>
+	</testcase>
+	<testcase name="adds" time="0.000871" classname="test" file="/repo/test/math.test.js"/>
+	<testcase name="says &quot;hi&quot;" time="0.000066" classname="test" file="/repo/test/math.test.js"/>
+	<testcase name="fails by assertion" time="0.001134" classname="test" file="/repo/test/math.test.js" failure="Expected values to be strictly equal:1 !== 2">
+		<failure type="testCodeFailure" message="Expected values to be strictly equal:1 !== 2">
+[Error [ERR_TEST_FAILURE]: Expected values to be strictly equal:
+
+1 !== 2
+] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  1 !== 2
+  
+      at TestContext.&lt;anonymous> (/repo/test/math.test.js:5:41)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1081:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:763:18)
+      at Test.postRun (node:internal/test_runner/test:1210:19)
+      at Test.run (node:internal/test_runner/test:1138:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:763:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+}
+		</failure>
+	</testcase>
+	<testcase name="fails by exception" time="0.000375" classname="test" file="/repo/test/math.test.js" failure="Cannot read properties of null (reading 'x')">
+		<failure type="testCodeFailure" message="Cannot read properties of null (reading 'x')">
+[Error [ERR_TEST_FAILURE]: Cannot read properties of null (reading 'x')] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: TypeError [Error]: Cannot read properties of null (reading 'x')
+      at TestContext.&lt;anonymous> (/repo/test/math.test.js:6:41)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1081:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:763:18)
+      at Test.postRun (node:internal/test_runner/test:1210:19)
+      at Test.run (node:internal/test_runner/test:1138:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:763:7)
+}
+		</failure>
+	</testcase>
+	<testcase name="mentions an assertion" time="0.000060" classname="test" file="/repo/test/math.test.js" failure="cause: AssertionError [ERR_ASSERTION]: no">
+		<failure type="testCodeFailure" message="cause: AssertionError [ERR_ASSERTION]: no">
+[Error [ERR_TEST_FAILURE]: cause: AssertionError [ERR_ASSERTION]: no] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: Error: cause: AssertionError [ERR_ASSERTION]: no
+      at TestContext.&lt;anonymous> (/repo/test/math.test.js:7:45)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1081:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:763:18)
+      at Test.postRun (node:internal/test_runner/test:1210:19)
+      at Test.run (node:internal/test_runner/test:1138:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:763:7)
+}
+		</failure>
+	</testcase>
+	<testcase name="wraps an assertion" time="0.000154" classname="test" file="/repo/test/math.test.js" failure="wrapped">
+		<failure type="testCodeFailure" message="wrapped">
+[Error [ERR_TEST_FAILURE]: wrapped] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: Error: wrapped
+      at TestContext.&lt;anonymous> (/repo/test/math.test.js:8:42)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      ... 4 lines matching cause stack trace ...
+      at async Test.processPendingSubtests (node:internal/test_runner/test:763:7) {
+    [cause]: AssertionError [ERR_ASSERTION]: inner
+        at new AssertionError (node:internal/assert/assertion_error:376:5)
+        at TestContext.&lt;anonymous> (/repo/test/math.test.js:8:72)
+        at Test.runInAsyncScope (node:async_hooks:214:14)
+        at Test.run (node:internal/test_runner/test:1081:25)
+        at Test.processPendingSubtests (node:internal/test_runner/test:763:18)
+        at Test.postRun (node:internal/test_runner/test:1210:19)
+        at Test.run (node:internal/test_runner/test:1138:12)
+        at async Test.processPendingSubtests (node:internal/test_runner/test:763:7) {
+      generatedMessage: false,
+      code: 'ERR_ASSERTION',
+      actual: undefined,
+      expected: undefined,
+      operator: undefined,
+      diff: 'simple'
+    }
+  }
+}
+		</failure>
+	</testcase>
+	<testcase name="throws like chai" time="0.000062" classname="test" file="/repo/test/math.test.js" failure="expected 1 to equal 2">
+		<failure type="testCodeFailure" message="expected 1 to equal 2">
+[Error [ERR_TEST_FAILURE]: expected 1 to equal 2] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: Error [AssertionError]: expected 1 to equal 2
+      at TestContext.&lt;anonymous> (/repo/test/math.test.js:9:54)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1081:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:763:18)
+      at Test.postRun (node:internal/test_runner/test:1210:19)
+      at Test.run (node:internal/test_runner/test:1138:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:763:7)
+}
+		</failure>
+	</testcase>
+	<testcase name="times out" time="0.021309" classname="test" file="/repo/test/math.test.js" failure="test timed out after 20ms">
+		<failure type="testTimeoutFailure" message="test timed out after 20ms">
+[Error [ERR_TEST_FAILURE]: test timed out after 20ms] { code: 'ERR_TEST_FAILURE', failureType: 'testTimeoutFailure', cause: 'test timed out after 20ms' }
+		</failure>
+	</testcase>
+	<testcase name="is skipped" time="0.000194" classname="test" file="/repo/test/math.test.js">
+		<skipped type="skipped" message="true"/>
+	</testcase>
+	<testcase name="is still to do" time="0.004110" classname="test" file="/repo/test/math.test.js" failure="The expression evaluated to a falsy value:  assert.ok(false)">
+		<skipped type="todo" message="true"/>
+		<failure type="testCodeFailure" message="The expression evaluated to a falsy value:  assert.ok(false)">
+[Error [ERR_TEST_FAILURE]: The expression evaluated to a falsy value:
+
+  assert.ok(false)
+] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(false)
+  
+      at TestContext.&lt;anonymous> (/repo/test/math.test.js:12:53)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1081:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:763:18)
+      at Test.postRun (node:internal/test_runner/test:1210:19)
+      at Test.run (node:internal/test_runner/test:1138:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:763:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+}
+		</failure>
+	</testcase>
+	<testsuite name="outer" time="0.000330" disabled="0" errors="0" tests="1" failures="0" skipped="0" timestamp="2026-12-26T00:00:00.000Z" hostname="fixture">
+		<testsuite name="inner" time="0.000212" disabled="0" errors="0" tests="3" failures="0" skipped="0" timestamp="2026-12-26T00:00:00.000Z" hostname="fixture">
+			<testcase name="is nested" time="0.000072" classname="test" file="/repo/test/math.test.js"/>
+			<testcase name="runs case 1" time="0.000031" classname="test" file="/repo/test/math.test.js"/>
+			<testcase name="runs case 2" time="0.000021" classname="test" file="/repo/test/math.test.js"/>
+		</testsuite>
+	</testsuite>
+	<testsuite name="parent" time="0.000240" disabled="0" errors="0" tests="2" failures="0" skipped="0" timestamp="2026-12-26T00:00:00.000Z" hostname="fixture">
+		<testcase name="child" time="0.000033" classname="test" file="/repo/test/math.test.js"/>
+		<testsuite name="middle" time="0.000084" disabled="0" errors="0" tests="1" failures="0" skipped="0" timestamp="2026-12-26T00:00:00.000Z" hostname="fixture">
+			<testcase name="leaf" time="0.000030" classname="test" file="/repo/test/math.test.js"/>
+		</testsuite>
+	</testsuite>
+	<testcase name="same name" time="0.000516" classname="test" file="/repo/test/other.test.mjs"/>
+	<testsuite name="other" time="0.000224" disabled="0" errors="0" tests="1" failures="0" skipped="0" timestamp="2026-12-26T00:00:00.000Z" hostname="fixture">
+		<testcase name="same title" time="0.000075" classname="test" file="/repo/test/other.test.mjs"/>
+	</testsuite>
+	<!-- tests 23 -->
+	<!-- suites 5 -->
+	<!-- pass 13 -->
+	<!-- fail 7 -->
+	<!-- cancelled 1 -->
+	<!-- skipped 1 -->
+	<!-- todo 1 -->
+	<!-- duration_ms 262.675833 -->
+</testsuites>

@@ -28,6 +28,7 @@ import { readBoardTool } from "../src/mcp/board-tools.js";
 import { openStore } from "../src/store/index.js";
 import type { TaskRecord } from "../src/store/m8.js";
 import { keepGreen, newRed } from "./fixtures/fake-package-engine.js";
+import { node, nodeTestCommand } from "./fixtures/node-project.js";
 import { isolateServerTemp } from "./fixtures/temp-root.js";
 
 isolateServerTemp();
@@ -1131,6 +1132,55 @@ describe("Pkg", () => {
     expect(view.features[1].samples[0].status).toBe("untested");
   });
 });
+
+test.skipIf(!node)("a manual run of Node's own test runner colors linked samples", async () => {
+  await withRepository(async ({ root, board, store }) => {
+    const file = "pkg/test/sum.test.mjs";
+    await write(root, "pkg/sum.mjs", "export const sum = (a, b) => a + b;\n");
+    await write(root, file, `import assert from "node:assert/strict";
+import { describe, it, test } from "node:test";
+import { sum } from "../sum.mjs";
+test("adds", () => assert.equal(sum(1, 2), 3));
+describe("sum", () => describe("of zero", () => it("is zero", () => assert.equal(sum(0, 0), 0))));
+test("table", async t => { await t.test("negative", () => assert.equal(sum(-1, -2), -3)); });
+test("repeated", () => {});
+`);
+    await write(root, "pkg/test/more.test.mjs", 'import { test } from "node:test";\ntest("repeated", () => {});\n');
+    const names = ["adds", "sum > of zero > is zero", "table > negative", "repeated"];
+    board.testCwd = "pkg";
+    board.testCommand = nodeTestCommand();
+    board.features = [{ ...board.features[0], paths: ["pkg"], samples: names.map(name => ({ ...bound, id: name, test: { file, name } })) }];
+    await write(root, ".yggdrasill/board.json", JSON.stringify(board));
+    await commit(root, "Add a Node package");
+    const api = boardApi(store, root);
+    const statuses = async () => (await api.get()).features[0].samples.map(sample => sample.status);
+
+    const passing = await api.run();
+    expect(passing).toMatchObject({ exitCode: 0 });
+    expect(passing).not.toHaveProperty("reportProblem");
+    expect((await statuses()).slice(0, 3)).toEqual(["passed_unfalsified", "passed_unfalsified", "passed_unfalsified"]);
+    // From 24.12 on Node says which file a repeated name is in.
+    const repeated = passing.results.some(result => result.name === "repeated") ? "passed_unfalsified" : "untested";
+    expect((await statuses())[3]).toBe(repeated);
+
+    await write(root, "pkg/sum.mjs", "export const sum = (a, b) => a - b;\n");
+    await commit(root, "Break the sum");
+    expect(await api.run()).toMatchObject({ exitCode: 1 });
+    const broken = await api.get();
+    expect(broken.features[0].samples.map(sample => sample.status)).toEqual(["failed", "passed_unfalsified", "failed", repeated]);
+    expect(broken.features[0].samples[0].result).toMatchObject({ failureKind: "assertion" });
+
+    if (repeated === "untested") {
+      board.features[0].samples = board.features[0].samples.slice(3);
+      await write(root, ".yggdrasill/board.json", JSON.stringify(board));
+      await commit(root, "Link only the repeated name");
+      await api.run();
+      const { lastRun } = await api.get();
+      expect(lastRun?.reportProblem?.kind).toBe("unmatched");
+      expect(lastRun?.reportProblem?.text).toContain(`"repeated" (pkg/test/more.test.mjs, ${file})`);
+    }
+  });
+}, 30_000);
 
 test("JUnit ingestion falls back to unique suffix match against sample files and leaves ambiguous matches unresolved", async () => {
   await withRepository(async ({ root, store }) => {
