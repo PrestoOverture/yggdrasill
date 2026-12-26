@@ -6,6 +6,7 @@ import {
   type ProjectConversation, type ProjectSettings, type ProjectWaiting, type TaskOutcome, type TaskOutcomeCaughtBy,
   type WorkItem, type WorkItemCandidate, type WorkItemCandidateDiffFlags, type WorkItemMessage, type WorkItemReviewVerdict,
 } from "@ygg/protocol";
+import type { ProviderParts } from "../agents/provider-environment.js";
 import type { BoardUpkeep } from "../board/upkeep.js";
 import type { JUnitCase } from "../board/junit.js";
 import type { BoardVerificationRecord } from "../board/verification.js";
@@ -52,6 +53,8 @@ export type ProjectState = {
   settings: ProjectSettings;
   conversation: ProjectConversation;
   provider?: string;
+  /** What `provider` was made of. Missing until a configuration confirmed by an earlier version is found unchanged. */
+  providerParts?: ProviderParts;
   awaitingMessage?: boolean;
   turn?: CoordinatorTurn;
 };

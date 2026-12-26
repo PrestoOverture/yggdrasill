@@ -2,7 +2,7 @@ import { z } from "zod";
 import { agentChoiceSchema } from "./agent-settings.js";
 import { apiErrorSchema, clientMessageSchema, serverMessageSchema } from "./api.js";
 import {
-  approvalCardSchema, boardAnchorSchema, COORDINATOR_CONFIGURATION_CHANGED, conversationCardEntrySchema, conversationEntrySchema,
+  approvalCardSchema, boardAnchorSchema, COORDINATOR_CONFIGURATION_CHANGED, coordinatorConfigurationChangeSchema, conversationCardEntrySchema, conversationEntrySchema,
   conversationMessageEntrySchema, pendingDecisionEntrySchema, projectConversationSchema, projectSettingsSchema,
   taskRoutedCardSchema,
 } from "./project-conversation.js";
@@ -56,14 +56,22 @@ export const stopCoordinatorTurnResponseSchema = z.object({
   runningAcceptanceChecks: z.int().nonnegative(),
 });
 
+// As in the conversation: missing if the project was confirmed before the server kept the parts.
+const configurationChanges = z.array(coordinatorConfigurationChangeSchema).min(1).optional();
+
 /** Starting again without a new message. The request has no body. */
 export const startCoordinatorResponseSchema = z.object({ ...revision, conversation: projectConversationSchema });
 export const startCoordinatorRefusedSchema = apiErrorSchema.extend({
   code: z.enum(["coordinator_active", "no_waiting_messages", COORDINATOR_CONFIGURATION_CHANGED]),
+  /** Only with the code for a changed configuration. */
+  changes: configurationChanges,
 });
 
 /** Refuses a message, answer or redirect to the coordinator with 409. Selecting the same coordinator again confirms it. */
-export const coordinatorConfigurationChangedSchema = apiErrorSchema.extend({ code: z.literal(COORDINATOR_CONFIGURATION_CHANGED) });
+export const coordinatorConfigurationChangedSchema = apiErrorSchema.extend({
+  code: z.literal(COORDINATOR_CONFIGURATION_CHANGED),
+  changes: configurationChanges,
+});
 
 export const sendConversationMessageRequestSchema = z.strictObject({
   text: boundedMessageText,

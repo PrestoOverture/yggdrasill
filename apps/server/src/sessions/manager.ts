@@ -5,8 +5,8 @@ import {
   COORDINATOR_CONFIGURATION_CHANGED, DEFAULT_WORKER_AUTONOMY, type AgentEvent, type CreateSessionRequest, type EventEnvelope, type PermissionRequest,
   type ResolveApprovalRequest, type SessionInfo, type SessionStatus, type WorkerAutonomy,
 } from "@ygg/protocol";
-import { isProviderVariable, looksLikeCredential, looksLikeProviderSetting } from "../agents/provider-environment.js";
-import { isQuotaFailure, PROMPT_ERROR_PREFIX, spawnAcp } from "../agents/acp/adapter.js";
+import { isProviderVariable, looksLikeCredential, looksLikeProviderSetting, type ProviderParts } from "../agents/provider-environment.js";
+import { isQuotaFailure, PROMPT_ERROR_PREFIX, quotaReset, spawnAcp } from "../agents/acp/adapter.js";
 import { createRedactor } from "../agents/acp/updates.js";
 import { createProfileChecks } from "../profiles/checks.js";
 import { createAgentPolicy } from "../profiles/settings.js";
@@ -35,6 +35,8 @@ type ManagedSession = {
   onCreated?: (session: SessionInfo) => void;
   confirmedProvider?: { key: string; fingerprint: string };
 };
+/** The provider configuration of a profile. The fingerprint decides whether it changed, the parts say what did. */
+export type ProviderConfiguration = { agentId: string; fingerprint: string; parts: ProviderParts };
 type TurnResult = { stopReason: TurnEnd["stopReason"]; finalMessage: string; error?: string };
 
 export interface SessionManager {
@@ -42,6 +44,7 @@ export interface SessionManager {
   create(request: CreateSessionRequest, run?: RunSession): Promise<SessionInfo>;
   createManaged(request: CreateSessionRequest, options: ManagedSession): Promise<SessionInfo>;
   providerFingerprint(profileId: string, key: string): string;
+  providerConfiguration(profileId: string, key: string): ProviderConfiguration;
   shutdown(): Promise<void>;
   connected(sessionId: string): boolean;
   subscribe(listener: (envelope: EventEnvelope) => void): void;
@@ -90,7 +93,8 @@ type LiveSession = {
 type TurnEnd = Extract<AgentEvent, { kind: "turn_end" }>;
 const readOnlyKinds = new Set(["read", "search", "think", "fetch"]);
 const BACKGROUND_QUIET_MS = 3_000;
-const quotaDetails = (model: string) => ({ model, hint: "Choose another model in the profile", code: "choose_another_model" as const });
+const quotaDetails = (model: string, resetsAt?: string) =>
+  ({ model, hint: "Choose another model in the profile", code: "choose_another_model" as const, ...(resetsAt && { resetsAt }) });
 const MAX_FAILURE_REASON_CHARS = 500;
 
 function managedRole(session: SessionInfo): ManagedRole | undefined {
@@ -317,6 +321,15 @@ export function createSessionManager({
     // Everything the profile and agents.json set counts, whatever its name: an adapter may read it to reach the provider.
     const effective = [...providerEnv].sort(([a], [b]) => a.localeCompare(b));
     return createHmac("sha256", key).update(JSON.stringify({ agentId, command, args, effective })).digest("hex");
+  }
+
+  function providerParts({ agentId, command, args, providerEnv }: ReturnType<typeof launch>, key: string): ProviderParts {
+    const hash = (...part: unknown[]) => createHmac("sha256", key).update(JSON.stringify(part)).digest("hex");
+    return {
+      agent: hash("agent", agentId), command: hash("command", command, args),
+      // The name is part of the hash, so two variables with the same value don't show it.
+      variables: Object.fromEntries(providerEnv.map(([name, value]) => [name, hash("variable", name, value)])),
+    };
   }
 
   function workerAutonomyFor(session: SessionInfo): WorkerAutonomy | undefined {
@@ -593,7 +606,7 @@ export function createSessionManager({
         if (published && !stopping && get(id).status !== "closed") {
           const current = get(id);
           const quota = runtime && isQuotaFailure(failure.message, error);
-          if (quota && runtime) emit(id, { kind: "error", message: failure.message, quota: quotaDetails(runtime.model) });
+          if (quota && runtime) emit(id, { kind: "error", message: failure.message, quota: quotaDetails(runtime.model, quotaReset(error)) });
           transition(role && runtime ? { ...current, agentSessionId, mode: runtime.connection.mode } : current,
             "error", quota ? "quota" : failure.message);
         }
@@ -622,7 +635,7 @@ export function createSessionManager({
       emit(id, {
         kind: "error",
         message: reason ? `${PROMPT_ERROR_PREFIX}: ${reason}` : PROMPT_ERROR_PREFIX,
-        ...(quota && { quota: quotaDetails(runtime.model) }),
+        ...(quota && { quota: quotaDetails(runtime.model, quotaReset(error)) }),
       });
     }
 
@@ -765,6 +778,10 @@ export function createSessionManager({
     create, agents,
     createManaged: (request, options) => create(request, undefined, options.role === "coordinator", options),
     providerFingerprint: (profileId, key) => fingerprint(launch(profileId), key),
+    providerConfiguration(profileId, key) {
+      const config = launch(profileId);
+      return { agentId: config.agentId, fingerprint: fingerprint(config, key), parts: providerParts(config, key) };
+    },
     async shutdown() {
       stopping = true;
       const pending: Promise<unknown>[] = [checks.stop(), ...closing];

@@ -79,6 +79,37 @@ test("a changed coordinator configuration has one code on refusals and in the co
   expect(projectConversationSchema.safeParse({ projectId: "project", coordinator: { ...coordinator, errorCode: "other" } }).success).toBeFalse();
 });
 
+test("a changed coordinator configuration lists kinds and names of variables, and nothing else", () => {
+  const changes = [
+    { kind: "agent" }, { kind: "command" }, { kind: "address", name: "ANTHROPIC_BASE_URL", change: "changed" },
+    { kind: "account", name: "ANTHROPIC_API_KEY", change: "removed" }, { kind: "proxy", name: "HTTPS_PROXY", change: "added" },
+    { kind: "setting", name: "PLAIN", change: "changed" },
+  ];
+  const refusal = { error: "Coordinator configuration changed", code: "coordinator_configuration_changed", changes };
+  expect(coordinatorConfigurationChangedSchema.parse(refusal)).toEqual(refusal);
+  expect(startCoordinatorRefusedSchema.parse(refusal)).toEqual(refusal);
+  const conversation = (configurationChanges: unknown[]) => ({ projectId: "project", coordinator: {
+    profileId: "claude", sessionId: null, status: "closed", errorCode: refusal.code, configurationChanges,
+  } });
+  expect(projectConversationSchema.parse(conversation(changes))).toEqual(conversation(changes) as never);
+  for (const invalid of [[], [{ kind: "command", name: "npx" }], [{ kind: "address", name: "ANTHROPIC_BASE_URL" }],
+    [{ ...changes[2], value: "https://first.test" }]]) {
+    expect(coordinatorConfigurationChangedSchema.safeParse({ ...refusal, changes: invalid }).success).toBeFalse();
+    expect(projectConversationSchema.safeParse(conversation(invalid)).success).toBeFalse();
+  }
+});
+
+test("a quota error can say when the limit resets and since when it stands", () => {
+  const quota = { model: "small", hint: "Choose another model in the profile", resetsAt: "2026-12-26T12:00:00.000Z" };
+  expect(agentQuotaErrorSchema.parse(quota)).toEqual(quota);
+  expect(agentQuotaErrorSchema.safeParse({ ...quota, resetsAt: 1_798_286_400 }).success).toBeFalse();
+  const { resetsAt: _, ...legacy } = quota;
+  for (const quotaError of [legacy, quota, { ...quota, since: "2026-12-26T10:00:00.000Z" }]) {
+    const conversation = { projectId: "project", coordinator: { profileId: "claude", sessionId: null, status: "error", detail: "quota", quotaError } };
+    expect(projectConversationSchema.parse(conversation)).toEqual(conversation as never);
+  }
+});
+
 test("quota hints round-trip with and without a localization code", () => {
   const legacy = { model: "agent default", hint: "Choose another model in the profile" };
   const coded = { ...legacy, code: "choose_another_model" };

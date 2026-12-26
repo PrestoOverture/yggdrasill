@@ -1020,6 +1020,34 @@ export function AgentSettingsPanel({
           </details>
         )}
 
+        {viewModel.couldNotCheck.length > 0 && (
+          <details className="m8-agents-disclosure" data-agent-group="could-not-check" open>
+            <summary className="m8-agents-disclosure-summary">
+              {STRINGS.agents.couldNotCheckSummary(viewModel.couldNotCheck.length)}
+            </summary>
+            <ul className="m8-agents-disclosure-list">
+              {viewModel.couldNotCheck.map(entry => (
+                <li key={entry.profile.id} className="m8-agents-disclosure-row">
+                  <div className="m8-agents-disclosure-main">
+                    <span className="m8-agents-disclosure-name">{entry.displayName}</span>
+                    {entry.checking
+                      ? <AgentStatusBadge status="checking" />
+                      : <span className="m8-agent-check-failure">{entry.couldNotCheck!.text}</span>}
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-subtle"
+                    disabled={!onCheckProfile || entry.checking}
+                    onClick={() => handleRecheckProfile(entry.profile.id)}
+                  >
+                    {STRINGS.agents.recheck}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+
         {viewModel.unavailable.length > 0 && (
           <details className="m8-agents-disclosure" data-agent-group="unavailable">
             <summary className="m8-agents-disclosure-summary">

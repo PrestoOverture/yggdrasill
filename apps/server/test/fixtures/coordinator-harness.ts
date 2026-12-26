@@ -70,6 +70,8 @@ exec "${process.execPath}" "${fixture}" --m8-role=coordinator --models $modes
   let running: ReturnType<typeof startServer>;
   let socket: WebSocket | undefined;
   const frames: M8ServerMessage[] = [];
+  const received: string[] = [];
+  let clock = 0;
   const conversations = () => frames.flatMap(frame => frame.type === "m8_conversation" ? [frame.conversation] : []);
   function boot(inherited: Record<string, string> = {}) {
     store = openStore(join(dataDir, "ygg.db"));
@@ -81,7 +83,7 @@ exec "${process.execPath}" "${fixture}" --m8-role=coordinator --models $modes
         throw new Error("The stand-in npx was not found, so a session would download and start the real adapter");
       }
       running = startServer({ store, agentEnvironment: { ...testAgentEnvironment, HOME: home, ...inherited }, dataDir, port: 0,
-        containerEngine: new FakePackageEngine(), acceptanceOptions: { minFreeGb: 0 }, m8Timings: { tickMs: 0 } });
+        containerEngine: new FakePackageEngine(), acceptanceOptions: { minFreeGb: 0 }, m8Timings: { tickMs: 0, now: () => Date.now() + clock } });
     } finally {
       if (builtInCommands) process.env.PATH = previousPath;
     }
@@ -99,7 +101,9 @@ exec "${process.execPath}" "${fixture}" --m8-role=coordinator --models $modes
       method, headers: { Authorization: `Bearer ${running.token}`, Origin: origin, "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(6000),
     });
-    const data = response.status !== 204 ? await response.json() : undefined;
+    const text = await response.text();
+    received.push(text);
+    const data = response.status !== 204 ? JSON.parse(text) : undefined;
     if (response.status !== status) throw new Error(`${method} ${path} returned ${response.status}, expected ${status}: ${JSON.stringify(data)}`);
     return data;
   }
@@ -109,7 +113,7 @@ exec "${process.execPath}" "${fixture}" --m8-role=coordinator --models $modes
   const conversation = async () => (await history()).conversation;
 
   return {
-    project, path, startupGate, briefingGate, api, history, conversation,
+    project, path, dataDir, startupGate, briefingGate, api, history, conversation,
     get store() { return store; },
     get engine() { return running.m8; },
     async select(model?: string, id = profileId) {
@@ -139,6 +143,10 @@ exec "${process.execPath}" "${fixture}" --m8-role=coordinator --models $modes
     /** Every prompt any coordinator session received. */
     prompts: () => store.listSessions(project.id).filter(session => session.role === "coordinator").flatMap(session =>
       store.replayEvents(0, session.id).flatMap(({ event }) => event.kind === "user_message" ? [event] : [])),
+    /** Every response and frame as the server sent it. */
+    received,
+    /** Moves the project's clock, which a restart keeps, and runs the scheduler. */
+    advance(ms: number) { clock += ms; running.m8.tick(); },
     /** The conversation updates the client saw since `listen`. */
     conversations,
     async listen() {
@@ -147,6 +155,7 @@ exec "${process.execPath}" "${fixture}" --m8-role=coordinator --models $modes
       url.searchParams.set("token", running.token);
       socket = new WebSocket(url);
       socket.addEventListener("message", ({ data }) => {
+        received.push(String(data));
         const frame = m8ServerMessageSchema.safeParse(JSON.parse(data));
         if (frame.success) frames.push(frame.data);
       });
@@ -170,6 +179,10 @@ export const holdStartup = async (h: Harness) => {
 export const startupEntered = (h: Harness) => until("held startup", async () => await Bun.file(`${h.startupGate}.entered`).exists() || undefined);
 export const releaseStartup = (h: Harness) => rm(`${h.startupGate}.hold`);
 /** Every coordinator prompt fails with this API error, which also arrives as a reply, until `recoverTurns`. */
-export const failTurns = (h: Harness, reason = "API Error: 400 rejected") => writeFile(`${h.briefingGate}.fail`, reason);
+export async function failTurns(h: Harness, reason = "API Error: 400 rejected", data?: unknown) {
+  if (data === undefined) await rm(`${h.briefingGate}.fail-data`, { force: true });
+  else await writeFile(`${h.briefingGate}.fail-data`, JSON.stringify(data));
+  await writeFile(`${h.briefingGate}.fail`, reason);
+}
 export const recoverTurns = (h: Harness) => rm(`${h.briefingGate}.fail`);
 export const carrying = (h: Harness, seq: number) => h.prompts().filter(({ text }) => text.includes(`Person message ${seq}\n`));

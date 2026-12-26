@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentDef } from "@ygg/protocol";
+import { configurationChanges, variableKind } from "../src/agents/provider-environment.js";
 import { loadAgentRegistry } from "../src/agents/registry.js";
 import { createProfiles } from "../src/profiles/store.js";
 import { createSessionManager, type SessionManager } from "../src/sessions/manager.js";
@@ -61,6 +62,35 @@ for (const [agentId, baseUrl] of [["claude", "ANTHROPIC_BASE_URL"], ["codex", "O
     } finally { await h.close(); }
   });
 }
+
+test("a variable's kind comes from the agent's list, or else from its name", () => {
+  const expected = {
+    claude: {
+      address: ["ANTHROPIC_BASE_URL", "ANTHROPIC_FOUNDRY_RESOURCE", "AWS_ENDPOINT_URL_BEDROCK", "OWN_BASE_URL"],
+      account: ["ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS", "HOME", "CLAUDE_CONFIG_DIR", "AWS_PROFILE", "OWN_API_KEY"],
+      proxy: ["HTTPS_PROXY", "no_proxy"],
+      setting: ["CLAUDE_CODE_USE_BEDROCK", "VERTEX_REGION_CLAUDE_NEXT", "AWS_REGION", "PLAIN"],
+    },
+    codex: {
+      address: ["OPENAI_BASE_URL", "CODEX_OSS_PORT"], account: ["OPENAI_API_KEY", "CODEX_HOME", "SPIFFE_ENDPOINT_SOCKET"],
+      proxy: ["ALL_PROXY"], setting: ["CODEX_CONFIG", "MODEL_PROVIDER"],
+    },
+    gemini: { address: ["SOME_BASE_URL", "REDIS_HOST"], account: ["GEMINI_API_KEY", "GITHUB_TOKEN"], proxy: ["http_proxy"], setting: ["HOME", "PLAIN"] },
+  };
+  for (const [agentId, kinds] of Object.entries(expected)) for (const [kind, names] of Object.entries(kinds)) {
+    for (const name of names) expect({ agentId, name, kind: variableKind(agentId, name) }).toEqual({ agentId, name, kind } as never);
+  }
+});
+
+test("changes list the agent and the command first, and two variables that swap their values", () => {
+  const parts = { agent: "a", command: "c", variables: { PLAIN: "1", HTTPS_PROXY: "2", OPENAI_API_KEY: "3" } };
+  expect(configurationChanges("codex", parts, structuredClone(parts))).toEqual([]);
+  expect(configurationChanges("codex", parts, { agent: "b", command: "d", variables: { PLAIN: "2", HTTPS_PROXY: "1", OPENAI_BASE_URL: "4" } })).toEqual([
+    { kind: "agent" }, { kind: "command" }, { kind: "address", name: "OPENAI_BASE_URL", change: "added" },
+    { kind: "account", name: "OPENAI_API_KEY", change: "removed" }, { kind: "proxy", name: "HTTPS_PROXY", change: "changed" },
+    { kind: "setting", name: "PLAIN", change: "changed" },
+  ]);
+});
 
 describe("provider configuration", () => {
   let previousPath: string | undefined;

@@ -6,7 +6,7 @@ import {
   formatStartRefusal,
   type CoordinatorStartStore,
 } from "../state/coordinator-trouble.js";
-import { formatNotConfirmed } from "../state/coordinator-confirm.js";
+import { formatConfigurationChanges, formatNotConfirmed } from "../state/coordinator-confirm.js";
 import { AgentQuotaHint } from "./AgentQuotaHint.js";
 import { useCoordinatorConfirm } from "./ConfirmChangedCoordinator.js";
 
@@ -68,6 +68,23 @@ export function CoordinatorNotice({
         </div>
       );
     }
+    const coordinator = conversation?.coordinator;
+    if (placement === "note" && !disconnected && coordinator?.errorCode &&
+        (coordinator.status === "closed" || coordinator.status === "interrupted")) {
+      // A refused draft already says all of this.
+      if (confirm?.offered) return null;
+      const changes = formatConfigurationChanges(coordinator.configurationChanges, locale);
+      return (
+        <div className="m8-coordinator-inactive-note coordinator-notice" role="status" data-coordinator-trouble="changed">
+          <span className="m8-tone-dot" data-tone="warning" aria-hidden="true" />
+          <span className="coordinator-notice-copy">
+            <span>{confirm ? text.profileChanged(confirm.profileName) : text.configurationChanged}</span>
+            {changes && <span data-coordinator-changes>{changes}</span>}
+            <span>{text.nextMessageConfirms}</span>
+          </span>
+        </div>
+      );
+    }
     return <>{children}</>;
   }
 
@@ -104,6 +121,8 @@ export function CoordinatorNotice({
   const changedSentence = !countOnly && changed && confirm && (
     offersConfirm ? text.confirmSend(confirm.profileName) : text.profileChanged(confirm.profileName)
   );
+  const changes = changedSentence &&
+    formatConfigurationChanges(shown.changed ? shown.changes : confirm?.changes, locale);
   const settings = !countOnly && (
     <button
       type="button"
@@ -132,6 +151,7 @@ export function CoordinatorNotice({
         <span className="coordinator-notice-copy">
           <span>{text.waiting(shown.waiting)}</span>
           {changedSentence && <span>{changedSentence}</span>}
+          {changes && <span data-coordinator-changes>{changes}</span>}
           {refused}
         </span>
         {retry}
@@ -149,8 +169,10 @@ export function CoordinatorNotice({
     >
       <div className="m8-quota-error-copy">
         <strong>{shown.quota ? strings.coordinator.quotaExhaustedTitle : text.notRunningTitle}</strong>
+        {shown.quota && <AgentQuotaHint {...shown.quota} locale={locale} />}
         {countOnly ? null : changedSentence ? <span>{changedSentence}</span>
-          : shown.quota ? <AgentQuotaHint {...shown.quota} /> : shown.reason && <span>{shown.reason}</span>}
+          : shown.reason && <span>{shown.reason}</span>}
+        {changes && <span data-coordinator-changes>{changes}</span>}
         {shown.waiting > 0 && <span>{text.waiting(shown.waiting)}</span>}
         {refused}
       </div>

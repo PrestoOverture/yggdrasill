@@ -1,7 +1,9 @@
 import { createContext, useContext, useEffect, useRef, useSyncExternalStore } from "react";
+import type { CoordinatorConfigurationChange, ProjectCoordinator } from "@ygg/protocol";
 import { getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
 import { focusIfLost } from "../state/board-truth.js";
 import {
+  formatConfigurationChanges,
   formatNotConfirmed,
   type CoordinatorConfirmState,
   type CoordinatorConfirmStore,
@@ -12,6 +14,8 @@ export type CoordinatorConfirm = {
   projectId: string;
   /** The coordinator's profile, as the person knows it. Never an endpoint or an environment value. */
   profileName: string;
+  /** The project's coordinator as the conversation reports it. */
+  coordinator?: ProjectCoordinator | null;
 };
 
 export const CoordinatorConfirmContext = createContext<CoordinatorConfirm | null>(null);
@@ -24,6 +28,8 @@ export type CoordinatorConfirmControl = {
   profileName: string;
   state: CoordinatorConfirmState | undefined;
   confirming: boolean;
+  /** What changed: from the conversation while it reports the change, or else from the latest refusal. */
+  changes: readonly CoordinatorConfigurationChange[] | undefined;
   /** Some refused draft or request is on the screen with "Confirm and send". */
   offered: boolean;
   /** Confirms, then repeats the refused request. A repeat that fails says so itself. */
@@ -41,12 +47,13 @@ export function useCoordinatorConfirm(key: string): CoordinatorConfirmControl | 
   const isOffered = () => Boolean(context && context.store.offered(context.projectId));
   const offered = useSyncExternalStore(store?.subscribe ?? noSubscription, isOffered, isOffered);
   if (!context) return null;
-  const { projectId, profileName } = context;
+  const { projectId, profileName, coordinator } = context;
   const state = context.store.get(projectId, key);
   return {
     profileName,
     state,
     confirming: state?.status === "confirming",
+    changes: coordinator?.errorCode ? coordinator.configurationChanges : context.store.changes(projectId),
     offered,
     run: repeat => void context.store.run(projectId, key, repeat),
     clear: () => context.store.clear(projectId, key),
@@ -99,10 +106,12 @@ export function ConfirmChangedCoordinator({
     return <span className={`confirm-coordinator ${className}`} role="alert">{text.configurationChanged}</span>;
   }
 
+  const changes = formatConfigurationChanges(confirm.changes, locale);
   return (
     <span className={`confirm-coordinator ${className}`} data-confirm-coordinator={requestKey}>
       <span className="confirm-coordinator-copy" role="alert">
         <span>{text.confirmSend(confirm.profileName)}</span>
+        {changes && <span data-coordinator-changes>{changes}</span>}
         {confirm.state?.status === "not_confirmed" && (
           <span className="confirm-coordinator-failure">{formatNotConfirmed(confirm.state.reason, locale)}</span>
         )}

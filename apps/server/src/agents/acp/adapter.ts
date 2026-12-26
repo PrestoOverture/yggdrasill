@@ -81,6 +81,24 @@ export function isQuotaFailure(reason: string, error?: unknown): boolean {
     (typeof codexErrorInfo === "object" && codexErrorInfo !== null && Object.values(codexErrorInfo).some(hasQuotaCode));
 }
 
+const MAX_QUOTA_RESET_MS = 8 * 24 * 60 * 60_000;
+
+/**
+ * When a usage limit resets, from the data of a failed prompt. Claude's adapter sends `rateLimit` with a Unix time,
+ * Codex's an ISO time next to the pool that is used up. A time outside the next eight days is not believed.
+ */
+export function quotaReset(error: unknown, now = Date.now()): string | undefined {
+  if (!(error instanceof RequestError) || !error.data || typeof error.data !== "object") return;
+  const { rateLimit, resetsAt } = error.data as Record<string, unknown>;
+  const limit = rateLimit && typeof rateLimit === "object" ? rateLimit as Record<string, unknown> : { resetsAt };
+  // A short refusal by the API can come with the state of a plan limit that isn't reached. Its reset ends nothing.
+  if (typeof limit.status === "string" && limit.status.startsWith("allowed")) return;
+  const at = limit.resetsAt;
+  // Unix times are in seconds. One in milliseconds would lie thousands of years ahead.
+  const time = typeof at === "number" ? at < 1e11 ? at * 1000 : at : typeof at === "string" ? Date.parse(at) : NaN;
+  if (time > now && time <= now + MAX_QUOTA_RESET_MS) return new Date(time).toISOString();
+}
+
 type AcpMode = {
   currentId: string;
   available: { id: string; name: string; description?: string | null }[];

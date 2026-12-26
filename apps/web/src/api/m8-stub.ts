@@ -34,6 +34,7 @@ import {
   type BoardSceneM8RefreshResponse,
   type BoardView,
   type ConversationCardEntry,
+  type CoordinatorConfigurationChange,
   type ConversationEntry,
   type ConversationMessageEntry,
   type PendingDecisionEntry,
@@ -124,6 +125,14 @@ const DEMO_START_MS = 400;
 const DEMO_SLOW_START_MS = 10_000;
 const DEMO_ARRIVE_MS = 10_000;
 const DEMO_REFUSED_MODEL = "Could not start the coordinator: the agent refused the selected model.";
+const DEMO_QUOTA_RESET_MS = 60_000;
+const DEMO_CHANGES: CoordinatorConfigurationChange[] = [
+  { kind: "address", name: "ANTHROPIC_BASE_URL", change: "changed" },
+  { kind: "account", name: "ANTHROPIC_AUTH_TOKEN", change: "added" },
+  { kind: "proxy", name: "HTTPS_PROXY", change: "removed" },
+  { kind: "setting", name: "CLAUDE_CODE_USE_BEDROCK", change: "added" },
+  { kind: "setting", name: "PLAIN", change: "changed" },
+];
 const DEMO_CHANGED = "Coordinator configuration changed. Select the coordinator again to confirm the provider";
 
 const SHA_A = "a".repeat(40);
@@ -646,6 +655,18 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       }),
     ],
   ]);
+
+  /** Checks that failed. A check removes its entry unless it fails again. */
+  const failedChecks = new Map<string, ProfileCheckResult>(
+    boardOptions.agents !== "unchecked" ? [] : ([
+      ["default:claude", "Could not complete the isolated profile check"],
+      ["default:opencode", "Profile check timed out"],
+    ] as const).map(([profileId, error]) =>
+      [profileId, { profileId, auth: "unknown", mcp: false, checkedAt: seedCheckedAt, error }]),
+  );
+  let kimiAnswers = boardOptions.agents !== "unchecked";
+  if (!kimiAnswers) profileChecks.delete("default:kimi");
+  const listedChecks = () => [...new Map([...profileChecks, ...failedChecks]).values()];
 
   let appAgentSettingsRevision = 1;
   let appAgentSettings: AgentSettings = agentSettingsSchema.parse({
@@ -4229,11 +4250,14 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
     boardOptions.coordinator === "none" || boardOptions.coordinator === "offline" ? undefined : boardOptions.coordinator;
   /** The troubled coordinator's profile changed and nobody has confirmed it yet. */
   const profileChanged = (projectId: string) => projectId === TROUBLE_PROJECT && Boolean(trouble?.startsWith("changed"));
-  const refuseChanged = () => new ApiClientError(409, DEMO_CHANGED, "coordinator_configuration_changed");
+  const demoChanges = (): CoordinatorConfigurationChange[] | undefined =>
+    trouble === "changed-busy" ? undefined : DEMO_CHANGES.slice(0, trouble === "changed-wake" ? undefined : 2);
+  const refuseChanged = () => new ApiClientError(409, DEMO_CHANGED, "coordinator_configuration_changed", demoChanges());
   function seedCoordinatorTrouble(kind: DemoCoordinatorTrouble) {
     const conversation = conversationsByProject.get(TROUBLE_PROJECT)!;
     const { profileId, model } = conversation.coordinator!;
-    const stopped = kind.startsWith("waiting") || kind === "changed" || kind === "changed-busy";
+    const stopped = kind.startsWith("waiting") || (kind.startsWith("changed") && kind !== "changed-wake");
+    const changes = demoChanges();
     const waitingIds = kind.endsWith("-empty") ? [] : ["msg-waiting"];
     if (waitingIds.length) {
       const entries = getProjectEntries(TROUBLE_PROJECT);
@@ -4255,12 +4279,28 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
         sessionId: null,
         status: stopped ? "closed" : "error",
         ...(kind.startsWith("error") && { detail: DEMO_REFUSED_MODEL }),
-        ...(kind.startsWith("changed") && { detail: DEMO_CHANGED, errorCode: "coordinator_configuration_changed" as const }),
+        ...(kind.startsWith("changed") && {
+          detail: DEMO_CHANGED, errorCode: "coordinator_configuration_changed" as const,
+          ...(changes && { configurationChanges: changes }),
+        }),
         ...(kind.startsWith("quota") && {
-          quotaError: { model: model ?? profileId, hint: "Choose another model.", code: "choose_another_model" as const },
+          detail: "quota",
+          quotaError: {
+            model: model ?? profileId, hint: "Choose another model.", code: "choose_another_model" as const,
+            since: new Date(Date.now() - 20 * 60_000).toISOString(),
+            ...(kind === "quota-reset" && { resetsAt: new Date(Date.now() + DEMO_QUOTA_RESET_MS).toISOString() }),
+          },
         }),
       },
     });
+    if (kind === "quota-reset") {
+      setTimeout(() => {
+        const current = conversationsByProject.get(TROUBLE_PROJECT);
+        if (trouble !== "quota-reset" || current?.coordinator?.status !== "error") return;
+        trouble = "waiting";
+        moveCoordinator("closed", current.waitingMessageIds ?? []);
+      }, DEMO_QUOTA_RESET_MS);
+    }
   }
 
   /** Publishes the troubled coordinator's next state. */
@@ -4270,8 +4310,9 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
     extra: Partial<ProjectCoordinator> = {},
   ) {
     const conversation = conversationsByProject.get(TROUBLE_PROJECT)!;
-    const { detail: _detail, errorCode: _code, quotaError: _quota, activeTurnId: _turn, ...coordinator } =
-      conversation.coordinator!;
+    const {
+      detail: _detail, errorCode: _code, configurationChanges: _changes, quotaError: _quota, activeTurnId: _turn, ...coordinator
+    } = conversation.coordinator!;
     const next: ProjectConversation = {
       ...conversation,
       waitingMessageIds,
@@ -5804,7 +5845,7 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
     },
     async listProfileChecks() {
       return profileChecksResponseSchema.parse({
-        checks: [...profileChecks.values()],
+        checks: listedChecks(),
       }).checks;
     },
     async checkProfile(profileId, payload) {
@@ -5819,6 +5860,13 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       const parsed = checkProfileRequestSchema.parse(payload);
       const existing = profileChecks.get(profileId);
       const nowIso = new Date().toISOString();
+      if (profileId === "default:kimi" && !kimiAnswers) {
+        kimiAnswers = true;
+        throw new ApiClientError(502, "The agent did not answer");
+      }
+      const failed = failedChecks.get(profileId);
+      if (failed && profileId === "default:opencode") return { ...failed, checkedAt: nowIso };
+      failedChecks.delete(profileId);
       const next = profileCheckResultSchema.parse({
         profileId,
         auth: existing?.auth ?? "unknown",
@@ -6142,6 +6190,6 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
     connect,
     stubFiles,
     now: () => demoNow + (Date.now() - createdAtMs),
-    initialProfileChecks: [...profileChecks.values()],
+    initialProfileChecks: listedChecks(),
   };
 }

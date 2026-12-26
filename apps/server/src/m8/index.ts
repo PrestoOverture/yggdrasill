@@ -49,7 +49,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     hub.publishM8(frame);
     boardSignals.frame(frame);
     waitingSignals(frame);
-  }, timings.now, profileId => sessions.providerFingerprint(profileId, store.m8.providerKey));
+  }, timings.now, profileId => sessions.providerConfiguration(profileId, store.m8.providerKey));
   const { db, date, now } = projectState;
   const coordinator = createCoordinator(store, projectState, sessions, timings.wakeMs, reviewProgress, id => acceptance.readiness(id));
   const acceptance = createAcceptancePackages(store, engine, dataDir, (project, signal, chainId) => {
@@ -161,6 +161,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     for (const id of db.projectIds()) {
       const current = store.getProject(id);
       if (!current || current.id !== id) continue;
+      coordinator.endQuotaError(current);
       tasks.watchdog(current, timings);
       coordinator.pump(current);
     }

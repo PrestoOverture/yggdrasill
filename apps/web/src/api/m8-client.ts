@@ -6,6 +6,7 @@ import {
   apiErrorSchema,
   checksUnavailableConfirmationRequiredSchema,
   conversationMessageEntrySchema,
+  coordinatorConfigurationChangedSchema,
   landWorkItemRequestSchema,
   m8InvalidRequestBodySchema,
   messageWorkItemRequestSchema,
@@ -222,6 +223,7 @@ export function createHttpM8Client(token: string | null, options: HttpM8ClientOp
         response.status,
         formatErrorPayload(response.status, raw),
         extractErrorCode(raw),
+        coordinatorConfigurationChangedSchema.safeParse(raw).data?.changes,
       );
     }
     return raw;

@@ -1,6 +1,6 @@
 import type { AgentChoice, Project, ProjectCoordinator } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
-import { describeCoordinatorInactiveState } from "../state/m8-coordinator.js";
+import { describeCoordinatorInactiveState, formatLimitTime } from "../state/m8-coordinator.js";
 import type { ViewMode } from "../state/preferences.js";
 
 type MiddleHeaderProps = {
@@ -51,7 +51,10 @@ export function MiddleHeader({
   const inactiveCoordinator = disconnected ? null : describeCoordinatorInactiveState(coordinator);
   const trouble = !disconnected && coordinator?.status === "error" ? coordinator : null;
   const errorLabel = STRINGS.coordinatorTrouble.errorStatus;
-  const errorReason = trouble?.quotaError ? STRINGS.coordinator.quotaExhaustedTitle : trouble?.detail;
+  const resets = trouble?.quotaError?.resetsAt && formatLimitTime(trouble.quotaError.resetsAt, { reset: true });
+  const errorReason = trouble?.quotaError
+    ? `${STRINGS.coordinator.quotaExhaustedTitle}${resets ? ` · ${STRINGS.coordinator.quotaResetsLabel} ${resets}` : ""}`
+    : trouble?.detail;
   const effectiveChoice: AgentChoice | null =
     coordinatorChoice !== undefined
       ? coordinatorChoice

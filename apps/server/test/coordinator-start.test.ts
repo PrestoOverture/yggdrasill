@@ -53,7 +53,8 @@ sandboxTest("a start is refused with nothing waiting, while starting or active, 
 
     await h.api("PATCH", `/profiles/${profile.id}`, 200, { env: [{ key: "FIXTURE_ENDPOINT", value: "https://other.test", secret: false }] });
     const refusal = await h.api("POST", `${h.path}/start`, 409);
-    expect(refusal).toEqual({ code: "coordinator_configuration_changed", error: expect.stringContaining("configuration changed") });
+    expect(refusal).toEqual({ code: "coordinator_configuration_changed",
+      changes: [{ kind: "address", name: "FIXTURE_ENDPOINT", change: "added" }], error: expect.stringContaining("configuration changed") });
     expect(await h.conversation()).toMatchObject({ coordinator: { status: "error" }, waitingMessageIds: [sent.id] });
     expect(h.store.listSessions().filter(session => session.status !== "error")).toEqual([]);
 
@@ -455,5 +456,32 @@ sandboxTest("a message behind a failed turn starts by itself after a restart, an
     expect((await h.status("idle")).waitingMessageIds).toEqual([]);
     expect(carrying(h, failing.seq)).toHaveLength(1);
     expect(carrying(h, failing.seq)).toEqual(carrying(h, behind.seq));
+  } finally { await h.close(); }
+});
+
+sandboxTest("Claude Code and Codex can be chosen as coordinator after a failed check, and one of them starts", async () => {
+  const h = await harness();
+  try {
+    const profiles: string[] = [];
+    await writeFile(`${h.startupGate}.fail`, "");
+    for (const agentId of ["claude", "codex"]) {
+      const { id } = await h.api("POST", "/profiles", 201, { agentId, name: `Unchecked ${agentId}`,
+        env: [{ key: "FAKE_COORDINATOR_STARTUP_GATE", value: h.startupGate, secret: false }] });
+      profiles.push(id);
+      await holdStartup(h);
+      const check = h.api("POST", `/profiles/${id}/check`, 200);
+      await startupEntered(h);
+      await releaseStartup(h);
+      expect(await check).toMatchObject({ mcp: false, error: expect.any(String) });
+    }
+    expect((await h.api("GET", "/profiles/checks", 200)).checks).toHaveLength(2);
+    for (const id of profiles) {
+      const { settings } = await h.api("PATCH", "/settings/agents", 200, { orchestration: { coordinator: { profileId: id } } });
+      expect(settings.orchestration.coordinator).toMatchObject({ profileId: id });
+    }
+    await h.select(undefined, profiles[0]);
+    const sent = await h.send("Plan the export");
+    expect((await h.status("idle")).waitingMessageIds).toEqual([]);
+    expect(carrying(h, sent.seq)).toHaveLength(1);
   } finally { await h.close(); }
 });
