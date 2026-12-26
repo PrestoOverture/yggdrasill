@@ -12,7 +12,6 @@ Not decided and not scheduled. When one is picked, it becomes a change and leave
 - **Coordinator leftovers:** after Stop, nothing marks the message that won't be answered; a model once set on a profile can't be cleared ("Invalid model ID"); the header pill sometimes shows the raw model ID, and its tooltip can keep an old error; a failed turn shows a raw reason, also as a coordinator reply; the keyboard focus is lost after Stop, after saving a new model in the settings, and after a double click on a notice button; the briefing lists each waiting message twice.
 - **Small Board leftovers:** "More ▸ Unmapped" dims every feature, and a branch with no verified sample doesn't mention its unverified ones. More are at the end of `openspec/changes/archive/2026-12-25-board-truth-ui/acceptance/report-2.md`.
 
-- **Node's own test runner can't be linked.** `node --test` writes a JUnit report without file names, so a Board sample never matches it ("matches no sample"). It needs another way to find the file.
 - **A restart can ask to confirm an unchanged agent.** The check for a changed profile covers every inherited variable that looks like a credential, so a token that a terminal sets per session triggers it. Reviews wait until the person confirms. Narrowing it is a security decision.
 - **The quota banner stays** after a restart and after the limit has reset, until the coordinator starts again.
 - **Four Tasks at once can time out each other's tests**, which costs retries and a question.
