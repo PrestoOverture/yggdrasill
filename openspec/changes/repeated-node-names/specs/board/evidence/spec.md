@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Repeated names with one outcome
-When as many Node results share a full name as files declare it, and all ended the same way, the server SHALL give each file one of them. It leaves out what it can’t assign: durations, and messages that differ.
+When several files declare a full name, there are as many Node results of that name as declarations, and all ended the same way, the server SHALL give each file its share. It leaves out what it can’t assign: durations, and messages that differ.
 
 #### Scenario: Both pass
 - **WHEN** two files each declare “starts empty” and both results passed

@@ -12,7 +12,7 @@ A live server on a clone of `main` with a fresh data dir and `YGG_NO_FOLDER_PICK
 |---|---|---|
 | 1 | Open the Board. Click Run tests. | 3 results. All three samples pass. No problem is shown. |
 | 2 | Break the assertion in `b.test.js`. Click Run tests. Open both samples of "Lists". | 3 results, run failed. Neither sample is green or red; each says that the result can't be tied to its file. "Cart" stays green. A problem names "starts empty" and both files, and says what to do. |
-| 3 | Look at the Problems filter and the "Needs your attention" rail. | The problem is counted and readable in full. |
+| 3 | Look at the Problems filter and the "Needs your attention" rail. | Both show the problem, and the rail shows its text in full. The number on the filter counts features only (`web/board`), so it can stay 0. |
 | 4 | Break the assertion in `a.test.js` too, with a different expected value. Click Run tests. | Both samples are red. No made-up message: none is shown, or only one that fits both. |
 | 5 | Repair both. Remove both links of "Lists" from the Board file. Click Run tests. | 3 results, no problem. |
 | 6 | Break `b.test.js` again. Click Run tests. | The problem appears, although no sample is linked to the test. |

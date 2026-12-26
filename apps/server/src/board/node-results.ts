@@ -42,6 +42,7 @@ async function readScript(root: string, file: string) {
   }
 }
 
+/** The files that declare each name, once for each declaration. */
 async function declaringFiles(root: string, cwd: string, cases: readonly UnlocatedCase[]) {
   const titles = new Set(cases.flatMap(({ path }) => path));
   const files = gitFields(await git(cwd, "-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others", "--deduplicate",
@@ -67,7 +68,7 @@ async function declaringFiles(root: string, cwd: string, cases: readonly Unlocat
 
 const sameInAll = <T>(values: readonly T[]) => values.every(value => value === values[0]);
 
-/** As many results as files, all with one outcome: whichever belongs to which file, each file's test ended that way. */
+/** As many results as declarations, all with one outcome: whichever belongs to which file, each file's test ended that way. */
 function shareOutcome(results: readonly JUnitCase[], files: readonly string[]) {
   if (results.length !== files.length || !sameInAll(results.map(result => result.status)) ||
       !sameInAll(results.map(result => result.failureKind))) return;
@@ -95,7 +96,7 @@ export async function locateNodeCases(root: string, testCwd: string | undefined,
   for (const { result, path } of cases) {
     const names = path.map((_, level) => path.slice(0, path.length - level).join(" > "));
     const name = names.find(name => declared.has(name));
-    const owners = name === undefined ? undefined : declared.get(name);
+    const owners = name === undefined ? undefined : [...new Set(declared.get(name))];
     if (owners?.length === 1) result.file = owners[0];
     else if (owners) {
       result.candidates = owners;

@@ -118,6 +118,16 @@ test("results of a name in two files that ended the same way go to both files, w
   });
 });
 
+test("a name that one file declares twice needs a result for each declaration", async () => {
+  await withProject({ "a.test.js": 'test("one", () => {}); test("one", () => {});', "b.test.js": 'test("one", () => {});' }, async root => {
+    const files = async (count: number) =>
+      (await read(report(...Array.from({ length: count }, () => testcase("one"))), root)).cases.map(({ file }) => file);
+    // Two results can both come from a.test.js, in a run without b.test.js.
+    expect(await files(2)).toEqual([undefined, undefined]);
+    expect(await files(3)).toEqual(["a.test.js", "a.test.js", "b.test.js"]);
+  });
+});
+
 test("results of a name in two files that can't be told apart keep both candidate files and are explained", async () => {
   await withProject(nodeProject, async root => {
     for (const bodies of [["", failure("no")], ["", "<skipped/>"], [failure("no"), failure("no", "error")], [""], ["", "", ""]]) {
