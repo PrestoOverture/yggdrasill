@@ -1482,7 +1482,7 @@ export function App({
       workerEvents,
       workItems: activeM8State?.workItems ?? [],
       conversationEntries: activeM8State?.entries ?? [],
-      reviewLimit: reviewLimitText(activeM8State?.conversation?.coordinator),
+      reviewLimit: reviewLimitText(activeM8State?.conversation?.coordinator, { brief: true }),
       profiles,
       agents,
       profileChecksByProfileId,
@@ -1817,7 +1817,7 @@ export function App({
         selectedProjectId={selectedProjectId}
         taskGroups={taskGroups}
         conversationEntries={activeM8State?.entries ?? []}
-        reviewLimit={reviewLimitText(activeM8State?.conversation?.coordinator)}
+        reviewLimit={reviewLimitText(activeM8State?.conversation?.coordinator, { brief: true })}
         selectedTaskId={rightPanel?.kind === "task" ? rightPanel.taskId : null}
         selectedFilePath={rightPanel?.kind === "file" ? rightPanel.filePath : null}
         sidebarMode={shellLayout.sidebarMode}

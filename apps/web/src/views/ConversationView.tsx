@@ -638,7 +638,7 @@ export function ConversationView({
     [profileChecksByProfileId],
   );
 
-  const reviewLimit = reviewLimitText(conversation?.coordinator);
+  const reviewLimit = reviewLimitText(conversation?.coordinator, { brief: true });
   const timeline = useMemo(
     () =>
       buildConversationTimeline({

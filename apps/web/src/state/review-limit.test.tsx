@@ -19,6 +19,7 @@ const at = new Date();
 at.setHours(14, 20, 0, 0);
 const resetsAt = at.toISOString();
 const label = { en: "Review waits for the usage limit, until 14:20", zh: "审查等额度恢复，14:20 后继续" };
+const brief = { en: "Review waits until 14:20", zh: "14:20 后审查" };
 const limited: ProjectCoordinator = {
   profileId: "default:claude", sessionId: "s", status: "error", detail: "quota",
   quotaError: { model: "opus", hint: "Choose another model.", code: "choose_another_model", resetsAt },
@@ -48,9 +49,10 @@ const refused = (item: WorkItem) =>
 describe("a review that waits for the usage limit", () => {
   test("has a text only for a quota error with a reset time, with the banner's time", () => {
     for (const locale of LOCALES) {
-      expect(reviewLimitText(limited, locale)).toBe(label[locale]);
+      expect(reviewLimitText(limited, { locale })).toBe(label[locale]);
+      expect(reviewLimitText(limited, { locale, brief: true })).toBe(brief[locale]);
       const later = new Date(Date.now() + 3 * 24 * 60 * 60_000).toISOString();
-      expect(reviewLimitText({ ...limited, quotaError: { ...limited.quotaError!, resetsAt: later } }, locale))
+      expect(reviewLimitText({ ...limited, quotaError: { ...limited.quotaError!, resetsAt: later } }, { locale }))
         .toContain(formatLimitTime(later, { reset: true, locale })!);
     }
     const { resetsAt: _resetsAt, ...unknown } = limited.quotaError!;
@@ -78,19 +80,19 @@ describe("a review that waits for the usage limit", () => {
     test(`the Task panel, sidebar and conversation say so without an animation (${locale})`, async () => {
       setUiLocale(locale);
       const { task, workItems, history } = await demo();
-      const reviewLimit = reviewLimitText(limited);
+      const reviewLimit = reviewLimitText(limited, { brief: true });
       const panel = renderToStaticMarkup(
         <TaskPanel workItem={task} detail={null} detailLoading={false} detailError={null} workerEvents={[]} onBoardMode={false} workItems={workItems} profiles={[]} reviewLimit={reviewLimit} activeTab="thread"
           onChangeTab={() => {}} onClose={() => {}} onSendMessage={async () => {}} onCancel={async () => {}} onDiscard={async () => {}}
           onRebaseRetest={async () => {}} onLand={async () => ({ status: "accepted" })} cardCallbacks={callbacks}
           connectionStatus="Connected" isDemoMode messageDraft="" onChangeMessageDraft={() => {}} />);
-      expect(text(panel)).toContain(label[locale]);
+      expect(text(panel)).toContain(brief[locale]);
 
       const sidebar = renderToStaticMarkup(
         <SidebarContent projects={[]} selectedProjectId="records" taskGroups={groupWorkItemsForSidebar(workItems)} reviewLimit={reviewLimit}
           selectedTaskId={null} selectedFilePath={null} onSelectProject={() => {}} onOpenAddProject={() => {}} onSelectTask={() => {}}
           onSelectFile={() => {}} onOpenSettings={() => {}} onCollapse={() => {}} connectionStatus="Connected" isDemoMode files={[]} />);
-      expect(text(sidebar).split(label[locale])).toHaveLength(3);
+      expect(text(sidebar).split(brief[locale])).toHaveLength(3);
 
       const row = (item: WorkItem) => {
         const found = buildConversationTimeline({
@@ -99,22 +101,22 @@ describe("a review that waits for the usage limit", () => {
         if (!found) throw new Error("no Task row");
         return found;
       };
-      expect(row(task)).toMatchObject({ statusLabel: label[locale], tone: "queued", animated: false });
-      expect(row({ ...task, pendingMerge: { clickedAt: resetsAt } } as WorkItem).statusLabel).toBe(label[locale]);
+      expect(row(task)).toMatchObject({ statusLabel: brief[locale], tone: "queued", animated: false });
+      expect(row({ ...task, pendingMerge: { clickedAt: resetsAt } } as WorkItem).statusLabel).toBe(brief[locale]);
       expect(row(blocked(task)).statusLabel).toBe(getStrings(locale).approvalContext.reviewWaitingForApproval);
       expect(row(refused(task))).toMatchObject({ statusLabel: getStrings(locale).legibility.states.reviewingMergeRefused, animated: false });
       const html = renderToStaticMarkup(
         <ConversationTaskRow row={row(task)} workItem={task} disconnected={false} landBusy={false} landConfirmation={null}
           onOpenTask={() => {}} onLandClick={() => {}} onConfirmLand={() => {}} onCancelLand={() => {}} />);
       expect(html).toContain('data-task-animated="false"');
-      expect(text(html)).toContain(label[locale]);
+      expect(text(html)).toContain(brief[locale]);
     });
 
     test(`the Board says so with and without a feature (${locale})`, async () => {
       setUiLocale(locale);
       const { scene, workItems } = await demo();
       const workItemsById = new Map(workItems.map(item => [item.id, item]));
-      const reviewLimit = reviewLimitText(limited, locale);
+      const reviewLimit = reviewLimitText(limited, { locale });
       // The scene can be a moment older than the coordinator's error.
       for (const entry of scene.m8!.withoutFeature!) entry.executing = true;
       const shared = {

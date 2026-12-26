@@ -836,6 +836,7 @@ export const STRINGS_EN = {
     messageBoxPlaceholder: "Message this Task directly… (Enter to send, Shift+Enter for newline)",
     readyFollowupNote: "Sending a follow-up to a ready Task clears its current candidate and starts a new turn.",
     reviewWaitsForLimit: (time: string) => `Review waits for the usage limit, until ${time}`,
+    reviewWaitsUntil: (time: string) => `Review waits until ${time}`,
     reviewingFollowupNote:
       "Sending a follow-up to a Task under review supersedes the review and starts a new turn.",
     diffEmpty: "No diff patch available yet.",
@@ -870,10 +871,10 @@ export const STRINGS_EN = {
     landNotReadyNote: (state: string) =>
       `Merging is available when the Task is ready (currently ${formatTaskStateEn(state)}).`,
     landReviewingNote:
-      "Coordinator review is still in progress. You can still merge this candidate after confirming.",
+      "The coordinator hasn't finished its review. You can still merge this candidate after confirming.",
     landUnreviewedConfirmTitle: "Not reviewed yet — Merge anyway?",
     landUnreviewedConfirmBody: (shortSha: string) =>
-      `Coordinator review is still in progress for candidate ${shortSha}. Confirm merging without waiting for a review verdict.`,
+      `The coordinator hasn't reviewed candidate ${shortSha} yet. Confirm merging without waiting for a review verdict.`,
     landUnreviewedConfirmProceed: "Merge anyway",
     landChecksUnavailableConfirmTitle: "Confirm Merge without checks",
     landChecksUnavailableConfirmBody:
@@ -2279,6 +2280,7 @@ export const STRINGS_ZH: StringsCatalog = {
     messageBoxPlaceholder: "直接给此任务发消息…（Enter 发送，Shift+Enter 换行）",
     readyFollowupNote: "向已就绪任务追加消息会清除当前候选提交并开始新一轮执行。",
     reviewWaitsForLimit: (time: string) => `审查等额度恢复，${time} 后继续`,
+    reviewWaitsUntil: (time: string) => `${time} 后审查`,
     reviewingFollowupNote: "向审查中的任务追加消息会取代当前审查并开始新一轮执行。",
     diffEmpty: "暂无差异补丁。",
     diffStatHeading: "改动统计",
@@ -2310,10 +2312,10 @@ export const STRINGS_ZH: StringsCatalog = {
       `目标分支已前进 ${count} 次提交，建议合并前先变基并重新测试。`,
     landNotReadyNote: (state: string) =>
       `仅当任务就绪时才能合并（当前状态：${formatTaskStateZh(state)}）。`,
-    landReviewingNote: "主 Agent 仍在审查中。你仍可在确认后合并此候选提交。",
+    landReviewingNote: "主 Agent 还没审查完。你仍可在确认后合并此候选提交。",
     landUnreviewedConfirmTitle: "尚未审查 — 仍要合并？",
     landUnreviewedConfirmBody: (shortSha: string) =>
-      `主 Agent 仍在审查候选提交 ${shortSha}。确认不等待审查结论直接合并。`,
+      `主 Agent 还没审查完候选提交 ${shortSha}。确认不等待审查结论直接合并。`,
     landUnreviewedConfirmProceed: "仍要合并",
     landChecksUnavailableConfirmTitle: "确认无检查直接合并",
     landChecksUnavailableConfirmBody: "此候选提交未运行自动化检查。确认在没有检查的情况下合并。",

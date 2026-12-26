@@ -37,3 +37,11 @@ Step 9 shots, 1280 px: [conversation](shots/9-zh-initial-1280.png), [panel](shot
 4. **The "Reviewing" timer includes the wait:** right after the reset the row said "Reviewing 4m 12s" for a review that took about a second.
 5. **Older, seen on the way:** at 400 px the Board's "Move" button covers the feature name, so a tap on "Notes" opens the move dialog, which is in English also in Chinese ("Move “Notes”"); branch and feature names are squeezed to "p.", "C…". [shot](shots/9-zh-board-400.png)
 6. **Older:** the sidebar and Ready list show "Checks unavailable" for #3 and don't say that it wasn't reviewed.
+
+## Verdict (Claude, after review)
+
+**Accepted after one fix.** Steps 1 and 9 and problem 2: lists, the Task row and the panel's label now say "Review waits until 01:31" ("01:31 后审查"), about two thirds of the cut length; tests cover both languages. The new text is looked at in the browser with the acceptance of `conversation-and-narrow-leftovers`.
+
+- Problem 1: the Merge tab and the confirmation now say that the review isn't finished, which is true in both cases.
+- Problems 3, 4 and 6 are in `openspec/ideas.md`.
+- Problem 5 and the English "No samples yet." went into `conversation-and-narrow-leftovers`.

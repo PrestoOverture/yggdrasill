@@ -25,7 +25,7 @@ Without a reset time nobody knows how long it takes, so the candidate goes to Re
 
 ## What the person sees
 
-No protocol change. The web app knows the coordinator's quota error with its reset time and the Task's state. A Task in review shows "Review waits for the usage limit, until 14:20" ("审查等额度恢复，14:20 后继续") in place of "Reviewing", without the running animation. An approval it waits for comes first. The time uses the same format as the quota banner.
+No protocol change. The web app knows the coordinator's quota error with its reset time and the Task's state. A Task in review shows "Review waits for the usage limit, until 14:20" ("审查等额度恢复，14:20 后继续") in place of "Reviewing", without the running animation. An approval it waits for comes first. The time uses the same format as the quota banner. Lists, the Task row and the panel's label have little room, so they say "Review waits until 14:20" ("14:20 后审查"); the banner next to them gives the reason.
 
 ## Codex's spend limits
 

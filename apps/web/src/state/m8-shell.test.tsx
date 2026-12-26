@@ -3491,7 +3491,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       />,
     );
     expect(reviewingPanelHtml).toContain(STRINGS.approvalContext.reviewWaitingForApproval);
-    expect(reviewingPanelHtml).toContain(STRINGS.task.landReviewingNote);
+    expect(reviewingPanelHtml).toContain(STRINGS.task.landReviewingNote.replace("'", "&#x27;"));
     expect(reviewingPanelHtml).toContain(STRINGS.task.actions.land);
     expect(reviewingPanelHtml).not.toContain("m8-review-verdict-row");
     expect(

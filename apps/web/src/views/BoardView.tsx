@@ -2878,7 +2878,7 @@ export function BoardView({
     onOpenAgentSettings: () => onOpenAgentSettings?.(),
     waitingIds: heldMessageIds(conversation),
   };
-  const reviewLimit = reviewLimitText(conversation?.coordinator, uiLocale);
+  const reviewLimit = reviewLimitText(conversation?.coordinator, { locale: uiLocale });
   const publication = buildBoardPublication(scene, uiLocale);
   const checkHealth = buildCheckHealthView(scene, uiLocale);
   const toggleFilter = (key: BoardFilterKey) => setActiveFilter(prev => toggleBoardFilter(prev, key));

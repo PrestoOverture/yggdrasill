@@ -24,3 +24,5 @@ Rejected: a wide map that scrolls sideways, since a name and its branch are then
 ## Known server messages
 
 The web app already translates errors with a code. The message about the missing base commit has no code, so its exact text is mapped, in the same place as the other known texts.
+
+The Move dialog and "No samples yet." have English texts of their own. They move to the catalogue; the second one also stands next to its Chinese twin, so one of the two goes.
