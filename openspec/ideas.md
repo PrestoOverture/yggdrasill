@@ -9,7 +9,6 @@ Not decided and not scheduled. When one is picked, it becomes a change and leave
 ## Found in use, not planned yet
 
 - **A commit made outside the app** turns the Board's badge amber only after the Board is loaded again.
-- **Coordinator leftovers:** after Stop, nothing marks the message that won't be answered; a model once set on a profile can't be cleared ("Invalid model ID"); the header pill sometimes shows the raw model ID, and its tooltip can keep an old error; a failed turn shows a raw reason, also as a coordinator reply; the keyboard focus is lost after Stop, after saving a new model in the settings, and after a double click on a notice button; the briefing lists each waiting message twice.
 - **Small Board leftovers:** "More ▸ Unmapped" dims every feature, and a branch with no verified sample doesn't mention its unverified ones. More are at the end of `openspec/changes/archive/2026-12-25-board-truth-ui/acceptance/report-2.md`.
 
 - **Leftovers of results that can't be tied to a file:** a sample's history doesn't show such a run, so its newest entry can still say "passed"; the Problems filter dims the affected feature and counts 0.
@@ -17,7 +16,7 @@ Not decided and not scheduled. When one is picked, it becomes a change and leave
 - **Four Tasks at once can time out each other's tests**, which costs retries and a question.
 - **What an Autonomous worker can still reach:** the network, Keychain items that command-line tools stored, and the command lines of other processes.
 - **Merge leftovers:** a Task whose merge was taken back leaves the tray and the Board rail until its checks end. Links to tests made after the last merge are committed with the next one.
-- **Small conversation leftovers:** failed checks show terminal colour codes; a very long command can't be collapsed in the Task thread; the model reads "opus" after a reload; a Task in Ask mode says "Ask (default)"; the answer to a `#n` message appears late in the conversation; "Agent default" doesn't name the model; a half-written message is recognised as sent by its text only; "Ask an agent" leaves the Board.
+- **Small conversation leftovers:** failed checks show terminal colour codes; a very long command can't be collapsed in the Task thread; a Task in Ask mode says "Ask (default)"; the answer to a `#n` message appears late in the conversation; a half-written message is recognised as sent by its text only; "Ask an agent" leaves the Board.
 - **The Board at 400 px** has overlapping feature names, and its Working filter doesn't count Tasks without a feature.
 
 Other smaller findings from 2026-12-23 are under Findings in `openspec/changes/archive/2026-12-23-migrate-docs-to-specs/coverage/`.
