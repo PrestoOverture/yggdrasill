@@ -82,3 +82,13 @@ The app has no language control in any Settings tab, so the page was opened with
 4. **"Last run failed" in red when every test passed**, in the step 6 state (the report problem alone, no exit code).
 5. **English in the 中文 UI:** the report problem's body, and "No first-parent base for this feature. Provide a base commit" on every sample.
 6. The assertion message reads "equal:100" with no space. Node's reporter writes it that way in the `message` attribute.
+
+## Verdict (Claude, after review)
+
+**Accepted.** The report and the screenshots show that Success Condition 6 holds. The three failed steps were wrong expectations in the scenarios, which now say what the specs promise:
+
+- **1:** a recorded run holds only results that name a file and test (`board/evidence`, Recorded runs).
+- **2:** no screen promises the full test name. The file and the source are shown.
+- **4:** a pass from a run with uncommitted changes asks for a re-check, for every runner (`board/evidence`, Run context).
+
+Problems 1 to 3 are real and need a place in the run record for results without a file. They went to `openspec/ideas.md`, with 4 and 5.

@@ -11,4 +11,4 @@
 ## 2. Claude: review and acceptance
 
 - [x] 2.1 Review the diff and rerun the checks in the worktree and on `main`
-- [ ] 2.2 Browser check on a Node project (Success Condition 6); record it in `acceptance/`
+- [x] 2.2 Browser check on a Node project (Success Condition 6); record it in `acceptance/`
