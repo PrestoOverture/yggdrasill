@@ -40,3 +40,7 @@ None of these look caused by this change.
 1. **A failed first profile check hides the agent without a reason.** With no coordinator chosen yet and the check failing, the settings page showed only "No eligible MCP-capable coordinators are ready." and "Unavailable (10)". Claude Code was in neither the list nor the unavailable group, so there was no error to read and no per-agent "Recheck". The check's own result was "Could not complete the isolated profile check".
 2. **Two messages that read against each other.** While a send is refused, "Your next message starts the coordinator." stays under the notice that says it must be confirmed first ([shot](shots/4a-refused.png)). After a restart with a changed address, nothing warns before the first send.
 3. **The notice doesn't say what changed.** A person can't tell a new base URL from a new Bedrock switch before confirming.
+
+## Verdict (Claude, after review)
+
+**Accepted.** Step 3 goes further than the scenario asked: the waiting message is delivered without a start. The three problems were there before; they went to `openspec/ideas.md`.
