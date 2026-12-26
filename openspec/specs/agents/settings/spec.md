@@ -172,7 +172,7 @@ For a failed agent prompt the server SHALL prefer a specific ACP diagnostic, the
 - **THEN** the recorded error fits the limit and hides the secret
 
 ### Requirement: Quota failures
-When a prompt failure indicates a quota, rate or credit limit, the server SHALL identify it as such, report the chosen model or agent default and suggest choosing another model in the profile.
+When a prompt failure indicates a quota, rate or credit limit, the server SHALL identify it as such, report the chosen model or agent default and suggest choosing another model in the profile. It includes when the limit resets if the adapter reports a plausible time.
 
 #### Scenario: Credits depleted
 - **WHEN** the adapter reports exhausted usage credits
@@ -181,6 +181,10 @@ When a prompt failure indicates a quota, rate or credit limit, the server SHALL 
 #### Scenario: Ordinary failure
 - **WHEN** the adapter reports an unrelated prompt error
 - **THEN** the error omits quota guidance
+
+#### Scenario: Known reset
+- **WHEN** the adapter reports a usage limit that resets in two hours
+- **THEN** the error includes that time
 
 ### Requirement: First worker
 When the person chooses a project's first coordinator and no worker choice was ever saved for it or in the defaults, the server SHALL also save that profile and model as the project's worker, if it can be one. The first coordinator chosen in the defaults SHALL become the default worker by the same rule.
