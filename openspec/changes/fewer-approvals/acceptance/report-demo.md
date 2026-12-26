@@ -23,3 +23,15 @@ Cause: `apps/web/src/i18n/strings.ts:2150`, `taskConfirmationQuestion` says `Tas
 - With `setup=new`: if the person first picks a coordinator in **App defaults** (workers never saved), new projects inherit it, and picking another coordinator in such a project adds no worker. It stays "Coordinator only". `apps/server/src/m8/coordinator.ts:178-181` has the same condition (`!from`) as the stub; not checked on a live server. It matches the spec's words ("first coordinator"), but may not be what is wanted.
 - A never-saved worker list reads "Coordinator only — No workers are configured", although the first coordinator of a project will add one.
 - At 400 px the Board tree is unreadable: names are squeezed into a narrow column and overlap (`demo-d5-400-board.jpg`). No step of this change covers it.
+
+## Rerun
+
+2026-12-26 on commit `ee26963`, same setup, demo only. **Both pass.**
+
+| Check | Result | What the screen showed | Shots |
+|---|---|---|---|
+| First default coordinator | pass | No demo URL starts without a default coordinator, so with `setup=new` it was cleared in App defaults ("Choose coordinator", saved) and then chosen. Codex and, in a second run, Claude Code appear as App default worker, and New Project has the same coordinator and worker | `demo-rerun-defaults-first.jpg`, `demo-rerun-newproj-first.jpg` |
+| "Coordinator only" saved on purpose | pass | Worker removed and saved, coordinator cleared, then chosen again: App defaults and New Project still say "Coordinator only" | `demo-rerun-defaults-only.jpg`, `demo-rerun-newproj-only.jpg` |
+| D5 wording | pass | "要再创建一个任务“…”吗？" in the tray (1440 px light, 400 px dark), the Board rail and the settled line "问：… — 答：已确认" | `demo-rerun-zh-tray.jpg`, `demo-rerun-zh-rail.jpg`, `demo-rerun-zh-400.jpg` |
+
+The server side of the first-default fix (`apps/server/src/http/agent-routes.ts`) is not exercised by the demo.
