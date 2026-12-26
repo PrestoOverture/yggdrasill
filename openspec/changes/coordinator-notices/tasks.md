@@ -9,10 +9,10 @@
 
 ## 2. Gemini: web
 
-- [ ] 2.1 The changes in the composer's notice, the coordinator notice, the cards and the Board; no contradicting note
-- [ ] 2.2 The reset time or start time in the quota banner
-- [ ] 2.3 Agents whose check failed in Settings → Agents
-- [ ] 2.4 Demo states for all three, tests for Success Conditions 5 and 6, and the full checks; all green
+- [x] 2.1 The changes in the composer's notice, the coordinator notice, the cards and the Board; no contradicting note
+- [x] 2.2 The reset time or start time in the quota banner
+- [x] 2.3 Agents whose check failed in Settings → Agents
+- [x] 2.4 Demo states for all three, tests for Success Conditions 5 and 6, and the full checks; all green
 
 ## 3. Claude: review and acceptance
 

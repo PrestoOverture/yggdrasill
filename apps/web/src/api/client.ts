@@ -37,6 +37,7 @@ import {
   type BoardView,
   type BrowserSession,
   type CheckProfileRequest,
+  type CoordinatorConfigurationChange,
   type CreatePresetRequest,
   type CreateProfileRequest,
   type CreateSessionRequest,
@@ -81,12 +82,15 @@ import {
 export class ApiClientError extends Error {
   readonly status: number;
   readonly code?: string;
+  /** What changed in the coordinator's configuration, when that is why the server refused. */
+  readonly changes?: readonly CoordinatorConfigurationChange[];
 
-  constructor(status: number, message: string, code?: string) {
+  constructor(status: number, message: string, code?: string, changes?: readonly CoordinatorConfigurationChange[]) {
     super(message);
     this.name = "ApiClientError";
     this.status = status;
     this.code = code;
+    this.changes = changes;
   }
 }
 

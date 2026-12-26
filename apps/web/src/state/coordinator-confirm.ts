@@ -3,6 +3,7 @@
 
 import {
   COORDINATOR_CONFIGURATION_CHANGED,
+  type CoordinatorConfigurationChange,
   type ProjectSettings,
   type SelectCoordinatorResponse,
 } from "@ygg/protocol";
@@ -11,6 +12,50 @@ import { getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
 
 export function isCoordinatorChanged(error: unknown): boolean {
   return (error as { code?: unknown } | null)?.code === COORDINATOR_CONFIGURATION_CHANGED;
+}
+
+type Changes = readonly CoordinatorConfigurationChange[];
+
+const SHOWN_CHANGES = 3;
+
+/** What changed in plain words, with the names of variables. Null when the server has no list. */
+export function formatConfigurationChanges(
+  changes: Changes | undefined,
+  locale: UiLocale = getUiLocale(),
+): string | null {
+  if (!changes?.length) return null;
+  const text = getStrings(locale).coordinatorTrouble;
+  const items = changes.slice(0, SHOWN_CHANGES).map(change => "name" in change
+    ? text.changedVariable(text.changeKinds[change.kind], change.name, change.change)
+    : text.changeKinds[change.kind]);
+  return text.whatChanged(items, changes.length - items.length);
+}
+
+type RefusingClient = Pick<
+  M8Client, "sendConversationMessage" | "answerQuestionCard" | "reassignWorkItem" | "startCoordinator"
+>;
+
+/** The same client. Every refusal because of a changed coordinator is also told to `refused`, with what changed. */
+export function watchChangedCoordinator<T extends RefusingClient>(
+  client: T,
+  refused: (projectId: string, changes: Changes | undefined) => void,
+): T {
+  const watch = <A extends unknown[], R>(call: (projectId: string, ...rest: A) => Promise<R>) =>
+    async (projectId: string, ...rest: A): Promise<R> => {
+      try {
+        return await call(projectId, ...rest);
+      } catch (error) {
+        if (isCoordinatorChanged(error)) refused(projectId, (error as { changes?: Changes }).changes);
+        throw error;
+      }
+    };
+  return {
+    ...client,
+    sendConversationMessage: watch(client.sendConversationMessage),
+    answerQuestionCard: watch(client.answerQuestionCard),
+    reassignWorkItem: watch(client.reassignWorkItem),
+    startCoordinator: watch(client.startCoordinator),
+  };
 }
 
 /** Selects the coordinator the project already has, which is what confirms its changed profile. */
@@ -46,6 +91,7 @@ export function createCoordinatorConfirmStore(confirm: (projectId: string) => Pr
   const confirmations = new Map<string, Promise<void>>();
   const id = (projectId: string, key: string) => `${projectId}\n${key}`;
   const offers = new Map<string, number>();
+  const refusals = new Map<string, Changes | undefined>();
   const notify = () => {
     for (const listener of listeners) listener();
   };
@@ -59,7 +105,9 @@ export function createCoordinatorConfirmStore(confirm: (projectId: string) => Pr
   const confirmOnce = (projectId: string) => {
     let running = confirmations.get(projectId);
     if (!running) {
-      running = confirm(projectId).finally(() => confirmations.delete(projectId));
+      running = confirm(projectId)
+        .then(() => void refusals.delete(projectId))
+        .finally(() => confirmations.delete(projectId));
       confirmations.set(projectId, running);
     }
     return running;
@@ -70,6 +118,12 @@ export function createCoordinatorConfirmStore(confirm: (projectId: string) => Pr
       return () => void listeners.delete(listener);
     },
     snapshot: () => entries,
+    /** What the project's latest refusal listed. */
+    refused(projectId: string, changes: Changes | undefined) {
+      refusals.set(projectId, changes);
+      notify();
+    },
+    changes: (projectId: string) => refusals.get(projectId),
     /** A place that offers the confirmation counts itself while it is shown. Returns the release. */
     offer(projectId: string): () => void {
       const count = (change: number) => {

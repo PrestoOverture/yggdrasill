@@ -152,7 +152,7 @@ import { jumpToApprovalCard } from "./views/approval-jump.js";
 import { BoardView } from "./views/BoardView.js";
 import { createCoordinatorRequestStore } from "./state/board-truth.js";
 import { createCoordinatorStartStore } from "./state/coordinator-trouble.js";
-import { confirmSameCoordinator, createCoordinatorConfirmStore } from "./state/coordinator-confirm.js";
+import { confirmSameCoordinator, createCoordinatorConfirmStore, watchChangedCoordinator } from "./state/coordinator-confirm.js";
 import { CoordinatorConfirmContext } from "./views/ConfirmChangedCoordinator.js";
 import {
   createBoardM8IntentHandlersFromClient,
@@ -411,7 +411,7 @@ export function App({
           : null,
     [effectiveBearerToken, handleUnauthorized, isAuthenticated, stubRuntime],
   );
-  const m8 = useMemo(
+  const m8Client = useMemo(
     () =>
       stubRuntime
         ? stubRuntime.m8
@@ -419,6 +419,16 @@ export function App({
           ? createHttpM8Client(effectiveBearerToken, { onUnauthorized: handleUnauthorized })
           : null,
     [effectiveBearerToken, handleUnauthorized, isAuthenticated, stubRuntime],
+  );
+  // Confirming a changed profile is selecting the coordinator the project already has.
+  const confirmCoordinatorRef = useRef<(projectId: string) => Promise<void>>(async () => {});
+  const coordinatorConfirms = useMemo(
+    () => createCoordinatorConfirmStore(projectId => confirmCoordinatorRef.current(projectId)),
+    [m8Client],
+  );
+  const m8 = useMemo(
+    () => m8Client && watchChangedCoordinator(m8Client, coordinatorConfirms.refused),
+    [m8Client, coordinatorConfirms],
   );
 
   const selectedProjectId = useMemo(
@@ -1103,27 +1113,25 @@ export function App({
     if (selectedProjectId && chosenCoordinatorKey) coordinatorRequests.clearNoCoordinator(selectedProjectId);
   }, [chosenCoordinatorKey, coordinatorRequests, selectedProjectId]);
 
-  // Confirming a changed profile is selecting the coordinator the project already has.
-  const confirmCoordinatorRef = useRef<(projectId: string) => Promise<void>>(async () => {});
   confirmCoordinatorRef.current = async projectId => {
     if (!m8) throw new Error(STRINGS.board.m8.actionFailedFallback);
     const settings = (projectId === selectedProjectId ? activeM8State?.settings : null) ??
       (await m8.getProjectSettings(projectId)).settings;
     applySelectedCoordinator(projectId, await confirmSameCoordinator(m8, settings));
   };
-  const coordinatorConfirms = useMemo(
-    () => createCoordinatorConfirmStore(projectId => confirmCoordinatorRef.current(projectId)),
-    [m8],
-  );
   const chosenProfile = profiles.find(profile => profile.id === chosenCoordinator?.profileId);
   const chosenProfileName = chosenProfile
     ? formatProfileShortName(chosenProfile, agents.find(agent => agent.id === chosenProfile.agentId))
     : chosenCoordinator?.profileId ?? "";
+  const reportedCoordinator = activeM8State?.conversation?.coordinator;
   const coordinatorConfirm = useMemo(
     () => selectedProjectId
-      ? { store: coordinatorConfirms, projectId: selectedProjectId, profileName: chosenProfileName }
+      ? {
+          store: coordinatorConfirms, projectId: selectedProjectId, profileName: chosenProfileName,
+          coordinator: reportedCoordinator,
+        }
       : null,
-    [coordinatorConfirms, selectedProjectId, chosenProfileName],
+    [coordinatorConfirms, selectedProjectId, chosenProfileName, reportedCoordinator],
   );
 
   const startCoordinatorRef = useRef<(projectId: string) => Promise<void>>(async () => {});

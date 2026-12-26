@@ -13,16 +13,26 @@
  *   coordinator=error                           the model is refused while a message waits; "Try
  *                                               again" fails again until another model is selected
  *   coordinator=error-empty                     an error with nothing waiting
- *   coordinator=quota                           quota used up while a message waits; a retry works
+ *   coordinator=quota                           quota used up while a message waits; a retry works.
+ *                                               No reset time is known, so it says since when
+ *   coordinator=quota-reset                     the same, with a reset time a minute ahead: then it
+ *                                               ends by itself and the message still waits
  *   coordinator=quota-empty                     quota used up with nothing waiting; a new message waits
  *   coordinator=waiting                         not running with a message waiting; "Start now" works
  *   coordinator=waiting-slow                    the same, and a start takes ten seconds: time to see
  *                                               "Starting…" or click Stop. A new message starts it too
  *   coordinator=changed                         the coordinator's profile changed: messages, answers,
  *                                               redirects and the start of the waiting message are
- *                                               refused until "Confirm and send" or "Confirm and start"
- *   coordinator=changed-wake                    the same, after an automatic start already met it
- *   coordinator=changed-busy                    the same, and confirming fails: the coordinator is busy
+ *                                               refused until "Confirm and send" or "Confirm and start".
+ *                                               Two changes are named
+ *   coordinator=changed-wake                    the same, after an automatic start already met it, with
+ *                                               five changes: three are named
+ *   coordinator=changed-busy                    the same, and confirming fails: the coordinator is busy.
+ *                                               Confirmed before the update, so there is no list
+ *   coordinator=changed-empty                   the profile changed and nothing waits: the note doesn't
+ *                                               promise that the next message starts the coordinator
+ *   agents=unchecked                            Settings → Agents: the check of Claude Code failed, Kimi
+ *                                               Code's works on Recheck, and OpenCode's fails again
  *   decisions=none                              nothing waits for the person, plus a planned feature
  *                                               that no Task names
  *   decisions=confirm                           only two confirmations of another Task wait
@@ -51,7 +61,7 @@ import { formatBoardSyncRefusal, type BoardSyncActionResult } from "../state/boa
 
 export type DemoCoordinatorTrouble =
   | "error" | "error-empty" | "quota" | "quota-empty" | "waiting" | "waiting-slow"
-  | "changed" | "changed-wake" | "changed-busy";
+  | "changed" | "changed-wake" | "changed-busy" | "changed-empty" | "quota-reset";
 
 export type DemoBoardOptions = {
   sync?: "pending" | "blocked" | "diverged" | "moved";
@@ -64,12 +74,13 @@ export type DemoBoardOptions = {
   waiting?: "projects" | "arrive";
   tasks?: "loose";
   merge?: "waiting";
+  agents?: "unchecked";
 };
 
 const CHOICES = {
   sync: ["pending", "blocked", "diverged", "moved"],
   checks: ["missing", "report", "unlocated", "runner"],
-  coordinator: ["none", "offline", "error", "error-empty", "quota", "quota-empty", "waiting", "waiting-slow", "changed", "changed-wake", "changed-busy"],
+  coordinator: ["none", "offline", "error", "error-empty", "quota", "quota-empty", "waiting", "waiting-slow", "changed", "changed-wake", "changed-busy", "changed-empty", "quota-reset"],
   decisions: ["none", "confirm"],
   setup: ["new"],
   verified: ["none", "off"],
@@ -77,6 +88,7 @@ const CHOICES = {
   waiting: ["projects", "arrive"],
   tasks: ["loose"],
   merge: ["waiting"],
+  agents: ["unchecked"],
 } as const;
 
 export function parseDemoBoardOptions(params: URLSearchParams): DemoBoardOptions {

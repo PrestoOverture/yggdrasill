@@ -2371,6 +2371,11 @@
   color: var(--text);
 }
 
+.m8-agent-check-failure {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
 .m8-login-hint-row {
   display: inline-flex;
   align-items: center;
@@ -4448,8 +4453,23 @@
   color: var(--danger);
 }
 
+/* In a narrow window the buttons go under the text instead of squeezing it. */
+.m8-quota-error-banner,
+.m8-coordinator-inactive-note.coordinator-notice {
+  flex-wrap: wrap;
+}
+
 .m8-quota-error-copy {
+  flex: 1 1 240px;
   overflow-wrap: anywhere;
+}
+
+.coordinator-notice.is-rail > .m8-quota-error-copy {
+  flex: none;
+}
+
+.m8-coordinator-inactive-note.coordinator-notice:not(.is-rail) .coordinator-notice-copy {
+  flex: 1 1 240px;
 }
 
 /* A refused request whose coordinator profile changed, with its confirmation. */

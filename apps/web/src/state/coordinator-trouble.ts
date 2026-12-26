@@ -2,8 +2,9 @@
 
 import {
   COORDINATOR_CONFIGURATION_CHANGED,
-  type AgentQuotaError,
+  type CoordinatorConfigurationChange,
   type ProjectConversation,
+  type ProjectCoordinator,
   type StartCoordinatorRefused,
 } from "@ygg/protocol";
 import { getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
@@ -26,11 +27,13 @@ export function heldMessageIds(conversation: Conversation | null | undefined): R
 export type CoordinatorTrouble = {
   /** `waiting`: closed or interrupted with a message queued. The other two are errors. */
   kind: "error" | "quota" | "waiting";
-  quota?: AgentQuotaError;
+  quota?: NonNullable<ProjectCoordinator["quotaError"]>;
   reason: string | null;
   waiting: number;
   /** An automatic start met the changed profile. */
   changed: boolean;
+  /** What changed, if the server knows. */
+  changes?: readonly CoordinatorConfigurationChange[];
   /** What a refused start is tied to: the refusal is dropped once any of this changes. */
   signature: string;
 };
@@ -49,6 +52,7 @@ export function buildCoordinatorTrouble(
     reason: kind === "error" ? coordinator.detail ?? null : null,
     waiting,
     changed: coordinator.errorCode === COORDINATOR_CONFIGURATION_CHANGED,
+    ...(coordinator.configurationChanges && { changes: coordinator.configurationChanges }),
     signature: JSON.stringify([
       coordinator.profileId, coordinator.model, coordinator.sessionId, coordinator.status, coordinator.detail,
       coordinator.errorCode,

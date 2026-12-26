@@ -519,6 +519,8 @@ export const STRINGS_EN = {
       "Interrupted — not running. Your next message starts the coordinator.",
     quotaExhaustedTitle: "Coordinator quota exhausted",
     quotaModelLabel: "Model:",
+    quotaResetsLabel: "Limit resets:",
+    quotaSinceLabel: "Limit reached:",
     quotaHints: {
       choose_another_model: "Choose another model in the profile",
     },
@@ -1142,6 +1144,7 @@ export const STRINGS_EN = {
     unverifiedReasons: {
       timeout: "Check timed out",
       incomplete: "Check could not complete",
+      failed: (reason: string) => `Check could not complete: ${reason}`,
       noLoginStatus: "This agent does not report login status",
     },
     checkingCoordinatorsHint: "Checking installed agents…",
@@ -1157,6 +1160,7 @@ export const STRINGS_EN = {
     notLoggedIn: "Needs login",
     needsLoginSummary: (count: number) => `Needs login (${count})`,
     unavailableSummary: (count: number) => `Unavailable (${count})`,
+    couldNotCheckSummary: (count: number) => `Couldn't be checked (${count})`,
     recheck: "Recheck",
     recheckAll: "Recheck all",
     copyHint: "Copy",
@@ -1276,6 +1280,19 @@ export const STRINGS_EN = {
     profileChanged: (profile: string) => `The profile “${profile}” changed since this project last used it.`,
     confirmSend: (profile: string) =>
       `The profile “${profile}” changed since this project last used it, and confirming sends this project's conversation to it as it is now.`,
+    nextMessageConfirms: "Your next message asks you to confirm it first.",
+    changeKinds: {
+      agent: "agent",
+      command: "command",
+      address: "service address",
+      account: "key or account",
+      proxy: "proxy",
+      setting: "setting",
+    },
+    changedVariable: (kind: string, name: string, change: "added" | "removed" | "changed") =>
+      `${change === "added" ? "new " : ""}${kind} (${name})${change === "removed" ? " removed" : ""}`,
+    whatChanged: (items: readonly string[], more: number) =>
+      `What changed: ${items.join(", ")}${more ? ` and ${more} more` : ""}.`,
     confirmAndSend: "Confirm and send",
     confirmAndStart: "Confirm and start",
     confirming: "Confirming…",
@@ -1963,6 +1980,8 @@ export const STRINGS_ZH: StringsCatalog = {
     interruptedNextMessageHint: "主 Agent 已中断，当前未运行。下一条消息会启动主 Agent。",
     quotaExhaustedTitle: "主 Agent 配额已用尽",
     quotaModelLabel: "模型：",
+    quotaResetsLabel: "限额恢复时间：",
+    quotaSinceLabel: "达到限额时间：",
     quotaHints: {
       choose_another_model: "请在配置中改用其他模型",
     },
@@ -2545,6 +2564,7 @@ export const STRINGS_ZH: StringsCatalog = {
     unverifiedReasons: {
       timeout: "检查超时",
       incomplete: "检查未能完成",
+      failed: (reason: string) => `检查未能完成：${reason}`,
       noLoginStatus: "该 Agent 未报告登录状态",
     },
     checkingCoordinatorsHint: "正在检查已安装的 Agent…",
@@ -2560,6 +2580,7 @@ export const STRINGS_ZH: StringsCatalog = {
     notLoggedIn: "需要登录",
     needsLoginSummary: (count: number) => `需要登录（${count}）`,
     unavailableSummary: (count: number) => `不可用（${count}）`,
+    couldNotCheckSummary: (count: number) => `未能检查（${count}）`,
     recheck: "重新检查",
     recheckAll: "全部重新检查",
     copyHint: "复制",
@@ -2676,6 +2697,19 @@ export const STRINGS_ZH: StringsCatalog = {
     profileChanged: (profile: string) => `配置“${profile}”在本项目上次使用后有改动。`,
     confirmSend: (profile: string) =>
       `配置“${profile}”在本项目上次使用后有改动，确认后本项目的对话会按它现在的设置发给它。`,
+    nextMessageConfirms: "发送下一条消息时会先请你确认。",
+    changeKinds: {
+      agent: "Agent",
+      command: "启动命令",
+      address: "服务地址",
+      account: "密钥或账号",
+      proxy: "代理",
+      setting: "设置",
+    },
+    changedVariable: (kind: string, name: string, change: "added" | "removed" | "changed") =>
+      `${change === "added" ? "新增" : change === "removed" ? "移除" : ""}${kind}（${name}）`,
+    whatChanged: (items: readonly string[], more: number) =>
+      `改动：${items.join("、")}${more ? `，另有 ${more} 项` : ""}。`,
     confirmAndSend: "确认并发送",
     confirmAndStart: "确认并启动",
     confirming: "确认中…",

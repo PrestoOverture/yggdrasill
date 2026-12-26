@@ -1,5 +1,6 @@
 import type { AgentQuotaError, Profile, ProjectCoordinator, PublicProfile } from "@ygg/protocol";
-import { STRINGS, getStrings, type UiLocale } from "../i18n/strings.js";
+import { STRINGS, getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
+import { formatTaskTimestamp } from "./m8-legibility.js";
 import { deriveProfileChoices, type AgentCatalogEntry, type ProfileChoice } from "./catalog.js";
 
 export type CoordinatorInactiveNotice = {
@@ -16,7 +17,7 @@ export type CoordinatorInactiveNotice = {
  * Returns null for live (`idle`, `running`, `starting`, `awaiting_approval`) or `error` coordinators.
  */
 export function describeCoordinatorInactiveState(
-  coordinator: Pick<ProjectCoordinator, "status" | "detail"> | null | undefined,
+  coordinator: Pick<ProjectCoordinator, "status" | "detail" | "errorCode"> | null | undefined,
   locale?: UiLocale,
 ): CoordinatorInactiveNotice | null {
   if (!coordinator) return null;
@@ -24,21 +25,23 @@ export function describeCoordinatorInactiveState(
     return null;
   }
   const s = getStrings(locale);
+  // The next message is refused until the person confirms the changed profile.
+  const next = coordinator.errorCode ? s.coordinatorTrouble.configurationChanged : s.coordinator.nextMessageStartsHint;
   if (coordinator.status === "interrupted") {
     return {
       status: "interrupted",
       tone: "warning",
       headerStatus: s.coordinator.notRunningStatus,
-      headerTitle: `${s.coordinator.statusPrefix}: ${s.coordinator.interruptedStatus} — ${s.coordinator.nextMessageStartsHint}`,
-      conversationNotice: s.coordinator.interruptedNextMessageHint,
+      headerTitle: `${s.coordinator.statusPrefix}: ${s.coordinator.interruptedStatus} — ${next}`,
+      conversationNotice: coordinator.errorCode ? next : s.coordinator.interruptedNextMessageHint,
     };
   }
   return {
     status: "closed",
     tone: "muted",
     headerStatus: s.coordinator.notRunningStatus,
-    headerTitle: `${s.coordinator.statusPrefix}: ${s.coordinator.notRunningStatus} — ${s.coordinator.nextMessageStartsHint}`,
-    conversationNotice: s.coordinator.nextMessageStartsHint,
+    headerTitle: `${s.coordinator.statusPrefix}: ${s.coordinator.notRunningStatus} — ${next}`,
+    conversationNotice: next,
   };
 }
 
@@ -51,6 +54,19 @@ export function formatQuotaHint(quota: Pick<AgentQuotaError, "hint" | "code">): 
     return STRINGS.coordinator.quotaHints.choose_another_model;
   }
   return quota.hint;
+}
+
+/** A limit's time to the minute, with the date on another day. A reset is rounded up, so it has happened by then. */
+export function formatLimitTime(
+  iso: string,
+  { reset = false, locale = getUiLocale(), nowMs, timeZone }:
+    { reset?: boolean; locale?: UiLocale; nowMs?: number; timeZone?: string } = {},
+): string | null {
+  const minute = 60_000;
+  const time = Date.parse(iso);
+  if (Number.isNaN(time)) return null;
+  const shown = new Date(reset ? Math.ceil(time / minute) * minute : time).toISOString();
+  return formatTaskTimestamp(shown, { locale, nowMs, timeZone, strings: getStrings(locale) })?.replace(/:\d\d$/, "") ?? null;
 }
 
 export type CoordinatorAgentInfo = AgentCatalogEntry & {

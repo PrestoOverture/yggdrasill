@@ -100,6 +100,8 @@ export type AgentProfileEntry = {
   unverifiedReason?: UnverifiedReason;
   workerEligible: boolean;
   coordinatorEligible: boolean;
+  /** The last check failed and the agent can't be the coordinator without one. Stays set during a recheck. */
+  couldNotCheck?: UnverifiedReason;
 };
 
 export type UnavailableAgentEntry = {
@@ -118,6 +120,8 @@ export type AgentSettingsViewModel = {
   workerOptions: readonly AgentSelectOption[];
   checking: readonly AgentProfileEntry[];
   needsLogin: readonly AgentProfileEntry[];
+  /** Installed agents whose check failed. Claude Code and Codex aren't among them: they stay selectable. */
+  couldNotCheck: readonly AgentProfileEntry[];
   unavailable: readonly UnavailableAgentEntry[];
   entriesByProfileId: ReadonlyMap<string, AgentProfileEntry>;
   installedProfileIds: readonly string[];
@@ -157,6 +161,9 @@ export type ProjectAgentSaveResult =
 export type AppAgentSaveResult =
   | { ok: true; notice: string; response: AgentSettingsResponse }
   | { ok: false; error: string };
+
+/** The server presumes that these can be the coordinator while their check is missing or failed. */
+const PRESUMED_COORDINATOR_AGENTS = new Set(["claude", "codex"]);
 
 const AUTONOMOUS_ELIGIBLE_FALLBACK_AGENTS = new Set(["claude", "codex"]);
 
@@ -319,6 +326,18 @@ export function resolveUnverifiedReason(
   return { kind: "no_login_status", text: s.agents.unverifiedReasons.noLoginStatus };
 }
 
+/** Why a check failed: the reason in its result, or else the error of a request that brought no result. */
+function resolveCheckFailure(
+  check: ProfileCheckResult | undefined,
+  requestError: string | undefined,
+  locale?: UiLocale,
+): UnverifiedReason | null {
+  if (check?.error) return resolveUnverifiedReason({ auth: "unknown", error: check.error }, locale);
+  if (!requestError) return null;
+  const reasons = getStrings(locale).agents.unverifiedReasons;
+  return { kind: "incomplete", text: reasons.failed(requestError) };
+}
+
 const MODEL_NAME_CACHE_KEY = "ygg.agentModelDisplayNames.v1";
 
 function getDefaultStorage(): Pick<Storage, "getItem" | "setItem"> | null {
@@ -468,6 +487,8 @@ export function formatCoordinatorHeaderLabel(params: {
  *   are marked `"checking"` and are NOT selectable as coordinators or new workers.
  * - Only finished checks with `auth` in `authenticated | not_required | unknown`
  *   are selectable (and coordinators additionally require `check.mcp === true`).
+ * - A failed check leaves Claude Code and Codex selectable as `"unverified"`, as on the server.
+ *   Other agents that can't be the coordinator without a check are listed in `couldNotCheck`.
  */
 export function deriveAgentSettingsViewModel(params: {
   profiles: readonly (Profile | PublicProfile)[];
@@ -497,6 +518,7 @@ export function deriveAgentSettingsViewModel(params: {
   const workerOptions: AgentSelectOption[] = [];
   const checkingList: AgentProfileEntry[] = [];
   const needsLogin: AgentProfileEntry[] = [];
+  const couldNotCheck: AgentProfileEntry[] = [];
   const unavailable: UnavailableAgentEntry[] = [];
   const entriesByProfileId = new Map<string, AgentProfileEntry>();
   const installedProfileIds: string[] = [];
@@ -517,6 +539,11 @@ export function deriveAgentSettingsViewModel(params: {
 
     const isChecking = installed && (inFlight || (!check && !checkError));
     const hasFinishedCheck = installed && !inFlight && check !== undefined;
+    // An error of a later request is newer than the result it couldn't replace.
+    const requestError = checkError !== check?.error ? checkError : undefined;
+    const failure = installed && check?.auth !== "unauthenticated"
+      ? resolveCheckFailure(requestError ? undefined : check, requestError, locale) : null;
+    const presumed = PRESUMED_COORDINATOR_AGENTS.has(profile.agentId);
 
     let status: AgentProfileStatus;
     let auth: ProfileAuth | null;
@@ -537,6 +564,14 @@ export function deriveAgentSettingsViewModel(params: {
       mcp = false;
       // Preserve existing Needs login row in its section while Recheck is in flight.
       isNeedsLogin = check?.auth === "unauthenticated";
+    } else if (failure && presumed) {
+      status = "unverified";
+      auth = check?.auth ?? null;
+      mcp = true;
+      unverified = true;
+      unverifiedReason = failure;
+      workerEligible = true;
+      coordinatorEligible = true;
     } else if (!hasFinishedCheck) {
       // Check failed without returning a ProfileCheckResult; keep unselectable.
       status = "unavailable";
@@ -561,6 +596,9 @@ export function deriveAgentSettingsViewModel(params: {
       }
     }
 
+    // A result with MCP support still allows any choice, and its badge gives the reason.
+    const listFailure = failure && !presumed && check?.mcp !== true ? failure : null;
+
     const entry: AgentProfileEntry = {
       profile,
       ...(agent ? { agent } : {}),
@@ -571,7 +609,7 @@ export function deriveAgentSettingsViewModel(params: {
       ...(check ? { check } : {}),
       checking: isChecking,
       hasFinishedCheck,
-      ...(checkError !== undefined ? { checkError } : {}),
+      ...(checkError !== undefined && !isChecking ? { checkError } : {}),
       auth,
       status,
       mcp,
@@ -581,6 +619,7 @@ export function deriveAgentSettingsViewModel(params: {
       ...(unverifiedReason ? { unverifiedReason } : {}),
       workerEligible,
       coordinatorEligible,
+      ...(listFailure ? { couldNotCheck: listFailure } : {}),
     };
     entriesByProfileId.set(profile.id, entry);
 
@@ -606,6 +645,7 @@ export function deriveAgentSettingsViewModel(params: {
       needsLogin.push(entry);
       continue;
     }
+    if (listFailure) couldNotCheck.push(entry);
 
     if (coordinatorEligible) {
       eligibleCoordinators.push(entry);
@@ -643,6 +683,7 @@ export function deriveAgentSettingsViewModel(params: {
     workerOptions,
     checking: checkingList,
     needsLogin,
+    couldNotCheck,
     unavailable,
     entriesByProfileId,
     installedProfileIds,
@@ -1076,13 +1117,11 @@ export function createProfileChecksController(params: {
       nextQueued.delete(profileId);
       const nextChecking = new Set(state.checkingProfileIds);
       nextChecking.add(profileId);
-      const nextErrors = new Map(state.errorsByProfileId);
-      nextErrors.delete(profileId);
+      // The last error stays until this check has its own result.
       state = {
         ...state,
         queuedProfileIds: nextQueued,
         checkingProfileIds: nextChecking,
-        errorsByProfileId: nextErrors,
       };
       emit();
 
