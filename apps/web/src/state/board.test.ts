@@ -2280,7 +2280,7 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
     const sortedRecordsRail = buildBranchRailViewModel(shuffledTree, "records")!;
     expect(sortedRecordsRail.name).toBe("共享记录查阅和管理");
     expect(sortedRecordsRail.summary).toBe("查找、编辑和归档共享记录。");
-    expect(sortedRecordsRail.statusLine).toBe("6 features · 1 failed · 1 stale · 1 untested");
+    expect(sortedRecordsRail.statusLine).toBe("6 features · 1 failed · 1 stale · 1 untested · 3 unverified");
     expect(sortedRecordsRail.leaves.map(l => [l.featureId, l.place])).toEqual([
       ["search", 0],
       ["lookup", 1],
@@ -2297,7 +2297,7 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
     setUiLocale("zh");
     try {
       expect(buildBranchRailViewModel(shuffledTree, "records")!.statusLine).toBe(
-        "6 项 · 1 项失败 · 1 项已过期 · 1 项没测",
+        "6 项 · 1 项失败 · 1 项已过期 · 1 项没测 · 3 项未验证",
       );
       expect(buildBranchRailViewModel(shuffledTree, "_unsorted")!.name).toBe("未分类");
     } finally {
