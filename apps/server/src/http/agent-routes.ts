@@ -47,8 +47,14 @@ export function agentRoutes(store: Store, { registry, profiles, sessions }: Agen
     route("GET", "/api/settings/agents", () => Response.json(store.m8.agentSettings())),
     route("PATCH", "/api/settings/agents", async request => {
       const patch = await readRequestBody(request, updateAgentSettingsRequestSchema);
-      const settings = { ...store.m8.agentSettings().settings, ...patch };
+      const before = store.m8.agentSettings().settings;
+      let settings = { ...before, ...patch };
       sessions.agents.validate(settings);
+      // As in a project: the first coordinator also works, unless a worker list was saved, even an empty one.
+      const { coordinator, workers } = settings.orchestration;
+      if (coordinator && !before.orchestration.coordinator && !workers && sessions.agents.canWork(coordinator)) {
+        settings = { ...settings, orchestration: { ...settings.orchestration, workers: [coordinator] } };
+      }
       return Response.json(store.m8.saveAgentSettings(settings));
     }),
     route("GET", "/api/profiles/checks", () => Response.json({ checks: sessions.agents.checks.list() })),

@@ -5767,8 +5767,13 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
     async updateAgentSettings(payload) {
       const parsed = updateAgentSettingsRequestSchema.parse(payload);
       appAgentSettingsRevision += 1;
+      const orchestration = parsed.orchestration ?? appAgentSettings.orchestration;
+      const firstDefault = appAgentSettings.orchestration.coordinator ? undefined : orchestration.coordinator;
+      const firstAgent = profiles.find(item => item.id === firstDefault?.profileId)?.agentId;
       appAgentSettings = agentSettingsSchema.parse({
-        orchestration: parsed.orchestration ?? appAgentSettings.orchestration,
+        orchestration: firstDefault && !orchestration.workers && ["claude", "codex"].includes(firstAgent ?? "")
+          ? { ...orchestration, workers: [firstDefault] }
+          : orchestration,
       });
       // Mirror server behavior: projects without a coordinator inherit updated App defaults.
       const defaultCoord = appAgentSettings.orchestration.coordinator;

@@ -1680,6 +1680,9 @@ export function App({
   openProjectRef.current = handleSelectProject;
   const notifierRef = useRef<ReturnType<typeof createWaitingNotifier> | null>(null);
   const presenceRef = useRef<ReturnType<typeof createTabPresence> | null>(null);
+  const hearsServer = isAuthenticated && connectionStatus === "Connected";
+  const hearsServerRef = useRef(hearsServer);
+  hearsServerRef.current = hearsServer;
   useEffect(() => {
     if (typeof document === "undefined") return;
     const env = browserNotificationEnv();
@@ -1704,15 +1707,25 @@ export function App({
     const followVisibility = () => presence.setVisible(document.visibilityState !== "hidden");
     followVisibility();
     document.addEventListener("visibilitychange", followVisibility);
+    // The back/forward cache keeps a left page with its locks: let another tab speak until the person comes back.
+    const leave = () => presence.dispose();
+    const comeBack = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      followVisibility();
+      presence.setListening(hearsServerRef.current);
+    };
+    window.addEventListener("pagehide", leave);
+    window.addEventListener("pageshow", comeBack);
     notifierRef.current = notifier;
     presenceRef.current = presence;
     return () => {
       document.removeEventListener("visibilitychange", followVisibility);
+      window.removeEventListener("pagehide", leave);
+      window.removeEventListener("pageshow", comeBack);
       notifier.dispose();
       presence.dispose();
     };
   }, [demoEnabled]);
-  const hearsServer = isAuthenticated && connectionStatus === "Connected";
   useEffect(() => {
     presenceRef.current?.setListening(hearsServer);
   }, [demoEnabled, hearsServer]);

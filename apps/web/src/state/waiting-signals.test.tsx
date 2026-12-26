@@ -336,6 +336,23 @@ function tab(locks: LockManager, hidden = true) {
 describe("notifications", () => {
   const quiet = [project("conduit", waiting()), project("shop", waiting())];
 
+  test("a tab that was left hands over, and can speak again after the person comes back", async () => {
+    const locks = fakeLocks();
+    const left = createTabPresence(locks, "test");
+    left.setListening(true);
+    const other = createTabPresence(locks, "test");
+    other.setListening(true);
+    await settle();
+    expect([await left.claim(), await other.claim()]).toEqual([true, false]);
+    left.dispose();
+    await settle();
+    expect([await left.claim(), await other.claim()]).toEqual([false, true]);
+    left.setListening(true);
+    other.dispose();
+    await settle();
+    expect(await left.claim()).toBe(true);
+  });
+
   test("a new item on a hidden page brings one, naming project and kind only", async () => {
     const one = tab(fakeLocks());
     one.notifier.update(quiet);

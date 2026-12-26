@@ -3,11 +3,15 @@
 ## ADDED Requirements
 
 ### Requirement: First worker
-When the person chooses a project's first coordinator and no worker choice was ever saved for it or in the defaults, the server SHALL also save that profile and model as the project's worker, if it can be one.
+When the person chooses a project's first coordinator and no worker choice was ever saved for it or in the defaults, the server SHALL also save that profile and model as the project's worker, if it can be one. The first coordinator chosen in the defaults SHALL become the default worker by the same rule.
 
 #### Scenario: New project
 - **WHEN** the person picks Claude Code as the coordinator of a new project and nothing else
 - **THEN** the coordinator can dispatch Tasks to Claude Code
+
+#### Scenario: Chosen in the defaults
+- **WHEN** the person picks the first default coordinator and no worker list was ever saved in the defaults
+- **THEN** a new project can dispatch Tasks to that agent
 
 #### Scenario: Coordinator only on purpose
 - **WHEN** the person saved an empty worker list before

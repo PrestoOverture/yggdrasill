@@ -2147,7 +2147,7 @@ export const STRINGS_ZH: StringsCatalog = {
     approvalButtonsOnlyNote: "请点击选项按钮处理（直接输入文字不会生效）。",
     questionPlaceholder: "输入你的回复…",
     questionSubmit: "回复",
-    taskConfirmationQuestion: (title: string) => `要再创建一个 Task“${title}”吗？`,
+    taskConfirmationQuestion: (title: string) => `要再创建一个任务“${title}”吗？`,
     taskConfirm: "确认",
     taskDecline: "拒绝",
     taskConfirmed: "已确认",

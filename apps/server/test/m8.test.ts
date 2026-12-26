@@ -1585,7 +1585,13 @@ sandboxTest("the first coordinator of a project is also its worker unless a work
     await h.api("POST", "/profiles/default:another/check", 200, {});
     expect(await choose(await add("fourth"), { profileId: "default:another" })).toBeUndefined();
 
-    await h.api("PATCH", "/settings/agents", 200, { orchestration: { coordinator: claude, workers: [] } });
+    // Chosen as the app default it works in new projects too. An emptied list stays empty here as well.
+    const byDefault = async (orchestration: object) =>
+      (await h.api("PATCH", "/settings/agents", 200, { orchestration })).settings.orchestration.workers;
+    expect(await byDefault({ coordinator: claude })).toEqual([claude]);
+    expect(await byDefault({ coordinator: claude, workers: [] })).toEqual([]);
+    expect(await byDefault({ coordinator: { ...claude, model: "large" } })).toBeUndefined();
+    await byDefault({ coordinator: claude, workers: [] });
     expect(await choose(await add("fifth"), claude)).toEqual([]);
   } finally { await h.close(); }
 }, testTimeout);
