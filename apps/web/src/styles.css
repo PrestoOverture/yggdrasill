@@ -1505,7 +1505,7 @@ pre {
   margin: 2px 0 0;
   font-size: 11.5px;
   color: var(--text-muted);
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 .modal-body {
@@ -2016,6 +2016,13 @@ pre {
   overflow: hidden;
   text-overflow: ellipsis;
   border-bottom: 1px solid var(--border);
+}
+
+.board-trunk-line[data-wrapped] {
+  height: auto;
+  padding: 6px 12px;
+  line-height: 1.4;
+  white-space: normal;
 }
 
 .board-map-canvas {
@@ -3366,6 +3373,10 @@ pre {
 .board-move-dialog {
   width: min(860px, 100%);
   max-width: 860px;
+}
+
+.board-move-dialog > .modal-footer {
+  padding: 0 14px 14px;
 }
 
 .board-move-columns {

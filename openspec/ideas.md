@@ -18,6 +18,10 @@ Not decided and not scheduled. When one is picked, it becomes a change and leave
 - **Four Tasks at once can time out each other's tests**, which costs retries and a question.
 - **What an Autonomous worker can still reach:** the network, Keychain items that command-line tools stored, and the command lines of other processes.
 - **Merge leftover:** links to tests made after the last merge are committed with the next one.
+- **Dialogs don't keep the keyboard focus:** Tab leaves the Move dialog and the settings for the page behind them.
+- **Board on a phone:** the list gets about a third of the height and scrolls apart from the rail.
+- **A collapsed command** can hide one line more than its count says, when its first line wraps; the sidebar's second line is cut without "…".
+- **A test that needs a calm machine:** "every confined role can stop its own processes and nobody else's" failed once while five test groups ran at the same time.
 - **Small header leftovers:** a reload shows "No coordinator" for a moment; the "Stopped." bar stays after the next message was answered.
 - **Small conversation leftovers:** the answer to a `#n` message appears late in the conversation; a half-written message is recognised as sent by its text only; "Ask an agent" leaves the Board.
 - **The Board's Working filter** doesn't count Tasks without a feature.

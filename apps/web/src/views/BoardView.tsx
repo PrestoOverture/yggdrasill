@@ -2960,7 +2960,7 @@ export function BoardView({
       <div ref={bodyRef} className="board-body" data-zoom-level={nav.level} data-lens={lens}>
         <div ref={mapPaneRef} className="board-map-pane" aria-label="Feature map">
           {(view === "graph" || !isMapEmpty) && trunkSentence && (
-            <div className="board-trunk-line" title={trunkSentence}>
+            <div className="board-trunk-line" data-wrapped={treeAsList && view === "tree" ? "true" : undefined} title={trunkSentence}>
               {trunkSentence}
             </div>
           )}

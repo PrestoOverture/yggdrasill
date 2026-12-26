@@ -3,14 +3,11 @@ import type { BoardAreasLayout } from "./board-scene.js";
 import { reconcileTreeFocus, type TreeArrowKey, type TreeNodeId } from "./board-tree.js";
 
 /** Below this width of the map area three columns have no room for names. */
-export const BOARD_TREE_LIST_MAX_WIDTH_PX = 640;
+export const BOARD_TREE_LIST_MAX_WIDTH_PX = 600;
 
-/**
- * Whether the Tree is one column. Next to the rail the map keeps its three columns: the rail moves
- * below it before they get too narrow.
- */
+/** Whether the Tree is one column. The width of the map decides, next to the rail and above it. */
 export function isTreeList(areas: BoardAreasLayout): boolean {
-  return areas.stacked && areas.mapArea.clientWidth < BOARD_TREE_LIST_MAX_WIDTH_PX;
+  return areas.mapArea.clientWidth < BOARD_TREE_LIST_MAX_WIDTH_PX;
 }
 
 export type TreeListBranch = { branchId: string; featureIds: readonly string[] };

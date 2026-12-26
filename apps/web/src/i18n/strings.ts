@@ -852,7 +852,7 @@ export const STRINGS_EN = {
     messageBoxPlaceholder: "Message this Task directly… (Enter to send, Shift+Enter for newline)",
     readyFollowupNote: "Sending a follow-up to a ready Task clears its current candidate and starts a new turn.",
     reviewWaitsForLimit: (time: string) => `Review waits for the usage limit, until ${time}`,
-    reviewWaitsUntil: (time: string) => `Review waits until ${time}`,
+    reviewWaitsUntil: (time: string) => `Review at ${time}`,
     reviewingFollowupNote:
       "Sending a follow-up to a Task under review supersedes the review and starts a new turn.",
     diffEmpty: "No diff patch available yet.",

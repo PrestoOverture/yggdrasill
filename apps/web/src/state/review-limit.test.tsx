@@ -19,7 +19,7 @@ const at = new Date();
 at.setHours(14, 20, 0, 0);
 const resetsAt = at.toISOString();
 const label = { en: "Review waits for the usage limit, until 14:20", zh: "审查等额度恢复，14:20 后继续" };
-const brief = { en: "Review waits until 14:20", zh: "14:20 后审查" };
+const brief = { en: "Review at 14:20", zh: "14:20 后审查" };
 const limited: ProjectCoordinator = {
   profileId: "default:claude", sessionId: "s", status: "error", detail: "quota",
   quotaError: { model: "opus", hint: "Choose another model.", code: "choose_another_model", resetsAt },

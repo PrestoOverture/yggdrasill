@@ -26,3 +26,15 @@
 4. **On a phone the list gets about 305 of 860 px.** Six of eight rows show, and the list and the rail scroll separately. [shot](shots/04-en-light-a.jpg)
 5. **The Move dialog's "Cancel" touches the dialog's right edge** at 400 px. [shot](shots/06-en-dialog.jpg)
 6. **Older:** the sidebar's second line is cut mid-letter without "…" ("Permission to run the migration che"). [shot](shots/08-1440-new.jpg)
+
+## Verdict (Claude, after review)
+
+**Accepted after fixes.** I looked at each fix in headless Chrome on the built demo.
+
+- Steps 6 and problem 5: the Move dialog's hint breaks between words and "Cancel" has its margin. [shot](shots/fixed-move-400.jpg)
+- Step 7 and problem 1: the width of the map alone decides now, with the limit at 600 px. Windows of 880–980 px get one column; at 1024 px the map has 621 px and keeps three. [shot](shots/fixed-board-900.jpg)
+- Step 9: the row says "Review at 02:17". [shot](shots/fixed-row-400.jpg)
+- Step 11: the trunk sentence wraps in one column. [shot](shots/fixed-board-400.jpg)
+- Also seen: the dark "More" menu fixed with `board-and-merge-leftovers`. [shot](shots/fixed-menu-dark.jpg)
+
+Problems 2, 3, 4 and 6 are in `openspec/ideas.md`.

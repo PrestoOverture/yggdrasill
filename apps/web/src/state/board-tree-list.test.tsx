@@ -54,12 +54,15 @@ async function render(opts: {
 }
 
 describe("Tree in one column (SC5)", () => {
-  test("the map area decides: narrow and above the rail means one column", () => {
+  test("the width of the map decides, above the rail and next to it", () => {
     const list = (containerWidthPx: number, mapClientWidthPx: number) =>
       isTreeList(computeBoardAreas(containerWidthPx, "L0", { mapClientWidthPx }));
     expect(list(352, 337)).toBe(true);
-    expect(list(654, 639)).toBe(true);
-    expect(list(655, 640)).toBe(false);
+    expect(list(614, 599)).toBe(true);
+    // Windows 880 and 980 px wide, with the rail next to the map.
+    expect(list(832, 477)).toBe(true);
+    expect(list(932, 577)).toBe(true);
+    expect(list(615, 600)).toBe(false);
     // The measured map areas of windows 760, 1024 and 1440 px wide keep their columns.
     expect(list(712, 697)).toBe(false);
     expect(list(976, 621)).toBe(false);
