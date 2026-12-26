@@ -8,14 +8,13 @@ Not decided and not scheduled. When one is picked, it becomes a change and leave
 
 ## Found in use, not planned yet
 
-- **A commit made outside the app** turns the Board's badge amber only after the Board is loaded again.
-- **Small Board leftovers:** "More ▸ Unmapped" dims every feature, and a branch with no verified sample doesn't mention its unverified ones. More are at the end of `openspec/changes/archive/2026-12-25-board-truth-ui/acceptance/report-2.md`.
+- **Small Board leftovers** are at the end of `openspec/changes/archive/2026-12-25-board-truth-ui/acceptance/report-2.md`.
 
 - **Leftovers of results that can't be tied to a file:** a sample's history doesn't show such a run, so its newest entry can still say "passed"; the Problems filter dims the affected feature and counts 0.
 - **English in the Chinese interface:** "No first-parent base for this feature. Provide a base commit" on the sample panel.
 - **Four Tasks at once can time out each other's tests**, which costs retries and a question.
 - **What an Autonomous worker can still reach:** the network, Keychain items that command-line tools stored, and the command lines of other processes.
-- **Merge leftovers:** a Task whose merge was taken back leaves the tray and the Board rail until its checks end. Links to tests made after the last merge are committed with the next one.
+- **Merge leftover:** links to tests made after the last merge are committed with the next one.
 - **Small conversation leftovers:** failed checks show terminal colour codes; a very long command can't be collapsed in the Task thread; a Task in Ask mode says "Ask (default)"; the answer to a `#n` message appears late in the conversation; a half-written message is recognised as sent by its text only; "Ask an agent" leaves the Board.
 - **The Board at 400 px** has overlapping feature names, and its Working filter doesn't count Tasks without a feature.
 
