@@ -229,7 +229,7 @@ export function openM8Store(db: Database) {
     SELECT json_extract(body, '$.message.text') AS text FROM m8_entries
     WHERE project = ? AND json_extract(body, '$.seq') < ?
       AND json_extract(body, '$.message.role') = 'coordinator'
-      AND json_extract(body, '$.message.status') = 'complete'
+      AND json_extract(body, '$.message.status') = 'complete' AND json_extract(body, '$.message.failure') IS NULL
     ORDER BY json_extract(body, '$.seq') DESC LIMIT 1
   `);
   const recent = db.query<{ body: string }, [string, number]>(`
@@ -246,7 +246,7 @@ export function openM8Store(db: Database) {
   const lastCoordinatorReply = db.query<{ seq: number | null }, [string]>(`
     SELECT max(json_extract(body, '$.seq')) AS seq FROM m8_entries
     WHERE project = ? AND json_extract(body, '$.message.role') = 'coordinator'
-      AND json_extract(body, '$.message.status') = 'complete'
+      AND json_extract(body, '$.message.status') = 'complete' AND json_extract(body, '$.message.failure') IS NULL
   `);
   const unanswered = db.query<{ body: string }, [string, number, number]>(`
     SELECT body FROM m8_entries

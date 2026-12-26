@@ -99,7 +99,7 @@ export function createProfiles(store: Store, registry: AgentRegistry, dataDir: s
 
   function save(id: string, input: CreateProfileRequest): PublicProfile {
     if (!registry.get(input.agentId)) throw new ApiError(400, "Unknown agent");
-    if (input.model !== undefined && !validModel(input.model)) throw new ApiError(400, "Invalid model ID");
+    if (input.model && !validModel(input.model)) throw new ApiError(400, "Invalid model ID");
     if (!input.name.trim()) throw new ApiError(400, "Profile name is required");
 
     const keys = new Set<string>();
@@ -111,6 +111,7 @@ export function createProfiles(store: Store, registry: AgentRegistry, dataDir: s
     }
     const profile: Profile = {
       ...input, id,
+      model: input.model || undefined,
       defaultMode: input.defaultMode || undefined,
       env: input.env.map(({ key, value, secret }) => secret ? { key, secret } : { key, value, secret }),
     };

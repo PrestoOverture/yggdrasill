@@ -179,8 +179,10 @@ export const holdStartup = async (h: Harness) => {
 };
 export const startupEntered = (h: Harness) => until("held startup", async () => await Bun.file(`${h.startupGate}.entered`).exists() || undefined);
 export const releaseStartup = (h: Harness) => rm(`${h.startupGate}.hold`);
-/** Every coordinator prompt fails with this API error, which also arrives as a reply, until `recoverTurns`. */
-export async function failTurns(h: Harness, reason = "API Error: 400 rejected", data?: unknown, code?: number) {
+/** Every coordinator prompt fails with this API error, which also arrives as a reply unless `reply` is given, until `recoverTurns`. */
+export async function failTurns(h: Harness, reason = "API Error: 400 rejected", data?: unknown, code?: number, reply?: string) {
+  if (reply === undefined) await rm(`${h.briefingGate}.fail-reply`, { force: true });
+  else await writeFile(`${h.briefingGate}.fail-reply`, reply);
   if (code === undefined) await rm(`${h.briefingGate}.fail-code`, { force: true });
   else await writeFile(`${h.briefingGate}.fail-code`, String(code));
   if (data === undefined) await rm(`${h.briefingGate}.fail-data`, { force: true });

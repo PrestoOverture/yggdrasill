@@ -374,7 +374,8 @@ const connection = new AgentApp()
       if (await failure.exists() && (!await only.exists() || prompt.text.startsWith(await only.text()))) {
         // Adapters also stream the API's error text as a message before the prompt fails.
         const reason = await failure.text();
-        await message(reason);
+        const reply = Bun.file(`${process.env.FAKE_COORDINATOR_BRIEFING_GATE}.fail-reply`);
+        await message(await reply.exists() ? await reply.text() : reason);
         const data = Bun.file(`${process.env.FAKE_COORDINATOR_BRIEFING_GATE}.fail-data`);
         const code = Bun.file(`${process.env.FAKE_COORDINATOR_BRIEFING_GATE}.fail-code`);
         throw new RequestError(await code.exists() ? await code.json() : -32000, reason, await data.exists() ? await data.json() : undefined);

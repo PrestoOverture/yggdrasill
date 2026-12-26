@@ -552,3 +552,15 @@ test("existing Board view and scene goldens still parse unchanged", async () => 
   });
   expect(boardSceneSchema.parse(scene)).toEqual(scene);
 });
+
+test("conversation messages take the optional marks, and entries without them still parse", () => {
+  const entry = { id: "entry-1", projectId: "project-1", seq: 1, createdAt: "2026-12-27T10:00:00.000Z", kind: "message" } as const;
+  const person = { role: "user", text: "Plan the export", anchors: [] } as const;
+  const coordinator = { role: "coordinator", text: "API Error: 400 rejected", sessionId: "session-1", status: "complete" } as const;
+  for (const message of [person, { ...person, stopped: true }, coordinator, { ...coordinator, failure: true }]) {
+    expect(conversationEntrySchema.parse({ ...entry, message })).toEqual({ ...entry, message } as ReturnType<typeof conversationEntrySchema.parse>);
+  }
+  for (const message of [{ ...person, stopped: false }, { ...coordinator, failure: "yes" }]) {
+    expect(conversationEntrySchema.safeParse({ ...entry, message }).success).toBeFalse();
+  }
+});

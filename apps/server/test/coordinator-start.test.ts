@@ -229,7 +229,7 @@ sandboxTest("an unexpected error before a turn keeps its reason, and the message
 });
 
 for (const [text, detail] of [
-  ["fail coordinator turn", "Agent prompt failed: Gateway •••• rejected ••••"],
+  ["fail coordinator turn", "Gateway •••• rejected ••••"],
   ["exit coordinator", "Agent process exited (7): Lost ••••"],
 ] as const) {
   sandboxTest(`a turn that ends with an error keeps its reason, its message and the messages behind it: ${text}`, async () => {
@@ -282,10 +282,10 @@ sandboxTest("a message whose turn failed waits again, a restart leaves it alone,
   try {
     const waiting = await h.listen();
     const { sent, failed } = await failedTurn(h);
-    expect(failed).toMatchObject({ coordinator: { detail: "Agent prompt failed: API Error: 400 rejected" }, waitingMessageIds: [sent.id] });
+    expect(failed).toMatchObject({ coordinator: { detail: "API Error: 400 rejected" }, waitingMessageIds: [sent.id] });
     expect(waiting().at(-1)).toEqual([sent.id]);
-    // The error text is in the conversation as a reply, but it answers nothing.
-    expect((await h.history()).entries.at(-1)).toMatchObject({ message: { role: "coordinator", text: "API Error: 400 rejected" } });
+    // The error text is in the conversation as a failure, and it answers nothing.
+    expect((await h.history()).entries.at(-1)).toMatchObject({ message: { role: "coordinator", text: "API Error: 400 rejected", failure: true } });
     const before = sessions(h);
     await h.restart();
     h.engine.tick();

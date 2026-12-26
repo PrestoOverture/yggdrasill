@@ -5,6 +5,7 @@ import {
 } from "@agentclientprotocol/sdk/unstable";
 import type { AgentCapabilities, AgentEvent, PermissionRequest, SessionMode } from "@ygg/protocol";
 import { noBrowserEnv } from "../../no-browser.js";
+import { PROMPT_ERROR_PREFIX, repeatsFailure } from "../failure-text.js";
 import type { AgentConnection, McpToolIdentity, ShellPermission } from "../connection.js";
 import { claudePermissionTool } from "./mcp-permission.js";
 import { shellPermission } from "./shell-permission.js";
@@ -51,7 +52,6 @@ const defaultStartupWatch: StartupWatch = {
   sampleCpu: processTreeCpu,
 };
 
-export const PROMPT_ERROR_PREFIX = "Agent prompt failed";
 const MAX_PROMPT_ERROR_CHARS = 500;
 const MAX_REASON_CHARS = MAX_PROMPT_ERROR_CHARS - `${PROMPT_ERROR_PREFIX}: `.length;
 const quotaPatterns = [
@@ -521,7 +521,8 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
     applyModel(id: string, value: string, mapped: boolean): Promise<void>;
     redact(text: string): string;
     startupFailure(error: unknown): string;
-    promptFailure(error: unknown, lastAgentMessage?: string): Promise<{ reason: string; quota: boolean }>;
+    /** `inReply` says that the last agent message is the error text itself. */
+    promptFailure(error: unknown, lastAgentMessage?: string): Promise<{ reason: string; quota: boolean; inReply: boolean }>;
   } = {
     capabilities,
     get mode() { return mode; },
@@ -547,6 +548,8 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
       const failure = (diagnostic: string, truncate = truncateStart) => ({
         reason: truncate(diagnostic, MAX_REASON_CHARS),
         quota: isQuotaFailure(diagnostic, error),
+        // Only an error with a text of its own can tell its text from half an answer.
+        inReply: repeatsFailure(fromMessage, fromAcp),
       });
       if (fromAcp) return failure(fromAcp);
       if (fromMessage) return failure(fromMessage);

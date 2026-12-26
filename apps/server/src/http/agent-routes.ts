@@ -65,7 +65,7 @@ export function agentRoutes(store: Store, { registry, profiles, sessions }: Agen
     route("GET", "/api/profiles/:id", (_, id) => Response.json(profiles.get(id))),
     route("POST", "/api/profiles", async request => {
       const input = await readRequestBody(request, createProfileRequestSchema);
-      sessions.agents.validateModel(input.agentId, input.model);
+      sessions.agents.validateModel(input.agentId, input.model || undefined);
       return Response.json(profiles.create(input), { status: 201 });
     }),
     route("PATCH", "/api/profiles/:id", async (request, id) => {
@@ -73,7 +73,7 @@ export function agentRoutes(store: Store, { registry, profiles, sessions }: Agen
       const profile = profiles.get(id);
       const changingAgent = input.agentId !== undefined && input.agentId !== profile.agentId;
       if (changingAgent || input.model !== undefined) {
-        sessions.agents.validateModel(input.agentId ?? profile.agentId, input.model ?? profile.model, changingAgent ? undefined : id);
+        sessions.agents.validateModel(input.agentId ?? profile.agentId, (input.model ?? profile.model) || undefined, changingAgent ? undefined : id);
       }
       return Response.json(profiles.update(id, input));
     }),
