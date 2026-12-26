@@ -27,7 +27,7 @@ When a Node report names no file for a result, the server SHALL look for it amon
 - **WHEN** Node reports a passing test without a file and one test file declares that name
 - **THEN** a sample bound to that file and name shows the result
 
-#### Scenario: Different outcomes
+#### Scenario: Same name twice
 - **WHEN** two test files declare the same full name and only one of the results passed
 - **THEN** neither file gets a result
 
