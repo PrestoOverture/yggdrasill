@@ -54,11 +54,15 @@ Project History SHALL include sessions and preset runs from the project's aliase
 - **THEN** it can read the old checkout's session and replay its events under the original session ID
 
 ### Requirement: Local project settings
-The server SHALL let the person read and export project settings as JSON and edit instructions and decisions independently as Markdown. Both texts SHALL start empty and persist locally across restarts. Worker autonomy SHALL default to Ask.
+The server SHALL let the person read and export project settings as JSON and edit instructions and decisions independently as Markdown. Both texts SHALL start empty and persist locally across restarts. Worker autonomy SHALL start as Autonomous in a new project. A project that already has a setting keeps it.
 
 #### Scenario: Partial update
 - **WHEN** the person changes decisions alone and restarts the server
 - **THEN** the new decisions and the previous instructions and autonomy setting are returned
+
+#### Scenario: Project from before
+- **WHEN** a project was registered while Ask was the default
+- **THEN** it stays Ask
 
 ### Requirement: Concurrent Task limit
 A project SHALL start with two concurrent Task slots. The server SHALL accept only positive integer limits and refuse to lower the limit below the occupied slot count.
@@ -94,3 +98,14 @@ The server SHALL persist project edits before publishing them. Each edit SHALL a
 #### Scenario: Several updates together
 - **WHEN** a change to the coordinator updates both project settings and conversation state
 - **THEN** subscribers receive both changes with the same revision
+
+### Requirement: What waits per project
+The project list SHALL give each project the number of open approvals, open questions and Ready Tasks that wait for the person, by kind, and send changes live to every signed-in page, whichever project it shows. It carries no commands or message text.
+
+#### Scenario: Another project
+- **WHEN** a worker in project A asks for an approval while the page shows project B
+- **THEN** the page learns that project A has one item waiting
+
+#### Scenario: Settled elsewhere
+- **WHEN** the approval is answered in another tab
+- **THEN** the number drops on every page

@@ -165,11 +165,15 @@ While a cancellable coordinator turn is active and connected, the live bar SHALL
 - **THEN** the app requests stop for that turn and displays a dismissible notice summarizing any working Tasks and running acceptance checks that continue
 
 ### Requirement: Pending decisions tray
-Directly above the live bar, the conversation SHALL display a tray holding every unresolved approval and question card (for both Tasks and the coordinator) in oldest-first order, expanding the oldest card and collapsing additional pending decisions behind a count toggle. Clicking a Task origin SHALL open that Task, resolving a decision SHALL remove it, and resolution controls SHALL be disabled while disconnected.
+Directly above the live bar, the conversation SHALL display a tray with every unresolved approval and question card, oldest first, expanding the oldest and collapsing the rest behind a count toggle. Below them, each Ready Task has one line with its title and Merge button. Clicking a Task origin or title SHALL open that Task, a settled entry leaves, and controls SHALL be disabled while disconnected.
 
 #### Scenario: Multiple pending decisions
 - **WHEN** three decisions are pending across Tasks and the coordinator
 - **THEN** the tray shows the oldest decision inline and a toggle button indicating two more decisions that expands or collapses the remaining cards
+
+#### Scenario: Ready Task far up
+- **WHEN** a Task created long ago becomes Ready
+- **THEN** the person can merge it from the tray without scrolling, with the same confirmations as on its row
 
 ### Requirement: Jumping to a pending decision
 Activating "Show approval" for a pending approval card SHALL expand the tray if the card is collapsed, close any narrow modal right drawer blocking it, and scroll to and focus the approval card.
@@ -269,3 +273,35 @@ When the coordinator isn't running because its configuration changed, the coordi
 #### Scenario: Changed while messages wait
 - **WHEN** a message waits and the profile changes before the coordinator starts
 - **THEN** one click confirms the coordinator and delivers the message once
+
+### Requirement: Task confirmation buttons
+A question that asks whether to create another Task SHALL show Confirm and Decline buttons wherever its card appears, in place of typing the word.
+
+#### Scenario: Confirming on the Board
+- **WHEN** the person clicks Confirm on that card in the Board rail
+- **THEN** the Task is created and the card settles
+
+### Requirement: Merge that waits for a rebuild
+While a clicked Merge waits for its rebuild, the Task row, the Task panel and the Board rail SHALL say that it merges by itself once the checks pass, and offer to take the click back. When it falls back to Ready, they give the reason.
+
+#### Scenario: Main moved
+- **WHEN** the person clicks Merge and the target has moved
+- **THEN** the row says "Merges when checks pass" with a way to take it back, and asks for no second click
+
+#### Scenario: Fallback
+- **WHEN** the rebuilt checks skip cases
+- **THEN** the row shows Merge again and why it didn't merge by itself
+
+### Requirement: Waiting time
+An open approval or question and a Ready Task SHALL show how long they have waited once that is at least a minute, in the tray, the Task panel and the Board rail, and keep it current.
+
+#### Scenario: Coming back
+- **WHEN** the person returns after 14 minutes and an approval came in one minute after they left
+- **THEN** its card says that it has waited 13 minutes
+
+### Requirement: Kept draft
+A half-typed message SHALL survive a reload or a closed tab in the same browser, per project, with its Board anchors. Sending or clearing it removes it.
+
+#### Scenario: Reload
+- **WHEN** the person types half a message and reloads the page
+- **THEN** the text is back in the composer and nothing was sent

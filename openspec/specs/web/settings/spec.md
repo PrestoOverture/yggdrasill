@@ -28,11 +28,15 @@ In Settings → Agents, the person SHALL be able to configure agents in two scop
 - **THEN** the app refreshes that project's settings and conversation so the defaults take effect immediately
 
 ### Requirement: Coordinator and worker pool selection
-Each scope in Settings → Agents SHALL allow choosing one tool-capable coordinator (profile and optional model) and zero or more worker pool entries (allowing multiple models of one profile, or an empty pool showing "Coordinator only"). Workers ineligible for autonomous runs under an autonomous project setting SHALL show "Requires Ask mode".
+Each scope in Settings → Agents SHALL allow choosing one tool-capable coordinator (profile and optional model) and zero or more worker pool entries (allowing multiple models of one profile, or an empty pool showing "Coordinator only"). In an Autonomous project, workers that don't qualify SHALL be selectable and show "Asks before acting".
 
 #### Scenario: Empty worker pool
 - **WHEN** the person leaves the worker pool empty in a scope
 - **THEN** the worker pool displays "Coordinator only"
+
+#### Scenario: Agent that doesn't qualify
+- **WHEN** the project is Autonomous and the person adds an agent that doesn't qualify
+- **THEN** it can be saved and its entry says that it asks before acting
 
 ### Requirement: Confirming a coordinator provider switch
 When saving a project coordinator change switches to a different provider and the server requests confirmation, Settings → Agents SHALL display an inline provider-change confirmation showing the previous and target profiles (and model), applying the switch and any pending worker-pool changes only after confirmation.
@@ -149,3 +153,10 @@ Selecting a managed or legacy session in Settings → History SHALL show its sta
 #### Scenario: Inspecting a session in History
 - **WHEN** the person opens Settings → History and selects a managed or legacy session from the list
 - **THEN** its recorded timeline events appear in the detail pane alongside its status badge and any quota error hints
+
+### Requirement: Turning on notifications
+Settings SHALL offer notifications for this browser, off by default. Turning them on asks for the browser's permission. If it is refused or unavailable, the setting stays off and says what to change. No other place asks for the permission.
+
+#### Scenario: Permission refused
+- **WHEN** the person turns notifications on and the browser refuses
+- **THEN** the setting is off and explains how to allow them
