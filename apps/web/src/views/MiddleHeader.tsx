@@ -1,7 +1,10 @@
+import { useContext } from "react";
 import type { AgentChoice, Project, ProjectCoordinator } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
+import { buildCoordinatorTrouble, coordinatorReason } from "../state/coordinator-trouble.js";
 import { describeCoordinatorInactiveState, formatLimitTime } from "../state/m8-coordinator.js";
 import type { ViewMode } from "../state/preferences.js";
+import { CoordinatorConfirmContext } from "./ConfirmChangedCoordinator.js";
 
 type MiddleHeaderProps = {
   project: Project | null;
@@ -48,13 +51,15 @@ export function MiddleHeader({
   onToggleRightPanel,
   canToggleRightPanel,
 }: MiddleHeaderProps) {
-  const inactiveCoordinator = disconnected ? null : describeCoordinatorInactiveState(coordinator);
-  const trouble = !disconnected && coordinator?.status === "error" ? coordinator : null;
+  // The profile's name as the notice in the conversation gives it.
+  const profileName = useContext(CoordinatorConfirmContext)?.profileName || coordinatorProfileName;
+  const inactiveCoordinator = disconnected ? null : describeCoordinatorInactiveState(coordinator, undefined, profileName);
+  const trouble = !disconnected && coordinator?.status === "error" ? buildCoordinatorTrouble({ coordinator }) : null;
   const errorLabel = STRINGS.coordinatorTrouble.errorStatus;
-  const resets = trouble?.quotaError?.resetsAt && formatLimitTime(trouble.quotaError.resetsAt, { reset: true });
-  const errorReason = trouble?.quotaError
+  const resets = trouble?.quota?.resetsAt && formatLimitTime(trouble.quota.resetsAt, { reset: true });
+  const errorReason = trouble?.quota && !trouble.changed
     ? `${STRINGS.coordinator.quotaExhaustedTitle}${resets ? ` · ${STRINGS.coordinator.quotaResetsLabel} ${resets}` : ""}`
-    : trouble?.detail;
+    : trouble && coordinatorReason(trouble, profileName);
   const effectiveChoice: AgentChoice | null =
     coordinatorChoice !== undefined
       ? coordinatorChoice

@@ -1071,7 +1071,7 @@ describe("Settings -> Agents and no-picker project open (23.3)", () => {
 
     // Recheck works on stub
     const rechecked = await stub.api.checkProfile("default:claude", { model: "claude-opus-4-6" });
-    expect(rechecked.currentModel).toBe("claude-opus-4-6");
+    expect(rechecked.currentModel).toBe("claude-sonnet-4-6");
 
     // Demo addProject copies app defaults once without starting a live session
     const added = await stub.api.addProject("/workspace/new-app");
@@ -1735,7 +1735,7 @@ describe("Settings -> Agents and no-picker project open (23.3)", () => {
         onChange={() => {}}
       />,
     );
-    expect(namedDropdownHtml).toContain('class="m8-model-option-muted">Claude Sonnet 4.6</span>');
+    expect(namedDropdownHtml).toContain('class="m8-model-option-label">Agent default (Claude Sonnet 4.6)</span>');
     // Raw ID claude-sonnet-4-6 appears only once (on the real model option), never on Agent default
     const sonnetIdMatches = namedDropdownHtml.match(/>claude-sonnet-4-6</g) ?? [];
     expect(sonnetIdMatches).toHaveLength(1);

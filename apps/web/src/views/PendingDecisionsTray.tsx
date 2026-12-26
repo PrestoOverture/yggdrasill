@@ -353,9 +353,11 @@ export function ConversationLiveBar({
                     className="btn btn-xs btn-subtle m8-live-bar-stop-btn"
                     data-action="stop-coordinator"
                     data-turn-id={liveBar.activeTurnId ?? undefined}
-                    disabled={stopping}
+                    aria-disabled={stopping || undefined}
+                    // The click gives the focus to the composer. A second press must not take it back.
+                    onMouseDown={event => event.preventDefault()}
                     onClick={() => {
-                      if (liveBar.activeTurnId && onStop) {
+                      if (!stopping && liveBar.activeTurnId && onStop) {
                         onStop(liveBar.activeTurnId);
                       }
                     }}

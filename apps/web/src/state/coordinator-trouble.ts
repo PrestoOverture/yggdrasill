@@ -60,6 +60,21 @@ export function buildCoordinatorTrouble(
   };
 }
 
+/** The sentence for a changed profile, wherever it is told. */
+export function changedProfileSentence(profileName: string | null | undefined, locale: UiLocale = getUiLocale()): string {
+  const text = getStrings(locale).coordinatorTrouble;
+  return profileName ? text.profileChanged(profileName) : text.configurationChanged;
+}
+
+/** Why the coordinator isn't running. A changed profile replaces the reason of an older error. */
+export function coordinatorReason(
+  trouble: Pick<CoordinatorTrouble, "changed" | "reason">,
+  profileName: string | null | undefined,
+  locale: UiLocale = getUiLocale(),
+): string | null {
+  return trouble.changed ? changedProfileSentence(profileName, locale) : trouble.reason;
+}
+
 export type CoordinatorStartState =
   | { status: "starting" }
   | { status: "refused"; message: string; code?: string; signature: string };

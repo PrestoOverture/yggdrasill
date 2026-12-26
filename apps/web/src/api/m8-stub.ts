@@ -124,6 +124,7 @@ const TROUBLE_PROJECT = "records";
 const DEMO_START_MS = 400;
 const DEMO_SLOW_START_MS = 10_000;
 const DEMO_ARRIVE_MS = 10_000;
+const DEMO_API_ERROR = "API Error: 400 The request was rejected.";
 const DEMO_REFUSED_MODEL = "Could not start the coordinator: the agent refused the selected model.";
 const DEMO_QUOTA_RESET_MS = 60_000;
 const DEMO_CHANGES: CoordinatorConfigurationChange[] = [
@@ -4282,6 +4283,18 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
         kind: "message",
         message: { role: "user", text: "Add a CSV import next to the export.", anchors: [] },
       });
+      if (kind === "error-reply") {
+        const reply = (text: string, failure?: true) => entries.push({
+          id: `msg-${failure ? "failure" : "half"}`,
+          projectId: TROUBLE_PROJECT,
+          seq: entries.at(-1)!.seq + 1,
+          createdAt: nextDemoTimestamp(TROUBLE_PROJECT),
+          kind: "message",
+          message: { role: "coordinator", text, sessionId: "coordinator-1", status: "complete", ...(failure && { failure }) },
+        });
+        reply("The import needs **two** steps:\n\n1. Read the header row");
+        reply(DEMO_API_ERROR, true);
+      }
     }
     conversationsByProject.set(TROUBLE_PROJECT, {
       ...conversation,
@@ -4291,7 +4304,7 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
         ...(model && { model }),
         sessionId: null,
         status: stopped ? "closed" : "error",
-        ...(kind.startsWith("error") && { detail: DEMO_REFUSED_MODEL }),
+        ...(kind.startsWith("error") && { detail: kind === "error-reply" ? DEMO_API_ERROR : DEMO_REFUSED_MODEL }),
         ...(kind.startsWith("changed") && {
           detail: DEMO_CHANGED, errorCode: "coordinator_configuration_changed" as const,
           ...(changes && { configurationChanges: changes }),
@@ -4314,6 +4327,13 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
         moveCoordinator("closed", current.waitingMessageIds ?? []);
       }, DEMO_QUOTA_RESET_MS);
     }
+  }
+
+  function unansweredMessageId(entries: readonly ConversationEntry[]): string | undefined {
+    const routed = new Set(entries.flatMap(entry =>
+      entry.kind === "card" && entry.card.kind === "task_routed" ? [entry.card.messageId] : []));
+    const last = entries.filter(entry => entry.kind === "message" && !routed.has(entry.id)).at(-1);
+    return last?.kind === "message" && last.message.role === "user" ? last.id : undefined;
   }
 
   /** Publishes the troubled coordinator's next state. */
@@ -4800,6 +4820,14 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       }
 
       const rev = nextRev(projectId);
+      const entries = getProjectEntries(projectId);
+      // The turn covered what was waiting for its start, or else the latest message to the coordinator without a reply.
+      const covered = coordinator.status === "starting" ? current?.waitingMessageIds ?? [] : [unansweredMessageId(entries)];
+      for (const [index, entry] of entries.entries()) {
+        if (entry.kind !== "message" || entry.message.role !== "user" || !covered.includes(entry.id)) continue;
+        entries[index] = { ...entry, message: { ...entry.message, stopped: true } };
+        emit({ type: "m8_conversation_entry", revision: rev, entry: entries[index] });
+      }
       const { activeTurnId: _turnId, activity: _activity, ...restCoord } = coordinator;
       const nextConversation: ProjectConversation = projectConversationSchema.parse({
         projectId,
@@ -5886,13 +5914,8 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
         ...(existing?.loginHint ? { loginHint: existing.loginHint } : {}),
         mcp: existing?.mcp ?? (agent.mcpSupported !== false),
         ...(existing?.models ? { models: existing.models } : {}),
-        ...(parsed?.model
-          ? { currentModel: parsed.model }
-          : existing?.currentModel
-            ? { currentModel: existing.currentModel }
-            : profile.model
-              ? { currentModel: profile.model }
-              : {}),
+        // The agent's own model, whichever one is checked.
+        ...(existing?.currentModel ? { currentModel: existing.currentModel } : profile.model ? { currentModel: profile.model } : {}),
         checkedAt: nowIso,
       });
       profileChecks.set(profileId, next);

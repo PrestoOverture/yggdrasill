@@ -959,9 +959,12 @@ export function formatStopCoordinatorResult(
 export async function executeStopCoordinatorTurn(params: {
   turnId: string;
   onStopTurn: (turnId: string) => Promise<StopCoordinatorTurnResponse>;
+  /** Called at once: the Stop button goes with the turn. */
+  focusComposer?: () => void;
   strings?: StringsCatalog;
 }): Promise<StopCoordinatorTurnResult> {
-  const { turnId, onStopTurn, strings = STRINGS } = params;
+  const { turnId, onStopTurn, focusComposer, strings = STRINGS } = params;
+  focusComposer?.();
   try {
     const response = await onStopTurn(turnId);
     return {

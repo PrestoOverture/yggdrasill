@@ -404,7 +404,8 @@ export function writeCachedModelDisplayNames(
       models[id] = name;
     }
     if (Object.keys(models).length > 0) {
-      next[check.profileId] = models;
+      // A check can list other models than an earlier one, such as after an update of the agent.
+      next[check.profileId] = { ...next[check.profileId], ...models };
       changed = true;
     }
   }
@@ -463,9 +464,11 @@ export function formatCoordinatorHeaderLabel(params: {
   profiles: readonly (Profile | PublicProfile)[];
   agents: readonly Pick<AgentCatalogEntry, "id" | "name">[];
   checksByProfileId?: ReadonlyMap<string, ProfileCheckResult>;
+  /** Names from earlier checks, for the time before this page has a result. */
+  cachedModelNames?: ModelNameCache | null;
   fallbackProfileName?: string | null;
 }): string | null {
-  const { choice, profiles, agents, checksByProfileId, fallbackProfileName } = params;
+  const { choice, profiles, agents, checksByProfileId, cachedModelNames, fallbackProfileName } = params;
   if (!choice) return null;
   const profile = profiles.find(item => item.id === choice.profileId);
   const agent = profile ? agents.find(item => item.id === profile.agentId) : undefined;
@@ -474,7 +477,7 @@ export function formatCoordinatorHeaderLabel(params: {
     : (fallbackProfileName ?? choice.profileId);
   const effectiveModel = choice.model ?? profile?.model;
   const check = checksByProfileId?.get(choice.profileId);
-  const modelDisplay = resolveModelDisplayName(effectiveModel, check);
+  const modelDisplay = resolveModelDisplayName(effectiveModel, check, cachedModelNames?.[choice.profileId]);
   return modelDisplay ? `${baseName} · ${modelDisplay.name}` : baseName;
 }
 

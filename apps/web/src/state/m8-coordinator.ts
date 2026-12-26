@@ -1,5 +1,6 @@
 import type { AgentQuotaError, Profile, ProjectCoordinator, PublicProfile } from "@ygg/protocol";
 import { STRINGS, getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
+import { changedProfileSentence } from "./coordinator-trouble.js";
 import { formatTaskTimestamp } from "./m8-legibility.js";
 import { deriveProfileChoices, type AgentCatalogEntry, type ProfileChoice } from "./catalog.js";
 
@@ -19,6 +20,7 @@ export type CoordinatorInactiveNotice = {
 export function describeCoordinatorInactiveState(
   coordinator: Pick<ProjectCoordinator, "status" | "detail" | "errorCode"> | null | undefined,
   locale?: UiLocale,
+  profileName?: string | null,
 ): CoordinatorInactiveNotice | null {
   if (!coordinator) return null;
   if (coordinator.status !== "closed" && coordinator.status !== "interrupted") {
@@ -26,7 +28,7 @@ export function describeCoordinatorInactiveState(
   }
   const s = getStrings(locale);
   // The next message is refused until the person confirms the changed profile.
-  const next = coordinator.errorCode ? s.coordinatorTrouble.configurationChanged : s.coordinator.nextMessageStartsHint;
+  const next = coordinator.errorCode ? changedProfileSentence(profileName, locale) : s.coordinator.nextMessageStartsHint;
   if (coordinator.status === "interrupted") {
     return {
       status: "interrupted",

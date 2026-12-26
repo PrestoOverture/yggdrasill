@@ -13,6 +13,8 @@
  *   coordinator=error                           the model is refused while a message waits; "Try
  *                                               again" fails again until another model is selected
  *   coordinator=error-empty                     an error with nothing waiting
+ *   coordinator=error-reply                     a turn failed after half an answer, and the error text
+ *                                               also came as a reply. "Try again" works
  *   coordinator=quota                           quota used up while a message waits; a retry works.
  *                                               No reset time is known, so it says since when
  *   coordinator=quota-reset                     the same, with a reset time a minute ahead: then it
@@ -62,7 +64,7 @@ import { formatBoardSyncRefusal, type BoardSyncActionResult } from "../state/boa
 
 export type DemoCoordinatorTrouble =
   | "error" | "error-empty" | "quota" | "quota-empty" | "waiting" | "waiting-slow"
-  | "changed" | "changed-wake" | "changed-busy" | "changed-empty" | "quota-reset";
+  | "changed" | "changed-wake" | "changed-busy" | "changed-empty" | "quota-reset" | "error-reply";
 
 export type DemoBoardOptions = {
   sync?: "pending" | "blocked" | "diverged" | "moved";
@@ -81,7 +83,7 @@ export type DemoBoardOptions = {
 const CHOICES = {
   sync: ["pending", "blocked", "diverged", "moved"],
   checks: ["missing", "report", "unlocated", "runner"],
-  coordinator: ["none", "offline", "error", "error-empty", "quota", "quota-empty", "waiting", "waiting-slow", "changed", "changed-wake", "changed-busy", "changed-empty", "quota-reset"],
+  coordinator: ["none", "offline", "error", "error-empty", "quota", "quota-empty", "waiting", "waiting-slow", "changed", "changed-wake", "changed-busy", "changed-empty", "quota-reset", "error-reply"],
   decisions: ["none", "confirm"],
   setup: ["new"],
   verified: ["none", "off"],

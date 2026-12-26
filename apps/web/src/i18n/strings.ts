@@ -585,6 +585,7 @@ export const STRINGS_EN = {
     streamingLabel: "Streaming",
     disconnectedStreamingLabel: "Disconnected",
     interruptedLabel: "Interrupted",
+    stoppedMessage: "Stopped, won't be answered",
     replyToQuestionTag: "Answer to question",
     pendingApprovalMessageTag: "Pending permission reminder",
     pendingApprovalJumpHint: "Use the option buttons on the pending approval card below.",
@@ -1280,7 +1281,7 @@ export const STRINGS_EN = {
     configurationChanged: "The coordinator's profile changed since this project last used it.",
     profileChanged: (profile: string) => `The profile “${profile}” changed since this project last used it.`,
     confirmSend: (profile: string) =>
-      `The profile “${profile}” changed since this project last used it, and confirming sends this project's conversation to it as it is now.`,
+      `The profile “${profile}” changed since this project last used it. Confirming sends this project's conversation to it as it is now.`,
     nextMessageConfirms: "Your next message asks you to confirm it first.",
     changeKinds: {
       agent: "agent",
@@ -2033,6 +2034,7 @@ export const STRINGS_ZH: StringsCatalog = {
     streamingLabel: "输出中",
     disconnectedStreamingLabel: "已断开",
     interruptedLabel: "已中断",
+    stoppedMessage: "已停止，不会再回答",
     replyToQuestionTag: "回答问题",
     pendingApprovalMessageTag: "待审批提醒",
     pendingApprovalJumpHint: "请点击下方待审批卡片上的按钮。",
@@ -2698,7 +2700,7 @@ export const STRINGS_ZH: StringsCatalog = {
     configurationChanged: "主 Agent 的配置在本项目上次使用后有改动。",
     profileChanged: (profile: string) => `配置“${profile}”在本项目上次使用后有改动。`,
     confirmSend: (profile: string) =>
-      `配置“${profile}”在本项目上次使用后有改动，确认后本项目的对话会按它现在的设置发给它。`,
+      `配置“${profile}”在本项目上次使用后有改动。确认后，本项目的对话会按它现在的设置发给它。`,
     nextMessageConfirms: "发送下一条消息时会先请你确认。",
     changeKinds: {
       agent: "Agent",

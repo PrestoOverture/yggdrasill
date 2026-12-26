@@ -3,7 +3,7 @@ import { rm, writeFile } from "node:fs/promises";
 import { MAX_MESSAGE_TEXT_LENGTH, type ConversationMessage } from "@ygg/protocol";
 import { readableFailure, repeatsFailure } from "../src/agents/failure-text.js";
 import {
-  carrying, failTurns, harness, holdStartup, recoverTurns, releaseStartup, sandboxTest, startupEntered, until, type Harness,
+  carrying, failTurns, harness, holdStartup, profileId, recoverTurns, releaseStartup, sandboxTest, startupEntered, until, type Harness,
 } from "./fixtures/coordinator-harness.js";
 import { isolateServerTemp } from "./fixtures/temp-root.js";
 
@@ -191,5 +191,18 @@ sandboxTest("an empty model removes a profile's model, and an invalid one is sti
     await h.send("Hello");
     // The fixture's own default, as without a profile model.
     expect((await h.status("idle")).coordinator?.model).toBeUndefined();
+  } finally { await h.close(); }
+});
+
+sandboxTest("a check with another model doesn't report it as the agent's default", async () => {
+  const h = await harness();
+  try {
+    const check = (id: string, body?: unknown) => h.api("POST", `/profiles/${id}/check`, 200, body);
+    // Claude Code is launched with the model. Codex gets it later, so its check still sees the default.
+    const [claude, codex] = await Promise.all([check(profileId, { model: "large" }), check("default:codex", { model: "large" })]);
+    expect(claude.models).toHaveLength(3);
+    expect(claude).not.toHaveProperty("currentModel");
+    expect(codex.currentModel).toBe("fixture-default");
+    expect((await check(profileId)).currentModel).toBe("fixture-default");
   } finally { await h.close(); }
 });
