@@ -11,6 +11,8 @@ Not decided and not scheduled. When one is picked, it becomes a change and leave
 - **Small Board leftovers** are at the end of `openspec/changes/archive/2026-12-25-board-truth-ui/acceptance/report-2.md`.
 
 - **Leftovers of results that can't be tied to a file:** a sample's history doesn't show such a run, so its newest entry can still say "passed"; the Problems filter dims the affected feature and counts 0.
+- **A Task whose checks only run again** after a Merge was taken back still counts as "Working", next to the line that says so.
+- **English in the Chinese interface:** the Ready card shows Git's own summary, "1 file changed, 1 insertion(+)".
 - **A review that waits for the usage limit** still counts as "Working"; its timer includes the wait; and choosing another coordinator without sending a message releases it as not reviewed.
 - **The Ready list** says "Checks unavailable" but not that a Task wasn't reviewed.
 - **Four Tasks at once can time out each other's tests**, which costs retries and a question.

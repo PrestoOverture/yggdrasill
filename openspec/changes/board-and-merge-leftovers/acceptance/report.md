@@ -38,3 +38,10 @@ Step 9 shots:
 1. **The Board's "More" menu cannot be read in the dark theme** (older, from `fb94453`): near-white text `rgb(230, 235, 242)` on white. `.board-more-menu` in `apps/web/src/styles.css` uses `var(--bg-elev, #ffffff)`, and `--bg-elev` isn't defined. "Unmapped files" is in this menu, in both languages. [shot](shots/7-menu.png), [中文](shots/9-7-menu-1440.png)
 2. **A Task whose checks only run again still counts as working:** sidebar group "Working" / "进行中", "1 working" under the composer, "Working 1" and "List notes · Working now · #2" on the Board, next to "Checks run again, then you can merge". [shot](shots/5-board.png)
 3. **The Ready card shows Git's English diff summary in the Chinese page:** "1 file changed, 1 insertion(+)" (older). [shot](shots/9-6-board.png)
+
+## Verdict (Claude, after review)
+
+**Accepted.** All nine steps pass.
+
+- Problem 1 is fixed: four rules used a colour that was never defined (`--bg-elev`); they now use `--surface`. Not looked at in a browser again.
+- Problems 2 and 3 are in `openspec/ideas.md`.

@@ -4572,7 +4572,7 @@ pre {
   padding: 4px;
   border-radius: 8px;
   border: 1px solid var(--border);
-  background: var(--bg-elev, #ffffff);
+  background: var(--surface);
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
   display: grid;
   gap: 2px;
@@ -4856,11 +4856,11 @@ pre {
   padding: 10px;
   border-radius: 8px;
   border: 1px solid var(--border);
-  background: var(--bg-elev);
+  background: var(--surface);
 }
 
 .board-m8-ready-card {
-  background: var(--surface, var(--bg-elev));
+  background: var(--surface);
 }
 
 .board-m8-card-top {
