@@ -2,10 +2,10 @@
 
 ## 1. Codex: server
 
-- [ ] 1.1 Tests for Success Conditions 1 to 4; those of 1 fail on the current code
-- [ ] 1.2 The lists for Claude Code and Codex, checked against the vendors' documentation and the pinned adapters, and the broad check for everything else
-- [ ] 1.3 Keep redaction and stored values as they are
-- [ ] 1.4 Run the full checks; all green
+- [x] 1.1 Tests for Success Conditions 1 to 4; those of 1 fail on the current code
+- [x] 1.2 The lists for Claude Code and Codex, checked against the vendors' documentation and the pinned adapters, and the broad check for everything else
+- [x] 1.3 Keep redaction and stored values as they are
+- [x] 1.4 Run the full checks; all green
 
 ## 2. Claude: review and acceptance
 

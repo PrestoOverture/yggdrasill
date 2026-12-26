@@ -95,10 +95,18 @@ export function loadAgentRegistry(dataDir: string) {
     definitions.set(entry.id, agentDefSchema.parse({ ...definitions.get(entry.id), ...entry }));
   }
 
+  /** Whether the agent still has the command it ships with, which `agents.json` can replace. */
+  function hasBuiltInCommand(id: string) {
+    const [builtIn, current] = [builtIns.find(agent => agent.id === id), definitions.get(id)];
+    return builtIn !== undefined && builtIn.command === current?.command && Bun.deepEquals(builtIn.args, current.args);
+  }
+
   const entries = new Map<string, AgentEntry>();
-  const claudeExecutable = Bun.which("claude", { PATH: process.env.PATH ?? "" });
+  // Without this option Bun uses the PATH the process started with, whatever it is now.
+  const lookup = { PATH: process.env.PATH ?? "" };
+  const claudeExecutable = Bun.which("claude", lookup);
   for (const agent of definitions.values()) {
-    const resolvedCommand = Bun.which(agent.command);
+    const resolvedCommand = Bun.which(agent.command, lookup);
     const notes = agent.command === "npx"
       ? [agent.notes, "Availability checks npx only. Launch may fetch the ACP package."].filter(Boolean).join(" ")
       : agent.notes;
@@ -118,6 +126,7 @@ export function loadAgentRegistry(dataDir: string) {
   return {
     get: (id: string) => entries.get(id),
     list: () => [...entries.values()],
+    hasBuiltInCommand,
   };
 }
 

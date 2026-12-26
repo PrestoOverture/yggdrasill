@@ -5,6 +5,7 @@ import {
   COORDINATOR_CONFIGURATION_CHANGED, DEFAULT_WORKER_AUTONOMY, type AgentEvent, type CreateSessionRequest, type EventEnvelope, type PermissionRequest,
   type ResolveApprovalRequest, type SessionInfo, type SessionStatus, type WorkerAutonomy,
 } from "@ygg/protocol";
+import { isProviderVariable, looksLikeCredential, looksLikeProviderSetting } from "../agents/provider-environment.js";
 import { isQuotaFailure, PROMPT_ERROR_PREFIX, spawnAcp } from "../agents/acp/adapter.js";
 import { createRedactor } from "../agents/acp/updates.js";
 import { createProfileChecks } from "../profiles/checks.js";
@@ -91,8 +92,6 @@ const readOnlyKinds = new Set(["read", "search", "think", "fetch"]);
 const BACKGROUND_QUIET_MS = 3_000;
 const quotaDetails = (model: string) => ({ model, hint: "Choose another model in the profile", code: "choose_another_model" as const });
 const MAX_FAILURE_REASON_CHARS = 500;
-const endpointKey = /(?:ENDPOINT|BASE_URL|API_URL|PROVIDER|_HOST)/i;
-const credentialKey = /(?:^|_)(?:API_KEY|ACCESS_KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|PRIVATE_KEY)(?:_|$)/i;
 
 function managedRole(session: SessionInfo): ManagedRole | undefined {
   if (session.role === "coordinator" || session.role === "task-worker") return session.role;
@@ -282,20 +281,21 @@ export function createSessionManager({
     const effectiveEnv = { ...agentEnvironment, ...agentEnv };
     // Agents may echo credentials inherited from the server or set in agents.json.
     for (const [key, value] of Object.entries(effectiveEnv)) {
-      if (value && credentialKey.test(key)) secretValues.push(value);
+      if (value && looksLikeCredential(key)) secretValues.push(value);
     }
-    const configuredEnv = Object.entries(effectiveEnv).filter(([name]) =>
-      Object.hasOwn(agentEnv, name) || credentialKey.test(name) || endpointKey.test(name));
+    const configuredEnv = (inherited: (name: string) => boolean) =>
+      Object.entries(effectiveEnv).filter(([name]) => Object.hasOwn(agentEnv, name) || inherited(name));
     const values = environmentValues.get(profileId) ?? new Set();
     environmentValues.set(profileId, values);
-    for (const [, value] of configuredEnv) {
+    for (const [, value] of configuredEnv(looksLikeProviderSetting)) {
       // The selected model is public. A shorter value, such as "1", would only garble the reason.
       if (value && value.length >= 4 && value !== selectedModel) values.add(value);
     }
     return {
       agentId: agent.id, profileName: profile.name, selectedModel, version: agent.version,
       mapped: Boolean(agent.modelArg || agent.modelEnv),
-      command: agent.resolvedCommand, args, env: agentEnv, effectiveEnv, configuredEnv, secretValues,
+      command: agent.resolvedCommand, args, env: agentEnv, effectiveEnv, secretValues,
+      providerEnv: configuredEnv(registry.hasBuiltInCommand(agent.id) ? name => isProviderVariable(agent.id, name) : looksLikeProviderSetting),
       defaultMode: profile.defaultMode,
     };
   }
@@ -306,17 +306,16 @@ export function createSessionManager({
   function knownSecretValues() {
     const values = [
       ...profiles.secretValues(), ...[...live.values()].flatMap(session => session.secretValues),
-      ...Object.entries(agentEnvironment).flatMap(([key, value]) => value && credentialKey.test(key) ? [value] : []),
+      ...Object.entries(agentEnvironment).flatMap(([key, value]) => value && looksLikeCredential(key) ? [value] : []),
       ...(launchToken ? [launchToken] : []),
     ];
     // Git prefixes individual lines, including lines from a multiline credential.
     return values.flatMap(value => value.split(/\r?\n/));
   }
 
-  function fingerprint({ agentId, command, args, configuredEnv }: ReturnType<typeof launch>, key: string): string {
-    // Include the effective command and endpoint/auth configuration. Unknown
-    // adapter configuration is treated conservatively as a provider change.
-    const effective = [...configuredEnv].sort(([a], [b]) => a.localeCompare(b));
+  function fingerprint({ agentId, command, args, providerEnv }: ReturnType<typeof launch>, key: string): string {
+    // Everything the profile and agents.json set counts, whatever its name: an adapter may read it to reach the provider.
+    const effective = [...providerEnv].sort(([a], [b]) => a.localeCompare(b));
     return createHmac("sha256", key).update(JSON.stringify({ agentId, command, args, effective })).digest("hex");
   }
 

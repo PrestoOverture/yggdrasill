@@ -7,6 +7,7 @@ import {
   conversationMessageEntrySchema, m8ServerMessageSchema, projectConversationResponseSchema, projectSchema, startCoordinatorRefusedSchema,
   startCoordinatorResponseSchema, type M8ServerMessage, type ProjectConversation,
 } from "@ygg/protocol";
+import { loadAgentRegistry } from "../../src/agents/registry.js";
 import { gitLine } from "../../src/board/git.js";
 import { startServer } from "../../src/index.js";
 import { openStore } from "../../src/store/index.js";
@@ -34,9 +35,10 @@ export async function until<T>(name: string, read: () => T | undefined | Promise
   throw new Error(`Timed out waiting for ${name}`);
 }
 
-export async function harness() {
+/** With `builtInCommands`, Claude and Codex keep the command they ship with, and a stand-in `npx` runs the fake agent. */
+export async function harness({ builtInCommands = false } = {}) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-start-")));
-  const [root, dataDir, home] = ["project", "data", "home"].map(name => join(dir, name));
+  const [root, dataDir, home, bin] = ["project", "data", "home", "bin"].map(name => join(dir, name));
   const logs = join(home, ".npm", "_logs");
   const startupGate = join(logs, "startup");
   const briefingGate = join(logs, "hold-briefing");
@@ -46,9 +48,21 @@ export async function harness() {
   await gitLine(root, "add", "-A");
   await gitLine(root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
     "commit", "--quiet", "--no-gpg-sign", "-m", "Initial project");
-  await writeFile(join(dataDir, "agents.json"), JSON.stringify([
+  const env = { FAKE_COORDINATOR_STARTUP_GATE: startupGate, FAKE_COORDINATOR_BRIEFING_GATE: briefingGate, FAKE_REFUSED_MODEL: refusedModel };
+  if (builtInCommands) {
+    await mkdir(bin);
+    await writeFile(join(bin, "npx"), `#!/bin/sh
+case "$2" in
+  @agentclientprotocol/claude-agent-acp@*) modes="--modes" ;;
+  @agentclientprotocol/codex-acp@*) modes="--config-modes --codex-modes" ;;
+  *) exit 99 ;;
+esac
+exec "${process.execPath}" "${fixture}" --m8-role=coordinator --models $modes
+`, { mode: 0o700 });
+  }
+  await writeFile(join(dataDir, "agents.json"), JSON.stringify(builtInCommands ? [{ id: "claude", env }, { id: "codex", env }] : [
     { id: "claude", name: "Coordinator", args: ["--m8-role=coordinator", "--modes"],
-      env: { FAKE_COORDINATOR_STARTUP_GATE: startupGate, FAKE_COORDINATOR_BRIEFING_GATE: briefingGate, FAKE_REFUSED_MODEL: refusedModel } },
+      env },
     { id: "codex", name: "Worker", args: ["--m8-role=worker", "--config-modes", "--codex-modes"], env: { FAKE_M8_CHECKOUT: root } },
   ].map(agent => ({ ...agent, command: process.execPath, args: [fixture, ...agent.args, "--models"] }))));
 
@@ -57,10 +71,20 @@ export async function harness() {
   let socket: WebSocket | undefined;
   const frames: M8ServerMessage[] = [];
   const conversations = () => frames.flatMap(frame => frame.type === "m8_conversation" ? [frame.conversation] : []);
-  function boot() {
+  function boot(inherited: Record<string, string> = {}) {
     store = openStore(join(dataDir, "ygg.db"));
-    running = startServer({ store, agentEnvironment: { ...testAgentEnvironment, HOME: home }, dataDir, port: 0,
-      containerEngine: new FakePackageEngine(), acceptanceOptions: { minFreeGb: 0 }, m8Timings: { tickMs: 0 } });
+    const previousPath = process.env.PATH;
+    // The registry looks its commands up on the server's own PATH while it starts.
+    if (builtInCommands) process.env.PATH = `${bin}:/usr/bin:/bin`;
+    try {
+      if (builtInCommands && !["claude", "codex"].every(id => loadAgentRegistry(dataDir).get(id)?.resolvedCommand === join(bin, "npx"))) {
+        throw new Error("The stand-in npx was not found, so a session would download and start the real adapter");
+      }
+      running = startServer({ store, agentEnvironment: { ...testAgentEnvironment, HOME: home, ...inherited }, dataDir, port: 0,
+        containerEngine: new FakePackageEngine(), acceptanceOptions: { minFreeGb: 0 }, m8Timings: { tickMs: 0 } });
+    } finally {
+      if (builtInCommands) process.env.PATH = previousPath;
+    }
   }
   async function stop() {
     socket?.close();
@@ -132,7 +156,8 @@ export async function harness() {
       return () => conversations().reduce<ProjectConversation["waitingMessageIds"][]>((seen, { waitingMessageIds }) =>
         Bun.deepEquals(seen.at(-1), waitingMessageIds) && seen.length ? seen : [...seen, waitingMessageIds], []);
     },
-    async restart() { await stop(); boot(); await running.m8.ready; },
+    /** Starts the server again on the same data, with only these variables next to the usual ones. */
+    async restart(inherited?: Record<string, string>) { await stop(); boot(inherited); await running.m8.ready; },
     async close() { await stop(); await rm(dir, { force: true, recursive: true }); },
   };
 }
