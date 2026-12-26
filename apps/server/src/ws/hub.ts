@@ -14,7 +14,8 @@ type Peer = {
   close(code: number, reason: string): void;
 };
 
-export function createWebSocketHub(store: Store) {
+/** `onFirstClient` runs when a client connects while no other is connected. */
+export function createWebSocketHub(store: Store, onFirstClient?: () => void) {
   const livePeers = new Set<Peer>();
   const m8Peers = new Set<Peer>();
   const browserPeers = new Map<Peer, string>();
@@ -74,10 +75,13 @@ export function createWebSocketHub(store: Store) {
         }
         // The handshake is synchronous, so live appends cannot overtake replay.
         livePeers.add(peer);
+        if (livePeers.size === 1) onFirstClient?.();
       },
 
       close: removePeer,
     },
+
+    connected: () => livePeers.size > 0,
 
     closeBrowserSession(id: string): void {
       for (const [peer, sessionId] of browserPeers) {
