@@ -1,25 +1,18 @@
 import { expect } from "bun:test";
 import { rm, writeFile } from "node:fs/promises";
-import { carrying, failTurns, harness, recoverTurns, sandboxTest, until, type Harness } from "./fixtures/coordinator-harness.js";
+import { carrying, failTurns, harness, limitUntil, recoverTurns, sandboxTest, until, usageLimit, type Harness } from "./fixtures/coordinator-harness.js";
 import { isolateServerTemp } from "./fixtures/temp-root.js";
 
 isolateServerTemp();
 
 const hour = 60 * 60_000;
-const limit = "You've hit your usage limit";
-/** The fake agent's next turns fail as Claude's adapter reports a limit that resets then. */
-async function limitUntil(h: Harness, ms: number) {
-  const seconds = Math.floor((Date.now() + ms) / 1000);
-  await failTurns(h, limit, { errorKind: "rate_limit", rateLimit: { status: "rejected", resetsAt: seconds } });
-  return new Date(seconds * 1000).toISOString();
-}
 const sessions = (h: Harness) => h.store.listSessions(h.project.id).filter(session => session.role === "coordinator").length;
 const queuedWake = (h: Harness) => h.store.m8.turns.list(h.project.id).find(turn => turn.kind === "wake" && turn.state === "queued");
 async function limited(h: Harness, reset?: number) {
   await h.select("small");
   await h.send("Hello");
   await h.status("idle");
-  const resetsAt = reset === undefined ? await failTurns(h, limit) : await limitUntil(h, reset);
+  const resetsAt = reset === undefined ? await failTurns(h, usageLimit) : await limitUntil(h, reset);
   const sent = await h.send("Plan the export");
   return { sent, resetsAt, failed: await h.status("error") };
 }

@@ -9,7 +9,7 @@ import {
 } from "@ygg/protocol";
 import { loadAgentRegistry } from "../src/agents/registry.js";
 import { RequestError } from "@agentclientprotocol/sdk/unstable";
-import { quotaReset, spawnAcp } from "../src/agents/acp/adapter.js";
+import { isQuotaFailure, quotaReset, spawnAcp } from "../src/agents/acp/adapter.js";
 import type { AgentServices } from "../src/http/agent-routes.js";
 import { createRequestHandler } from "../src/http/handler.js";
 import { createProfiles } from "../src/profiles/store.js";
@@ -1038,6 +1038,14 @@ test("only a plausible reset time of a limit that is reached is kept", () => {
   }
   for (const data of [undefined, null, "resetsAt", { errorKind: "rate_limit" }, { rateLimit: "later" }]) expect(reset(data)).toBeUndefined();
   expect(quotaReset(new Error("You've hit your usage limit, resets 11pm"), now)).toBeUndefined();
+});
+
+test("the code for an exhausted quota counts whatever the text says, and a text about spending alone doesn't", () => {
+  const spend = "Your organization has reached its monthly spend limit";
+  expect(isQuotaFailure(spend, new RequestError(-32003, spend))).toBeTrue();
+  expect(isQuotaFailure("Request failed", new RequestError(-32003, "Request failed", { resetsAt: null }))).toBeTrue();
+  for (const code of [-32000, -32002, -32603]) expect(isQuotaFailure(spend, new RequestError(code, spend))).toBeFalse();
+  expect(isQuotaFailure("The test for the spend report failed with -32003", new Error("-32003"))).toBeFalse();
 });
 
 test("prompt failure redacts secrets before truncating to 500 characters", async () => {
