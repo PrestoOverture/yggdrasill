@@ -4196,15 +4196,20 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
     });
   }
 
-  if (boardOptions.merge === "waiting") {
+  if (boardOptions.merge) {
     const items = workItemsByProject.get("records") ?? [];
     const change = (id: string, next: (item: WorkItem) => unknown) => {
       const index = items.findIndex(item => item.id === id);
       if (index >= 0) items[index] = workItemSchema.parse(next(items[index]!));
     };
     const at = items.find(item => item.id === "task-19")!.updatedAt;
-    change("task-19", item => rebuildingFrom(item, at));
-    change("task-18", item => ({ ...item, pendingMerge: { clickedAt: at, afterTaskNumber: 19 } }));
+    const takenBack = boardOptions.merge === "taken-back";
+    change("task-19", item => {
+      const { pendingMerge, ...rebuilding } = rebuildingFrom(item, at);
+      return takenBack ? { ...rebuilding, mergeFallback: { code: "taken_back", reason: "You took the merge back.", at } }
+        : { ...rebuilding, pendingMerge };
+    });
+    change("task-18", item => ({ ...item, pendingMerge: { clickedAt: at, ...(!takenBack && { afterTaskNumber: 19 }) } }));
     change("task-14", item => ({
       ...item,
       mergeFallback: { code: "checks_incomplete", reason: "The rebuilt checks skipped cases.", at },

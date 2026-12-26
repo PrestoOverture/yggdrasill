@@ -4,6 +4,7 @@ import {
   deriveBoardFeatureWorkStatus,
   deriveBoardNodeMarks,
   doesFeatureMatchBoardFilter,
+  featureFilter,
   type BoardFilterKey,
 } from "./board-filters.js";
 import {
@@ -125,7 +126,7 @@ export function buildGraphViewModel(
       showSamples: false,
       strings: boardStrings,
     });
-    const activeFilter = interaction.activeFilter ?? null;
+    const activeFilter = featureFilter(interaction.activeFilter);
     const filterDimmed =
       activeFilter !== null &&
       !doesFeatureMatchBoardFilter(scene, node.featureId, activeFilter);

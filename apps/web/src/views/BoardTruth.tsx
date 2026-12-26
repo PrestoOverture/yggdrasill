@@ -344,6 +344,24 @@ export function UnboundTests({ view, ask, locale }: { view: UnboundTestsView; as
   );
 }
 
+/** The files behind "Unmapped files", above whatever the rail shows. The scene names only the first ones. */
+export function UnmappedFiles({ scene, locale }: { scene: BoardScene; locale: UiLocale }) {
+  const text = getStrings(locale).boardFilters;
+  const { coverageGap: count, unmappedFiles: files = [] } = scene.hud;
+  const more = files.length ? count - files.length : 0;
+  return (
+    <section className="board-truth-block board-unmapped-files" data-board-section="unmapped-files">
+      <p className="board-truth-title" role="status">{text.unmappedTitle(count)}</p>
+      {files.length > 0 && (
+        <ul className="board-truth-tests">
+          {files.map(file => <li key={file}><code>{file}</code></li>)}
+        </ul>
+      )}
+      {more > 0 && <p className="board-truth-note">{text.unmappedMore(more)}</p>}
+    </section>
+  );
+}
+
 export function DecisionSummary({
   scene, lastRunLine, onSelectFact, activeFact, locale,
 }: {

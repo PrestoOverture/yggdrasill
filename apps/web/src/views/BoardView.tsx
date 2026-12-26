@@ -125,6 +125,7 @@ import {
   MergedTasksLine,
   ProjectProblems,
   UnboundTests,
+  UnmappedFiles,
   type CoordinatorAsk,
   type L0Truth,
 } from "./BoardTruth.js";
@@ -133,12 +134,14 @@ import { CoordinatorNotice } from "./CoordinatorNotice.js";
 import { createRepeatClickGuard } from "../state/repeat-click.js";
 import { WithoutFeatureSection } from "./BoardWithoutFeature.js";
 import {
+  CheckedAgainLine,
   splitWaitingReady,
   WaitingMergeLine,
   WaitingMergeSection,
   waitingMergeItems,
   type TakeBackMergeFn,
 } from "./PendingMerge.js";
+import { isCheckedAgain } from "../state/pending-merge.js";
 import { heldMessageIds, type CoordinatorStartStore } from "../state/coordinator-trouble.js";
 import {
   BoardM8ComingUpSection,
@@ -715,7 +718,7 @@ export function L0AttentionRail({
         .filter(item => !readyWorkItemIds.has(item.id))
         .map(item => {
           const rebuild = getActiveMergeRebuild(item, conversationEntries);
-          return rebuild ? { workItem: item, rebuild } : null;
+          return rebuild || isCheckedAgain(item) ? { workItem: item, rebuild } : null;
         })
         .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
         .sort((a, b) => a.workItem.number - b.workItem.number)
@@ -858,7 +861,7 @@ export function L0AttentionRail({
           locale={rail.boardLocale}
         />
         <WithoutFeatureSection
-          tasks={truth?.scene.m8?.withoutFeature ?? []}
+          tasks={(truth?.scene.m8?.withoutFeature ?? []).filter(task => !isCheckedAgain(workItemsById?.get(task.workItemId)))}
           workItemsById={workItemsById}
           onTakeBack={onTakeBack}
           disconnected={disconnected}
@@ -1329,6 +1332,7 @@ export function L1FeatureRail({
                             locale={rail.boardLocale}
                           />
                         )}
+                        <CheckedAgainLine item={liveItem} locale={rail.boardLocale} />
                       </div>
                     );
                   })
@@ -3632,6 +3636,7 @@ export function BoardView({
           style={layout && !isStacked ? { width: `${layout.areas.railArea.width}px` } : undefined}
           aria-label="Board detail rail"
         >
+          {activeFilter === "unmapped" && !rightPanelOverride && <UnmappedFiles scene={scene} locale={uiLocale} />}
           <TaskConfirmationsContext.Provider value={taskConfirmations}>
             {rightPanelOverride ? (
               rightPanelOverride

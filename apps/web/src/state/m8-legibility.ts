@@ -1,5 +1,5 @@
 import type { MergeFallback, PendingMerge } from "@ygg/protocol";
-import { waitingMergeText } from "./pending-merge.js";
+import { isCheckedAgain, waitingMergeText } from "./pending-merge.js";
 import type {
   ConversationCard,
   ConversationCardEntry,
@@ -137,6 +137,8 @@ export type TaskRowViewModel = {
   canMerge: boolean;
   /** Set while a remembered Merge click waits. */
   pendingMerge: PendingMerge | null;
+  /** The click was taken back and the checks run again. */
+  checkedAgain: boolean;
   mergeFallback: MergeFallback | null;
   isMerging: boolean;
   hasWarningMark: boolean;
@@ -1486,6 +1488,9 @@ export function deriveTaskRowViewModel(params: {
     tone = item?.state === "ready" ? "queued" : "working";
     statusLabel = waitingMergeText(pendingMerge, strings);
   }
+  // A Reviewing Task keeps its own status, which names what the review waits for.
+  const checkedAgain = state === "working" && !activeStall && isCheckedAgain(item);
+  if (checkedAgain) statusLabel = strings.mergeWait.checkedAgain;
 
   let timeKind: TaskRowTimeKind = null;
   let elapsedLabel: string | null = null;
@@ -1574,6 +1579,7 @@ export function deriveTaskRowViewModel(params: {
     attemptLabel,
     canMerge: state === "ready" && !pendingMerge,
     pendingMerge,
+    checkedAgain,
     mergeFallback: item?.mergeFallback ?? null,
     isMerging: state === "landing",
     hasWarningMark,

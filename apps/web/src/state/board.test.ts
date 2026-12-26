@@ -2250,7 +2250,12 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
         const node = branchNodes.find(b => b.branchId === rawBranch.branchId)!;
         expect(node.name).toBe(rawBranch.branchId === "_unsorted" ? "Unsorted" : rawBranch.name);
         if (scene.language === "en") {
-          expect(node.statusLine).toBe(rawBranch.statusLine);
+          // The web also counts passes without proof when none is verified, which the shared scene text leaves out.
+          const unverified = scene.map.features.filter(feature => feature.branchId === rawBranch.branchId)
+            .reduce((sum, { featureId }) =>
+              sum + scene.rail.features.find(feature => feature.featureId === featureId)!.sampleCounts.passed_unfalsified, 0);
+          expect(node.statusLine).toBe(rawBranch.statusLine + (unverified && !rawBranch.statusLine.includes("unfalsified")
+            ? ` · ${unverified} unverified` : ""));
         } else {
           expect(node.statusLine).toMatch(/\bfeatures?\b/);
         }

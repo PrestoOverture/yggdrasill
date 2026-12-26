@@ -8,6 +8,8 @@ export type BoardMoreFilterKey = "failed" | "stale" | "untested" | "changed" | "
 /** Set by the "N untested" fact: the server's list, which is narrower than the Untested menu item. */
 export type BoardFactFilterKey = "untested_fact";
 export type BoardFilterKey = BoardPrimaryFilterKey | BoardMoreFilterKey | BoardFactFilterKey;
+/** The filters that pick features. "Unmapped files" lists files in the rail and leaves the map alone. */
+export type BoardFeatureFilterKey = Exclude<BoardFilterKey, "unmapped">;
 
 export type BoardFilterTone =
   | "working"
@@ -99,6 +101,10 @@ export function toggleBoardFilter(
   key: BoardFilterKey,
 ): BoardFilterKey | null {
   return current === key ? null : key;
+}
+
+export function featureFilter(key: BoardFilterKey | null | undefined): BoardFeatureFilterKey | null {
+  return key === undefined || key === "unmapped" ? null : key;
 }
 
 export function isMoreBoardFilter(key: BoardFilterKey | null): key is BoardMoreFilterKey {
@@ -246,7 +252,7 @@ export function deriveBoardNodeMarks(params: {
 export function doesFeatureMatchBoardFilter(
   scene: BoardScene,
   featureId: string,
-  filter: BoardFilterKey,
+  filter: BoardFeatureFilterKey,
 ): boolean {
   const mapFeature = scene.map.features.find(feature => feature.featureId === featureId);
   if (!mapFeature) return false;
@@ -292,12 +298,10 @@ export function doesFeatureMatchBoardFilter(
           (railFeature.sinceLastSeen.commits.length > 0 ||
             railFeature.sinceLastSeen.sampleStatusChanges.length > 0),
       );
-    case "unmapped":
-      return railFeature ? railFeature.paths.count === 0 : false;
   }
 }
 
-function countMatchingFeatures(scene: BoardScene, filter: BoardFilterKey): number {
+function countMatchingFeatures(scene: BoardScene, filter: BoardFeatureFilterKey): number {
   let count = 0;
   for (const feature of scene.map.features) {
     if (doesFeatureMatchBoardFilter(scene, feature.featureId, filter)) {

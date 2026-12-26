@@ -55,6 +55,8 @@
  *
  *   merge=waiting                               #19 rebuilds and merges by itself, #18 waits for it,
  *                                               and #14 fell back: it needs a new click
+ *   merge=taken-back                            the same, but #19's click was taken back: its checks
+ *                                               run again and it stays in the tray and the Ready group
  */
 import { boardSyncSchema, reportProblem, type BoardSync, type BoardSyncIntent, type BoardView } from "@ygg/protocol";
 import { formatBoardSyncRefusal, type BoardSyncActionResult } from "../state/board-truth.js";
@@ -73,7 +75,7 @@ export type DemoBoardOptions = {
   merged?: "clone";
   waiting?: "projects" | "arrive";
   tasks?: "loose";
-  merge?: "waiting";
+  merge?: "waiting" | "taken-back";
   agents?: "unchecked";
 };
 
@@ -87,7 +89,7 @@ const CHOICES = {
   merged: ["clone"],
   waiting: ["projects", "arrive"],
   tasks: ["loose"],
-  merge: ["waiting"],
+  merge: ["waiting", "taken-back"],
   agents: ["unchecked"],
 } as const;
 

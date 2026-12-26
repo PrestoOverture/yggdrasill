@@ -29,8 +29,8 @@ const callbacks: CardActionCallbacks = {
 };
 
 /** #19 rebuilds, #18 waits for it, #14 fell back. */
-async function waitingDemo() {
-  const stub = createM8StubRuntime({ merge: "waiting" });
+async function waitingDemo(merge: "waiting" | "taken-back" = "waiting") {
+  const stub = createM8StubRuntime({ merge });
   const [{ workItems }, { entries }, board] = await Promise.all([
     stub.m8.listWorkItems("records"),
     stub.m8.getConversation("records"),
@@ -248,7 +248,119 @@ describe("taking the click back", () => {
     }
   });
 
+  const again = STRINGS_EN.mergeWait.checkedAgain;
+  const tray = (items: WorkItem[]) => renderToStaticMarkup(
+    <ReadyTaskLines
+      items={readyLines(items)}
+      entries={[]}
+      disconnected={false}
+      landBusyTaskId={null}
+      confirmation={null}
+      error={null}
+      onOpenTask={() => {}}
+      onLandClick={() => {}}
+      onConfirmLand={() => {}}
+      onCancelLand={() => {}}
+      onTakeBack={async () => {}}
+    />,
+  );
+  const readyGroup = ({ scene, byId, entries }: Awaited<ReturnType<typeof waitingDemo>>, change?: WorkItem) => {
+    const html = renderToStaticMarkup(
+      <L0AttentionRail
+        rail={buildL0RailViewModel(scene)}
+        workItemsById={change ? new Map([...byId, [change.id, change]]) : byId}
+        conversationEntries={entries}
+        onDispatchIntent={() => {}}
+        onTakeBack={async () => {}}
+      />,
+    );
+    return html.slice(html.indexOf('data-board-section="ready-to-merge"'), html.indexOf('data-board-section="waiting-merge"'));
+  };
+  const rebuilt = (item: WorkItem) => ({
+    ...item, state: "ready", phase: undefined, candidateSha: "c".repeat(40), readyAt: item.updatedAt,
+    checks: { outcome: "passed", candidateSha: "c".repeat(40), counts: { passed: 3, failed: 0, skipped: 0 } },
+  }) as unknown as WorkItem;
+
+  test("while its checks run again the Task keeps its line in the tray, without Merge, and gets the button back at Ready", async () => {
+    const taken = (await waitingDemo("taken-back")).item(19);
+    expect(taken).toMatchObject({ state: "working", mergeFallback: { code: "taken_back" } });
+    expect(taken.pendingMerge).toBeUndefined();
+    for (const item of [taken, { ...taken, phase: "checking" }, { ...taken, phase: "acceptance" }, { ...taken, state: "reviewing" }] as WorkItem[]) {
+      const html = tray([item]);
+      expect(html).toContain(again);
+      expect(html).not.toMatch(MERGE_BUTTON);
+      expect(html).not.toContain("data-take-back");
+    }
+    const back = tray([rebuilt(taken)]);
+    expect(back).toMatch(MERGE_BUTTON);
+    expect(back).not.toContain(again);
+
+    setUiLocale("zh");
+    try {
+      expect(tray([taken])).toContain("正在重新检查，通过后可以合并");
+    } finally { setUiLocale("en"); }
+  });
+
+  test("it leaves the tray when the checks fail or its worker starts again", async () => {
+    const taken = (await waitingDemo("taken-back")).item(19);
+    const gone = [
+      { ...taken, state: "queued", phase: undefined }, { ...taken, state: "interrupted", phase: undefined }, { ...taken, state: "failed", phase: undefined },
+      { ...taken, phase: "worker" }, { ...taken, phase: "repairing" }, { ...taken, mergeFallback: undefined },
+    ] as WorkItem[];
+    for (const item of gone) expect(readyLines([item])).toEqual([]);
+  });
+
+  test("the Board keeps it in the Ready group, and only there", async () => {
+    const demo = await waitingDemo("taken-back");
+    const taken = demo.item(19);
+    const group = readyGroup(demo);
+    const card = group.slice(group.indexOf('data-work-item-id="task-19"')).split("</article>")[0]!;
+    expect(card).toContain(again);
+    expect(card).not.toMatch(MERGE_BUTTON);
+    expect(readyGroup(demo, { ...taken, state: "queued", phase: undefined, mergeFallback: undefined } as WorkItem)).not.toContain('"task-19"');
+    expect(readyGroup(demo, { ...taken, phase: "repairing" } as WorkItem)).not.toContain('"task-19"');
+
+    // Without a feature it would also be listed as running work.
+    const { number, title } = taken;
+    const openIntent = { code: "open_task" as const, params: { workItemId: taken.id }, enabled: true, disabledReason: null };
+    const scene = { ...demo.scene, m8: { ...demo.scene.m8!, withoutFeature: [{
+      workItemId: taken.id, number, label: `#${number}`, title, openIntent, dependsOnNumbers: [],
+      state: { code: "working" as const, text: "working" }, executing: true,
+    }] } } as unknown as typeof demo.scene;
+    const html = renderToStaticMarkup(
+      <L0AttentionRail
+        rail={buildL0RailViewModel(scene)}
+        truth={{ scene, health: null, unbound: null, activeFact: null, showProjectProblems: false, onSelectFact: () => {} }}
+        workItemsById={demo.byId}
+        onDispatchIntent={() => {}}
+      />,
+    );
+    expect(html).toContain('data-work-item-id="task-19"');
+    expect(html).not.toContain('data-without-feature="task-19"');
+  });
+
+  test("the Task row and the feature's running work say so too", async () => {
+    const { item, scene, byId, entries } = await waitingDemo("taken-back");
+    expect(row(item(19))).toContain(`${again}<`);
+    expect(row(item(19))).not.toMatch(MERGE_BUTTON);
+    expect(row(item(19))).not.toContain("data-take-back");
+    expect(row(rebuilt(item(19)))).not.toContain(again);
+    const l1 = renderToStaticMarkup(
+      <L1FeatureRail
+        rail={buildL1RailViewModel(scene, "lookup")!}
+        mutationBusy={false}
+        workItemsById={byId}
+        conversationEntries={entries}
+        onDispatchIntent={() => {}}
+        onJumpToSession={() => {}}
+        onTakeBack={async () => {}}
+      />,
+    );
+    expect(l1.split(again)).toHaveLength(2);
+  });
+
   test("the demo URL asks for the waiting states", () => {
+    expect(parseDemoConfig("?demo=m8&merge=taken-back")?.board).toEqual({ merge: "taken-back" });
     expect(parseDemoConfig("?demo=m8&merge=waiting")?.board).toEqual({ merge: "waiting" });
   });
 });

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { BoardM8Ready, MergeFallback, PendingMerge, WorkItem } from "@ygg/protocol";
 import { getStrings, STRINGS, type StringsCatalog, type UiLocale } from "../i18n/strings.js";
-import { mergeFallbackText, waitingMergeText } from "../state/pending-merge.js";
+import { isCheckedAgain, mergeFallbackText, waitingMergeText } from "../state/pending-merge.js";
 
 export type TakeBackMergeFn = (taskId: string) => Promise<void>;
 
@@ -68,6 +68,15 @@ export function WaitingMergeLine({
       <TakeBackButton taskId={taskId} onTakeBack={onTakeBack} disabled={disabled} strings={strings} />
     </div>
   );
+}
+
+/** "Checks run again, then you can merge", in the place of Merge after the click was taken back. */
+export function CheckedAgainLine({ item, locale }: { item: WorkItem | undefined; locale?: UiLocale }) {
+  return isCheckedAgain(item) ? (
+    <div className="m8-merge-wait" data-checked-again={item!.id}>
+      <span role="status">{getStrings(locale).mergeWait.checkedAgain}</span>
+    </div>
+  ) : null;
 }
 
 export function MergeFallbackLine({ fallback, locale }: { fallback?: MergeFallback; locale?: UiLocale }) {

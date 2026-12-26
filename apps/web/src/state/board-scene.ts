@@ -23,6 +23,7 @@ import {
   deriveBoardFeatureWorkStatus,
   deriveBoardNodeMarks,
   doesFeatureMatchBoardFilter,
+  featureFilter,
   type BoardFeatureWorkStatus,
   type BoardFilterKey,
   type BoardFilterPillItem,
@@ -1094,9 +1095,9 @@ function formatLocalizedBranchStatusLine(
   }
   if (verifiedSamples > 0) {
     parts.push(strings.board.branchStatusCount(verifiedSamples, "passed_verified"));
-    if (unfalsifiedSamples > 0) {
-      parts.push(strings.board.branchStatusCount(unfalsifiedSamples, "passed_unfalsified"));
-    }
+  }
+  if (unfalsifiedSamples > 0) {
+    parts.push(strings.board.branchStatusCount(unfalsifiedSamples, "passed_unfalsified"));
   }
   return parts.join(" · ");
 }
@@ -1658,10 +1659,11 @@ export function buildFeatureNodeViewModels(
       showSamples,
       strings: boardStrings,
     });
+    const mapFilter = featureFilter(activeFilter);
     const filterDimmed =
-      activeFilter !== null &&
-      !doesFeatureMatchBoardFilter(scene, feature.featureId, activeFilter);
-    const filterMatch = activeFilter !== null && !filterDimmed;
+      mapFilter !== null &&
+      !doesFeatureMatchBoardFilter(scene, feature.featureId, mapFilter);
+    const filterMatch = mapFilter !== null && !filterDimmed;
     const salience = resolveSalience(feature.salience, lens);
     const ariaLabel = [
       fullTitle,
