@@ -423,7 +423,10 @@ export function ProjectSettingsDialog({
     <div
       className="modal-backdrop"
       onMouseDown={event => {
-        if (event.target === event.currentTarget) requestClose("backdrop");
+        if (event.target !== event.currentTarget) return;
+        // The press would take the focus away again after closing has restored it.
+        event.preventDefault();
+        requestClose("backdrop");
       }}
     >
       <div

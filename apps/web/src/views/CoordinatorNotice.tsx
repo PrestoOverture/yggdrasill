@@ -3,6 +3,8 @@ import { COORDINATOR_CONFIGURATION_CHANGED, type ProjectConversation } from "@yg
 import { getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
 import {
   buildCoordinatorTrouble,
+  changedProfileSentence,
+  coordinatorReason,
   formatStartRefusal,
   type CoordinatorStartStore,
 } from "../state/coordinator-trouble.js";
@@ -13,6 +15,17 @@ import { useCoordinatorConfirm } from "./ConfirmChangedCoordinator.js";
 const NO_STARTS: ReturnType<CoordinatorStartStore["snapshot"]> = new Map();
 const noSubscription = () => () => {};
 const noStarts = () => NO_STARTS;
+
+/** The start button goes or moves with the state it changes, so the focus leaves it first, also on a second click. */
+export function startFromNotice(
+  focusTarget: string,
+  confirming: boolean,
+  start: () => void,
+  doc: Pick<Document, "querySelector"> = document,
+): void {
+  doc.querySelector<HTMLElement>(focusTarget)?.focus();
+  if (!confirming) start();
+}
 
 export type CoordinatorNoticeProps = {
   conversation: ProjectConversation | null | undefined;
@@ -78,7 +91,7 @@ export function CoordinatorNotice({
         <div className="m8-coordinator-inactive-note coordinator-notice" role="status" data-coordinator-trouble="changed">
           <span className="m8-tone-dot" data-tone="warning" aria-hidden="true" />
           <span className="coordinator-notice-copy">
-            <span>{confirm ? text.profileChanged(confirm.profileName) : text.configurationChanged}</span>
+            <span>{changedProfileSentence(confirm?.profileName, locale)}</span>
             {changes && <span data-coordinator-changes>{changes}</span>}
             <span>{text.nextMessageConfirms}</span>
           </span>
@@ -104,13 +117,12 @@ export function CoordinatorNotice({
       className="btn btn-sm btn-primary"
       data-coordinator-retry
       aria-disabled={starting || confirming || undefined}
-      onClick={() => {
-        if (confirming) return;
-        // Now, while the button still has it: the banner and the note replace each other from here on.
-        document.querySelector<HTMLElement>(focusTarget)?.focus();
+      // A second press must not take the focus back from where the first click put it.
+      onMouseDown={event => event.preventDefault()}
+      onClick={() => startFromNotice(focusTarget, confirming, () => {
         if (offersConfirm) confirm!.run(() => store.start(projectId, () => signature.current));
         else void store.start(projectId, shown.signature);
-      }}
+      })}
     >
       {starting ? text.starting
         : confirming ? text.confirming
@@ -119,8 +131,9 @@ export function CoordinatorNotice({
     </button>
   );
   const changedSentence = !countOnly && changed && confirm && (
-    offersConfirm ? text.confirmSend(confirm.profileName) : text.profileChanged(confirm.profileName)
+    offersConfirm ? text.confirmSend(confirm.profileName) : changedProfileSentence(confirm.profileName, locale)
   );
+  const reason = coordinatorReason(shown, confirm?.profileName, locale);
   const changes = changedSentence &&
     formatConfigurationChanges(shown.changed ? shown.changes : confirm?.changes, locale);
   const settings = !countOnly && (
@@ -171,7 +184,7 @@ export function CoordinatorNotice({
         <strong>{shown.quota ? strings.coordinator.quotaExhaustedTitle : text.notRunningTitle}</strong>
         {shown.quota && <AgentQuotaHint {...shown.quota} locale={locale} />}
         {countOnly ? null : changedSentence ? <span>{changedSentence}</span>
-          : shown.reason && <span>{shown.reason}</span>}
+          : reason && <span>{reason}</span>}
         {changes && <span data-coordinator-changes>{changes}</span>}
         {shown.waiting > 0 && <span>{text.waiting(shown.waiting)}</span>}
         {refused}

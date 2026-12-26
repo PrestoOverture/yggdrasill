@@ -42,8 +42,11 @@ export function ModelCombobox({
   const [highlightedIndex, setHighlightedIndex] = useState(0);
 
   const defaultOption = options.find(option => option.isDefault);
+  /** "Agent default" with its model, where that is known. */
+  const labelOf = (option: ModelComboboxOption) =>
+    option.mutedHint ? STRINGS.agents.agentDefaultModelWithProfile(option.mutedHint) : option.label;
   const effectivePlaceholder =
-    placeholder ?? defaultOption?.label ?? STRINGS.agents.modelCustomPlaceholder;
+    placeholder ?? (defaultOption && labelOf(defaultOption)) ?? STRINGS.agents.modelCustomPlaceholder;
 
   const resolvedDisplay = resolveModelComboboxDisplay(value, options, cachedModelNames);
   const showMutedChecking = resolvingName && !hasTyped && Boolean(value.trim());
@@ -51,10 +54,7 @@ export function ModelCombobox({
   const inputTitle =
     resolvedDisplay.hasDistinctName && resolvedDisplay.modelId
       ? STRINGS.agents.modelIdTooltip(resolvedDisplay.displayText, resolvedDisplay.modelId)
-      : (resolvedDisplay.modelId ??
-        (defaultOption?.mutedHint
-          ? STRINGS.agents.modelIdTooltip(effectivePlaceholder, defaultOption.mutedHint)
-          : effectivePlaceholder));
+      : (resolvedDisplay.modelId ?? effectivePlaceholder);
 
   const visibleOptions = filterModelComboboxOptions(
     options,
@@ -181,9 +181,7 @@ export function ModelCombobox({
             const selected = option.id === value;
             const optionTitle = option.detail
               ? STRINGS.agents.modelIdTooltip(option.label, option.detail)
-              : option.mutedHint
-                ? STRINGS.agents.modelIdTooltip(option.label, option.mutedHint)
-                : option.label;
+              : labelOf(option);
             return (
               <li
                 key={option.id || "__agent_default__"}
@@ -198,11 +196,8 @@ export function ModelCombobox({
                   selectOption(option);
                 }}
               >
-                <span className="m8-model-option-label">{option.label}</span>
-                {option.mutedHint && (
-                  <span className="m8-model-option-muted">{option.mutedHint}</span>
-                )}
-                {!option.mutedHint && option.detail && (
+                <span className="m8-model-option-label">{labelOf(option)}</span>
+                {option.detail && (
                   <code className="m8-model-option-detail">{option.detail}</code>
                 )}
               </li>

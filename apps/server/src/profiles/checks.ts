@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
+import { isDeepStrictEqual } from "node:util";
 import { profileAuthSchema, type AgentChoice, type ProfileCheckResult } from "@ygg/protocol";
 import { spawnAcp } from "../agents/acp/adapter.js";
 import { validModel } from "../agents/registry.js";
@@ -128,7 +129,11 @@ export function createProfileChecks(profiles: Profiles, launch: (id: string, mod
       if (current) return current;
       const config = launch(profileId, model);
       const key = cacheKey(profileId, config);
+      // Launched with another model than its own, an agent reports that one and not its default.
+      const own = model === undefined ? config : launch(profileId);
+      const ownModel = isDeepStrictEqual([config.args, config.effectiveEnv], [own.args, own.effectiveEnv]);
       const request = run(profileId, config).then(result => {
+        if (!ownModel) delete result.currentModel;
         if (pending.get(profileId) === request) cache.set(profileId, { key, model, result });
         return result;
       }).finally(() => {

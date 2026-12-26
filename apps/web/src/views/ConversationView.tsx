@@ -82,7 +82,6 @@ import { CopyMarkdownButton, MarkdownText, UserMessageText } from "./MarkdownTex
 import { CoordinatorNotice } from "./CoordinatorNotice.js";
 import type { CoordinatorStartStore } from "../state/coordinator-trouble.js";
 import { isCoordinatorChanged } from "../state/coordinator-confirm.js";
-import { createRepeatClickGuard } from "../state/repeat-click.js";
 import type { DraftStore } from "../state/draft-store.js";
 import { readyLines } from "../state/waiting.js";
 import { ReadyTaskLines } from "./ReadyTaskLines.js";
@@ -393,6 +392,10 @@ function RoutedChipInline({
   );
 }
 
+function StoppedNote() {
+  return <div className="m8-msg-stopped" data-message-stopped="true">{STRINGS.conversation.stoppedMessage}</div>;
+}
+
 const subscribeNothing = () => () => {};
 
 const INITIAL_COMPOSER_STATE: ComposerDraftState = {
@@ -488,7 +491,6 @@ export function ConversationView({
   draftProjectId,
   now = Date.now,
 }: ConversationViewProps) {
-  const [repeatClickGuard] = useState(createRepeatClickGuard);
   const kept = draftStore && draftProjectId ? { store: draftStore, projectId: draftProjectId } : null;
   const [composer, setComposer] = useState<ComposerDraftState>(() => {
     const draft = kept?.store.get(kept.projectId);
@@ -745,6 +747,17 @@ export function ConversationView({
     el.scrollTop = el.scrollHeight;
   }, [entries]);
 
+  // Notes that appear above the composer take their room from the transcript, such as after Stop.
+  useEffect(() => {
+    const el = streamRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (stickToBottomRef.current) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   function jumpToCard(cardId: string) {
     if (onShowApproval) {
       onShowApproval(cardId);
@@ -817,6 +830,7 @@ export function ConversationView({
       const result = await executeStopCoordinatorTurn({
         turnId,
         onStopTurn: onStopCoordinatorTurn,
+        focusComposer: () => textareaRef.current?.focus(),
       });
       if (result.status === "stopped" || result.status === "already_stopped") {
         stoppedTurnIdRef.current = turnId;
@@ -933,7 +947,6 @@ export function ConversationView({
   return (
     <div
       className="m8-conversation"
-      onClickCapture={repeatClickGuard}
       data-disconnected={disconnected ? "true" : undefined}
     >
       {syncErrorBanner}
@@ -1060,7 +1073,10 @@ export function ConversationView({
                     ) : (
                       <span className="m8-qa-origin">{item.originLabel}</span>
                     )}
-                    <span className="m8-qa-text">{summary}</span>
+                    <span className="m8-qa-text">
+                      {summary}
+                      {item.stopped && <StoppedNote />}
+                    </span>
                   </div>
                 );
               }
@@ -1153,6 +1169,8 @@ export function ConversationView({
                       <UserMessageText text={message.text} />
                     </div>
 
+                    {message.stopped && <StoppedNote />}
+
                     {routedChip && (
                       <RoutedChipInline
                         chip={routedChip}
@@ -1181,6 +1199,19 @@ export function ConversationView({
                         </div>
                       );
                     })()}
+                  </div>
+                );
+              }
+
+              if (message.failure) {
+                return (
+                  <div
+                    key={entry.id}
+                    className="m8-failure-line"
+                    data-message-failure="true"
+                    title={formatLocalizedDateTime(entry.createdAt) ?? undefined}
+                  >
+                    {message.text.trim().replace(/\s+/g, " ")}
                   </div>
                 );
               }

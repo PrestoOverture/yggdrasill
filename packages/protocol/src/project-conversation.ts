@@ -102,12 +102,16 @@ export const conversationMessageSchema = z.discriminatedUnion("role", [
     anchors: z.array(boardAnchorSchema),
     questionCardId: z.string().min(1).optional(),
     pendingApprovalCardIds: z.array(z.string().min(1)).min(1).optional(),
+    /** Stop ended the turn that covered this message, so it won't be answered. */
+    stopped: z.literal(true).optional(),
   }),
   z.object({
     role: z.literal("coordinator"),
     text: z.string(),
     sessionId: z.string().min(1),
     status: z.enum(["streaming", "complete", "interrupted"]),
+    /** The turn ended in an error and this is the error text, not a reply. */
+    failure: z.literal(true).optional(),
   }),
 ]);
 

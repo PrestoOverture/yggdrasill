@@ -191,6 +191,8 @@ export type ConversationTimelineItem =
       questionText: string;
       answerText: string | null;
       cancelledByUserMessage: boolean;
+      /** Stop ended the turn that covered the answer. */
+      stopped?: boolean;
       status: "answered" | "cancelled";
     }
   | {
@@ -1862,6 +1864,7 @@ export function buildConversationTimeline(params: {
           questionText: questionCardText(card, strings),
           answerText: questionAnswerText(card, answerText, strings),
           cancelledByUserMessage: false,
+          ...(answerEntry?.message.role === "user" && answerEntry.message.stopped && { stopped: true }),
           status: "answered",
         });
       } else {

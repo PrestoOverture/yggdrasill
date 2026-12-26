@@ -315,9 +315,6 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     // worker answer also has a conversation entry, even when its delivery is cancelled.
     const userTurns = db.turns.list(id).filter(turn => turn.kind === "user" && turn.state !== "stopped");
     const requests = new Map(userTurns.map(turn => [turn.conversationMessageId, turn]));
-    const turns = db.recentMessages(id, 10).flatMap(entry =>
-      entry.kind === "message" && (entry.message.role === "coordinator" || requests.has(entry.id))
-        ? [{ ...entry.message, text: entry.message.text.slice(0, 450) }] : []);
     const after = db.project(id).lastCoordinatorReplySeq ?? db.lastCoordinatorReplySeq(id);
     const unanswered: string[] = [];
     const carried: { messageIds: string[]; throughSeq: number } = { messageIds: [], throughSeq: 0 };
@@ -340,6 +337,10 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
       carried.throughSeq = Math.max(carried.throughSeq, seq);
       remaining -= block.length;
     }
+    // The messages carried in full come below, so they neither repeat here nor push out their neighbours.
+    const turns = db.recentMessages(id, 10 + carried.messageIds.length).filter(entry => !carried.messageIds.includes(entry.id)).slice(-10)
+      .flatMap(entry => entry.kind === "message" && (entry.message.role === "coordinator" || requests.has(entry.id))
+        ? [{ ...entry.message, text: entry.message.text.slice(0, 450) }] : []);
     const questions = openQuestions(id).map(({ entry: { id, card } }) => ({ id, text: card.text, featureIds: card.featureIds }));
     const text = [
       "You are this project's coordinator. Read repository files and use get_board for Board facts. Only the server's Board tools can change Board data.",
@@ -616,6 +617,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
           const [chainId, ...relatedChainIds] = brief.chains;
           turn = { ...turn, carried: brief.carried, ...(chainId && { chainId, relatedChainIds }) };
         }
+        for (const messageId of turn.carried?.messageIds ?? [turn.conversationMessageId]) markStopped(tx, messageId, false);
         const active = { ...turn, state: "running" as const, failed: undefined, lastActivityAt: now() };
         db.turns.set(id, turn.id, active);
         tx.project.turn = active;
@@ -629,6 +631,12 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
         if (result.stopReason === "end_turn" && turn.kind === "briefing") delete tx.project.stoppedReplyId;
         if (result.stopReason === "end_turn" && (turn.kind !== "briefing" || turn.carried) && result.finalMessage.trim()) {
           tx.project.lastCoordinatorReplySeq = Math.max(tx.project.lastCoordinatorReplySeq ?? 0, replyThrough);
+        }
+        if (result.failedReply) {
+          const reply = db.entries.byField(id, "$.message.sessionId", sessionId).at(-1);
+          if (reply?.kind === "message" && reply.message.role === "coordinator" && reply.message.text === result.finalMessage) {
+            tx.entry({ ...reply, message: { ...reply.message, failure: true } });
+          }
         }
         if (result.stopReason === "error") failTurn(project, turn);
         else db.turns.set(id, turn.id, { ...latest, state: completed ? "complete" : "interrupted" });
@@ -720,6 +728,12 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     })();
   }
 
+  function markStopped(tx: ProjectStateWrite, messageId: string | undefined, stopped: boolean) {
+    const entry = messageId && db.entries.get(tx.project.settings.projectId, messageId);
+    if (!entry || entry.kind !== "message" || entry.message.role !== "user" || Boolean(entry.message.stopped) === stopped) return;
+    tx.entry({ ...entry, message: { ...entry.message, stopped: stopped || undefined } });
+  }
+
   function stopTurn(project: Project, { turnId }: StopCoordinatorTurnRequest): StopCoordinatorTurnResponse {
     const { id } = project;
     const job = running.get(id);
@@ -749,6 +763,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
         }
       }
       db.turns.set(id, turnId, { ...active, state: "stopped" });
+      for (const messageId of new Set([...carried, active.conversationMessageId])) markStopped(tx, messageId, true);
       tx.project.turn = undefined;
       tx.project.conversation.coordinator = { ...selected, sessionId: null, activeTurnId: undefined,
         status: "closed", activity: undefined, modeNote: undefined, detail: restartDetail };

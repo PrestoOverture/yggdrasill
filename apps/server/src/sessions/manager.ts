@@ -6,8 +6,9 @@ import {
   type ResolveApprovalRequest, type SessionInfo, type SessionStatus, type WorkerAutonomy,
 } from "@ygg/protocol";
 import { isProviderVariable, looksLikeCredential, looksLikeProviderSetting, type ProviderParts } from "../agents/provider-environment.js";
-import { isQuotaFailure, PROMPT_ERROR_PREFIX, quotaReset, spawnAcp } from "../agents/acp/adapter.js";
+import { isQuotaFailure, quotaReset, spawnAcp } from "../agents/acp/adapter.js";
 import { createRedactor } from "../agents/acp/updates.js";
+import { PROMPT_ERROR_PREFIX, readableFailure } from "../agents/failure-text.js";
 import { createProfileChecks } from "../profiles/checks.js";
 import { createAgentPolicy } from "../profiles/settings.js";
 import { autonomousWorkerEligible, autonomousWorkerModes, manualWorkerMode, roleMode, validModel, type AgentRegistry } from "../agents/registry.js";
@@ -37,7 +38,7 @@ type ManagedSession = {
 };
 /** The provider configuration of a profile. The fingerprint decides whether it changed, the parts say what did. */
 export type ProviderConfiguration = { agentId: string; fingerprint: string; parts: ProviderParts };
-type TurnResult = { stopReason: TurnEnd["stopReason"]; finalMessage: string; error?: string };
+type TurnResult = { stopReason: TurnEnd["stopReason"]; finalMessage: string; error?: string; failedReply?: true };
 
 export interface SessionManager {
   agents: ReturnType<typeof createAgentPolicy>;
@@ -73,6 +74,8 @@ type Turn = {
   hasOutput: boolean;
   messageId?: string;
   finalMessage: string;
+  /** The final message is the text of the error that ended the turn. */
+  failedReply?: true;
   complete: (result: TurnResult) => void;
 };
 type LiveSession = {
@@ -265,7 +268,7 @@ export function createSessionManager({
     if (!turn) return;
     runtime.turn = undefined;
     emit(id, { kind: "turn_end", stopReason });
-    turn.complete({ stopReason, finalMessage: turn.finalMessage, ...(error ? { error } : {}) });
+    turn.complete({ stopReason, finalMessage: turn.finalMessage, ...(error ? { error } : {}), ...(turn.failedReply && { failedReply: true }) });
   }
 
   function launch(profileId: string, model?: string) {
@@ -628,10 +631,11 @@ export function createSessionManager({
     async function recordFailure(error: unknown) {
       if (live.get(id) !== runtime || turn.cancelled) return;
       runtime.connection.flush();
-      const { reason, quota } = await runtime.connection.promptFailure(error, turn.finalMessage);
+      const { reason, quota, inReply } = await runtime.connection.promptFailure(error, turn.finalMessage);
       if (live.get(id) !== runtime || turn.cancelled) return;
       failureReason = reason || PROMPT_ERROR_PREFIX;
       quotaFailure = quota;
+      if (inReply) turn.failedReply = true;
       emit(id, {
         kind: "error",
         message: reason ? `${PROMPT_ERROR_PREFIX}: ${reason}` : PROMPT_ERROR_PREFIX,
@@ -805,9 +809,9 @@ export function createSessionManager({
     /** A short diagnostic for the person, without secrets or the profile's environment values. */
     failureReason(profileId, text) {
       const { redact } = createRedactor([...knownSecretValues(), ...environmentValues.get(profileId) ?? []]);
-      const reason = redact(text)
+      const reason = readableFailure(redact(text)
         .replace(/\/\/[^\s/@]+@/g, "//••••@") // Credentials inside a URL that is not itself a configured value.
-        .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/\s+/g, " ").trim();
+        .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/\s+/g, " "));
       if (reason.length <= MAX_FAILURE_REASON_CHARS) return reason;
       // The start names the failed step and the end of standard error usually holds the cause.
       const head = reason.slice(0, 200).trimEnd();

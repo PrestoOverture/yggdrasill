@@ -69,6 +69,7 @@ import {
 import { isConnectionDisconnected } from "./state/reconnect.js";
 import {
   formatCoordinatorHeaderLabel,
+  readCachedModelDisplayNames,
   refreshProjectAfterAppDefaultsSave,
   resolveCoordinatorHeaderModelId,
   resolveEffectiveCoordinatorChoice,
@@ -153,6 +154,8 @@ import { jumpToApprovalCard } from "./views/approval-jump.js";
 import { BoardView } from "./views/BoardView.js";
 import { createCoordinatorRequestStore } from "./state/board-truth.js";
 import { createCoordinatorStartStore } from "./state/coordinator-trouble.js";
+import { AFTER_SETTINGS, restoreFocus } from "./state/focus.js";
+import { createRepeatClickHandlers } from "./state/repeat-click.js";
 import { confirmSameCoordinator, createCoordinatorConfirmStore, watchChangedCoordinator } from "./state/coordinator-confirm.js";
 import { CoordinatorConfirmContext } from "./views/ConfirmChangedCoordinator.js";
 import {
@@ -330,6 +333,16 @@ export function App({
   const [pendingProviderChange, setPendingProviderChange] =
     useState<ProviderChangeConfirmationRequired | null>(null);
   const [pendingProviderChangeModel, setPendingProviderChangeModel] = useState<string | null>(null);
+
+  // Read again after each check, whose names the settings keep.
+  const cachedModelNames = useMemo(() => readCachedModelDisplayNames(), [profileChecksByProfileId]);
+  const [repeatClickHandlers] = useState(createRepeatClickHandlers);
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const active = document.activeElement;
+    const opener = active instanceof HTMLElement && active !== document.body ? active : null;
+    return () => restoreFocus(opener, AFTER_SETTINGS);
+  }, [settingsOpen]);
 
   const socketControllerRef = useRef<SocketController | null>(null);
   const handleUnauthorized = useCallback(() => {
@@ -1778,6 +1791,7 @@ export function App({
     profiles,
     agents,
     checksByProfileId: profileChecksByProfileId,
+    cachedModelNames,
     fallbackProfileName: coordinatorProfileName,
   });
   const coordinatorHeaderModelId = resolveCoordinatorHeaderModelId({
@@ -1808,6 +1822,7 @@ export function App({
     <CoordinatorConfirmContext.Provider value={coordinatorConfirm}>
     <div
       className="m8-app-shell"
+      {...repeatClickHandlers}
       data-mode={mode}
       data-connection-status={demoEnabled ? "demo" : connectionStatus.toLowerCase()}
       data-disconnected={isDisconnected ? "true" : "false"}
