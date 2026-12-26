@@ -4,7 +4,7 @@ A live server on a clone of `main` with a fresh data dir and `YGG_NO_FOLDER_PICK
 
 | # | Steps | Expected |
 |---|---|---|
-| 1 | Let the coordinator dispatch a Task. Make its next turns fail with a usage limit that resets in about 90 seconds, then let the worker finish. | The Task stays in review and says that the review waits for the usage limit, with the time: in the tray, the Task panel and on the Board. The banner gives the same time. |
+| 1 | Let the coordinator dispatch a Task. Make its next turns fail with a usage limit that resets in about 90 seconds, then let the worker finish. | The Task stays in review and says that the review waits for the usage limit, with the time: in the sidebar, its row in the conversation, the Task panel and on the Board (in the rail of its feature, or on the overview if it has none). The banner gives the same time. |
 | 2 | Open the Task's Merge tab while it waits, click Merge, read the confirmation, cancel. | Merging without a review is offered with the usual confirmation. Cancel changes nothing. |
 | 3 | Restart the server before the time. | The Task still waits with the same time. |
 | 4 | Let the fake agent work again and wait for the time, without touching the page. | The coordinator starts by itself, once. The Task is reviewed and becomes Ready; it isn't marked "not reviewed". |

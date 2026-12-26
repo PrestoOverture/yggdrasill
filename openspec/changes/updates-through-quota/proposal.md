@@ -25,7 +25,7 @@ Seen on `main` with the fake agent: a review turn that ends in a usage limit wit
 5. A review whose turn ends in a usage limit with a reset time stays in review, and the coordinator reviews the same candidate after that time, also across a restart. A candidate that becomes ready for review meanwhile waits too.
 6. Without a known reset time, or after any other error, the Task goes to Ready as not reviewed, as before. The person can merge a waiting Task without a review at any time, as before.
 7. A Codex error with code -32003 counts as a quota error whatever its text says. Another error whose text mentions spending doesn't.
-8. Web tests show that a Task whose review waits for the reset says so with the time, in the Task panel, the tray and on the Board, in both languages.
+8. Web tests show that a Task whose review waits for the reset says so with the time, in the Task panel, the sidebar, its row and on the Board, in both languages.
 9. The steps in `acceptance/scenarios.md` pass in a browser.
 
 ## Capabilities
