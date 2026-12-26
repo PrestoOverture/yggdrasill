@@ -121,6 +121,18 @@ export const STRINGS_EN = {
     escHintTitle: "Press Escape to zoom out",
     moveButton: "Move",
     moveFeatureHint: "Move feature (M)",
+    moveDialog: {
+      title: (feature: string) => `Move “${feature}”`,
+      hint: "Choose a free place, or another feature to swap with. Arrow keys and Enter work too, Esc cancels.",
+      close: "Close",
+      cancel: "Cancel",
+      places: "Places",
+      current: "Current",
+      swap: "Swap",
+      swapWith: (feature: string) => `Swap with ${feature}`,
+      nextPlace: "Next place",
+      emptyPlace: "Empty place",
+    },
     unsortedBranch: "Unsorted",
     views: {
       tree: "Tree",
@@ -249,7 +261,6 @@ export const STRINGS_EN = {
             ? "unverified"
             : status
       }`,
-    noSamplesSentence: "No samples yet.",
     statusSentence: (
       count: number,
       total: number,
@@ -293,6 +304,7 @@ export const STRINGS_EN = {
     },
     disabledReasons: {
       testsRunning: "Tests are already running.",
+      noBaseCommit: "No first-parent base for this feature. Provide a base commit",
       verifyRunning: "Board verification is already running.",
       noTestCommand: "No test command is configured.",
       noCommit: "There is no project commit to mark.",
@@ -1594,6 +1606,18 @@ export const STRINGS_ZH: StringsCatalog = {
     escHintTitle: "按 Esc 返回上一级",
     moveButton: "移动",
     moveFeatureHint: "移动功能（M）",
+    moveDialog: {
+      title: (feature: string) => `移动“${feature}”`,
+      hint: "选择一个空位，或选择另一个功能与它交换位置。也可以用方向键和回车键，按退出键取消。",
+      close: "关闭",
+      cancel: "取消",
+      places: "位置",
+      current: "当前",
+      swap: "交换",
+      swapWith: (feature: string) => `与 ${feature} 交换`,
+      nextPlace: "下一个位置",
+      emptyPlace: "空位",
+    },
     unsortedBranch: "未分类",
     views: {
       tree: "分支树",
@@ -1724,7 +1748,6 @@ export const STRINGS_ZH: StringsCatalog = {
           passed_verified: "已验证",
         })[status]
       }`,
-    noSamplesSentence: "暂无样例。",
     statusSentence: (
       count: number,
       total: number,
@@ -1765,6 +1788,7 @@ export const STRINGS_ZH: StringsCatalog = {
     },
     disabledReasons: {
       testsRunning: "测试正在运行。",
+      noBaseCommit: "此功能没有可用的基准提交，请提供一个。",
       verifyRunning: "看板验证正在运行。",
       noTestCommand: "未配置测试命令。",
       noCommit: "项目暂无可标记的提交。",

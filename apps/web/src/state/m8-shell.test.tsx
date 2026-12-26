@@ -2043,6 +2043,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       },
     ];
     for (const modeCase of modeCases) {
+      const id = modeCase.id === "default" ? "" : ` (${modeCase.id})`;
       const sample: WorkItem = {
         ...detail1.workItem,
         effectiveMode: { id: modeCase.id, name: modeCase.name },
@@ -2052,7 +2053,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       expect(enModeHtml).toContain(`data-effective-mode-autonomy="${modeCase.autonomy}"`);
       expect(enModeHtml).toContain(`<span class="m8-task-panel-mode-value">${modeCase.en}</span>`);
       expect(enModeHtml).toContain(
-        `title="Mode: ${modeCase.en} — ${modeCase.name} (${modeCase.id})"`,
+        `title="Mode: ${modeCase.en} — ${modeCase.name}${id}"`,
       );
 
       setUiLocale("zh");
@@ -2060,7 +2061,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         const zhModeHtml = renderChecks(sample);
         expect(zhModeHtml).toContain(`<span class="m8-task-panel-mode-value">${modeCase.zh}</span>`);
         expect(zhModeHtml).toContain(
-          `title="模式: ${modeCase.zh} — ${modeCase.name} (${modeCase.id})"`,
+          `title="模式: ${modeCase.zh} — ${modeCase.name}${id}"`,
         );
       } finally {
         setUiLocale("en");

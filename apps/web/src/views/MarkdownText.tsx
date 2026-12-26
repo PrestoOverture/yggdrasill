@@ -21,6 +21,7 @@ import {
   type MarkdownCopyState,
   type MarkdownInlineNode,
 } from "../state/markdown.js";
+import { stripControlCodes } from "../state/terminal-text.js";
 
 function renderInlineNodes(
   nodes: readonly MarkdownInlineNode[],
@@ -279,7 +280,8 @@ export function CopyMarkdownButtonView({ copyState, onClick }: CopyMarkdownButto
   );
 }
 
-export function CopyMarkdownButton({ text }: { text: string }) {
+export function CopyMarkdownButton({ text: rawText }: { text: string }) {
+  const text = stripControlCodes(rawText);
   const [copyState, setCopyState] = useState<MarkdownCopyState>("idle");
   const textRef = useRef(text);
   textRef.current = text;
@@ -322,11 +324,12 @@ export type MarkdownTextProps = {
 };
 
 export const MarkdownText = memo(function MarkdownText({
-  text,
+  text: rawText,
   streaming = false,
   className,
   showCopy = true,
 }: MarkdownTextProps) {
+  const text = useMemo(() => stripControlCodes(rawText), [rawText]);
   const doc = useMemo(() => parseMarkdownDocument(text), [text]);
   const rootClass = className ? `md-root ${className}` : "md-root";
 
@@ -364,7 +367,8 @@ function renderUserPlainText(text: string): ReactNode {
  * Shift+Enter newlines and escaping HTML), while inline `code` spans and triple-backtick
  * fenced blocks render with the same code styling as agent messages.
  */
-export const UserMessageText = memo(function UserMessageText({ text }: { text: string }) {
+export const UserMessageText = memo(function UserMessageText({ text: rawText }: { text: string }) {
+  const text = useMemo(() => stripControlCodes(rawText), [rawText]);
   const segments = useMemo(() => parseUserMessageSegments(text), [text]);
   const inlineNodes = useMemo(
     () => (segments ? null : parseUserInlineNodes(text)),

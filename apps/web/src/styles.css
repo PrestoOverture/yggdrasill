@@ -1173,6 +1173,18 @@ pre {
   word-break: break-word;
 }
 
+.tool-header > .m8-thread-command {
+  flex: 1;
+}
+
+.tool-header:has(> .m8-thread-command) {
+  align-items: flex-start;
+}
+
+.tool-header .m8-approval-command-pre {
+  background: var(--surface);
+}
+
 .tool-badges {
   display: flex;
   align-items: center;

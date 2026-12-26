@@ -1116,7 +1116,9 @@ export function L1FeatureRail({
           </div>
         )}
 
-        <p className="board-status-sentence">{rail.header.statusSentence}</p>
+        {rail.header.statusSentence && (
+          <p className="board-status-sentence">{rail.header.statusSentence}</p>
+        )}
 
         {rail.header.actionControls.length > 0 && (
           <div className="board-rail-actions">

@@ -13,6 +13,7 @@ import {
   type BoardSlot,
   type MovePlaceOption,
 } from "../state/board.js";
+import { STRINGS } from "../i18n/strings.js";
 
 type MoveFeatureDialogProps = {
   scene: BoardScene;
@@ -26,16 +27,16 @@ function slotKey(slot: BoardSlot): string {
   return `${slot.branchId}:${slot.place}`;
 }
 
-function optionKindLabel(option: MovePlaceOption): string {
+/** Free places have only their label, so nothing is said twice. */
+function optionKindLabel(option: MovePlaceOption): string | null {
   switch (option.kind) {
     case "current":
-      return "Current";
+      return STRINGS.board.moveDialog.current;
     case "occupied":
-      return "Swap";
+      return STRINGS.board.moveDialog.swap;
     case "gap":
-      return "Gap";
     case "next":
-      return "Next";
+      return null;
   }
 }
 
@@ -99,13 +100,10 @@ export function MoveFeatureDialog({
       >
         <div className="modal-header">
           <div>
-            <h2 id="move-feature-title">Move &ldquo;{grid.featureTitle}&rdquo;</h2>
-            <p className="modal-subtitle">
-              Choose an empty gap or next place to move this feature, or pick another feature to
-              swap positions. Use arrow keys and Enter, or Esc to cancel.
-            </p>
+            <h2 id="move-feature-title">{STRINGS.board.moveDialog.title(grid.featureTitle)}</h2>
+            <p className="modal-subtitle">{STRINGS.board.moveDialog.hint}</p>
           </div>
-          <button type="button" className="btn-icon" onClick={onClose} aria-label="Close move dialog">
+          <button type="button" className="btn-icon" onClick={onClose} aria-label={STRINGS.board.moveDialog.close}>
             ×
           </button>
         </div>
@@ -115,18 +113,19 @@ export function MoveFeatureDialog({
             className="board-move-columns"
             style={{ "--move-branch-cols": String(Math.max(1, grid.columns.length)) } as CSSProperties}
             role="grid"
-            aria-label="Branch places"
+            aria-label={STRINGS.board.moveDialog.places}
           >
             {grid.columns.map(column => (
               <section
                 key={column.branchId}
                 className="board-move-column"
-                aria-label={`${column.branchName} places`}
+                aria-label={column.branchName}
               >
                 <div className="board-move-branch-name">{column.branchName}</div>
                 <div className="board-move-column-list" role="rowgroup">
                   {column.options.map(option => {
                     const key = slotKey(option.slot);
+                    const kindLabel = optionKindLabel(option);
                     const isFocused = focusedSlot !== null && slotKey(focusedSlot) === key;
                     return (
                       <button
@@ -137,12 +136,17 @@ export function MoveFeatureDialog({
                         }}
                         type="button"
                         className={`board-move-cell is-${option.kind}`}
+                        aria-label={
+                          option.kind === "occupied"
+                            ? STRINGS.board.moveDialog.swapWith(option.label)
+                            : undefined
+                        }
                         disabled={option.disabled || busy}
                         tabIndex={isFocused ? 0 : -1}
                         onKeyDown={event => handleCellKeyDown(option.slot, event)}
                         onClick={() => void onConfirmMove(option.slot)}
                       >
-                        <span className="board-move-cell-kind">{optionKindLabel(option)}</span>
+                        {kindLabel && <span className="board-move-cell-kind">{kindLabel}</span>}
                         <span className="board-move-cell-label">{option.label}</span>
                       </button>
                     );
@@ -155,7 +159,7 @@ export function MoveFeatureDialog({
 
         <div className="modal-footer">
           <button type="button" className="btn btn-subtle" onClick={onClose}>
-            Cancel
+            {STRINGS.board.moveDialog.cancel}
           </button>
         </div>
       </div>

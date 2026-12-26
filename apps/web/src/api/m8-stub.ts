@@ -159,6 +159,26 @@ const SHA_26 = "26".repeat(20);
 const SHA_27 = "27".repeat(20);
 const SHA_28 = "28".repeat(20);
 
+/** As a terminal gets it: Task #9 shows it without the colour codes. */
+const DEMO_COLOURED_CHECK_OUTPUT = [
+  "Lookup ordering test failed.",
+  "",
+  "\u001b[1mtest/records.test.ts:\u001b[22m",
+  "\u001b[32m✓\u001b[39m finds a record by its exact ID \u001b[2m[0.41ms]\u001b[22m",
+  "\u001b[31m✗\u001b[39m keeps prefix matches in ID order \u001b[2m[1.20ms]\u001b[22m",
+  "  \u001b[31merror\u001b[39m: expect(ids[0]).toBe(\u001b[32m\"R-101\"\u001b[39m)",
+  "  Received: \u001b[38;5;203m\"R-110\"\u001b[0m",
+].join("\n");
+
+/** Forty lines, as an agent that writes a file through the shell sends them. */
+const DEMO_LONG_COMMAND = [
+  "cat > src/prefix-index.ts <<'EOF'",
+  ...Array.from({ length: 36 }, (_, i) => `  add(index, "R-${101 + i}", records[${i}]);`),
+  "EOF",
+  "bun test test/records.test.ts",
+  "git diff --stat",
+].join("\n");
+
 const DEMO_ACCEPTANCE_TASKS = [
   { number: 29, title: "Preserve encoded permalinks", featureId: "links", pass: true, landed: true },
   { number: 30, title: "Preserve UTF-8 in CSV exports", featureId: "csv", pass: false, landed: true },
@@ -1064,7 +1084,7 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
         timeoutSec: 900,
         exitCode: 1,
         finishedAt: "2026-12-03T09:00:00.000Z",
-        detail: "Lookup ordering test failed.",
+        detail: DEMO_COLOURED_CHECK_OUTPUT,
         failureKind: "tests",
         counts: {
           passed: 31,
@@ -2353,7 +2373,7 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
           timeoutSec: 900,
           exitCode: 1,
           finishedAt: "2026-12-03T09:00:00.000Z",
-          detail: "Lookup ordering test failed.",
+          detail: DEMO_COLOURED_CHECK_OUTPUT,
           failureKind: "tests",
           counts: {
             passed: 31,
@@ -4047,6 +4067,26 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
     title: "bun run scripts/check-migration.ts",
     toolKind: "exec",
     status: "pending",
+  });
+  seedWorkerEvent("worker-9", {
+    kind: "tool_call",
+    toolCallId: "w9-tc1",
+    title: DEMO_LONG_COMMAND,
+    toolKind: "execute",
+    status: "completed",
+    output: DEMO_COLOURED_CHECK_OUTPUT,
+  });
+  seedWorkerEvent("worker-9", {
+    kind: "agent_message",
+    messageId: "w9-m1",
+    text: "The index returns `ids[0]` in insertion order, so the ordering test fails.",
+    final: true,
+  });
+  seedWorkerEvent("worker-17", {
+    kind: "status",
+    status: "idle",
+    detail: 'Effective agent mode is "default".',
+    modeNote: { code: "effective_mode", mode: "default" },
   });
   seedWorkerEvent("legacy-sess-1", {
     kind: "agent_message",

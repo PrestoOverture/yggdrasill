@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { AgentEvent, Run } from "@ygg/protocol";
+import { stripControlCodes } from "../state/terminal-text.js";
 import { STRINGS } from "../i18n/strings.js";
 import { formatBoardTimestamp } from "../state/board.js";
 import { getRunStatusBadge, getTopologyLabel } from "../state/orchestration.js";
@@ -88,13 +89,13 @@ function SessionHistorySplit({
                     data-history-event-kind={presentation.kindCode}
                   >
                     <span className="meta-pill">{presentation.label}</span>
-                    {"text" in item && <span className="m8-history-event-text">{item.text}</span>}
+                    {"text" in item && <span className="m8-history-event-text">{stripControlCodes(item.text)}</span>}
                     {"title" in item && item.title && (
-                      <span className="m8-history-event-text">{item.title}</span>
+                      <span className="m8-history-event-text">{stripControlCodes(item.title)}</span>
                     )}
                     {"message" in item && (
                       <div className="m8-history-event-text">
-                        {item.message}
+                        {stripControlCodes(item.message)}
                         {item.quota && <AgentQuotaHint {...item.quota} />}
                       </div>
                     )}

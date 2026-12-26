@@ -41,6 +41,7 @@ import {
   type TaskWorkerMarkViewModel,
 } from "./worker-mark.js";
 import { questionAnswerText, questionCardText } from "./task-confirmation.js";
+import { stripCheckOutput } from "./terminal-text.js";
 
 export const LIFECYCLE_CARD_KINDS = new Set<ConversationCard["kind"]>([
   "task_created",
@@ -1117,7 +1118,7 @@ export function resolveMergeConflictDisplay(params: {
 
 function summarizeFirstLine(detail: string | undefined): string | null {
   if (!detail) return null;
-  const first = detail
+  const first = stripCheckOutput(detail)
     .split(/\r?\n/)
     .map(line => line.trim())
     .find(line => line.length > 0);

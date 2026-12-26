@@ -62,6 +62,7 @@ import {
 } from "./board-m8.js";
 
 import type { BoardViewMode } from "./preferences.js";
+import { stripCheckOutput } from "./terminal-text.js";
 import { createAnchorChipFromBoard, type ComposerAnchorChip } from "./m8-anchors.js";
 
 import { getStrings, getUiLocale, STRINGS, type UiLocale } from "../i18n/strings.js";
@@ -534,7 +535,8 @@ export type L1RailViewModel = {
     sampleCounts: readonly L1SampleCountItem[];
     sampleCountTotals: BoardScene["rail"]["features"][number]["sampleCounts"];
     primaryReason: { code: string; text: string } | null;
-    statusSentence: string;
+    /** `null` without samples: the empty list says so. */
+    statusSentence: string | null;
     backIntent: BoardIntent | null;
     zoomOutIntent: BoardIntent | null;
     actionControls: readonly L1ActionControl[];
@@ -1925,7 +1927,7 @@ export function buildL1RailViewModel(
       }
     : null;
 
-  const primaryReason = feature.primaryReason
+  const primaryReason = feature.primaryReason && feature.primaryReason.code !== "no_samples"
     ? localizeBoardReason(feature.primaryReason, uiLocale)
     : null;
   const statusCount = feature.sampleCounts[feature.status.code] ?? 0;
@@ -1937,7 +1939,7 @@ export function buildL1RailViewModel(
           feature.status.code,
           primaryReason?.text,
         )
-      : strings.board.noSamplesSentence;
+      : null;
   const branchId =
     feature.branch.intent.code === "zoom_to_branch" ? feature.branch.intent.params.branchId : "";
   const localizedBranch = {
@@ -2011,7 +2013,7 @@ export function buildL1RailViewModel(
       visibleCount: feature.samples.visibleCount,
       items: feature.samples.items.map(sample => {
         const localizedReasons = sample.reasons.map(r => localizeBoardReason(r, uiLocale));
-        let summaryText = sample.summary;
+        let summaryText = sample.summary && stripCheckOutput(sample.summary);
         if (summaryText === "The test failed." || summaryText === "测试失败。") {
           summaryText = strings.board.testFailed;
         } else if (
@@ -2167,7 +2169,7 @@ export function deriveL2VerifyControl(
   const l2Strings = getStrings(uiLocale).board.l2;
   const runningVerify = sample.runningVerify ?? scene?.hud.runningVerify ?? null;
   const verifyIntent = sample.verifyIntent ?? null;
-  const error = options.verifyError?.trim() || null;
+  const error = localizeBoardDisabledReason(options.verifyError?.trim(), uiLocale);
 
   if (
     runningVerify !== null &&
@@ -2302,7 +2304,7 @@ export function buildL2RailViewModel(
     verification,
     verify,
     failureKind,
-    failureMessage: sample.failureMessage,
+    failureMessage: sample.failureMessage && stripCheckOutput(sample.failureMessage),
     source,
     history: sample.history.map(entry => {
       const entryFailureKind =
@@ -2355,12 +2357,13 @@ export function buildRailViewModel(
  * Builds one column per branch listing occupied places, retained gaps, and the next place (§3.2 & §7).
  */
 export function buildMoveSlotOptions(scene: BoardScene, featureId: string): MoveSlotGrid {
+  const strings = getStrings(getUiLocale()).board.moveDialog;
   const branchNames = new Map(scene.rail.branches.map(branch => [branch.branchId, branch.name]));
   const columns: MoveBranchColumn[] = [];
   const options: MovePlaceOption[] = [];
 
   scene.map.branches.forEach(({ branchId, name }, colIndex) => {
-    const branchName = branchNames.get(branchId) ?? name;
+    const branchName = localizeBranchName(branchId, branchNames.get(branchId) ?? name);
     const features = scene.map.features.filter(feature => feature.branchId === branchId);
     const free = scene.map.freePlaces.filter(place => place.branchId === branchId);
     const maxFreePlace = free.reduce((max, place) => Math.max(max, place.place), -1);
@@ -2383,13 +2386,7 @@ export function buildMoveSlotOptions(scene: BoardScene, featureId: string): Move
             ? "next"
             : "gap";
 
-      const label = isCurrent
-        ? `Current · ${occupant!.name}`
-        : occupant
-          ? `Swap with ${occupant.name}`
-          : kind === "next"
-            ? "Next place"
-            : "Empty space";
+      const label = occupant ? occupant.name : kind === "next" ? strings.nextPlace : strings.emptyPlace;
 
       const option: MovePlaceOption = {
         slot: { branchId, place },

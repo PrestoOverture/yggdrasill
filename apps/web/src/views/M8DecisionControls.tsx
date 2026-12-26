@@ -12,6 +12,7 @@ import {
   type PreparedApprovalOption,
 } from "../state/m8-legibility.js";
 import type { TaskAnswer } from "../state/task-confirmation.js";
+import { stripControlCodes } from "../state/terminal-text.js";
 
 export type ApprovalOptionControlItem = {
   optionId: string;
@@ -226,7 +227,7 @@ export function ApprovalContextLines({
   locale?: UiLocale;
 }) {
   const strings = getStrings(locale);
-  const line = purpose?.replace(/\s+/g, " ").trim() ?? "";
+  const line = purpose ? stripControlCodes(purpose).replace(/\s+/g, " ").trim() : "";
   const showPurpose = line !== "" && line !== commandText.replace(/\s+/g, " ").trim();
   if (!showPurpose && !touchesCheckout) return null;
   return (
@@ -245,9 +246,77 @@ export function ApprovalContextLines({
   );
 }
 
+function commandPreClass(isLong: boolean, expanded: boolean): string {
+  return `m8-approval-command-pre ${isLong ? (expanded ? "is-expanded" : "is-collapsed") : ""}`;
+}
+
+function CommandExpandRow({
+  expanded,
+  hiddenLineCount,
+  locale,
+  onToggle,
+}: {
+  expanded: boolean;
+  hiddenLineCount: number;
+  locale?: UiLocale;
+  onToggle: () => void;
+}) {
+  const strings = getStrings(locale).legibility.decisionsTray;
+  return (
+    <div className="m8-approval-expand-row">
+      <button
+        type="button"
+        className="btn btn-xs btn-subtle m8-command-expand-btn"
+        data-command-expand="true"
+        aria-expanded={expanded}
+        onClick={onToggle}
+      >
+        {expanded ? strings.hideFullCommand : strings.showFullCommand}
+      </button>
+      {!expanded && hiddenLineCount > 0 && (
+        <span className="muted-note m8-command-lines-hint">{strings.hiddenLines(hiddenLineCount)}</span>
+      )}
+    </div>
+  );
+}
+
+/** A command outside an approval card, with the same preview. */
+export function CollapsibleCommand({
+  commandText: rawCommandText,
+  initialExpanded = false,
+  locale,
+}: {
+  commandText: string;
+  initialExpanded?: boolean;
+  locale?: UiLocale;
+}) {
+  const [expanded, setExpanded] = useState(initialExpanded);
+  const commandText = stripControlCodes(rawCommandText);
+  const analysis = analyzeApprovalCommand(commandText);
+  return (
+    <div
+      className="m8-approval-decision m8-thread-command"
+      data-command-long={analysis.isLong ? "true" : "false"}
+      data-command-expanded={!analysis.isLong || expanded ? "true" : "false"}
+    >
+      <pre className={commandPreClass(analysis.isLong, expanded)}>
+        <code>{analysis.isLong && !expanded ? analysis.previewText : commandText}</code>
+      </pre>
+      {analysis.isLong && (
+        <CommandExpandRow
+          expanded={expanded}
+          hiddenLineCount={analysis.hiddenLineCount}
+          locale={locale}
+          onToggle={() => setExpanded(open => !open)}
+        />
+      )}
+    </div>
+  );
+}
+
 export function ApprovalDecisionPanel({
   approvalKey,
-  commandText,
+  commandText: rawCommandText,
   purpose,
   touchesCheckout,
   toolKind,
@@ -282,6 +351,7 @@ export function ApprovalDecisionPanel({
 }) {
   const strings = getStrings(locale);
   const focusPreviewId = useId();
+  const commandText = stripControlCodes(rawCommandText);
   const analysis = analyzeApprovalCommand(commandText);
   const effectiveApprovalKey = approvalKey ?? deriveFallbackApprovalKey(options);
   const preparedOptions = prepareApprovalOptions(options, strings);
@@ -380,9 +450,7 @@ export function ApprovalDecisionPanel({
         <div className={headlineClassName}>
           <pre
             id={headlineId}
-            className={`m8-approval-command-pre ${
-              analysis.isLong ? (expanded ? "is-expanded" : "is-collapsed") : ""
-            }`}
+            className={commandPreClass(analysis.isLong, expanded)}
           >
             <code>{previewText}</code>
           </pre>
@@ -422,24 +490,12 @@ export function ApprovalDecisionPanel({
 
       {analysis.isLong && (
         <div className="m8-approval-long-footer">
-          <div className="m8-approval-expand-row">
-            <button
-              type="button"
-              className="btn btn-xs btn-subtle m8-command-expand-btn"
-              data-command-expand="true"
-              aria-expanded={expanded}
-              onClick={handleToggleExpanded}
-            >
-              {expanded
-                ? strings.legibility.decisionsTray.hideFullCommand
-                : strings.legibility.decisionsTray.showFullCommand}
-            </button>
-            {!expanded && analysis.hiddenLineCount > 0 && (
-              <span className="muted-note m8-command-lines-hint">
-                {strings.legibility.decisionsTray.hiddenLines(analysis.hiddenLineCount)}
-              </span>
-            )}
-          </div>
+          <CommandExpandRow
+            expanded={expanded}
+            hiddenLineCount={analysis.hiddenLineCount}
+            locale={locale}
+            onToggle={handleToggleExpanded}
+          />
           <ApprovalOptionButtons
             options={options}
             preparedOptions={preparedOptions}
@@ -483,7 +539,7 @@ export function ApprovalDecisionPanel({
  * long tokens at the panel edge.
  */
 export function ApprovalResolvedPanel({
-  commandText,
+  commandText: rawCommandText,
   toolKind,
   resolutionLabel,
   resolutionTooltip,
@@ -502,6 +558,7 @@ export function ApprovalResolvedPanel({
   locale?: UiLocale;
 }) {
   const strings = getStrings(locale);
+  const commandText = stripControlCodes(rawCommandText);
   const analysis = analyzeApprovalCommand(commandText);
   const [localExpanded, setLocalExpanded] = useState(initialExpanded);
   const isControlled = expandedProp !== undefined;
@@ -535,9 +592,7 @@ export function ApprovalResolvedPanel({
         )}
         <div>
           <pre
-            className={`m8-approval-command-pre ${
-              analysis.isLong ? (expanded ? "is-expanded" : "is-collapsed") : ""
-            }`}
+            className={commandPreClass(analysis.isLong, expanded)}
           >
             <code>{previewText}</code>
           </pre>
@@ -546,24 +601,12 @@ export function ApprovalResolvedPanel({
 
       <div className="m8-approval-long-footer m8-approval-resolved-footer">
         {analysis.isLong && (
-          <div className="m8-approval-expand-row">
-            <button
-              type="button"
-              className="btn btn-xs btn-subtle m8-command-expand-btn"
-              data-command-expand="true"
-              aria-expanded={expanded}
-              onClick={handleToggleExpanded}
-            >
-              {expanded
-                ? strings.legibility.decisionsTray.hideFullCommand
-                : strings.legibility.decisionsTray.showFullCommand}
-            </button>
-            {!expanded && analysis.hiddenLineCount > 0 && (
-              <span className="muted-note m8-command-lines-hint">
-                {strings.legibility.decisionsTray.hiddenLines(analysis.hiddenLineCount)}
-              </span>
-            )}
-          </div>
+          <CommandExpandRow
+            expanded={expanded}
+            hiddenLineCount={analysis.hiddenLineCount}
+            locale={locale}
+            onToggle={handleToggleExpanded}
+          />
         )}
         <div className="m8-card-resolved">
           <span className="meta-pill" title={resolutionTooltip}>
