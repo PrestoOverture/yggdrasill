@@ -4306,7 +4306,8 @@ sandboxTest("posts all watchdog thresholds with fake time and without duplicate 
     expect((await h.history()).entries.filter(entry => entry.kind === "card" && entry.card.kind === "task_stalled")).toHaveLength(3);
 
     // `stall` follows the open card whichever order a write clears it in: card only, or after the Task.
-    const state = createProjectState(h.store, () => {}, Date.now, () => "");
+    const state = createProjectState(h.store, () => {}, Date.now,
+      () => ({ agentId: "", fingerprint: "", parts: { agent: "", command: "", variables: {} } }));
     const stalled = (await h.history()).entries.flatMap(entry =>
       entry.kind === "card" && entry.card.kind === "task_stalled" ? [{ ...entry, card: entry.card }] : []);
     const clear = (workItemId: string) => {

@@ -8,7 +8,8 @@ import {
   type AgentDef, type AgentEvent, type ServerMessage, type SessionInfo,
 } from "@ygg/protocol";
 import { loadAgentRegistry } from "../src/agents/registry.js";
-import { spawnAcp } from "../src/agents/acp/adapter.js";
+import { RequestError } from "@agentclientprotocol/sdk/unstable";
+import { quotaReset, spawnAcp } from "../src/agents/acp/adapter.js";
 import type { AgentServices } from "../src/http/agent-routes.js";
 import { createRequestHandler } from "../src/http/handler.js";
 import { createProfiles } from "../src/profiles/store.js";
@@ -998,6 +999,46 @@ test.each([
     }
   },
 );
+
+test("a usage limit names the reset time that the pinned adapters report", async () => {
+  const h = await harness();
+  try {
+    const seconds = Math.floor(Date.now() / 1000) + 2 * 60 * 60;
+    const { id } = publicProfileSchema.parse(await (await h.api("POST", "/profiles", {
+      agentId: "fake", name: "Reset profile", env: [{ key: "FAKE_RESETS_AT", value: String(seconds), secret: false }],
+    })).json());
+    for (const text of ["fail-claude-reset", "fail-codex-reset"]) {
+      const session = await h.createSession(id);
+      expect((await h.api("POST", `/sessions/${session.id}/prompt`, { text })).status).toBe(202);
+      for (let attempt = 0; attempt < 300 && h.store.getSession(session.id)?.status !== "error"; attempt++) await Bun.sleep(10);
+      const events = h.store.replayEvents(0, session.id).map(({ event }) => event);
+      expect(events).toContainEqual(expect.objectContaining({ kind: "error", quota: {
+        model: "agent default", hint: "Choose another model in the profile", code: "choose_another_model",
+        resetsAt: new Date(seconds * 1000).toISOString(),
+      } }));
+      expect(events.at(-1)).toEqual({ kind: "status", status: "error", detail: "quota" });
+    }
+  } finally { await h.close(); }
+});
+
+test("only a plausible reset time of a limit that is reached is kept", () => {
+  const now = Date.parse("2026-12-26T12:00:00.000Z");
+  const hour = 60 * 60_000;
+  const reset = (data: unknown) => quotaReset(new RequestError(-32603, "Limit", data), now);
+  const claude = (resetsAt: unknown, status?: string) => reset({ errorKind: "rate_limit", rateLimit: { status, resetsAt } });
+  const expected = "2026-12-26T14:00:00.000Z";
+  for (const status of [undefined, "rejected"]) expect(claude((now + 2 * hour) / 1000, status)).toBe(expected);
+  expect(claude(now + 2 * hour)).toBe(expected);
+  expect(reset({ poolId: "codex", resetsAt: expected })).toBe(expected);
+  expect(claude((now + 8 * 24 * hour) / 1000)).toBeDefined();
+  // The plan's window still has room, so its reset doesn't end this failure.
+  for (const status of ["allowed", "allowed_warning"]) expect(claude((now + 2 * hour) / 1000, status)).toBeUndefined();
+  for (const resetsAt of [undefined, null, "soon", "", NaN, 0, -1, now / 1000, (now - hour) / 1000, (now + 9 * 24 * hour) / 1000, 1e300]) {
+    expect({ resetsAt, kept: claude(resetsAt) }).toEqual({ resetsAt, kept: undefined });
+  }
+  for (const data of [undefined, null, "resetsAt", { errorKind: "rate_limit" }, { rateLimit: "later" }]) expect(reset(data)).toBeUndefined();
+  expect(quotaReset(new Error("You've hit your usage limit, resets 11pm"), now)).toBeUndefined();
+});
 
 test("prompt failure redacts secrets before truncating to 500 characters", async () => {
   const h = await harness();

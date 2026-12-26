@@ -10,7 +10,9 @@ The server sends kinds and names, and the web app writes the sentence. Up to thr
 
 ## When a quota error ends
 
-The pinned Claude adapter reports the time at which the limit resets with a rate-limit failure (`rateLimit.resetsAt` in the error's data). The server keeps it when it is there and plausible: in the future and at most eight days ahead. Whether the Codex adapter reports one has to be checked; its text isn't parsed.
+The pinned Claude adapter reports the time at which the limit resets with a rate-limit failure (`rateLimit.resetsAt` in the error's data). The server keeps it when it is there and plausible: in the future and at most eight days ahead. If the failure says that the plan's limit still has room (`status` is `allowed` or `allowed_warning`), its reset time belongs to another limit and is dropped.
+
+The pinned Codex adapter reports one too, as `resetsAt` in the error's data, when Codex refuses a turn because of the plan's usage limit and the adapter knows when the exhausted limit resets. Spend limits and used-up credits usually come without a time. The text of neither adapter is parsed.
 
 - **With a time**, the server ends the error itself when the time has passed. The coordinator is then "not running", as after a restart, and queued Task work may start it as it does after a restart. Until then a restart keeps the notice.
 - **Without a time**, the notice says since when it stands. A restart ends it, because nobody knows better. Time alone doesn't.

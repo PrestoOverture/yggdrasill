@@ -5,6 +5,8 @@ import type {
   ConversationCard, ConversationCardEntry, ConversationEntry, ConversationMessage, ConversationMessageEntry,
   M8ServerUpdate, ProjectConversation, ProjectCoordinator, WorkItemMessage,
 } from "@ygg/protocol";
+import { configurationChanges } from "../agents/provider-environment.js";
+import type { ProviderConfiguration } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
 import type { ProjectState, TaskRecord } from "../store/m8.js";
 
@@ -12,7 +14,7 @@ export const restartDetail = "The coordinator is not running. Your next message 
 const notRunning = new Set<ProjectCoordinator["status"]>(["error", "closed", "interrupted"]);
 
 export function createProjectState(store: Store, publish: (frame: M8ServerUpdate) => void, now: () => number,
-  providerFingerprint: (profileId: string) => string) {
+  providerConfiguration: (profileId: string) => ProviderConfiguration) {
   const db = store.m8;
   const date = (ms = now()) => new Date(ms).toISOString();
 
@@ -21,24 +23,40 @@ export function createProjectState(store: Store, publish: (frame: M8ServerUpdate
     return Boolean(coordinator && notRunning.has(coordinator.status) && (coordinator.errorCode || waitingMessageIds.length));
   }
 
+  const isChanged = ({ provider }: ProjectState, current: ProviderConfiguration) => current.fingerprint !== provider;
+
+  /** What a refusal or the conversation lists. Undefined when the project was confirmed without the parts. */
+  function changesFrom({ providerParts }: ProjectState, { agentId, parts }: ProviderConfiguration) {
+    const changes = providerParts && configurationChanges(agentId, providerParts, parts);
+    return changes?.length ? changes : undefined;
+  }
+
+  function confirm(project: ProjectState, { fingerprint, parts }: ProviderConfiguration) {
+    project.provider = fingerprint;
+    project.providerParts = parts;
+  }
+
   /**
    * The conversation as clients see it. A changed configuration is worked out here from the confirmed and the
    * current one, so it shows without a refused start and goes when the edit is undone.
    */
   function conversationView(project: ProjectState): ProjectConversation {
-    const { conversation, settings, provider } = project;
+    const { conversation, settings } = project;
     const waitingMessageIds = db.waitingMessageIds(settings.projectId);
     const view = { ...conversation, waitingMessageIds };
     if (!conversation.coordinator || !settings.coordinatorProfileId || !awaitsStart(project, waitingMessageIds)) return view;
-    let changed: boolean;
+    let current: ProviderConfiguration;
     try {
-      changed = providerFingerprint(settings.coordinatorProfileId) !== provider;
+      current = providerConfiguration(settings.coordinatorProfileId);
     } catch {
       return view; // Such as a deleted profile. A start reports what is wrong with it.
     }
     const { errorCode, ...coordinator } = conversation.coordinator;
     // An error of its own keeps its reason next to the code. A stored code has no other reason, so it goes with the change.
-    if (changed) view.coordinator = { ...coordinator, errorCode: COORDINATOR_CONFIGURATION_CHANGED };
+    if (isChanged(project, current)) {
+      const changes = changesFrom(project, current);
+      view.coordinator = { ...coordinator, errorCode: COORDINATOR_CONFIGURATION_CHANGED, ...(changes && { configurationChanges: changes }) };
+    }
     else if (errorCode) view.coordinator = { ...coordinator, status: "closed", detail: restartDetail };
     return view;
   }
@@ -156,7 +174,7 @@ export function createProjectState(store: Store, publish: (frame: M8ServerUpdate
   }
 
   return {
-    db, date, now, stage, write, cards, conversationView, providerFingerprint,
+    db, date, now, stage, write, cards, conversationView, providerConfiguration, isChanged, changesFrom, confirm,
     /** Tells open pages when a saved or deleted profile may have changed what a coordinator's next start needs. */
     profileChanged(profileId: string) {
       for (const id of db.projectIds()) {

@@ -38,6 +38,19 @@ export const projectCoordinatorActivitySchema = z.discriminatedUnion("kind", [
  */
 export const COORDINATOR_CONFIGURATION_CHANGED = "coordinator_configuration_changed";
 
+/**
+ * One difference between the provider configuration this project confirmed and the current one. Variables come with
+ * their name, never with a value: "address" is where the context goes, "account" the key or login it goes with.
+ */
+export const coordinatorConfigurationChangeSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.enum(["agent", "command"]) }),
+  z.strictObject({
+    kind: z.enum(["address", "account", "proxy", "setting"]),
+    name: z.string().min(1),
+    change: z.enum(["added", "removed", "changed"]),
+  }),
+]);
+
 export const projectCoordinatorSchema = z.object({
   ...agentChoiceSchema.shape,
   sessionId: z.string().min(1).nullable(),
@@ -51,7 +64,13 @@ export const projectCoordinatorSchema = z.object({
    * a coordinator with status "error", "closed" or "interrupted". `detail` keeps the reason of an earlier error.
    */
   errorCode: z.enum([COORDINATOR_CONFIGURATION_CHANGED]).optional(),
-  quotaError: agentQuotaErrorSchema.optional(),
+  /** What changed, next to `errorCode`. Missing if the project was confirmed before the server kept the parts. */
+  configurationChanges: z.array(coordinatorConfigurationChangeSchema).min(1).optional(),
+  /**
+   * Stands until `resetsAt`, also across a restart of the server. Without that time it stands until the coordinator
+   * starts, another choice is made or the server restarts, and `since` says when it was reached.
+   */
+  quotaError: agentQuotaErrorSchema.extend({ since: z.iso.datetime().optional() }).optional(),
 });
 
 export const projectConversationSchema = z.object({
@@ -248,6 +267,7 @@ export const conversationEntrySchema = z.discriminatedUnion("kind", [
 
 export type ProjectSettings = z.infer<typeof projectSettingsSchema>;
 export type ProjectCoordinatorActivity = z.infer<typeof projectCoordinatorActivitySchema>;
+export type CoordinatorConfigurationChange = z.infer<typeof coordinatorConfigurationChangeSchema>;
 export type ProjectCoordinator = z.infer<typeof projectCoordinatorSchema>;
 export type ProjectConversation = z.infer<typeof projectConversationSchema>;
 export type BoardAnchor = z.infer<typeof boardAnchorSchema>;

@@ -2,10 +2,10 @@
 
 ## 1. Codex: protocol and server
 
-- [ ] 1.1 Protocol: the list of changes on the refusal and the conversation, the reset time and start of a quota error; old records still parse
-- [ ] 1.2 Keep the parts of the confirmed configuration and derive the changes; tests for Success Conditions 1 and 2
-- [ ] 1.3 Read the reset time from the adapters and end quota errors; tests for Success Conditions 3 and 4
-- [ ] 1.4 Run the server and protocol checks; all green
+- [x] 1.1 Protocol: the list of changes on the refusal and the conversation, the reset time and start of a quota error; old records still parse
+- [x] 1.2 Keep the parts of the confirmed configuration and derive the changes; tests for Success Conditions 1 and 2
+- [x] 1.3 Read the reset time from the adapters and end quota errors; tests for Success Conditions 3 and 4
+- [x] 1.4 Run the server and protocol checks; all green
 
 ## 2. Gemini: web
 

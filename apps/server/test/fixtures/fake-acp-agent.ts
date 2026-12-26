@@ -374,7 +374,8 @@ const connection = new AgentApp()
         // Adapters also stream the API's error text as a message before the prompt fails.
         const reason = await failure.text();
         await message(reason);
-        throw new RequestError(-32000, reason);
+        const data = Bun.file(`${process.env.FAKE_COORDINATOR_BRIEFING_GATE}.fail-data`);
+        throw new RequestError(-32000, reason, await data.exists() ? await data.json() : undefined);
       }
       const gatedTools = prompt.text.startsWith("M8 gated ");
       if (gatedTools || prompt.text.startsWith("M8 ")) {
@@ -852,6 +853,12 @@ const connection = new AgentApp()
         throw new RequestError(-32000, "Request rejected", { message: "Try again later", error: { code: "insufficient_quota" } });
       case "fail-codex-quota-code":
         throw new RequestError(-32000, "Request rejected", { message: "Try again later", codexErrorInfo: "usageLimitExceeded" });
+      case "fail-claude-reset":
+        throw new RequestError(-32603, "Internal error: You've hit your limit", { errorKind: "rate_limit",
+          rateLimit: { status: "rejected", resetsAt: Number(process.env.FAKE_RESETS_AT), rateLimitType: "five_hour" } });
+      case "fail-codex-reset":
+        throw new RequestError(-32003, "You've hit your usage limit.", { poolId: "codex", meterId: "primary",
+          resetsAt: new Date(Number(process.env.FAKE_RESETS_AT) * 1000).toISOString() });
       case "fail-acp-credits":
         throw new RequestError(-32000, "You're out of usage credits");
       case "fail-stderr-429":

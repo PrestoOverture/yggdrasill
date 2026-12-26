@@ -1,6 +1,6 @@
 import { expect } from "bun:test";
 import { rm, writeFile } from "node:fs/promises";
-import { coordinatorConfigurationChangedSchema, selectCoordinatorResponseSchema, type AgentSettings } from "@ygg/protocol";
+import { coordinatorConfigurationChangedSchema, selectCoordinatorResponseSchema, type AgentSettings, type CoordinatorConfigurationChange } from "@ygg/protocol";
 import {
   carrying, failTurns, harness, holdStartup, refusedModel, releaseStartup, sandboxTest, startupEntered, until, type Harness,
 } from "./fixtures/coordinator-harness.js";
@@ -9,6 +9,8 @@ import { isolateServerTemp } from "./fixtures/temp-root.js";
 isolateServerTemp();
 
 const code = "coordinator_configuration_changed";
+const changes: CoordinatorConfigurationChange[] = [{ kind: "address", name: "FIXTURE_ENDPOINT", change: "changed" }];
+const reported = { errorCode: code, configurationChanges: changes } as const;
 const workers = [{ profileId: "default:codex" }];
 const endpoint = (host: string) => [{ key: "FIXTURE_ENDPOINT", value: `https://person:hunter2@${host}.test`, secret: false }];
 
@@ -92,7 +94,7 @@ sandboxTest("selecting the same coordinator confirms its new configuration, and 
     const before = await h.conversation();
     await edit(h, profileId);
     expect(await refused(h, undefined, { text: "Send this", anchors: [{ featureId: "one", boardRev: 1 }] }))
-      .toEqual({ code, error: expect.stringContaining("configuration changed") });
+      .toEqual({ code, changes, error: expect.stringContaining("configuration changed") });
     const confirmed = selectCoordinatorResponseSchema.parse(await h.select("small", profileId));
     expect(confirmed.conversation.coordinator).toMatchObject({ profileId, model: "small", sessionId: null, status: "closed" });
     const sent = await h.send("Send this");
@@ -338,9 +340,9 @@ sandboxTest("an edited profile is reported while a message waits, without a star
 
     // An error keeps its own reason next to the code. Open pages get both when the profile is saved.
     await edit(h, profileId);
-    await reports({ ...failed.coordinator, errorCode: code });
+    await reports({ ...failed.coordinator, ...reported });
     await until("pushed change", () => last()?.coordinator?.errorCode);
-    expect(last()?.coordinator).toEqual({ ...failed.coordinator!, errorCode: code });
+    expect(last()?.coordinator).toEqual({ ...failed.coordinator!, ...reported });
     await edit(h, profileId, "first");
     await reports(failed.coordinator!);
     await until("pushed undo", () => !last()?.coordinator?.errorCode || undefined);
@@ -349,13 +351,13 @@ sandboxTest("an edited profile is reported while a message waits, without a star
     // The same for a coordinator that is only closed.
     const { conversation: { coordinator: closed } } = await h.select("small", profileId);
     await edit(h, profileId);
-    await reports({ ...closed, errorCode: code });
+    await reports({ ...closed, ...reported });
     await h.restart();
     await h.listen();
-    await reports({ ...closed, errorCode: code });
+    await reports({ ...closed, ...reported });
     // A save that is not about the coordinator answers with it as well.
     await saveAgents(h, { coordinator: { profileId, model: "small" }, workers });
-    await reports({ ...closed, errorCode: code });
+    await reports({ ...closed, ...reported });
     expect(await h.refusedStart()).toBe(code);
     expect(h.prompts()).toEqual([]);
     expect(JSON.stringify([await h.history(), h.conversations()])).not.toMatch(/hunter2|second\.test/);
@@ -407,7 +409,7 @@ sandboxTest("a failed turn's message is reported with an edited profile, and a d
     const failed = await h.status("error");
     expect(failed.waitingMessageIds).toEqual([sent.id]);
     await edit(h, profileId);
-    expect((await h.conversation()).coordinator).toEqual({ ...failed.coordinator!, errorCode: code });
+    expect((await h.conversation()).coordinator).toEqual({ ...failed.coordinator!, ...reported });
     await h.api("DELETE", `/profiles/${profileId}`, 204);
     expect(await h.conversation()).toMatchObject({ coordinator: { status: "error" }, waitingMessageIds: [sent.id] });
   } finally { await h.close(); }

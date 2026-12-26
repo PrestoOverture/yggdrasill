@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { acceptanceCheckDescription, COORDINATOR_CONFIGURATION_CHANGED, toolKindSchema } from "@ygg/protocol";
 import type {
-  AcceptanceReadiness, AgentEvent, AgentSettings, ConversationMessageEntry, Project, ProjectCoordinatorActivity, ProviderChangeConfirmationRequired,
+  AcceptanceReadiness, AgentEvent, AgentSettings, ConversationMessageEntry, CoordinatorConfigurationChange, Project, ProjectCoordinator, ProjectCoordinatorActivity, ProviderChangeConfirmationRequired,
   SelectCoordinatorRequest, StartCoordinatorRefused, StartCoordinatorResponse, StopCoordinatorTurnRequest, StopCoordinatorTurnResponse,
   ToolKind, UpdateProjectSettingsRequest,
 } from "@ygg/protocol";
@@ -38,6 +38,16 @@ export class ProviderConfirmation extends ApiError {
   }
 }
 
+/** Refuses to send context with a configuration the person hasn't confirmed, and lists what changed. */
+class ConfigurationChanged extends ApiError {
+  constructor(message: string, readonly changes?: CoordinatorConfigurationChange[]) {
+    super(409, message, undefined, COORDINATOR_CONFIGURATION_CHANGED);
+  }
+  override toResponse(): Response {
+    return Response.json({ error: this.message, code: this.code, changes: this.changes }, { status: this.status });
+  }
+}
+
 export function createCoordinator(store: Store, projectState: ProjectStateManager, sessions: SessionManager, wakeMs: number,
   reviewProgress: (project: Project) => void, acceptanceReadiness: (id: string) => Promise<AcceptanceReadiness>) {
   const { db, now } = projectState;
@@ -50,8 +60,8 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
   const tools = new Map<string, Map<string, ToolKind | undefined>>();
 
   let stopped = false;
-  const provider = projectState.providerFingerprint;
-  const configurationChanged = (message: string) => new ApiError(409, message, undefined, COORDINATOR_CONFIGURATION_CHANGED);
+  const { providerConfiguration } = projectState;
+  const provider = (profileId: string) => providerConfiguration(profileId).fingerprint;
 
   function activity(sessionId: string): ProjectCoordinatorActivity {
     const calls = tools.get(sessionId);
@@ -77,11 +87,11 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
       const settings = db.effectiveSettings(state.settings);
       const choice = settings.agents.orchestration.coordinator;
       if (!choice) throw new ApiError(409, "Select a coordinator in agent settings first", undefined, "coordinator_required");
-      state.provider = provider(choice.profileId);
+      projectState.confirm(state, providerConfiguration(choice.profileId));
       Object.assign(state.settings, settings);
       tx.settings();
     } else {
-      requireProvider(state.settings.projectId);
+      projectState.confirm(state, requireProvider(state.settings.projectId).current);
     }
     if (!state.conversation.coordinator) {
       const choice = db.effectiveSettings(state.settings).agents.orchestration.coordinator!;
@@ -92,12 +102,15 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
   }
 
   function requireProvider(id: string) {
-    const { settings, provider: previous } = db.project(id);
-    if (!settings.coordinatorProfileId) throw new ApiError(409, "Select a coordinator profile first");
-    if (provider(settings.coordinatorProfileId) !== previous) {
-      throw configurationChanged("Coordinator configuration changed. Select the coordinator again to confirm the provider");
+    const project = db.project(id);
+    const profileId = project.settings.coordinatorProfileId;
+    if (!profileId) throw new ApiError(409, "Select a coordinator profile first");
+    const current = providerConfiguration(profileId);
+    if (projectState.isChanged(project, current)) {
+      throw new ConfigurationChanged("Coordinator configuration changed. Select the coordinator again to confirm the provider",
+        projectState.changesFrom(project, current));
     }
-    return settings.coordinatorProfileId;
+    return { profileId, current };
   }
 
   /** The person's action after a failure or a changed selection. It delivers what already waits, without a new message. */
@@ -149,7 +162,8 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     }
     const input = sessions.agents.validate(agents);
     if (!input) throw new ApiError(400, "Select a coordinator for the project");
-    const config = provider(input.profileId);
+    const configuration = providerConfiguration(input.profileId);
+    const config = configuration.fingerprint;
     const old = current.conversation.coordinator;
     // A reported change is settled by selecting the coordinator, also when the profile got its old configuration back.
     const same = old?.profileId === input.profileId && old.model === input.model && current.provider === config && !old.errorCode;
@@ -182,7 +196,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     }
     projectState.write(id, tx => {
       Object.assign(tx.project.settings, patch, { agents, coordinatorProfileId: input.profileId });
-      tx.project.provider = config;
+      projectState.confirm(tx.project, configuration);
       tx.settings();
       if (!same) {
         tx.project.awaitingMessage = true;
@@ -205,7 +219,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     try {
       if (stopped) throw new ApiError(409, "Server is stopping");
       startupSignal.throwIfAborted();
-      if (config !== provider(profileId)) throw configurationChanged("Coordinator profile changed during selection");
+      if (config !== provider(profileId)) throw new ConfigurationChanged("Coordinator profile changed during selection");
     } catch (error) {
       await sessions.close(session.id);
       throw error;
@@ -625,10 +639,10 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     }
     void (async () => {
       try {
-        const profile = requireProvider(project.id);
+        const { profileId, current } = requireProvider(project.id);
         if (fresh) {
           const old = sessionId;
-          sessionId = (await establish(project, profile, provider(profile), turn, signal)).id;
+          sessionId = (await establish(project, profileId, current.fingerprint, turn, signal)).id;
           if (stopped || signal.aborted) return;
           if (old) await sessions.close(old);
           if (stopped || signal.aborted) return;
@@ -766,7 +780,8 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
       projectState.write(id, tx => {
         const coordinator = tx.project.conversation.coordinator;
         if (coordinator?.sessionId !== sessionId || coordinator.errorCode) return;
-        tx.project.conversation.coordinator = event.quota ? { ...coordinator, quotaError: event.quota }
+        tx.project.conversation.coordinator = event.quota
+          ? { ...coordinator, quotaError: { ...event.quota, since: projectState.date() } }
           : { ...coordinator, detail: failureReason(coordinator.profileId, event.message) || failureDetail };
         tx.conversation();
       });
@@ -789,9 +804,38 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     }
   }
 
+  const quotaStands = ({ quotaError }: ProjectCoordinator) => Boolean(quotaError?.resetsAt && Date.parse(quotaError.resetsAt) > now());
+
+  /** After the reset time the coordinator is not running, as after a restart, and queued Task work may start it. */
+  function endQuotaError({ id }: Project) {
+    const { coordinator } = db.project(id).conversation;
+    if (coordinator?.status !== "error" || !coordinator.quotaError?.resetsAt || quotaStands(coordinator) || running.has(id)) return;
+    projectState.write(id, tx => {
+      tx.project.conversation.coordinator = { ...coordinator, sessionId: null, status: "closed", modeNote: undefined,
+        detail: restartDetail, quotaError: undefined };
+      tx.conversation();
+    });
+    blocked.delete(id);
+    if (coordinator.sessionId) void sessions.close(coordinator.sessionId).catch(() => {});
+  }
+
+  /** A project confirmed by an earlier version gets the parts of its configuration while it still has that one. */
+  function rememberParts(state: ProjectState) {
+    if (!state.settings.coordinatorProfileId || !state.provider || state.providerParts) return;
+    try {
+      const current = providerConfiguration(state.settings.coordinatorProfileId);
+      if (projectState.isChanged(state, current)) return;
+      projectState.confirm(state, current);
+      db.saveProject(state);
+    } catch {
+      // Such as a deleted profile or an agent that is no longer installed.
+    }
+  }
+
   function reconcile(project: Project) {
     const { id } = project;
     const meta = db.project(id);
+    rememberParts(meta);
     const streams = db.entries.list(id).filter(entry => entry.kind === "message" &&
       entry.message.role === "coordinator" && entry.message.status === "streaming");
     const allTurns = db.turns.list(id);
@@ -832,8 +876,11 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
             }
           }
         }
-        const interrupted = Boolean(turns.length || streams.length || session?.status === "interrupted");
-        if (interrupted || old.status !== "error") {
+        const quota = old.status === "error" && (old.quotaError !== undefined || old.detail === "quota");
+        const interrupted = !quota && Boolean(turns.length || streams.length || session?.status === "interrupted");
+        if (quota && quotaStands(old)) {
+          blocked.add(id); // Queued Task work waits for the reset time as before the restart.
+        } else if (interrupted || quota || old.status !== "error") {
           tx.project.conversation.coordinator = {
             ...old, activity: undefined, activeTurnId: undefined, status: interrupted ? "interrupted" : "closed", modeNote: undefined, detail: restartDetail, errorCode: undefined, quotaError: undefined,
           };
@@ -844,7 +891,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
   }
 
   return {
-    select, save, activate, snapshot, start, stopTurn, wake, upkeepWake, acceptanceWake, reviewWake, cancelStalledReview, event, reconcile, pump,
+    select, save, activate, snapshot, start, stopTurn, wake, upkeepWake, acceptanceWake, reviewWake, cancelStalledReview, event, reconcile, endQuotaError, pump,
     openQuestions, questionTurn,
     reviewStartPending(id: string) {
       if (starting.has(id) || recovering.has(id)) return true;

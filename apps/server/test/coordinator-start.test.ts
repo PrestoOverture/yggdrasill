@@ -53,7 +53,8 @@ sandboxTest("a start is refused with nothing waiting, while starting or active, 
 
     await h.api("PATCH", `/profiles/${profile.id}`, 200, { env: [{ key: "FIXTURE_ENDPOINT", value: "https://other.test", secret: false }] });
     const refusal = await h.api("POST", `${h.path}/start`, 409);
-    expect(refusal).toEqual({ code: "coordinator_configuration_changed", error: expect.stringContaining("configuration changed") });
+    expect(refusal).toEqual({ code: "coordinator_configuration_changed",
+      changes: [{ kind: "address", name: "FIXTURE_ENDPOINT", change: "added" }], error: expect.stringContaining("configuration changed") });
     expect(await h.conversation()).toMatchObject({ coordinator: { status: "error" }, waitingMessageIds: [sent.id] });
     expect(h.store.listSessions().filter(session => session.status !== "error")).toEqual([]);
 
