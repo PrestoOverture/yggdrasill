@@ -158,6 +158,8 @@ const graphSchema = z.object({
   intents: intentsSchema,
 });
 
+export const MAX_SCENE_UNMAPPED_FILES = 50;
+
 export const boardSceneSchema = z.object({
   version: z.literal(4),
   language: z.enum(["zh", "en"]).optional(),
@@ -175,7 +177,8 @@ export const boardSceneSchema = z.object({
     }),
     head: z.string(), lastRun: lastRunSchema.nullable(), running: z.boolean(),
     runningVerify: runningBoardVerifySchema.optional(),
-    coverageGap: z.number(), intents: intentsSchema,
+    /** How many tracked files belong to no feature, and the first of their paths. */
+    coverageGap: z.number(), unmappedFiles: z.array(z.string()).optional(), intents: intentsSchema,
   }),
   map: z.object({
     trunk: z.string(),
@@ -992,6 +995,7 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
     language,
     hud: {
       counts, head: view.head, lastRun, running, coverageGap: view.coverageGap.count,
+      ...(view.coverageGap.paths.length && { unmappedFiles: view.coverageGap.paths.slice(0, MAX_SCENE_UNMAPPED_FILES) }),
       ...(view.boardSync && { boardSync: view.boardSync, boardSyncIntents: syncIntents(view) }),
       ...(checkHealth && { checkHealth }),
       ...(view.unboundTests && { unboundTests: view.unboundTests }),

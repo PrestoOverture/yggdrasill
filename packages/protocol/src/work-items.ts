@@ -179,7 +179,9 @@ export const mergeFallbackSchema = z.object({
     "checks_failed", "conflict", "not_approved", "acceptance_failed",
     /** The coordinator sent the Task back, or the worker's commit is no longer the one the person clicked on. */
     "worker_changed",
-    "new_message", "taken_back",
+    "new_message",
+    /** Gone as soon as the checks fail or the Task gets a message. Until it is Ready, only its checks run again. */
+    "taken_back",
     /** The Task stopped before it could be Ready again, for example because its checkout could not be verified. */
     "interrupted",
   ]),

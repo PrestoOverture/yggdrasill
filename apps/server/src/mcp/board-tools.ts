@@ -12,7 +12,7 @@ import { boardDir, boardPath, isMissing, loadBoard, validatePathspec } from "../
 import { BoardError, openRepository } from "../board/git.js";
 import { relationIndex, removeRelation, upsertRelation } from "../board/relations.js";
 import { boardStatePath, readBoardState } from "../board/state.js";
-import { createBoardView } from "../board/view.js";
+import { createBoardView, MAX_AGENT_UNMAPPED_FILES } from "../board/view.js";
 import type { BoardVerificationRecord } from "../board/verification.js";
 import { requireBoardBranch, updateBoard } from "../board/write.js";
 
@@ -370,7 +370,7 @@ export async function readBoardTool(projectPath: string, detail: "summary" | "fu
     ...(summaryOnly && board.testTimeoutSec !== undefined && { testTimeoutSec: board.testTimeoutSec }),
     ...boardMeta(board),
     branches: board.branches ?? [],
-    coverageGap: view.coverageGap,
+    coverageGap: { ...view.coverageGap, paths: view.coverageGap.paths.slice(0, MAX_AGENT_UNMAPPED_FILES) },
     relations: summaryOnly
       ? relations.map(({ evidence, ...relation }) => ({ ...relation, ...(!relation.verified && { evidence }) }))
       : relations,

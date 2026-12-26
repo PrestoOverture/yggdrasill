@@ -1,5 +1,5 @@
 import type { MergeFallback } from "@ygg/protocol";
-import { MergeFallbackLine } from "./PendingMerge.js";
+import { CheckedAgainLine, MergeFallbackLine } from "./PendingMerge.js";
 import { createContext, useContext, useEffect, useId, useState } from "react";
 import { FrozenBindingNote } from "./BoardTruth.js";
 import type { BoardIntent, BoardM8Decision, BoardM8Intent, BoardM8Ready, WorkItem } from "@ygg/protocol";
@@ -550,6 +550,7 @@ export function BoardM8ReadyCard({
   );
 }
 
+/** A Task of the Ready group that can't be merged while it is rebuilt. Without a notice, its click was taken back. */
 export function BoardM8RebuildingCard({
   workItem,
   rebuild,
@@ -561,7 +562,7 @@ export function BoardM8RebuildingCard({
   onDispatchM8,
 }: {
   workItem: WorkItem;
-  rebuild: ActiveMergeRebuild;
+  rebuild: ActiveMergeRebuild | null;
   features?: readonly BoardFeatureLinkViewModel[];
   featurePrefix?: string;
   boardLocale?: UiLocale;
@@ -604,6 +605,7 @@ export function BoardM8RebuildingCard({
       />
 
       <MergeRebuildNotice rebuild={rebuild} locale={boardLocale} compact />
+      {!rebuild && <CheckedAgainLine item={workItem} locale={boardLocale} />}
     </article>
   );
 }

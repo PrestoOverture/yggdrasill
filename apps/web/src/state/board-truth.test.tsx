@@ -5,11 +5,12 @@ import { ApiClientError } from "../api/client.js";
 import { createM8StubRuntime, parseDemoConfig } from "../api/m8-stub.js";
 import { DEMO_ACCEPTANCE_UNAVAILABLE, type DemoBoardOptions } from "../api/m8-stub-board.js";
 import { getStrings, setUiLocale, type UiLocale } from "../i18n/strings.js";
-import { BoardHealthBadge, BoardPublicationBadge, CoordinatorAskButton, UnboundTests } from "../views/BoardTruth.js";
+import { BoardHealthBadge, BoardPublicationBadge, CoordinatorAskButton, UnboundTests, UnmappedFiles } from "../views/BoardTruth.js";
 import { L0AttentionRail, L2SampleRail } from "../views/BoardView.js";
 import { ConversationCardView, type CardActionCallbacks } from "../views/ConversationCardView.js";
-import { buildBoardFilterHud, doesFeatureMatchBoardFilter, type BoardFilterKey } from "./board-filters.js";
-import { buildHudViewModel, buildL0RailViewModel, buildL2RailViewModel, localizeBoardReason } from "./board-scene.js";
+import { buildBoardFilterHud, doesFeatureMatchBoardFilter, type BoardFeatureFilterKey } from "./board-filters.js";
+import { buildGraphViewModel } from "./board-graph.js";
+import { buildBranchNodeViewModels, buildBranchRailViewModel, buildFeatureNodeViewModels, buildHudViewModel, buildL0RailViewModel, buildL2RailViewModel, localizeBoardReason } from "./board-scene.js";
 import {
   buildBoardPublication,
   buildCheckHealthView,
@@ -38,7 +39,7 @@ async function loadDemo(options: DemoBoardOptions = {}) {
   return { runtime, read, scene: await read() };
 }
 
-const highlighted = (scene: BoardScene, filter: BoardFilterKey) =>
+const highlighted = (scene: BoardScene, filter: BoardFeatureFilterKey) =>
   scene.map.features.map(feature => feature.featureId).filter(id => doesFeatureMatchBoardFilter(scene, id, filter));
 
 const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
@@ -424,3 +425,53 @@ describe("older binding and unverified wording", () => {
       .toEqual({ sync: "diverged", decisions: "none" });
   });
 });
+
+describe("unmapped files", () => {
+  test("the entry is named as files, and choosing it changes nothing on either map", async () => {
+    const { scene } = await loadDemo();
+    for (const [locale, label] of [["en", "Unmapped files"], ["zh", "未归属的文件"]] as const) {
+      const entry = buildBoardFilterHud(scene, "unmapped", getStrings(locale)).activeMoreFilter;
+      expect(entry).toMatchObject({ label, count: 1, active: true });
+    }
+    expect(buildFeatureNodeViewModels(scene, "all", "unmapped")).toEqual(buildFeatureNodeViewModels(scene, "all", null));
+    // Another filter does dim, so the comparison means something.
+    expect(buildFeatureNodeViewModels(scene, "all", "stale").some(feature => feature.filterDimmed)).toBe(true);
+    const graph = (activeFilter: "unmapped" | "stale" | null) =>
+      buildGraphViewModel(scene, { level: "L0" }, "all", { activeFilter });
+    expect(graph("unmapped")).toEqual(graph(null));
+    expect(graph("stale")).not.toEqual(graph(null));
+  });
+
+  const render = (scene: BoardScene, locale: UiLocale = "en") => text(renderToStaticMarkup(<UnmappedFiles scene={scene} locale={locale} />));
+
+  test("the rail lists the files, counts those it doesn't show, and has only the number from an older server", async () => {
+    const { scene } = await loadDemo();
+    const one = render(scene);
+    expect(one).toContain("1 file belongs to no feature");
+    expect(one).toContain("src/cli.ts");
+    expect(one).not.toContain("more");
+
+    const many = { ...scene, hud: { ...scene.hud, coverageGap: 62, unmappedFiles: ["docs/a.md", "docs/b.md"] } };
+    expect(render(many)).toContain("62 files belong to no feature docs/a.md docs/b.md and 60 more");
+    expect(render(many, "zh")).toContain("62 个文件不属于任何功能 docs/a.md docs/b.md 还有 60 个");
+
+    const { unmappedFiles: _, ...hud } = many.hud;
+    expect(render({ ...scene, hud }).trim()).toBe("62 files belong to no feature");
+    expect(render({ ...scene, hud: { ...hud, coverageGap: 0 } }).trim()).toBe("Every file belongs to a feature");
+  });
+});
+
+test.each([["en", "3 unverified", "verified ·"], ["zh", "3 项未验证", "项已验证"]] as const)(
+  "a branch says how many passes are unverified although none is verified (%s)", async (locale, unverified, verified) => {
+    setUiLocale(locale);
+    const { scene } = await loadDemo({ verified: "none" });
+    for (const feature of scene.rail.features) expect(feature.sampleCounts.passed_verified ?? 0).toBe(0);
+    const node = buildBranchNodeViewModels(scene, "all").find(branch => branch.branchId === "records")!;
+    const rail = buildBranchRailViewModel(scene, "records")!;
+    expect(rail.sampleCountTotals.passed_unfalsified).toBeGreaterThan(0);
+    const count = `${rail.sampleCountTotals.passed_unfalsified}${unverified.slice(1)}`;
+    for (const line of [node.statusLine, node.ariaLabel, rail.statusLine]) {
+      expect(line).toContain(count);
+      expect(line).not.toContain(verified);
+    }
+  });

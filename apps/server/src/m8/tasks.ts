@@ -139,13 +139,15 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const pending = record.pendingAcceptance;
     // A click waits only while nobody has to change anything. The repair, rework and message paths name their own reason.
     let { mergeClick } = record;
-    if (mergeClick && !["landing", "reviewing", "ready"].includes(item.state) && !(item.state === "working" && record.workerFinished)) {
+    const workDone = ["landing", "reviewing", "ready"].includes(item.state) || (item.state === "working" && record.workerFinished);
+    if (mergeClick && !workDone) {
       if (mergeClick.remembered) {
         item.mergeFallback ??= { code: "interrupted", reason: "The Task stopped before it could merge.", at: date() };
       }
       mergeClick = undefined;
     }
-    if (closedStates.has(item.state)) delete item.mergeFallback;
+    // Clients read a click taken back as "only the checks run again", which ends when somebody has to change something.
+    if (closedStates.has(item.state) || (!workDone && item.mergeFallback?.code === "taken_back")) delete item.mergeFallback;
     if (mergeClick?.remembered && item.state !== "landing") {
       item.pendingMerge = { clickedAt: mergeClick.at, afterTaskNumber: mergeClick.afterTaskNumber };
     } else {
@@ -328,7 +330,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   /** A message changes what the person agreed to merge, and outdates the reason an earlier click ended. */
   function beforeMessage(record: TaskRecord) {
     const target = endClick(supersedeReview(record), "new_message", "The Task got a new message after you clicked Merge.");
-    return record.item.state === "ready" && record.item.mergeFallback ? update(target, { mergeFallback: undefined }) : target;
+    const { state, mergeFallback } = record.item;
+    return mergeFallback && (state === "ready" || mergeFallback.code === "taken_back") ? update(target, { mergeFallback: undefined }) : target;
   }
 
   function guardWorkerText(record: TaskRecord, text: string) {

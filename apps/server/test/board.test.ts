@@ -868,15 +868,15 @@ test("coverage gap counts only unmapped tracked files and returns the first twen
     const api = boardApi(store, root);
     expect((await api.get()).coverageGap).toEqual({ count: 1, paths: ["README.md"] });
 
-    for (let index = 0; index <= 20; index++) {
+    for (let index = 0; index <= 60; index++) {
       await write(root, `unmapped/file-${String(index).padStart(2, "0")}.txt`, "Unmapped");
     }
     await gitLine(root, "add", "unmapped");
     const gap = (await api.get()).coverageGap;
-    expect(gap.count).toBe(22);
+    expect(gap.count).toBe(62);
     expect(gap.paths).toEqual([
       "README.md",
-      ...Array.from({ length: 19 }, (_, index) => `unmapped/file-${String(index).padStart(2, "0")}.txt`),
+      ...Array.from({ length: 49 }, (_, index) => `unmapped/file-${String(index).padStart(2, "0")}.txt`),
     ]);
   });
 });

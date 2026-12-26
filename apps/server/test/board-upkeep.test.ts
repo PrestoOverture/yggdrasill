@@ -67,7 +67,8 @@ async function harness() {
   const head = await commit(root, "Initial board");
   const store = openStore(":memory:");
   const { project } = store.addProject(root);
-  const { server, token } = startServer({ store, agentEnvironment: testAgentEnvironment, dataDir: dir, port: 0 });
+  // Tests commit on their own and count the notices of the app, so nothing looks for outside commits.
+  const { server, token } = startServer({ store, agentEnvironment: testAgentEnvironment, dataDir: dir, port: 0, branchLookMs: 0 });
 
   function api(method: string, path: string, body?: object, headers?: Record<string, string>) {
     return fetch(new URL(`/api${path}`, server.url), {

@@ -26,6 +26,15 @@
     },
     "running": true,
     "coverageGap": 7,
+    "unmappedFiles": [
+      "unowned/note-1.md",
+      "unowned/note-2.md",
+      "unowned/note-3.md",
+      "unowned/note-4.md",
+      "unowned/note-5.md",
+      "unowned/note-6.md",
+      "unowned/note-7.md"
+    ],
     "checkHealth": {
       "state": "runner_error",
       "text": "The check timed out."

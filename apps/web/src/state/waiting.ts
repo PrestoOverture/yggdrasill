@@ -1,5 +1,6 @@
 import type { Project, ProjectWaiting, WorkItem } from "@ygg/protocol";
 import { STRINGS, type StringsCatalog } from "../i18n/strings.js";
+import { isCheckedAgain } from "./pending-merge.js";
 
 // What waits for the person. The server counts; this only adds up and words it.
 
@@ -34,9 +35,12 @@ export function formatWaiting(since: string | undefined, nowMs: number, strings:
 
 export type ReadyLine = WorkItem;
 
-/** Ready, merging and waiting-to-merge Tasks by number: a line keeps its place from the Merge click until it leaves. */
+/**
+ * Ready, merging and waiting-to-merge Tasks by number, and those whose checks run again after the click was taken back:
+ * a line keeps its place from the Merge click until it leaves.
+ */
 export function readyLines(workItems: readonly WorkItem[]): ReadyLine[] {
   return workItems
-    .filter(item => item.state === "ready" || item.state === "landing" || item.pendingMerge)
+    .filter(item => item.state === "ready" || item.state === "landing" || item.pendingMerge || isCheckedAgain(item))
     .sort((a, b) => a.number - b.number);
 }

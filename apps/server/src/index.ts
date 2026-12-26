@@ -8,6 +8,7 @@ import { DockerContainerEngine } from "./acceptance/docker.js";
 import { cleanUpAcceptanceContainers, type AcceptanceRunOptions, type ContainerEngine } from "./acceptance/runner.js";
 import { loadAgentRegistry } from "./agents/registry.js";
 import { createBoardVerifier } from "./board/verify.js";
+import { watchBranches } from "./board/watch.js";
 import { createBrowserAuth } from "./http/browser-auth.js";
 import { createRequestHandler } from "./http/handler.js";
 import { defaultDirectoryPicker, pickDirectoryRoute, type NativeDirectoryPicker } from "./http/pick-directory.js";
@@ -31,11 +32,16 @@ export function startServer(options: {
   store: Store; dataDir: string; port: number; dev?: boolean; m8Timings?: Partial<M8Timings>; agentEnvironment?: NodeJS.ProcessEnv;
   containerEngine?: ContainerEngine; acceptanceOptions?: AcceptanceRunOptions;
   checkTimeoutMs?: number;
+  /** How often the server looks for commits made outside the app. Zero leaves it to the caller. */
+  branchLookMs?: number;
   directoryPicker?: NativeDirectoryPicker | null;
 }) {
   const { directoryPicker = defaultDirectoryPicker() } = options;
   const token = randomBytes(32).toString("hex");
-  const hub = createWebSocketHub(options.store);
+  const hub = createWebSocketHub(options.store, () => { void branches.connect(); });
+  const branches = watchBranches({
+    projects: options.store.listProjects, connected: hub.connected, publish: hub.publishBoard, intervalMs: options.branchLookMs,
+  });
   const browserAuth = createBrowserAuth(options.store.browserAuth, hub.closeBrowserSession);
   const registry = loadAgentRegistry(options.dataDir);
   const profiles = createProfiles(options.store, registry, options.dataDir);
@@ -90,12 +96,12 @@ export function startServer(options: {
   const stop = server.stop.bind(server);
   server.stop = async (closeActiveConnections) => {
     browserAuth.stop();
-    await Promise.all([m8.shutdown(), verifier.shutdown(), directoryPicker?.stop()]);
+    await Promise.all([branches.stop(), m8.shutdown(), verifier.shutdown(), directoryPicker?.stop()]);
     await stop(closeActiveConnections);
   };
   // The CLI supplies its picker for startup warming. The default starts on first use.
   options.directoryPicker?.warm();
-  return { server, token, pairingLink: browserAuth.startupLink(server.url.origin), hub, m8 };
+  return { server, token, pairingLink: browserAuth.startupLink(server.url.origin), hub, m8, branches };
 }
 
 if (import.meta.main) {

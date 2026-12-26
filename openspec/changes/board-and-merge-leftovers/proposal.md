@@ -31,5 +31,6 @@ None.
 ### Modified Capabilities
 
 - `board/editing`: outside changes of the branch reach an open Board
+- `tasks/merge`: when the mark of a taken-back click ends
 - `web/conversation`: the tray while checks run again
 - `web/board`: the Ready group while checks run again; unmapped files; unverified samples of a branch
