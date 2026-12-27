@@ -151,7 +151,8 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     return coordinator?.profileId === saved?.profileId && coordinator?.model === saved?.model;
   }
 
-  function save({ id }: Project, { agents, providerChangeConfirmation, ...patch }: UpdateProjectSettingsRequest, selecting = false) {
+  function save(project: Project, { agents, providerChangeConfirmation, ...patch }: UpdateProjectSettingsRequest, selecting = false) {
+    const { id } = project;
     const current = db.project(id);
     // Only a selection or a changed choice is about the coordinator. Any other save, such as the worker list,
     // must not confirm an edited profile, so it leaves the provider and the session alone.
@@ -195,18 +196,30 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     if (!from && !workers && sessions.agents.canWork(input)) {
       agents = { ...agents, orchestration: { ...agents.orchestration, workers: [agents.orchestration.coordinator!] } };
     }
+    // The person replaces a coordinator that can't do the work that goes on, so the new one takes it over without a message.
+    const limited = !same && old?.status === "error" && old.quotaError ? old : undefined;
     projectState.write(id, tx => {
       Object.assign(tx.project.settings, patch, { agents, coordinatorProfileId: input.profileId });
       projectState.confirm(tx.project, configuration);
       tx.settings();
-      if (!same) {
-        tx.project.awaitingMessage = true;
-        tx.project.conversation.coordinator = { ...input, sessionId: null, status: "closed", detail: restartDetail };
+      if (same) return;
+      tx.project.awaitingMessage = !limited;
+      const next: ProjectCoordinator = { ...input, sessionId: null, status: "closed", detail: restartDetail };
+      if (limited) {
+        unbindReviews(project, limited.sessionId);
+        holdMessages(id);
+        closeQuotaError(tx, next);
+      } else {
+        tx.project.conversation.coordinator = next;
         tx.conversation();
       }
     });
     confirmations.delete(id);
     if (!same && old?.sessionId) void sessions.close(old.sessionId).catch(() => {});
+    if (limited) {
+      blocked.delete(id);
+      pump(project);
+    }
     return snapshot(id);
   }
 
@@ -563,6 +576,13 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     });
   }
 
+  /** Messages that wait, also those no turn has taken yet, then go along with a start but don't cause one. */
+  function holdMessages(id: string) {
+    for (const turn of db.turns.list(id)) {
+      if (turn.state === "queued" && turn.kind === "user") db.turns.set(id, turn.id, { ...turn, failed: true });
+    }
+  }
+
   /** Reviews this session has not taken can follow the next one. */
   function unbindReviews(project: Project, sessionId: string | null) {
     for (const turn of db.turns.list(project.id)) {
@@ -874,7 +894,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     return Boolean(coordinator && quotaStands(coordinator));
   }
 
-  /** After the reset time the coordinator is not running, as after a restart. Then updates that wait after a failed turn may start it. */
+  /** After the reset time, or with another choice, the coordinator is not running, as after a restart. Then updates that wait after a failed turn may start it. */
   function closeQuotaError(tx: ProjectStateWrite, coordinator: ProjectCoordinator) {
     tx.project.conversation.coordinator = { ...coordinator, sessionId: null, status: "closed", activity: undefined, activeTurnId: undefined,
       modeNote: undefined, detail: restartDetail, errorCode: undefined, quotaError: undefined };
@@ -964,7 +984,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     reviewStartPending(id: string) {
       if (starting.has(id) || recovering.has(id)) return true;
       // Stop retires one session, while the selected coordinator may still review
-      // other candidates. An explicit profile switch waits for a person message.
+      // other candidates. An explicit profile switch waits for a person message, unless it ended a quota error.
       const { conversation: { coordinator }, awaitingMessage } = db.project(id);
       return coordinator?.status === "closed" && coordinator.sessionId === null && awaitingMessage === false;
     },

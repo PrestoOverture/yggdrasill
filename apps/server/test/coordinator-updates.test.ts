@@ -4,7 +4,7 @@ import type { WorkItem } from "@ygg/protocol";
 import type { PackageWake } from "../src/acceptance/packages.js";
 import type { BoardUpkeep } from "../src/board/upkeep.js";
 import type { ProjectStateWrite } from "../src/m8/project-state.js";
-import { carrying, failOnly, failTurns, harness, limitUntil, recoverTurns, sandboxTest, until, usageLimit, type Harness } from "./fixtures/coordinator-harness.js";
+import { carrying, failOnly, failTurns, harness, limitUntil, profileId, recoverTurns, refusedModel, sandboxTest, until, usageLimit, type Harness } from "./fixtures/coordinator-harness.js";
 import { isolateServerTemp } from "./fixtures/temp-root.js";
 
 isolateServerTemp();
@@ -224,10 +224,10 @@ sandboxTest("updates that arrive during and after the failed turn are delivered 
   } finally { await h.close(); }
 });
 
-/** A Task whose review has just met this limit, and another whose worker still holds its turn. */
-async function reviewing(h: Harness, reset?: number) {
-  await create(h, "gate:note.txt", "hold");
-  await item(h, 2, ({ state }) => state === "working");
+/** A Task whose review has just met this limit, and another whose worker still holds its turn or waits for an answer. */
+async function reviewing(h: Harness, reset?: number, other: "hold" | "question" = "hold") {
+  await create(h, "gate:note.txt", other);
+  await item(h, 2, ({ state }) => state === (other === "hold" ? "working" : "waiting"));
   const resetsAt = reset === undefined ? void await failTurns(h, usageLimit) : await limitUntil(h, reset);
   await writeFile(`${h.project.path}.release`, "");
   await until("review prompt", () => reviews(h).length || undefined);
@@ -316,16 +316,263 @@ sandboxTest("a message that starts the coordinator before the reset time brings 
   } finally { await close(h); }
 });
 
-sandboxTest("choosing another coordinator releases a review that waits for the old one's limit", async () => {
+/** The new coordinator has reviewed the candidate that waited, and the Task was never given out without a review. */
+async function reviewedOnce(h: Harness, { candidateSha }: WorkItem, attempt: number | undefined) {
+  const { reviewVerdict, candidateSha: ready } = await item(h, 1, ({ state }) => state === "ready");
+  expect(ready).toBe(candidateSha);
+  expect(reviewVerdict?.outcome).toBe("approved");
+  expect(verdicts(h, 1)).toEqual(["approved"]);
+  expect(h.received.some(text => text.includes("not_reviewed"))).toBeFalse();
+  expect(reviews(h)).toHaveLength(2);
+  expect(reviews(h).every(text => text.includes(candidateSha!) && text.includes(`"attempt":${attempt}`))).toBeTrue();
+}
+
+for (const passed of [false, true]) {
+  sandboxTest(`another model reviews a candidate that waits for the reset time${passed ? ", also when that time has just passed" : ""}`, async () => {
+    const h = await harness();
+    try {
+      await h.listen();
+      await reviewing(h, 2 * hour);
+      const [{ item: waiting, integrationAttempt }] = records(h);
+      expect(waiting.state).toBe("reviewing");
+      const before = sessions(h);
+      await recoverTurns(h);
+      if (passed) {
+        // The time passes before the scheduler ends the error.
+        const { engine } = h;
+        const { tick } = engine;
+        engine.tick = () => {};
+        h.advance(3 * hour);
+        engine.tick = tick;
+        expect((await h.conversation()).coordinator?.quotaError).toBeDefined();
+      }
+      const { conversation } = await h.select("large");
+      expect(conversation.coordinator).toMatchObject({ model: "large", status: "starting" });
+      expect(conversation.coordinator.quotaError).toBeUndefined();
+      await reviewedOnce(h, waiting, integrationAttempt);
+      await h.status("idle");
+      h.advance(1000);
+      expect(sessions(h)).toBe(before + 1);
+    } finally { await close(h); }
+  });
+}
+
+sandboxTest("another provider reviews a waiting candidate only after the confirmation", async () => {
+  const h = await harness();
+  try {
+    const { id } = await h.api("POST", "/profiles", 201,
+      { agentId: "claude", name: "Gateway", env: [{ key: "FIXTURE_ENDPOINT", value: "https://other.test", secret: false }] });
+    await h.listen();
+    const { failed } = await reviewing(h, 2 * hour);
+    const [{ item: waiting, integrationAttempt }] = records(h);
+    const before = sessions(h);
+    const prompts = h.prompts().length;
+    await recoverTurns(h);
+    const choose = (status: number, providerChangeConfirmation?: string, profileId = id) =>
+      h.api("PUT", `${h.path}/coordinator`, status, { profileId, model: "large", providerChangeConfirmation });
+    await choose(404, undefined, "missing");
+    await choose(409);
+    const { code, confirmationToken } = await choose(409, "0".repeat(64));
+    expect(code).toBe("provider_change_confirmation_required");
+    h.advance(1000);
+    expect(await h.conversation()).toEqual(failed);
+    expect(records(h)[0].item).toEqual(waiting);
+    expect(sessions(h)).toBe(before);
+    expect(h.prompts()).toHaveLength(prompts);
+
+    await choose(200, confirmationToken);
+    await reviewedOnce(h, waiting, integrationAttempt);
+    await h.status("idle");
+    expect(sessions(h)).toBe(before + 1);
+  } finally { await close(h); }
+});
+
+for (const [kind, { held, add }] of Object.entries(kinds)) {
+  sandboxTest(`after a limit without a reset time another model gets the waiting ${kind} once`, async () => {
+    const h = await harness();
+    try {
+      await idle(h);
+      await failTurns(h, usageLimit);
+      add(h);
+      await failDelivery(h);
+      const before = sessions(h);
+      await recoverTurns(h);
+      await h.select("large");
+      await until("delivered update", () => !queued(h).length || undefined);
+      await h.status("idle");
+      h.advance(hour);
+      expect(sessions(h)).toBe(before + 1);
+      expect(updates(h)).toHaveLength(2);
+      expect(updates(h)[1]).toContain(again);
+      expect(h.store.m8.turns.list(h.project.id).filter(({ kind, state }) => kind === "wake" && state === "complete")).toMatchObject([held]);
+    } finally { await h.close(); }
+  });
+}
+
+sandboxTest("a review, an update and a message that wait reach another model in one start", async () => {
   const h = await harness();
   try {
     await reviewing(h, 2 * hour);
+    const [{ item: waiting, integrationAttempt }] = records(h);
+    // This start meets the limit too, so the message waits with the review.
+    const sent = await h.send("Plan the export");
+    await until("waiting message", () => queued(h).some(({ failed }) => failed) || undefined);
+    await h.status("error");
+    signal(h, "Signal 1");
+    const before = sessions(h);
+    await recoverTurns(h);
+    const carried = carrying(h, sent.seq).length;
     await h.select("large");
-    h.advance(1000);
-    await item(h, 1, ({ state }) => state === "ready");
-    expect(verdicts(h, 1)).toEqual(["not_reviewed"]);
+    await reviewedOnce(h, waiting, integrationAttempt);
+    h.advance(batch);
+    await until("delivered work", () => !queued(h).length || undefined);
+    expect((await h.status("idle")).waitingMessageIds).toEqual([]);
+    expect(sessions(h)).toBe(before + 1);
+    expect(carrying(h, sent.seq)).toHaveLength(carried + 1);
+    expect(updates(h).filter(text => text.includes("Signal 1"))).toHaveLength(1);
   } finally { await close(h); }
 });
+
+for (const restart of [false, true]) {
+  sandboxTest(`another model starts only when a Task is ready for review later${restart ? ", also after a restart" : ""}`, async () => {
+    const h = await harness();
+    try {
+      await reviewing(h, 2 * hour, "question");
+      await h.api("POST", `/projects/${h.project.id}/tasks/${records(h)[0].item.id}/cancel`, 200);
+      await item(h, 1, ({ state }) => state === "cancelled");
+      const before = sessions(h);
+      await recoverTurns(h);
+      expect((await h.select("large")).conversation.coordinator).toMatchObject({ model: "large", status: "closed" });
+      expect(queued(h)).toEqual([]);
+      h.advance(batch);
+      if (restart) await h.restart();
+      h.advance(hour);
+      expect(sessions(h)).toBe(before);
+
+      const [question] = (await h.history()).pendingDecisions!;
+      await h.api("POST", `${h.path}/cards/${question.id}/answer`, 202, { text: "Use blue" });
+      await item(h, 2, ({ state }) => state === "ready");
+      expect(verdicts(h, 2)).toEqual(["approved"]);
+      await h.status("idle");
+      expect(sessions(h)).toBe(before + 1);
+    } finally { await close(h); }
+  });
+}
+
+sandboxTest("messages alone don't start another model, but go along once with Task work", async () => {
+  const h = await harness();
+  try {
+    await idle(h);
+    await limitUntil(h, 2 * hour);
+    // The second one arrives during the turn that fails, so no turn has taken it.
+    const sent = ["Plan the export", "And the import"].map(text => h.engine.send(h.project, { text }));
+    const ids = sent.map(({ id }) => id);
+    expect((await h.status("error")).waitingMessageIds).toEqual(ids);
+    const before = sessions(h);
+    const carried = sent.map(({ seq }) => carrying(h, seq).length);
+    await recoverTurns(h);
+    expect((await h.select("large")).conversation).toMatchObject({ coordinator: { status: "closed" }, waitingMessageIds: ids });
+    h.advance(hour);
+    await h.restart();
+    h.advance(hour);
+    expect((await h.conversation()).waitingMessageIds).toEqual(ids);
+    expect(sessions(h)).toBe(before);
+
+    signal(h, "Signal 1");
+    h.advance(batch);
+    await until("delivered work", () => !queued(h).length || undefined);
+    await h.status("idle");
+    expect(sessions(h)).toBe(before + 1);
+    expect(sent.map(({ seq }) => carrying(h, seq).length)).toEqual(carried.map(count => count + 1));
+    expect(updates(h)).toHaveLength(1);
+  } finally { await h.close(); }
+});
+
+sandboxTest("a review goes on waiting when another model meets a limit too", async () => {
+  const h = await harness();
+  try {
+    await reviewing(h, 2 * hour);
+    const before = sessions(h);
+    const second = await limitUntil(h, 4 * hour);
+    await h.select("large");
+    await until("second limit", async () => (await h.conversation()).coordinator?.quotaError?.resetsAt === second || undefined);
+    expect((await h.status("error")).coordinator?.quotaError?.model).toBe("large");
+    h.advance(3 * hour);
+    expect(records(h)[0].item.state).toBe("reviewing");
+    expect(sessions(h)).toBe(before + 1);
+    await recoverTurns(h);
+    h.advance(hour);
+    await item(h, 1, ({ state }) => state === "ready");
+    expect(verdicts(h, 1)).toEqual(["approved"]);
+    expect(sessions(h)).toBe(before + 2);
+  } finally { await close(h); }
+});
+
+for (const model of ["large", refusedModel]) {
+  sandboxTest(`a review is released once when another model ${model === refusedModel ? "can't start" : "fails for another reason"}`, async () => {
+    const h = await harness();
+    try {
+      await reviewing(h, 2 * hour);
+      if (model === refusedModel) await recoverTurns(h);
+      else await failTurns(h);
+      await h.select(model);
+      await item(h, 1, ({ state }) => state === "ready");
+      expect((await h.status("error")).coordinator?.quotaError).toBeUndefined();
+      const after = sessions(h);
+      h.advance(batch);
+      h.advance(hour);
+      await h.status("error");
+      expect(sessions(h)).toBe(after);
+      expect(reviews(h)).toHaveLength(1);
+      expect(verdicts(h, 1)).toEqual(["not_reviewed"]);
+    } finally { await close(h); }
+  });
+}
+
+sandboxTest("the same choice again, or another worker list, leaves the limit and the review as they are", async () => {
+  const h = await harness();
+  try {
+    const { failed } = await reviewing(h, 2 * hour);
+    const [record] = records(h);
+    const before = sessions(h);
+    await recoverTurns(h);
+    const coordinator = { profileId, model: "small" };
+    await h.select("small");
+    for (const workers of [[{ profileId: "default:codex" }], []]) {
+      await h.api("PATCH", `/projects/${h.project.id}/settings`, 200, { agents: { orchestration: { coordinator, workers } } });
+    }
+    h.advance(1000);
+    expect(await h.conversation()).toEqual(failed);
+    expect(records(h)[0]).toEqual(record);
+    expect(sessions(h)).toBe(before);
+  } finally { await close(h); }
+});
+
+for (const fails of [false, true]) {
+  sandboxTest(`without a limit another model waits for a message, also across a restart (${fails ? "failed" : "idle"} coordinator)`, async () => {
+    const h = await harness();
+    try {
+      await idle(h);
+      if (fails) await failTurns(h);
+      signal(h, "Signal 1");
+      if (fails) await failDelivery(h);
+      const before = sessions(h);
+      if (fails) await recoverTurns(h);
+      await h.select("large");
+      if (fails) signal(h, "Signal 2");
+      h.advance(batch);
+      await h.restart();
+      h.advance(hour);
+      expect((await h.conversation()).coordinator).toMatchObject({ model: "large", status: "closed" });
+      expect(sessions(h)).toBe(before);
+      expect(queued(h)).toHaveLength(1);
+      await h.send("Go on");
+      await until("delivered update", () => !queued(h).length || undefined);
+      await h.status("idle");
+      expect(sessions(h)).toBe(before + 1);
+    } finally { await h.close(); }
+  });
+}
 
 sandboxTest("a lost process of the limited session doesn't end the wait", async () => {
   const h = await harness();
