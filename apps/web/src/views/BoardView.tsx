@@ -200,7 +200,6 @@ type BoardViewProps = {
   coordinatorRequests?: CoordinatorRequestStore;
   coordinatorStarts?: CoordinatorStartStore;
   conversation?: ProjectConversation | null;
-  onOpenProfilesSettings?: () => void;
   onOpenAgentSettings?: () => void;
 };
 
@@ -1697,7 +1696,6 @@ export function BoardView({
   coordinatorRequests,
   coordinatorStarts,
   conversation,
-  onOpenProfilesSettings,
   onOpenAgentSettings,
 }: BoardViewProps) {
   const [sceneState, setSceneState] = useState<SceneLoadState>({ kind: "idle" });
@@ -2651,7 +2649,6 @@ export function BoardView({
         disconnected={disconnected}
         store={coordinatorStarts}
         onOpenAgentSettings={() => onOpenAgentSettings?.()}
-        onOpenProfilesSettings={onOpenProfilesSettings}
         focusTarget=".board-rail-title"
         locale={uiLocale}
       />

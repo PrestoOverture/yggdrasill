@@ -1961,11 +1961,6 @@ export function App({
                 coordinatorRequests={coordinatorRequests}
                 coordinatorStarts={coordinatorStarts}
                 conversation={activeM8State?.conversation}
-                onOpenProfilesSettings={() => {
-                  setSettingsInitialTab("profiles");
-                  setSettingsOpen(true);
-                  void refreshCatalog();
-                }}
                 onOpenAgentSettings={() => openAgentSettings("project")}
                 onSceneLoaded={scene => {
                   if (!selectedProjectId) return;
@@ -2051,11 +2046,6 @@ export function App({
                 composerAnchors={activeAnchors}
                 coordinatorStarts={coordinatorStarts}
                 onOpenAgentSettings={() => openAgentSettings("project")}
-                onOpenProfilesSettings={() => {
-                  setSettingsInitialTab("profiles");
-                  setSettingsOpen(true);
-                  void refreshCatalog();
-                }}
                 onLoadEarlier={handleLoadEarlier}
                 onSendMessage={handleSendConversationMessage}
                 onStopCoordinatorTurn={handleStopCoordinatorTurn}

@@ -2495,7 +2495,7 @@ describe("Conversation legibility (27.3)", () => {
           profiles={[]}
           agents={[]}
           composerAnchors={[]}
-          onOpenProfilesSettings={() => {}}
+          onOpenAgentSettings={() => {}}
           onLoadEarlier={async () => {}}
           onSendMessage={async () => {}}
           onRemoveAnchor={() => {}}

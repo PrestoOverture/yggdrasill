@@ -195,7 +195,7 @@ test("formatQuotaHint maps choose_another_model to localized UI strings and fall
   setUiLocale("en");
   expect(
     formatQuotaHint({ code: "choose_another_model", hint: "Custom server text" }),
-  ).toBe("Choose another model in the profile");
+  ).toBe("Choose another agent or model in the agent settings");
   expect(formatQuotaHint({ hint: "Legacy server hint" })).toBe("Legacy server hint");
 
   setUiLocale("zh");

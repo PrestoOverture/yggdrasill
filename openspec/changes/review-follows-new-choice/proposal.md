@@ -8,7 +8,7 @@ When the coordinator is out of quota and the person chooses another agent or mod
 
 - **Owner:** Codex for `apps/server`. In this session a Claude worker (Opus 5.6) covers the seat.
 - **In scope:** `apps/server/src/m8` and its tests.
-- **Out of scope:** `packages/protocol`; `apps/web`; a changed choice without a quota error, which still waits for a message or the start; messages of the person, which still don't start the coordinator by themselves after a failed turn.
+- **Out of scope:** `packages/protocol`; `apps/web`, except the quota banner's button and hint, added after acceptance; a changed choice without a quota error, which still waits for a message or the start; messages of the person, which still don't start the coordinator by themselves after a failed turn.
 - **Follow:** the specs `coordinator` and `tasks/review`, and `design.md`.
 - The confirmation before project context goes to another provider stays as it is. Nothing is sent before the choice is accepted.
 - One attempt for each choice, no loop.
@@ -34,3 +34,4 @@ None.
 
 - `coordinator`: a choice made during a quota error; what may start waiting Task work
 - `tasks/review`: a review that waits for the usage limit follows another choice
+- `web/conversation`: where the quota banner's button leads (added after acceptance)

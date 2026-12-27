@@ -512,7 +512,6 @@ export const STRINGS_EN = {
     pickerSubtitle:
       "Every project has one conversation driven by a coordinator with read-only repo access and MCP Board/Task tools. Pick a compatible profile to begin (no default is pre-selected).",
     noProfilesAvailable: "No MCP-compatible profiles are available yet.",
-    manageProfiles: "Manage profiles",
     startCoordinator: "Start coordinator",
     startingCoordinator: "Starting…",
     noCoordinatorBadge: "No coordinator",
@@ -537,7 +536,7 @@ export const STRINGS_EN = {
     quotaResetsLabel: "Limit resets:",
     quotaSinceLabel: "Limit reached:",
     quotaHints: {
-      choose_another_model: "Choose another model in the profile",
+      choose_another_model: "Choose another agent or model in the agent settings",
     },
   },
   conversation: {
@@ -1995,7 +1994,6 @@ export const STRINGS_ZH: StringsCatalog = {
     pickerSubtitle:
       "每个项目只有一个由主 Agent 驱动的对话，主 Agent 只读仓库并通过 MCP 管理看板与任务。请选择支持 MCP 的配置开始。",
     noProfilesAvailable: "暂无支持 MCP 的配置。",
-    manageProfiles: "管理配置",
     startCoordinator: "启动主 Agent",
     startingCoordinator: "正在启动…",
     noCoordinatorBadge: "未配置主 Agent",
@@ -2019,7 +2017,7 @@ export const STRINGS_ZH: StringsCatalog = {
     quotaResetsLabel: "限额恢复时间：",
     quotaSinceLabel: "达到限额时间：",
     quotaHints: {
-      choose_another_model: "请在配置中改用其他模型",
+      choose_another_model: "请在 Agent 设置里换一个 Agent 或模型",
     },
   },
   conversation: {

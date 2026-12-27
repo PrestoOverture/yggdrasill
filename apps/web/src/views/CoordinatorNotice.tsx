@@ -38,7 +38,6 @@ export type CoordinatorNoticeProps = {
   /** Absent in views that cannot start anything. */
   store?: CoordinatorStartStore;
   onOpenAgentSettings: () => void;
-  onOpenProfilesSettings?: () => void;
   /** What takes the focus when the start button is used: the button does not stay. */
   focusTarget: string;
   /** Shown in this place when there is nothing to tell. */
@@ -52,7 +51,6 @@ export function CoordinatorNotice({
   disconnected = false,
   store,
   onOpenAgentSettings,
-  onOpenProfilesSettings,
   focusTarget,
   children = null,
   locale = getUiLocale(),
@@ -140,9 +138,9 @@ export function CoordinatorNotice({
     <button
       type="button"
       className="btn btn-sm btn-subtle"
-      onClick={shown.kind === "quota" ? onOpenProfilesSettings ?? onOpenAgentSettings : onOpenAgentSettings}
+      onClick={onOpenAgentSettings}
     >
-      {shown.kind === "quota" ? strings.coordinator.manageProfiles : strings.agents.openAgentSettings}
+      {strings.agents.openAgentSettings}
     </button>
   );
   const failure = countOnly ? null : changed && confirm?.state?.status === "not_confirmed"

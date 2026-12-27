@@ -31,3 +31,9 @@
 - Waiting out a reset time, a server restart, `?lang=zh` and narrow windows: not in these scenarios.
 - Real agents and providers.
 - The server tests, typecheck and build as standing checks (only the web build was run).
+
+## Verdict (Claude, after review)
+
+Accepted. Full checks on `main` after the server merge: server 780 pass, web and packages 748 pass, 0 fail; typecheck and build pass.
+
+Problem 1 is fixed in this change: the banner says "Choose another agent or model in the agent settings" and its button opens the project's Agents settings. Checked with web tests and in headless Chrome on the demo: the click in English, the text in Chinese and at 400 px. Problem 2 is in `openspec/ideas.md`.

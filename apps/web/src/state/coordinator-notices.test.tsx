@@ -185,7 +185,7 @@ describe("while a confirmation is needed", () => {
     <ConversationView
       conversation={value} entries={[]} nextBeforeSeq={null} loadingHistory={false} workItems={[]} boardScene={null}
       profiles={[]} agents={[]} composerAnchors={[]} coordinatorBusy={false} coordinatorError={null}
-      onSelectCoordinator={async () => {}} onOpenProfilesSettings={() => {}} onLoadEarlier={async () => {}}
+      onSelectCoordinator={async () => {}} onOpenAgentSettings={() => {}} onLoadEarlier={async () => {}}
       onSendMessage={async () => {}} onRemoveAnchor={() => {}} onOpenBoardAnchor={() => {}} cardCallbacks={callbacks}
     />, { coordinator: value.coordinator, locale, store },
   ) + render(

@@ -485,7 +485,7 @@ describe("Rendered vs literal web surfaces", () => {
         coordinatorBusy={false}
         coordinatorError={null}
         onSelectCoordinator={async () => {}}
-        onOpenProfilesSettings={() => {}}
+        onOpenAgentSettings={() => {}}
         onLoadEarlier={async () => {}}
         onSendMessage={async () => {}}
         onRemoveAnchor={() => {}}
@@ -719,7 +719,7 @@ describe("Copy Markdown control (21.2)", () => {
         coordinatorBusy={false}
         coordinatorError={null}
         onSelectCoordinator={async () => {}}
-        onOpenProfilesSettings={() => {}}
+        onOpenAgentSettings={() => {}}
         onLoadEarlier={async () => {}}
         onSendMessage={async () => {}}
         onRemoveAnchor={() => {}}

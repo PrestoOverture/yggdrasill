@@ -14,6 +14,8 @@ Not decided and not scheduled. When one is picked, it becomes a change and leave
 - **A Task whose checks only run again** after a Merge was taken back still counts as "Working", next to the line that says so.
 - **English in the Chinese interface:** the Ready card shows Git's own summary, "1 file changed, 1 insertion(+)".
 - **A review that waits for the usage limit** still counts as "Working", and its timer includes the wait.
+- **A second choice after a usage limit:** if nothing waits and the person picks one model and then another before the first has started, a Task that finishes later is not reviewed. The same when the server restarted before the choice and the limit had no known reset time.
+- **"Your next message starts the coordinator"** is also shown when a running Task will start it by itself.
 - **The Ready list** says "Checks unavailable" but not that a Task wasn't reviewed.
 - **Four Tasks at once can time out each other's tests**, which costs retries and a question.
 - **What an Autonomous worker can still reach:** the network, Keychain items that command-line tools stored, and the command lines of other processes.

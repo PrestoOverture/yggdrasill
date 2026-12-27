@@ -83,7 +83,7 @@ describe("the coordinator notice", () => {
       const quotaError = { model: "opus", hint: "Pick another", code: "choose_another_model" as const };
       const html = notice(conversation({ quotaError }, ["a"]), { locale });
       expect(html).toContain(strings.coordinator.quotaExhaustedTitle);
-      expect(html).toContain(strings.coordinator.manageProfiles);
+      expect(html).toContain(strings.agents.openAgentSettings);
       expect(html).toContain(strings.coordinatorTrouble.tryAgain);
       expect(notice(conversation({ quotaError }), { locale })).not.toContain(strings.coordinatorTrouble.tryAgain);
     });

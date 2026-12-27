@@ -113,7 +113,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         coordinatorBusy={false}
         coordinatorError={null}
         onSelectCoordinator={async () => {}}
-        onOpenProfilesSettings={() => {}}
+        onOpenAgentSettings={() => {}}
         onLoadEarlier={async () => {}}
         onSendMessage={async () => {}}
         onRemoveAnchor={() => {}}
@@ -124,11 +124,11 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     const html = render(codedQuota);
     expect(html).toContain('class="inline-error m8-sync-error-banner m8-quota-error-banner"');
     expect(html).toContain(
-      '<div class="m8-quota-error-copy"><strong>Coordinator quota exhausted</strong><div class="m8-quota-hint"><div>Model: <strong>fixture-coordinator-model</strong></div><div>Choose another model in the profile</div></div></div>',
+      '<div class="m8-quota-error-copy"><strong>Coordinator quota exhausted</strong><div class="m8-quota-hint"><div>Model: <strong>fixture-coordinator-model</strong></div><div>Choose another agent or model in the agent settings</div></div></div>',
     );
     expect(html).not.toContain(codedQuota.hint);
-    expect(html).toContain(">Manage profiles</button>");
-    expect(render()).not.toContain("Choose another model in the profile");
+    expect(html).toContain(">Open agent settings</button>");
+    expect(render()).not.toContain("Choose another agent or model");
 
     // Older payload without code falls back to hint verbatim
     const legacyHtml = render(legacyQuota);
@@ -141,7 +141,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       expect(zhHtml).toContain("模型： <strong>fixture-coordinator-model</strong>");
       expect(zhHtml).toContain(`<div>${STRINGS.coordinator.quotaHints.choose_another_model}</div>`);
       expect(zhHtml).not.toContain(codedQuota.hint);
-      expect(zhHtml).toContain(">管理配置</button>");
+      expect(zhHtml).toContain(">打开 Agent 设置</button>");
 
       const zhLegacyHtml = render(legacyQuota);
       expect(zhLegacyHtml).toContain(`<div>${legacyQuota.hint}</div>`);
@@ -596,7 +596,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         coordinatorBusy={false}
         coordinatorError={null}
         onSelectCoordinator={async () => {}}
-        onOpenProfilesSettings={() => {}}
+        onOpenAgentSettings={() => {}}
         onLoadEarlier={async () => {}}
         onSendMessage={async () => {}}
         onRemoveAnchor={() => {}}
@@ -1556,7 +1556,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         coordinatorBusy={false}
         coordinatorError={null}
         onSelectCoordinator={async () => {}}
-        onOpenProfilesSettings={() => {}}
+        onOpenAgentSettings={() => {}}
         onLoadEarlier={async () => {}}
         onSendMessage={async () => {}}
         onRemoveAnchor={() => {}}
@@ -2378,7 +2378,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         coordinatorBusy={false}
         coordinatorError={null}
         onSelectCoordinator={async () => {}}
-        onOpenProfilesSettings={() => {}}
+        onOpenAgentSettings={() => {}}
         onLoadEarlier={async () => {}}
         onSendMessage={async () => {}}
         onRemoveAnchor={() => {}}
@@ -2762,7 +2762,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         coordinatorBusy={false}
         coordinatorError={null}
         onSelectCoordinator={async () => {}}
-        onOpenProfilesSettings={() => {}}
+        onOpenAgentSettings={() => {}}
         onLoadEarlier={async () => {}}
         onSendMessage={async () => {}}
         onRemoveAnchor={() => {}}
@@ -5056,7 +5056,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
           coordinatorBusy={false}
           coordinatorError={null}
           onSelectCoordinator={async () => {}}
-          onOpenProfilesSettings={() => {}}
+          onOpenAgentSettings={() => {}}
           onLoadEarlier={async () => {}}
           onSendMessage={async () => {
             throw new Error("unused");

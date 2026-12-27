@@ -763,7 +763,7 @@ test("Chinese UI locale (?lang=zh) renders acceptance, confirmation, settings, c
       coordinatorBusy={false}
       coordinatorError={null}
       onSelectCoordinator={async () => {}}
-      onOpenProfilesSettings={noop}
+      onOpenAgentSettings={noop}
       onLoadEarlier={async () => {}}
       onSendMessage={async () => {}}
       onRemoveAnchor={noop}
@@ -783,7 +783,7 @@ test("Chinese UI locale (?lang=zh) renders acceptance, confirmation, settings, c
   );
   expect(bannerHtml).toContain("<strong>主 Agent 配额已用尽</strong>");
   expect(bannerHtml).toContain("模型： <strong>claude-sonnet-4</strong>");
-  expect(bannerHtml).toContain(">管理配置</button>");
+  expect(bannerHtml).toContain(">打开 Agent 设置</button>");
 });
 
 test("buildProjectSettingsPatch validates invalid image, network reset, and blank setup/mount rows", async () => {

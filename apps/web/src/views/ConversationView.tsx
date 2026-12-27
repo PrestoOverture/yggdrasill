@@ -435,7 +435,6 @@ type ConversationViewProps = {
   initialRouteOverride?: "coordinator" | null;
   onSelectCoordinator?: (profileId: string) => Promise<void>;
   onOpenAgentSettings?: () => void;
-  onOpenProfilesSettings?: () => void;
   coordinatorStarts?: CoordinatorStartStore;
   onLoadEarlier: () => Promise<void>;
   onSendMessage: SendConversationMessageFn;
@@ -476,7 +475,6 @@ export function ConversationView({
   initialDraft = "",
   initialRouteOverride = null,
   onOpenAgentSettings,
-  onOpenProfilesSettings,
   coordinatorStarts,
   onLoadEarlier,
   onSendMessage,
@@ -569,7 +567,7 @@ export function ConversationView({
   const needsCoordinator = !hasCoordinator || Boolean(composer.coordinatorRequired);
   const composerConfirm = useCoordinatorConfirm("composer");
   const confirmingSend = composerConfirm?.confirming ?? false;
-  const openAgentSettings = onOpenAgentSettings ?? onOpenProfilesSettings ?? (() => {});
+  const openAgentSettings = onOpenAgentSettings ?? (() => {});
 
   const workItemsById = useMemo(
     () => new Map(workItems.map(item => [item.id, item])),
@@ -956,7 +954,6 @@ export function ConversationView({
         disconnected={disconnected}
         store={coordinatorStarts}
         onOpenAgentSettings={openAgentSettings}
-        onOpenProfilesSettings={onOpenProfilesSettings}
         focusTarget=".m8-composer-box textarea"
       />
       <div
