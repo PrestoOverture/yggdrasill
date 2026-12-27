@@ -5,7 +5,7 @@ A new choice normally waits for a message or the start (`awaitingMessage`), beca
 - **When:** `save` accepts a changed choice while the old coordinator's error is a quota error. A reset time that has just passed counts too, as long as the server hasn't ended the error.
 - **What happens:** in the same write, waiting reviews lose their tie to the old session, a waiting update loses its `failed` mark (as in `closeQuotaError`), and `awaitingMessage` is false. The project is no longer blocked and the queue is looked at right away.
 - **Later work:** a Task that finishes after the switch starts the new coordinator. Without this the same trap would stay open: switch, walk away, find the Task not reviewed.
-- **Messages** keep their `failed` mark. The person has the "Start" button for them, and they go along with any other start.
+- **Messages** keep their `failed` mark. One that no turn had taken yet, such as a message sent during the turn that failed, gets it with the choice; otherwise it would start the coordinator. The person has the "Start" button for them, and they go along with any other start.
 - **Failure of the new choice** follows the existing rules.
 
 ## Alternatives
