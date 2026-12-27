@@ -25,11 +25,11 @@ When a configured coordinator is closed or interrupted, the conversation SHALL s
 - **THEN** the note says that a message is waiting, and one click starts the coordinator with it
 
 ### Requirement: Coordinator quota error banner
-When the coordinator fails due to a quota limit, the conversation SHALL display an alert banner with localized guidance to switch models and a button that opens Settings → Profiles. The banner says when the limit resets, or else since when it was reached. It goes away by itself when the server ends the error.
+When the coordinator fails due to a quota limit, the conversation SHALL display an alert banner with localized guidance to choose another agent or model and a button that opens the project's settings under Agents, where that is done. The banner says when the limit resets, or else since when it was reached. It goes away by itself when the server ends the error.
 
 #### Scenario: Coordinator hits a quota error
 - **WHEN** the coordinator ends in a quota error
-- **THEN** the conversation shows an alert banner with the localized model-change hint and a button that opens Settings → Profiles
+- **THEN** the conversation shows an alert banner with that hint and a button that opens Settings → Agents for this project
 
 #### Scenario: Reset time passes
 - **WHEN** the shown reset time passes while the conversation is open
