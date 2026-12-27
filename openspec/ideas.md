@@ -32,7 +32,8 @@ Other smaller findings from 2026-12-23 are under Findings in `openspec/changes/a
 
 ## Using it
 
-- **Use Board mode on real work.** Then decide whether the coordinator should propose Tasks before dispatch, and whether an outdated question needs a Dismiss button.
+- **Next, decided on 2026-12-27: the person uses Yggdrasill on a small real project.** What is hard to understand, needs a second question or makes them give up decides what comes after it, before the small leftovers above.
+- **Use Board mode on real work,** in the same trial. Then decide whether the coordinator should propose Tasks before dispatch, and whether an outdated question needs a Dismiss button.
 - **A second project for daily use**, chosen with the person: a read-later app, an expense tracker, or a podcast library.
 - **Try the other agents live**, once the person has signed in: Qwen, Kimi, MiniMax, OpenCode, MiMo, DeepSeek. Gemini CLI is never tested on the personal account.
 
