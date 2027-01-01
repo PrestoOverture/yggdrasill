@@ -13,7 +13,7 @@ import type {
   WorkItem,
   WorkItemDetailResponse,
 } from "@ygg/protocol";
-import { STRINGS } from "../i18n/strings.js";
+import { getStrings, STRINGS } from "../i18n/strings.js";
 import {
   readCachedModelDisplayNames,
   resolveEffectiveCoordinatorChoice,
@@ -42,11 +42,13 @@ import {
   buildConversationTimeline,
   buildDecisionsTrayViewModel,
   buildLiveBarViewModel,
+  collectTaskLifecycleCards,
+  deriveTaskRowViewModel,
   formatLocalizedDateTime,
   resolveActivePendingApprovalPointerId,
   resolveDemoClockMs,
-  resolveTaskRowClockIntervalMs,
   type RoutedChipViewModel,
+  type TaskRowViewModel,
 } from "../state/m8-legibility.js";
 import { reviewLimitText } from "../state/review-limit.js";
 import type { TaskActivityByWorkItem } from "../state/task-activity.js";
@@ -58,19 +60,19 @@ import {
   type ConnectionStatus,
 } from "../state/reconnect.js";
 import { ConversationCardView, type CardActionCallbacks } from "./ConversationCardView.js";
-import {
-  advanceScopedDemoClock,
-  DEMO_CLOCK_TICK_MS,
-  demoClockAnchorEquals,
-  type ScopedDemoClockAnchor,
-} from "../state/demo-clock.js";
-import { ConversationTaskRow } from "./ConversationTaskRow.js";
+import { ConversationTaskRow, type ConversationTaskRowProps } from "./ConversationTaskRow.js";
 import { candidateFrozenBindingRev } from "../state/board-truth.js";
 import { ConversationLiveBar, PendingDecisionsTray } from "./PendingDecisionsTray.js";
+import { useLiveClockNowMs } from "./WaitingTime.js";
 import { CopyMarkdownButton, InlineMarkdownText, MarkdownText, UserMessageText } from "./MarkdownText.js";
 import { localizeDraftServerMessage } from "../state/board-draft.js";
 import { CoordinatorNotice } from "./CoordinatorNotice.js";
-import type { CoordinatorStartStore } from "../state/coordinator-trouble.js";
+import {
+  countHeldUserMessages,
+  formatStopNoticeWithHeld,
+  queuedCoordinatorMessageIds,
+  type CoordinatorStartStore,
+} from "../state/coordinator-trouble.js";
 import { isCoordinatorChanged } from "../state/coordinator-confirm.js";
 import type { DraftStore } from "../state/draft-store.js";
 import { readyLines } from "../state/waiting.js";
@@ -261,6 +263,169 @@ function RoutedChipInline({
 
 function StoppedNote() {
   return <div className="m8-msg-stopped" data-message-stopped="true">{STRINGS.conversation.stoppedMessage}</div>;
+}
+
+function HeldNote() {
+  return <div className="m8-msg-held" data-message-held="true">{STRINGS.conversation.heldMessage}</div>;
+}
+
+function QueuedNote() {
+  return <div className="m8-msg-queued" data-message-queued="true">{STRINGS.conversation.queuedMessage}</div>;
+}
+
+type LiveConversationTaskRowProps = Omit<ConversationTaskRowProps, "row"> & {
+  initialRow: TaskRowViewModel;
+  createdAt: string;
+  lifecycleCards: readonly Extract<ConversationEntry, { kind: "card" }>["card"][];
+  outcomes?: readonly TaskOutcome[];
+  pendingDecisions: readonly PendingDecisionEntry[];
+  profiles?: readonly (Profile | PublicProfile)[];
+  agents?: readonly CoordinatorAgentInfo[];
+  checksByProfileId?: ReadonlyMap<string, ProfileCheckResult>;
+  cachedModelNames: ReturnType<typeof readCachedModelDisplayNames>;
+  reviewLimit: string | null;
+  taskActivity: TaskActivityByWorkItem extends ReadonlyMap<string, infer V> ? V | null : null;
+  propNowMs?: number;
+  fallbackNowMs: number;
+};
+
+function LiveConversationTaskRow({
+  initialRow,
+  createdAt,
+  lifecycleCards,
+  outcomes,
+  pendingDecisions,
+  profiles,
+  agents,
+  checksByProfileId,
+  cachedModelNames,
+  reviewLimit,
+  taskActivity,
+  propNowMs,
+  fallbackNowMs,
+  ...rowProps
+}: LiveConversationTaskRowProps) {
+  useUiLocale();
+  const nowMs = useLiveClockNowMs(propNowMs, {
+    enabled: !rowProps.disconnected,
+    fallbackNow: () => fallbackNowMs,
+  });
+  const liveRow = useMemo(
+    () =>
+      deriveTaskRowViewModel({
+        workItemId: initialRow.workItemId,
+        taskNumber: initialRow.taskNumber,
+        item: rowProps.workItem,
+        allWorkItems: rowProps.allWorkItems,
+        createdAt,
+        lifecycleCards,
+        outcomes,
+        pendingDecisions,
+        profiles,
+        agents,
+        checksByProfileId,
+        cachedModelNames,
+        duplicateTitle: initialRow.duplicateTitle,
+        disconnected: rowProps.disconnected,
+        reviewLimit,
+        taskActivity,
+        nowMs,
+      }),
+    [
+      initialRow.workItemId,
+      initialRow.taskNumber,
+      initialRow.duplicateTitle,
+      rowProps.workItem,
+      rowProps.allWorkItems,
+      createdAt,
+      lifecycleCards,
+      outcomes,
+      pendingDecisions,
+      profiles,
+      agents,
+      checksByProfileId,
+      cachedModelNames,
+      rowProps.disconnected,
+      reviewLimit,
+      taskActivity,
+      nowMs,
+    ],
+  );
+  return <ConversationTaskRow {...rowProps} row={liveRow} />;
+}
+
+function LiveConversationLiveBar({
+  conversation,
+  workItems,
+  pendingDecisions,
+  taskActivities,
+  reviewLimit,
+  disconnected,
+  needsClock,
+  propNowMs,
+  fallbackNowMs,
+  stopping,
+  stopNotice,
+  stopError,
+  onStop,
+  onOpenTask,
+  onDismissStopNotice,
+}: {
+  conversation: ProjectConversation | null;
+  workItems: readonly WorkItem[];
+  pendingDecisions: readonly PendingDecisionEntry[];
+  taskActivities?: TaskActivityByWorkItem;
+  reviewLimit: string | null;
+  disconnected: boolean;
+  needsClock: boolean;
+  propNowMs?: number;
+  fallbackNowMs: number;
+  stopping: boolean;
+  stopNotice: string | null;
+  stopError: string | null;
+  onStop?: (turnId: string) => void;
+  onOpenTask: (workItemId: string, tab?: "thread" | "diff" | "checks" | "land") => void;
+  onDismissStopNotice: () => void;
+}) {
+  useUiLocale();
+  const nowMs = useLiveClockNowMs(propNowMs, {
+    enabled: needsClock && !disconnected,
+    fallbackNow: () => fallbackNowMs,
+  });
+  const liveBar = useMemo(
+    () =>
+      buildLiveBarViewModel({
+        coordinator: conversation?.coordinator ?? null,
+        acceptanceChecks: conversation?.acceptanceChecks,
+        workItems,
+        pendingDecisions,
+        taskActivities,
+        reviewLimit,
+        disconnected,
+        nowMs,
+      }),
+    [
+      conversation?.coordinator,
+      conversation?.acceptanceChecks,
+      workItems,
+      pendingDecisions,
+      taskActivities,
+      reviewLimit,
+      disconnected,
+      nowMs,
+    ],
+  );
+  return (
+    <ConversationLiveBar
+      liveBar={liveBar}
+      stopping={stopping}
+      stopNotice={stopNotice}
+      stopError={stopError}
+      onStop={onStop}
+      onOpenTask={onOpenTask}
+      onDismissStopNotice={onDismissStopNotice}
+    />
+  );
 }
 
 function getTranscriptItemAnchorId(node: Element): string | null {
@@ -571,83 +736,39 @@ export function ConversationView({
     [entries],
   );
 
-  // Single shared clock: when `propNowMs` is supplied by App, reuse that exact tick so
-  // Sidebar, Task rows, and the live bar never drift apart. When rendered standalone (tests),
-  // fall back to a local interval driven by `now`.
-  const [clockMs, setClockMs] = useState(() => propNowMs ?? now());
-  const clockIntervalMs = useMemo(
-    () =>
-      propNowMs !== undefined
-        ? null
-        : isDemoMode
-          ? DEMO_CLOCK_TICK_MS
-          : disconnected
-            ? null
-            : resolveTaskRowClockIntervalMs({
-                workItems,
-                pendingDecisions,
-                acceptanceChecks: conversation?.acceptanceChecks,
-                coordinator: conversation?.coordinator ?? null,
-                taskActivities,
-                nowMs: clockMs,
-              }),
-    [
-      propNowMs,
-      disconnected,
-      isDemoMode,
-      workItems,
-      pendingDecisions,
-      conversation?.acceptanceChecks,
-      conversation?.coordinator,
-      taskActivities,
-      clockMs,
-    ],
-  );
-
-  useEffect(() => {
-    if (clockIntervalMs === null) return;
-    setClockMs(now());
-    const id = window.setInterval(() => setClockMs(now()), clockIntervalMs);
-    return () => window.clearInterval(id);
-  }, [clockIntervalMs, now]);
-
-  const [demoClockAnchor, setDemoClockAnchor] = useState<ScopedDemoClockAnchor | null>(null);
-  const stableDemoMs = useMemo(
+  // Fallback static timestamp for standalone renders/tests without LiveClockContext.
+  // Inside App, individual timed Task rows and the live bar subscribe to LiveClockContext
+  // directly so ConversationView itself never re-renders on clock ticks.
+  const fallbackNowMs = useMemo(
     () =>
       propNowMs !== undefined
         ? propNowMs
         : isDemoMode
-          ? resolveDemoClockMs(workItems, entries, clockMs, conversation?.acceptanceChecks)
-          : clockMs,
-    [propNowMs, isDemoMode, workItems, entries, clockMs, conversation?.acceptanceChecks],
+          ? resolveDemoClockMs(workItems, entries, now(), conversation?.acceptanceChecks)
+          : now(),
+    [propNowMs, isDemoMode, workItems, entries, now, conversation?.acceptanceChecks],
   );
-  const demoClockStep = useMemo(
-    () =>
-      propNowMs !== undefined
-        ? { anchor: null, nowMs: propNowMs }
-        : advanceScopedDemoClock(demoClockAnchor, {
-            enabled: isDemoMode,
-            scopeKey: projectId,
-            stableDemoMs,
-            realNowMs: clockMs,
-          }),
-    [propNowMs, demoClockAnchor, isDemoMode, projectId, stableDemoMs, clockMs],
-  );
-  useEffect(() => {
-    if (propNowMs !== undefined) return;
-    if (!demoClockAnchorEquals(demoClockAnchor, demoClockStep.anchor)) {
-      setDemoClockAnchor(demoClockStep.anchor);
-    }
-  }, [propNowMs, demoClockAnchor, demoClockStep.anchor]);
-  const effectiveNowMs = propNowMs ?? demoClockStep.nowMs;
 
   const uiLocale = useUiLocale();
+  const heldCount = useMemo(() => countHeldUserMessages(entries), [entries]);
+  const queuedIds = useMemo(
+    () => (disconnected ? new Set<string>() : queuedCoordinatorMessageIds(conversation)),
+    [disconnected, conversation],
+  );
+  const effectiveStopNotice = useMemo(
+    () => formatStopNoticeWithHeld(stopNotice, heldCount, getStrings(uiLocale)),
+    [stopNotice, heldCount, uiLocale],
+  );
   const cachedModelNames = useMemo(
     () => readCachedModelDisplayNames(),
     [profileChecksByProfileId],
   );
 
   const reviewLimit = reviewLimitText(conversation?.coordinator, { brief: true });
+  const lifecycleCardsByWorkItem = useMemo(
+    () => collectTaskLifecycleCards(entries),
+    [entries],
+  );
   const timeline = useMemo(
     () =>
       buildConversationTimeline({
@@ -662,7 +783,7 @@ export function ConversationView({
         disconnected,
         reviewLimit,
         taskActivities,
-        nowMs: effectiveNowMs,
+        nowMs: fallbackNowMs,
       }),
     [
       entries,
@@ -676,7 +797,7 @@ export function ConversationView({
       disconnected,
       reviewLimit,
       taskActivities,
-      effectiveNowMs,
+      fallbackNowMs,
       uiLocale,
     ],
   );
@@ -691,7 +812,7 @@ export function ConversationView({
         taskActivities,
         reviewLimit,
         disconnected,
-        nowMs: effectiveNowMs,
+        nowMs: fallbackNowMs,
       }),
     [
       conversation?.coordinator,
@@ -701,10 +822,19 @@ export function ConversationView({
       taskActivities,
       reviewLimit,
       disconnected,
-      effectiveNowMs,
+      fallbackNowMs,
       uiLocale,
     ],
   );
+  const liveBarNeedsClock =
+    !disconnected &&
+    (liveBar.runningTasks.length > 0 ||
+      liveBar.acceptanceCheck !== null ||
+      (conversation?.coordinator?.status === "running" &&
+        Boolean(
+          conversation.coordinator.activity?.turnStartedAt ||
+            conversation.coordinator.activity?.lastStep,
+        )));
 
   useEffect(() => {
     if (liveBar.activeTurnId && liveBar.activeTurnId !== stoppedTurnIdRef.current) {
@@ -1101,36 +1231,54 @@ export function ConversationView({
             {timeline.map(item => {
               if (item.kind === "task_row") {
                 const workItem = workItemsById.get(item.row.workItemId);
-                return (
-                  <ConversationTaskRow
-                    key={item.id}
-                    row={item.row}
-                    workItem={workItem}
-                    allWorkItems={workItems}
-                    frozenBindingRev={candidateFrozenBindingRev(workItem, workItem?.candidateSha, boardScene)}
-                    disconnected={disconnected}
-                    connectionStatus={connectionStatus}
-                    landBusy={landBusyTaskId === item.row.workItemId}
-                    mergeBlockedByCommitEdit={Boolean(unsavedCommitTaskIds?.has(item.row.workItemId))}
-                    unsavedCommitTaskIds={unsavedCommitTaskIds}
-                    isTopOfLine={isTopOfReadyLine(item.row.workItemId, workItems)}
-                    hideLineMergeButton={readyBarLineButtonTaskIds.has(item.row.workItemId)}
-                    hideLineStopNotice={readyBarStopNoticeTaskIds.has(item.row.workItemId)}
-                    landConfirmation={
-                      landOrigin === "row" && visibleLandConfirm?.workItemId === item.row.workItemId
-                        ? visibleLandConfirm.confirmation
-                        : null
-                    }
-                    onOpenTask={cardCallbacks.onOpenTask}
-                    onShowApproval={onShowApproval}
-                    onContinueTask={onMessageTask}
-                    onLandClick={wi => void handleLandRowClick(wi, "row")}
-                    onConfirmLand={(confirm, wi) => void handleConfirmRowLand(confirm, wi)}
-                    onCancelLand={() => setPendingLandConfirm(null)}
-                    onLandLine={cardCallbacks.onLandLine}
-                    onTakeBack={cardCallbacks.onTakeBackMerge}
-                  />
-                );
+                const rowProps = {
+                  workItem,
+                  allWorkItems: workItems,
+                  frozenBindingRev: candidateFrozenBindingRev(workItem, workItem?.candidateSha, boardScene),
+                  disconnected,
+                  connectionStatus,
+                  landBusy: landBusyTaskId === item.row.workItemId,
+                  mergeBlockedByCommitEdit: Boolean(unsavedCommitTaskIds?.has(item.row.workItemId)),
+                  unsavedCommitTaskIds,
+                  isTopOfLine: isTopOfReadyLine(item.row.workItemId, workItems),
+                  hideLineMergeButton: readyBarLineButtonTaskIds.has(item.row.workItemId),
+                  hideLineStopNotice: readyBarStopNoticeTaskIds.has(item.row.workItemId),
+                  landConfirmation:
+                    landOrigin === "row" && visibleLandConfirm?.workItemId === item.row.workItemId
+                      ? visibleLandConfirm.confirmation
+                      : null,
+                  onOpenTask: cardCallbacks.onOpenTask,
+                  onShowApproval,
+                  onContinueTask: onMessageTask,
+                  onLandClick: (wi: WorkItem) => void handleLandRowClick(wi, "row"),
+                  onConfirmLand: (confirm: PendingLandConfirmation, wi: WorkItem) =>
+                    void handleConfirmRowLand(confirm, wi),
+                  onCancelLand: () => setPendingLandConfirm(null),
+                  onLandLine: cardCallbacks.onLandLine,
+                  onTakeBack: cardCallbacks.onTakeBackMerge,
+                };
+                if (!disconnected && (item.row.timeKind !== null || item.row.lastStepKind !== null)) {
+                  return (
+                    <LiveConversationTaskRow
+                      key={item.id}
+                      {...rowProps}
+                      initialRow={item.row}
+                      createdAt={item.createdAt}
+                      lifecycleCards={lifecycleCardsByWorkItem.get(item.row.workItemId) ?? []}
+                      outcomes={taskOutcomes}
+                      pendingDecisions={pendingDecisions}
+                      profiles={profiles}
+                      agents={agents}
+                      checksByProfileId={profileChecksByProfileId}
+                      cachedModelNames={cachedModelNames}
+                      reviewLimit={reviewLimit}
+                      taskActivity={taskActivities?.get(item.row.workItemId) ?? null}
+                      propNowMs={propNowMs}
+                      fallbackNowMs={fallbackNowMs}
+                    />
+                  );
+                }
+                return <ConversationTaskRow key={item.id} {...rowProps} row={item.row} />;
               }
 
               if (item.kind === "qa_line") {
@@ -1163,7 +1311,7 @@ export function ConversationView({
                       <InlineMarkdownText text={item.questionText} />
                       {STRINGS.legibility.decisionsTray.qaAnswerSeparator}
                       <InlineMarkdownText text={answerText} />
-                      {item.stopped && <StoppedNote />}
+                      {item.stopped ? <StoppedNote /> : item.held ? <HeldNote /> : null}
                     </span>
                   </div>
                 );
@@ -1265,7 +1413,13 @@ export function ConversationView({
                       <UserMessageText text={message.text} />
                     </div>
 
-                    {message.stopped && <StoppedNote />}
+                    {message.stopped ? (
+                      <StoppedNote />
+                    ) : message.held ? (
+                      <HeldNote />
+                    ) : queuedIds.has(entry.id) ? (
+                      <QueuedNote />
+                    ) : null}
 
                     {routedChips.length > 0 && (
                       <div className="m8-routed-inline-list" data-routed-chips={routedChips.length}>
@@ -1435,10 +1589,18 @@ export function ConversationView({
               ) : null}
             />
 
-            <ConversationLiveBar
-              liveBar={liveBar}
+            <LiveConversationLiveBar
+              conversation={conversation}
+              workItems={workItems}
+              pendingDecisions={pendingDecisions}
+              taskActivities={taskActivities}
+              reviewLimit={reviewLimit}
+              disconnected={disconnected}
+              needsClock={liveBarNeedsClock}
+              propNowMs={propNowMs}
+              fallbackNowMs={fallbackNowMs}
               stopping={stopping}
-              stopNotice={stopNotice}
+              stopNotice={effectiveStopNotice}
               stopError={stopError}
               onStop={onStopCoordinatorTurn ? turnId => void handleStopCoordinator(turnId) : undefined}
               onOpenTask={cardCallbacks.onOpenTask}

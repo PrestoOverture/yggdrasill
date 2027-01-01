@@ -5,7 +5,7 @@ import { STRINGS } from "../i18n/strings.js";
 import type { SidebarDisplayMode } from "../state/m8-layout.js";
 import {
   formatSidebarRunningTaskMeta,
-  resolveTaskRowClockIntervalMs,
+  isRunningTaskForActivityDisplay,
 } from "../state/m8-legibility.js";
 import {
   formatSidebarDecisionSummary,
@@ -14,9 +14,9 @@ import {
 } from "../state/m8-tasks.js";
 import { isReadyUnreviewed, isReviewStopped } from "../state/m8-checks.js";
 import { isConnectionDisconnected } from "../state/reconnect.js";
-import type { TaskActivityByWorkItem } from "../state/task-activity.js";
+import type { TaskActivityByWorkItem, TaskActivityValue } from "../state/task-activity.js";
 import { waitingCount } from "../state/waiting.js";
-import { WaitingClockContext } from "./WaitingTime.js";
+import { useLiveClockNowMs, WaitingClockContext } from "./WaitingTime.js";
 
 export type SidebarProps = {
   projects: readonly Project[];
@@ -48,6 +48,92 @@ export type SidebarProps = {
   modalOpen?: boolean;
   onDrawerOpenChange?: (open: boolean) => void;
 };
+
+function SidebarRunningTaskRow({
+  item,
+  allWorkItems,
+  taskActivity,
+  conversationEntries,
+  reviewLimit,
+  nowMs: propNowMs,
+  active,
+  disconnected,
+  onSelectTask,
+}: {
+  item: WorkItem;
+  allWorkItems?: readonly WorkItem[];
+  taskActivity: TaskActivityValue | string | null;
+  conversationEntries?: readonly ConversationEntry[];
+  reviewLimit?: string | null;
+  nowMs?: number;
+  active: boolean;
+  disconnected: boolean;
+  onSelectTask: (taskId: string) => void;
+}) {
+  const waitingClock = useContext(WaitingClockContext);
+  const effectiveNowMs = useLiveClockNowMs(propNowMs, {
+    enabled: !disconnected,
+    fallbackNow: waitingClock,
+  });
+  const meta = getWorkItemStatusMeta(item, {
+    disconnected,
+    entries: conversationEntries,
+    allWorkItems,
+    reviewLimit,
+  });
+  const runningMeta = formatSidebarRunningTaskMeta({
+    item,
+    allWorkItems,
+    taskActivity,
+    disconnected,
+    reviewLimit,
+    nowMs: effectiveNowMs,
+  });
+  const unreviewedReady = isReadyUnreviewed(item) && !item.pendingMerge;
+  const reviewStopped = isReviewStopped(item);
+  const rowTitle = runningMeta
+    ? `#${item.number} ${item.title} — ${runningMeta.fullText}`
+    : `#${item.number} ${item.title} — ${meta.label}`;
+  return (
+    <li>
+      <button
+        type="button"
+        className={`m8-task-row ${active ? "is-active" : ""}`}
+        data-ready-unreviewed={unreviewedReady ? "true" : undefined}
+        data-review-stopped={reviewStopped ? "true" : undefined}
+        onClick={() => onSelectTask(item.id)}
+        title={rowTitle}
+      >
+        <span className="m8-task-row-top">
+          <span className="m8-task-title">{item.title}</span>
+          <span className="m8-task-num">#{item.number}</span>
+        </span>
+        <span
+          className="m8-task-row-meta"
+          data-sidebar-running-activity={runningMeta ? "true" : undefined}
+        >
+          <span className="m8-tone-dot" data-tone={meta.tone} aria-hidden="true" />
+          {runningMeta ? (
+            <>
+              <span className="m8-task-row-meta-primary">{runningMeta.primaryText}</span>
+              {runningMeta.buildsOnLabel && (
+                <span
+                  className="m8-task-row-meta-builds-on"
+                  data-on-top-of={runningMeta.buildsOnTaskNumber ?? undefined}
+                >
+                  <span aria-hidden="true"> · </span>
+                  {runningMeta.buildsOnLabel}
+                </span>
+              )}
+            </>
+          ) : (
+            <span>{meta.sublabel ?? meta.label}</span>
+          )}
+        </span>
+      </button>
+    </li>
+  );
+}
 
 function TaskGroupList({
   title,
@@ -111,26 +197,32 @@ function TaskGroupList({
           );
         })}
         {items.map(item => {
+          const active = item.id === selectedTaskId;
+          if (!disconnected && isRunningTaskForActivityDisplay(item, reviewLimit)) {
+            return (
+              <SidebarRunningTaskRow
+                key={item.id}
+                item={item}
+                allWorkItems={allWorkItems}
+                taskActivity={taskActivities?.get(item.id) ?? null}
+                conversationEntries={conversationEntries}
+                reviewLimit={reviewLimit}
+                nowMs={nowMs}
+                active={active}
+                disconnected={disconnected}
+                onSelectTask={onSelectTask}
+              />
+            );
+          }
           const meta = getWorkItemStatusMeta(item, {
             disconnected,
             entries: conversationEntries,
             allWorkItems,
             reviewLimit,
           });
-          const runningMeta = formatSidebarRunningTaskMeta({
-            item,
-            allWorkItems,
-            taskActivity: taskActivities?.get(item.id) ?? null,
-            disconnected,
-            reviewLimit,
-            nowMs,
-          });
           const unreviewedReady = isReadyUnreviewed(item) && !item.pendingMerge;
           const reviewStopped = isReviewStopped(item);
-          const active = item.id === selectedTaskId;
-          const rowTitle = runningMeta
-            ? `#${item.number} ${item.title} — ${runningMeta.fullText}`
-            : `#${item.number} ${item.title} — ${meta.label}`;
+          const rowTitle = `#${item.number} ${item.title} — ${meta.label}`;
           return (
             <li key={item.id}>
               <button
@@ -145,27 +237,9 @@ function TaskGroupList({
                   <span className="m8-task-title">{item.title}</span>
                   <span className="m8-task-num">#{item.number}</span>
                 </span>
-                <span
-                  className="m8-task-row-meta"
-                  data-sidebar-running-activity={runningMeta ? "true" : undefined}
-                >
+                <span className="m8-task-row-meta">
                   <span className="m8-tone-dot" data-tone={meta.tone} aria-hidden="true" />
-                  {runningMeta ? (
-                    <>
-                      <span className="m8-task-row-meta-primary">{runningMeta.primaryText}</span>
-                      {runningMeta.buildsOnLabel && (
-                        <span
-                          className="m8-task-row-meta-builds-on"
-                          data-on-top-of={runningMeta.buildsOnTaskNumber ?? undefined}
-                        >
-                          <span aria-hidden="true"> · </span>
-                          {runningMeta.buildsOnLabel}
-                        </span>
-                      )}
-                    </>
-                  ) : (
-                    <span>{meta.sublabel ?? meta.label}</span>
-                  )}
+                  <span>{meta.sublabel ?? meta.label}</span>
                 </span>
               </button>
             </li>
@@ -668,30 +742,7 @@ export function SidebarView(props: SidebarViewProps) {
 
 export function Sidebar(props: SidebarProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const { sidebarMode, modalOpen = false, onDrawerOpenChange, nowMs: propNowMs } = props;
-  const clock = useContext(WaitingClockContext);
-  const [tickNowMs, setTickNowMs] = useState(() => propNowMs ?? clock());
-  const effectiveNowMs = propNowMs ?? tickNowMs;
-  const disconnected = isConnectionDisconnected(props.connectionStatus, props.isDemoMode);
-  const clockIntervalMs =
-    propNowMs !== undefined || disconnected || props.taskGroups.working.length === 0
-      ? null
-      : resolveTaskRowClockIntervalMs({
-          workItems: props.taskGroups.working,
-          taskActivities: props.taskActivities,
-          nowMs: effectiveNowMs,
-        });
-
-  useEffect(() => {
-    if (propNowMs !== undefined) return;
-    setTickNowMs(clock());
-  }, [clock, propNowMs, props.selectedProjectId, props.taskGroups.working.length]);
-
-  useEffect(() => {
-    if (clockIntervalMs === null || propNowMs !== undefined) return;
-    const id = window.setInterval(() => setTickNowMs(clock()), clockIntervalMs);
-    return () => window.clearInterval(id);
-  }, [clock, clockIntervalMs, propNowMs]);
+  const { sidebarMode, modalOpen = false, onDrawerOpenChange } = props;
 
   useEffect(() => {
     if (sidebarMode === "expanded" && drawerOpen) {
@@ -717,7 +768,6 @@ export function Sidebar(props: SidebarProps) {
   return (
     <SidebarView
       {...props}
-      nowMs={effectiveNowMs}
       drawerOpen={drawerOpen}
       onSetDrawerOpen={setDrawerOpen}
     />

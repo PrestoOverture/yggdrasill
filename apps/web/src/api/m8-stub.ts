@@ -132,6 +132,24 @@ export const DEMO_MERGE_NOTE = {
 
 export const DEMO_LONG_QUESTION_ID = "question-long-plan-1";
 export const DEMO_CJK_EMPHASIS_MSG_ID = "msg-cjk-emphasis-1";
+export const DEMO_STOPPED_MSG_ID = "msg-stopped-after-stop";
+export const DEMO_HELD_MSG_ID = "msg-held-after-stop";
+
+export function buildDemoStopPairTexts(locale: UiLocale = getUiLocale()): {
+  stoppedText: string;
+  heldText: string;
+} {
+  if (locale === "zh") {
+    return {
+      stoppedText: "顺便问一下，现在一共有多少条自动化测试？",
+      heldText: "对了，导出 CSV 的按钮现在还能正常用吗？",
+    };
+  }
+  return {
+    stoppedText: "By the way, how many automated tests are there right now?",
+    heldText: "Also, does the export CSV button still work?",
+  };
+}
 
 export function buildDemoCjkEmphasisReply(locale: UiLocale = getUiLocale()): string {
   if (locale === "zh") {
@@ -6627,6 +6645,78 @@ function buildRichDemoDiff(): string {
   function seedCoordinatorTrouble(kind: DemoCoordinatorTrouble) {
     const conversation = conversationsByProject.get(TROUBLE_PROJECT)!;
     const { profileId, model } = conversation.coordinator!;
+    if (kind === "stopped-held" || kind === "running-queued") {
+      // Keep the demo uncluttered so the stopped/held/queued messages and composer notes are clear.
+      const baseEntries = getProjectEntries(TROUBLE_PROJECT).filter(
+        entry =>
+          entry.kind !== "card" ||
+          ((entry.card.kind !== "approval" && entry.card.kind !== "question") ||
+            entry.card.resolution !== null),
+      );
+      const { stoppedText, heldText } = buildDemoStopPairTexts(getUiLocale());
+      let seq = (baseEntries.at(-1)?.seq ?? 0) + 1;
+      const firstTs = new Date(demoNow - 4_000).toISOString();
+      const secondTs = new Date(demoNow - 2_000).toISOString();
+      baseEntries.push(
+        conversationEntrySchema.parse({
+          id: DEMO_STOPPED_MSG_ID,
+          projectId: TROUBLE_PROJECT,
+          seq: seq++,
+          createdAt: firstTs,
+          kind: "message",
+          message: {
+            role: "user",
+            text: stoppedText,
+            anchors: [],
+            ...(kind === "stopped-held" ? { stopped: true as const } : {}),
+          },
+        }),
+        conversationEntrySchema.parse({
+          id: DEMO_HELD_MSG_ID,
+          projectId: TROUBLE_PROJECT,
+          seq: seq++,
+          createdAt: secondTs,
+          kind: "message",
+          message: {
+            role: "user",
+            text: heldText,
+            anchors: [],
+            ...(kind === "stopped-held" ? { held: true as const } : {}),
+          },
+        }),
+      );
+      entriesByProject.set(TROUBLE_PROJECT, baseEntries);
+      workItemsByProject.set(
+        TROUBLE_PROJECT,
+        (workItemsByProject.get(TROUBLE_PROJECT) ?? []).filter(item => item.state === "landed"),
+      );
+      conversationsByProject.set(TROUBLE_PROJECT, {
+        projectId: TROUBLE_PROJECT,
+        waitingMessageIds: [DEMO_HELD_MSG_ID],
+        coordinator:
+          kind === "running-queued"
+            ? {
+                profileId,
+                ...(model && { model }),
+                sessionId: "coordinator-records",
+                status: "running",
+                activeTurnId: "turn-running-queued-1",
+                activity: {
+                  kind: "thinking",
+                  turnStartedAt: firstTs,
+                  lastStep: { kind: "looked", at: new Date(demoNow - 1_000).toISOString() },
+                },
+              }
+            : {
+                profileId,
+                ...(model && { model }),
+                sessionId: null,
+                status: "closed",
+                detail: "Your next message starts the coordinator.",
+              },
+      });
+      return;
+    }
     const stopped = kind.startsWith("waiting") || (kind.startsWith("changed") && kind !== "changed-wake");
     const changes = demoChanges();
     const waitingIds = kind.endsWith("-empty") ? [] : ["msg-waiting"];
@@ -6686,10 +6776,15 @@ function buildRichDemoDiff(): string {
     }
   }
 
-  function unansweredMessageId(entries: readonly ConversationEntry[]): string | undefined {
+  function unansweredMessageId(
+    entries: readonly ConversationEntry[],
+    excludeIds?: ReadonlySet<string>,
+  ): string | undefined {
     const routed = new Set(entries.flatMap(entry =>
       entry.kind === "card" && entry.card.kind === "task_routed" ? [entry.card.messageId] : []));
-    const last = entries.filter(entry => entry.kind === "message" && !routed.has(entry.id)).at(-1);
+    const last = entries
+      .filter(entry => entry.kind === "message" && !routed.has(entry.id) && !excludeIds?.has(entry.id))
+      .at(-1);
     return last?.kind === "message" && last.message.role === "user" ? last.id : undefined;
   }
 
@@ -6726,15 +6821,21 @@ function buildRichDemoDiff(): string {
     return response;
   }
 
-  /** The coordinator runs: every waiting message is answered once. */
+  /** The coordinator runs: every waiting message is answered once, and any `held` mark is cleared. */
   function deliverWaiting() {
     const waiting = conversationsByProject.get(TROUBLE_PROJECT)!.waitingMessageIds ?? [];
     trouble = undefined;
     const sessionId = `coordinator-${++nextIdCounter}`;
     const { revision } = moveCoordinator("idle", [], { sessionId });
     const entries = getProjectEntries(TROUBLE_PROJECT);
-    for (const entry of entries.filter(item => waiting.includes(item.id))) {
-      if (entry.kind !== "message" || entry.message.role !== "user") continue;
+    for (let index = 0; index < entries.length; index += 1) {
+      const entry = entries[index]!;
+      if (!waiting.includes(entry.id) || entry.kind !== "message" || entry.message.role !== "user") continue;
+      if (entry.message.held) {
+        const { held: _cleared, ...restMessage } = entry.message;
+        entries[index] = { ...entry, message: restMessage };
+        emit({ type: "m8_conversation_entry", revision, entry: entries[index] });
+      }
       appendEntry(TROUBLE_PROJECT, {
         id: `msg-${++nextIdCounter}`,
         projectId: TROUBLE_PROJECT,
@@ -7172,7 +7273,7 @@ function buildRichDemoDiff(): string {
           ...(detail && { detail }), ...(quotaError && { quotaError }), ...(activeTurnId && { activeTurnId }),
         });
         // As with a real server, a new message starts a coordinator that only stopped.
-        if (queued === "waiting") deliverWaiting();
+        if (queued === "waiting" || queued === "stopped-held") deliverWaiting();
         if (queued === "waiting-slow" && status !== "starting") beginStart(waiting);
         return userEntry;
       }
@@ -7247,12 +7348,36 @@ function buildRichDemoDiff(): string {
 
       const rev = nextRev(projectId);
       const entries = getProjectEntries(projectId);
-      // The turn covered what was waiting for its start, or else the latest message to the coordinator without a reply.
-      const covered = coordinator.status === "starting" ? current?.waitingMessageIds ?? [] : [unansweredMessageId(entries)];
+      // The turn covered what was waiting for its start, or else the latest non-queued message to the coordinator without a reply.
+      const queuedBeforeStop = current?.waitingMessageIds ?? [];
+      const covered =
+        coordinator.status === "starting"
+          ? queuedBeforeStop
+          : (() => {
+              const activeId = unansweredMessageId(entries, new Set(queuedBeforeStop));
+              return activeId ? [activeId] : [];
+            })();
+      const coveredSet = new Set(covered);
+      const remainingHeldIds =
+        coordinator.status === "starting"
+          ? []
+          : queuedBeforeStop.filter(id => !coveredSet.has(id));
+      const remainingHeldSet = new Set(remainingHeldIds);
       for (const [index, entry] of entries.entries()) {
-        if (entry.kind !== "message" || entry.message.role !== "user" || !covered.includes(entry.id)) continue;
-        entries[index] = { ...entry, message: { ...entry.message, stopped: true } };
-        emit({ type: "m8_conversation_entry", revision: rev, entry: entries[index] });
+        if (entry.kind !== "message" || entry.message.role !== "user") continue;
+        if (coveredSet.has(entry.id)) {
+          const { held: _clearedHeld, ...restMsg } = entry.message;
+          entries[index] = { ...entry, message: { ...restMsg, stopped: true } };
+          emit({ type: "m8_conversation_entry", revision: rev, entry: entries[index] });
+        } else if (remainingHeldSet.has(entry.id)) {
+          entries[index] = { ...entry, message: { ...entry.message, held: true } };
+          emit({ type: "m8_conversation_entry", revision: rev, entry: entries[index] });
+        }
+      }
+      if (projectId === TROUBLE_PROJECT && remainingHeldIds.length > 0) {
+        trouble = "stopped-held";
+      } else if (projectId === TROUBLE_PROJECT && trouble === "running-queued") {
+        trouble = undefined;
       }
       const { activeTurnId: _turnId, activity: _activity, ...restCoord } = coordinator;
       const nextConversation: ProjectConversation = projectConversationSchema.parse({
@@ -7263,6 +7388,7 @@ function buildRichDemoDiff(): string {
           status: "closed",
           detail: "Your next message starts the coordinator.",
         },
+        ...(remainingHeldIds.length > 0 ? { waitingMessageIds: remainingHeldIds } : {}),
         ...(current?.acceptanceChecks ? { acceptanceChecks: current.acceptanceChecks } : {}),
       });
       conversationsByProject.set(projectId, nextConversation);

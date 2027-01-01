@@ -4712,6 +4712,16 @@
   color: var(--text-muted);
 }
 
+.m8-msg-held {
+  font-size: 12px;
+  color: var(--warning);
+}
+
+.m8-msg-queued {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
 .m8-failure-line {
   padding: 4px 10px;
   font-size: 12px;

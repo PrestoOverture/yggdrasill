@@ -702,6 +702,12 @@ export const STRINGS_EN = {
     disconnectedStreamingLabel: "Disconnected",
     interruptedLabel: "Interrupted",
     stoppedMessage: "Stopped, won't be answered",
+    heldMessage: "Held, goes along with your next message",
+    queuedMessage: "Queued, handled after this turn",
+    stoppedHeldSuffix: (count: number) =>
+      count === 1
+        ? "1 waiting message goes along with your next message."
+        : `${count} waiting messages go along with your next message.`,
     replyToQuestionTag: "Answer to question",
     pendingApprovalMessageTag: "Pending permission reminder",
     pendingApprovalJumpHint: "Use the option buttons on the pending approval card below.",
@@ -1683,6 +1689,9 @@ export const STRINGS_EN = {
     waiting: (count: number) => count === 1
       ? "1 message is waiting for the coordinator."
       : `${count} messages are waiting for the coordinator.`,
+    waitingHeld: (count: number) => count === 1
+      ? "Coordinator isn't running. 1 waiting message goes along with your next message."
+      : `Coordinator isn't running. ${count} waiting messages go along with your next message.`,
     tryAgain: "Try again",
     startNow: "Start now",
     starting: "Starting…",
@@ -2667,6 +2676,9 @@ export const STRINGS_ZH: StringsCatalog = {
     disconnectedStreamingLabel: "已断开",
     interruptedLabel: "已中断",
     stoppedMessage: "已停止，不会再回答",
+    heldMessage: "已留着，随你下一条消息一起处理",
+    queuedMessage: "已排队，等当前轮次结束后一起处理",
+    stoppedHeldSuffix: (count: number) => `${count} 条留着的消息会随你下一条消息一起处理。`,
     replyToQuestionTag: "回答问题",
     pendingApprovalMessageTag: "待审批提醒",
     pendingApprovalJumpHint: "请点击下方待审批卡片上的按钮。",
@@ -3600,6 +3612,8 @@ export const STRINGS_ZH: StringsCatalog = {
   coordinatorTrouble: {
     notRunningTitle: "主 Agent 未运行",
     waiting: (count: number) => `${count} 条消息正在等待主 Agent。`,
+    waitingHeld: (count: number) =>
+      `主 Agent 当前未运行，${count} 条留着的消息会随你下一条消息一起处理。`,
     tryAgain: "重试",
     startNow: "立即启动",
     starting: "启动中…",

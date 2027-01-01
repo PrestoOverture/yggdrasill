@@ -38,6 +38,12 @@
  *                                               Confirmed before the update, so there is no list
  *   coordinator=changed-empty                   the profile changed and nothing waits: the note doesn't
  *                                               promise that the next message starts the coordinator
+ *   coordinator=stopped-held                    after Stop with two messages: first is marked stopped
+ *                                               ("won't be answered"), second is marked held ("goes
+ *                                               along with your next message"), nothing is running (2.8)
+ *   coordinator=running-queued                  turn running on first message while a second message is
+ *                                               queued behind it; clicking Stop marks first stopped and
+ *                                               second held without starting anything (2.8)
  *   agents=unchecked                            Settings → Agents: the check of Claude Code failed, Kimi
  *                                               Code's works on Recheck, and OpenCode's fails again
  *   decisions=none                              nothing waits for the person, plus a planned feature
@@ -134,7 +140,8 @@ import { formatBoardSyncRefusal, type BoardSyncActionResult } from "../state/boa
 
 export type DemoCoordinatorTrouble =
   | "error" | "error-empty" | "quota" | "quota-empty" | "waiting" | "waiting-slow"
-  | "changed" | "changed-wake" | "changed-busy" | "changed-empty" | "quota-reset" | "error-reply";
+  | "changed" | "changed-wake" | "changed-busy" | "changed-empty" | "quota-reset" | "error-reply"
+  | "stopped-held" | "running-queued";
 
 export type DemoBoardOptions = {
   sync?: "pending" | "blocked" | "diverged" | "moved" | "local" | "local-blocked";
@@ -161,7 +168,7 @@ const CHOICES = {
   sync: ["pending", "blocked", "diverged", "moved", "local", "local-blocked"],
   commit: ["fallback", "signing", "both", "legacy", "refuse-queued", "refuse-private", "refuse-changed"],
   checks: ["missing", "report", "unlocated", "runner"],
-  coordinator: ["none", "offline", "error", "error-empty", "quota", "quota-empty", "waiting", "waiting-slow", "changed", "changed-wake", "changed-busy", "changed-empty", "quota-reset", "error-reply"],
+  coordinator: ["none", "offline", "error", "error-empty", "quota", "quota-empty", "waiting", "waiting-slow", "changed", "changed-wake", "changed-busy", "changed-empty", "quota-reset", "error-reply", "stopped-held", "running-queued"],
   decisions: ["none", "confirm", "long-question"],
   setup: ["new"],
   verified: ["none", "off"],

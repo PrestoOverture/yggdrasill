@@ -45,7 +45,10 @@ import {
 } from "../state/m8-coordinator.js";
 import { resolveActivePendingApprovalPointerId } from "../state/m8-legibility.js";
 import { derivePendingDecisionsFromEntries } from "../state/m8-store.js";
-import type { CoordinatorStartStore } from "../state/coordinator-trouble.js";
+import {
+  countHeldUserMessages,
+  type CoordinatorStartStore,
+} from "../state/coordinator-trouble.js";
 import { isConnectionDisconnected, type ConnectionStatus } from "../state/reconnect.js";
 import { ConfirmChangedCoordinator, useCoordinatorConfirm } from "./ConfirmChangedCoordinator.js";
 import { CoordinatorNotice } from "./CoordinatorNotice.js";
@@ -527,6 +530,7 @@ export function ConversationComposer({
     () => (isBoard ? selectBoardCoordinatorReply(entries, effectiveBoardReplyAfterSeq) : null),
     [isBoard, entries, effectiveBoardReplyAfterSeq],
   );
+  const heldCount = useMemo(() => countHeldUserMessages(entries), [entries]);
   const boardStatusLine = useMemo(
     () =>
       isBoard && !boardReply
@@ -535,10 +539,11 @@ export function ConversationComposer({
             sentTarget,
             coordinatorActivity,
             disconnected,
+            heldCount,
             locale: uiLocale,
           })
         : null,
-    [isBoard, boardReply, conversation, sentTarget, coordinatorActivity, disconnected, uiLocale],
+    [isBoard, boardReply, conversation, sentTarget, coordinatorActivity, disconnected, heldCount, uiLocale],
   );
 
   const hasDraft = composer.draft.length > 0 || composerAnchors.length > 0;
@@ -689,6 +694,7 @@ export function ConversationComposer({
       {!isBoard && !needsCoordinator && (
         <CoordinatorNotice
           conversation={conversation}
+          entries={entries}
           placement="note"
           disconnected={disconnected}
           store={coordinatorStarts}

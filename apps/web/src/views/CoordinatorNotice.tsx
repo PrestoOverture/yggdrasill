@@ -1,10 +1,15 @@
 import { useRef, useSyncExternalStore, type ReactNode } from "react";
-import { COORDINATOR_CONFIGURATION_CHANGED, type ProjectConversation } from "@ygg/protocol";
+import {
+  COORDINATOR_CONFIGURATION_CHANGED,
+  type ConversationEntry,
+  type ProjectConversation,
+} from "@ygg/protocol";
 import { getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
 import {
   buildCoordinatorTrouble,
   changedProfileSentence,
   coordinatorReason,
+  countHeldUserMessages,
   formatStartRefusal,
   type CoordinatorStartStore,
 } from "../state/coordinator-trouble.js";
@@ -30,6 +35,8 @@ export function startFromNotice(
 
 export type CoordinatorNoticeProps = {
   conversation: ProjectConversation | null | undefined;
+  /** Conversation entries so held-after-Stop messages can refine the waiting notice. */
+  entries?: readonly ConversationEntry[];
   /**
    * The conversation has two places: the `banner` above the transcript tells errors, the `note`
    * above the composer tells a waiting message. The Board rail tells both in one place.
@@ -48,6 +55,7 @@ export type CoordinatorNoticeProps = {
 
 export function CoordinatorNotice({
   conversation,
+  entries,
   placement,
   disconnected = false,
   store,
@@ -63,6 +71,7 @@ export function CoordinatorNotice({
   );
   const confirm = useCoordinatorConfirm("notice");
   const trouble = buildCoordinatorTrouble(conversation);
+  const heldCount = countHeldUserMessages(entries);
   // What a refused start is tied to, once the confirmation has changed the conversation.
   const signature = useRef("");
   signature.current = trouble?.signature ?? signature.current;
@@ -104,6 +113,28 @@ export function CoordinatorNotice({
             <span>{changedProfileSentence(confirm?.profileName, locale)}</span>
             {changes && <span data-coordinator-changes>{changes}</span>}
             <span>{text.nextMessageConfirms}</span>
+          </span>
+        </div>
+      );
+    }
+    if (
+      (placement === "note" || placement === "rail") &&
+      !disconnected &&
+      heldCount > 0 &&
+      coordinator &&
+      (coordinator.status === "closed" || coordinator.status === "interrupted") &&
+      !coordinator.errorCode
+    ) {
+      return (
+        <div
+          className={`m8-coordinator-inactive-note coordinator-notice is-${placement}`}
+          role="status"
+          data-coordinator-trouble="waiting"
+          data-coordinator-held="true"
+        >
+          <span className="m8-tone-dot" data-tone="warning" aria-hidden="true" />
+          <span className="coordinator-notice-copy">
+            <span>{text.waitingHeld(heldCount)}</span>
           </span>
         </div>
       );
@@ -164,15 +195,20 @@ export function CoordinatorNotice({
   const refused = failure && <span className="coordinator-notice-refusal" role="alert">{failure}</span>;
 
   if (shown.kind === "waiting") {
+    const waitingText =
+      heldCount > 0
+        ? text.waitingHeld(Math.max(shown.waiting, heldCount))
+        : text.waiting(shown.waiting);
     return (
       <div
         className={`m8-coordinator-inactive-note coordinator-notice is-${placement}`}
         role="status"
         data-coordinator-trouble="waiting"
+        data-coordinator-held={heldCount > 0 ? "true" : undefined}
       >
         <span className="m8-tone-dot" data-tone="warning" aria-hidden="true" />
         <span className="coordinator-notice-copy">
-          <span>{text.waiting(shown.waiting)}</span>
+          <span>{waitingText}</span>
           {changedSentence && <span>{changedSentence}</span>}
           {changes && <span data-coordinator-changes>{changes}</span>}
           {refused}

@@ -2441,6 +2441,7 @@ export function EmptyBoardWaitingRail({
       <div className="board-rail-scroll">
         <CoordinatorNotice
           conversation={conversation}
+          entries={conversationEntries}
           placement="rail"
           disconnected={disconnected}
           store={coordinatorStarts}
@@ -3882,6 +3883,7 @@ export function BoardView({
     coordinatorNotice: (
       <CoordinatorNotice
         conversation={conversation}
+        entries={conversationEntries}
         placement="rail"
         disconnected={disconnected}
         store={coordinatorStarts}

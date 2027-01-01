@@ -235,6 +235,8 @@ export type ConversationTimelineItem =
       cancelledByUserMessage: boolean;
       /** Stop ended the turn that covered the answer. */
       stopped?: boolean;
+      /** Stop left this waiting answer to go along with the next message. */
+      held?: boolean;
       status: "answered" | "cancelled";
     }
   | {
@@ -1902,6 +1904,22 @@ function buildTitleFrequencyMap(
  * - Pending approvals and questions live exclusively in the tray (resolved approvals disappear from passive chat;
  *   resolved/cancelled questions collapse into a single muted Q/A line, absorbing their linked answer message).
  */
+export function collectTaskLifecycleCards(
+  entries: readonly ConversationEntry[],
+): Map<string, ConversationCard[]> {
+  const byWorkItem = new Map<string, ConversationCard[]>();
+  for (const entry of entries) {
+    if (entry.kind !== "card") continue;
+    const card = entry.card;
+    if (LIFECYCLE_CARD_KINDS.has(card.kind) && "workItemId" in card && card.workItemId) {
+      const list = byWorkItem.get(card.workItemId) ?? [];
+      list.push(card);
+      byWorkItem.set(card.workItemId, list);
+    }
+  }
+  return byWorkItem;
+}
+
 export function buildConversationTimeline(params: {
   entries: readonly ConversationEntry[];
   workItems: readonly WorkItem[];
@@ -2141,6 +2159,7 @@ export function buildConversationTimeline(params: {
           answerText: questionAnswerText(card, answerText, strings),
           cancelledByUserMessage: false,
           ...(answerEntry?.message.role === "user" && answerEntry.message.stopped && { stopped: true }),
+          ...(answerEntry?.message.role === "user" && !answerEntry.message.stopped && answerEntry.message.held && { held: true }),
           status: "answered",
         });
       } else {
@@ -2223,7 +2242,7 @@ function resolveLiveBarAcceptanceCheck(
   };
 }
 
-function isRunningTaskForActivityDisplay(
+export function isRunningTaskForActivityDisplay(
   item: WorkItem,
   reviewLimit?: string | null,
 ): boolean {
