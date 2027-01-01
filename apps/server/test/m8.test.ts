@@ -581,7 +581,7 @@ sandboxTest("a briefing carrying the first message replies in the conversation a
     expect(briefing?.text).toContain("Hidden acceptance readiness: not ready. No default acceptance image");
     expect(briefing?.text).toContain("skip hidden tests in that same proposal");
     expect(briefing?.text).toContain("For every decision you wait for, including the first alignment, you must post a visible card with ask_question");
-    expect(briefing?.text).toContain("In a few lines on the card, give the recommended plan and exactly what a short “yes” starts");
+    expect(briefing?.text).toContain("your recommendation and exactly what a short “yes” starts");
     expect(briefing?.text).toContain("Start only Tasks the person requested or agreed to");
     expect(briefing?.text).toContain("Combine small requests touching the same files into one Task");
     expect(briefing?.text).toContain("Run independent Tasks in parallel. Use dependsOn only when a Task cannot be built without another's result");
@@ -593,7 +593,7 @@ sandboxTest("a briefing carrying the first message replies in the conversation a
     expect(briefing?.text).toContain("Include missing reporter support in the first Task only with the person's agreement");
     expect(briefing?.text).toContain("Write every person-visible text in the language the person writes in");
     expect(briefing?.text).toContain("Board text you author, review messages, approve_candidate summaries and request_rework findings");
-    expect(briefing?.text).toContain("propose a short plan with options and a recommendation");
+    expect(briefing?.text).toContain("put a short plan with options and a recommendation on an ask_question card");
     expect(briefing?.text).toContain("Wait for alignment before creating Tasks, writing the Board or freezing acceptance.");
     expect(briefing?.text).toContain("Aligned means the person explicitly confirms or adjusts the plan, answers the alignment question");
     expect(briefing?.text).toContain('says "decide and go" up front');
@@ -8205,7 +8205,8 @@ sandboxTest("coordinator question scopes reach the Board and its answer intent r
     const sessionId = (await h.select()).conversation.coordinator!.sessionId!;
     const briefing = coordinatorPrompts(h, sessionId)[0].text;
     expect(briefing).toContain("Use ask_question only when work is blocked on a decision from the person.");
-    expect(briefing).toContain("Do not repeat the question in prose.");
+    expect(briefing).toContain("The card holds the whole proposal");
+    expect(briefing).toContain("Write no message that repeats or extends it");
     expect(briefing).toContain("Re-ask if you still need the decision after supersession.");
     const text = "Should the second feature support old exports?";
     const unscoped = "Which release should include this?";
@@ -8226,7 +8227,10 @@ sandboxTest("coordinator question scopes reach the Board and its answer intent r
     const unscopedCard = await h.card("question", card => card.kind === "question" && card.text === unscoped);
     expect(scopedCard.card).toEqual({ kind: "question", sessionId, text, resolution: null, featureIds: ["two"] });
     expect(unscopedCard.card).toEqual({ kind: "question", sessionId, text: unscoped, resolution: null });
-    expect(outputs[1].structuredContent).toEqual(scopedCard);
+    // The result doesn't hand the question back, so there is nothing to copy into a message.
+    expect(outputs[1]).not.toHaveProperty("structuredContent");
+    expect(outputs[1].content[0].text).toContain("without writing the question or plan again");
+    expect(outputs[1].content[0].text).not.toContain(text);
     const { scene } = await h.boardScene();
     expect(scene.m8!.decisions.map(({ cardId, featureIds }) => ({ cardId, featureIds }))).toEqual([
       { cardId: scopedCard.id, featureIds: ["two"] }, { cardId: unscopedCard.id, featureIds: [] },
