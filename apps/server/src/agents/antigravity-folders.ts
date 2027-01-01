@@ -15,8 +15,11 @@ export const antigravityRoot = (serverData: string) => join(serverData, "antigra
 /** Where agy 1.5 keeps a file sign-in below --gemini-dir. */
 export const antigravitySignInFile = (folder: string) => join(folder, "antigravity-cli", "antigravity-oauth-token");
 
+/** A folder failed validation. Retrying an I/O operation cannot make this path safe. */
+export class UnsafeAntigravityFolder extends Error {}
+
 function checkedId(id: string) {
-  if (!/^[A-Za-z0-9-]{1,64}$/.test(id)) throw new Error("Invalid Antigravity folder ID");
+  if (!/^[A-Za-z0-9-]{1,64}$/.test(id)) throw new UnsafeAntigravityFolder("Invalid Antigravity folder ID");
   return id;
 }
 
@@ -28,7 +31,7 @@ async function ownDirectory(path: string) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     const entry = await lstat(path);
     if (!entry.isDirectory() || entry.uid !== process.getuid?.()) {
-      throw new Error("An Antigravity folder was replaced");
+      throw new UnsafeAntigravityFolder("An Antigravity folder was replaced");
     }
     await chmod(path, 0o700);
     return true;
@@ -65,7 +68,7 @@ export async function linkAntigravitySignIn(dataDir: string, folder: string, pro
 export async function dropAntigravitySignIn(folder: string) {
   const file = antigravitySignInFile(folder);
   try {
-    if (await realpath(join(file, "..")) !== join(file, "..")) throw new Error("The Antigravity folders were moved");
+    if (await realpath(join(file, "..")) !== join(file, "..")) throw new UnsafeAntigravityFolder("The Antigravity folders were moved");
     await unlink(file);
   } catch (error) {
     if (!isMissing(error)) throw error;
@@ -85,7 +88,7 @@ export async function removeAntigravityFolder(dataDir: string, kind: Antigravity
   const path = await antigravityFolderPath(dataDir, kind, id);
   const parent = join(path, "..");
   try {
-    if (await realpath(parent) !== parent) throw new Error("The Antigravity folders were moved");
+    if (await realpath(parent) !== parent) throw new UnsafeAntigravityFolder("The Antigravity folders were moved");
     if (!(await lstat(path)).isDirectory()) return await unlink(path);
   } catch (error) {
     if (isMissing(error)) return;
