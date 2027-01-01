@@ -27,3 +27,10 @@ Where a Task shows a second or later attempt, it SHALL say why: changed wishes, 
 #### Scenario: New wish
 - **WHEN** a Task works on its second attempt because the person changed a wish
 - **THEN** its panel says that it goes on because of the new wish
+
+### Requirement: Board beside the panel
+Switching to the Board SHALL return a widened Task panel to its normal width, so that the tree isn't covered.
+
+#### Scenario: Widened Diff
+- **WHEN** the person widened the panel in the conversation and switches to the Board
+- **THEN** the tree is laid out beside the panel
