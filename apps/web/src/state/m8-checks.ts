@@ -3,6 +3,7 @@ import type {
   ConversationEntry,
   FalsificationCase,
   FalsificationSummary,
+  NotReviewedCode,
   WorkItem,
   WorkItemCandidateDiffFlags,
   WorkItemCheck,
@@ -14,7 +15,7 @@ import type {
   WorkItemReviewVerdict,
 } from "@ygg/protocol";
 import type { LandConfirmationRequired } from "../api/m8-client.js";
-import { STRINGS, getStrings, type UiLocale } from "../i18n/strings.js";
+import { STRINGS, getStrings, type StringsCatalog, type UiLocale } from "../i18n/strings.js";
 import { decodeBasicHtmlEntities } from "./markdown.js";
 
 import { acceptanceFailingCount, acceptanceResult } from "./m8-acceptance.js";
@@ -1085,13 +1086,87 @@ export type ReviewVerdictViewModel = {
   label: string;
   summary: string;
   tone: ReviewVerdictTone;
+  notReviewedCode?: NotReviewedCode;
 };
+
+/**
+ * Maps older stored English `not_reviewed` summaries (written before `code` existed)
+ * to their machine-readable `NotReviewedCode`. Unknown summaries stay untouched.
+ */
+const LEGACY_NOT_REVIEWED_SUMMARY_TO_CODE: Readonly<Record<string, NotReviewedCode>> = {
+  "no coordinator": "no_coordinator",
+  "the coordinator session is unavailable": "coordinator_unavailable",
+  "the coordinator was interrupted": "coordinator_interrupted",
+  "the coordinator errored or could not start a turn": "coordinator_failed",
+  "the coordinator review turn was interrupted": "review_interrupted",
+  "the coordinator stopped reporting activity": "no_activity",
+  "the coordinator gave no verdict after a reminder": "no_verdict",
+};
+
+export function resolveNotReviewedCode(
+  verdict:
+    | Pick<WorkItemReviewVerdict, "outcome" | "code" | "summary">
+    | { outcome?: WorkItemReviewVerdict["outcome"]; code?: NotReviewedCode; summary?: string }
+    | null
+    | undefined,
+): NotReviewedCode | null {
+  if (!verdict) return null;
+  if (verdict.outcome !== undefined && verdict.outcome !== "not_reviewed") return null;
+  if (verdict.code) return verdict.code;
+  const normalized = verdict.summary?.trim().replace(/\.$/, "").toLowerCase();
+  if (!normalized) return null;
+  return LEGACY_NOT_REVIEWED_SUMMARY_TO_CODE[normalized] ?? null;
+}
+
+export function formatNotReviewedReason(
+  verdict:
+    | Pick<WorkItemReviewVerdict, "outcome" | "code" | "summary">
+    | { outcome?: WorkItemReviewVerdict["outcome"]; code?: NotReviewedCode; summary?: string }
+    | null
+    | undefined,
+  localeOrStrings?: UiLocale | StringsCatalog,
+): string | null {
+  if (!verdict) return null;
+  if (verdict.outcome !== undefined && verdict.outcome !== "not_reviewed") return null;
+  const strings =
+    typeof localeOrStrings === "string"
+      ? getStrings(localeOrStrings)
+      : (localeOrStrings ?? STRINGS);
+  const code = resolveNotReviewedCode(verdict);
+  if (code) {
+    return strings.checks.review.notReviewedReasons[code];
+  }
+  const fallback = verdict.summary ? decodeBasicHtmlEntities(verdict.summary.trim()) : "";
+  return fallback || null;
+}
+
+export function isReadyUnreviewed(
+  item: Pick<WorkItem, "state" | "reviewVerdict"> | null | undefined,
+): boolean {
+  return item?.state === "ready" && item.reviewVerdict?.outcome === "not_reviewed";
+}
+
+export function isReviewStopped(
+  item: Pick<WorkItem, "state"> & { reviewStopped?: true } | null | undefined,
+): boolean {
+  return item?.state === "reviewing" && Boolean(item.reviewStopped);
+}
 
 export function buildReviewVerdictViewModel(
   verdict: WorkItemReviewVerdict | undefined,
+  localeOrStrings?: UiLocale | StringsCatalog,
 ): ReviewVerdictViewModel | null {
   if (!verdict) return null;
-  const summary = decodeBasicHtmlEntities(verdict.summary.trim());
+  const strings =
+    typeof localeOrStrings === "string"
+      ? getStrings(localeOrStrings)
+      : (localeOrStrings ?? STRINGS);
+  const notReviewedCode =
+    verdict.outcome === "not_reviewed" ? (resolveNotReviewedCode(verdict) ?? undefined) : undefined;
+  const summary =
+    verdict.outcome === "not_reviewed"
+      ? (formatNotReviewedReason(verdict, strings) ?? decodeBasicHtmlEntities(verdict.summary.trim()))
+      : decodeBasicHtmlEntities(verdict.summary.trim());
   if (!summary) return null;
   const tone: ReviewVerdictTone =
     verdict.outcome === "approved"
@@ -1101,9 +1176,10 @@ export function buildReviewVerdictViewModel(
         : "muted";
   return {
     outcome: verdict.outcome,
-    label: STRINGS.checks.review.outcomes[verdict.outcome],
+    label: strings.checks.review.outcomes[verdict.outcome],
     summary,
     tone,
+    ...(notReviewedCode ? { notReviewedCode } : {}),
   };
 }
 

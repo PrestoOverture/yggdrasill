@@ -7,6 +7,7 @@ import { getStrings, type UiLocale } from "../i18n/strings.js";
 import {
   buildConfirmLandOptions,
   formatCheckCounts,
+  formatNotReviewedReason,
   getLandConfirmationFromResponse,
   type LandConfirmOptions,
   type PendingLandConfirmation,
@@ -612,11 +613,23 @@ export function BoardM8ReadyCard({
     }
   }
 
+  const unreviewedReady = item.reviewVerdict?.code === "not_reviewed";
+  const localizedNotReviewedReason =
+    unreviewedReady && item.reviewVerdict
+      ? formatNotReviewedReason(
+          liveWorkItem?.reviewVerdict?.outcome === "not_reviewed"
+            ? liveWorkItem.reviewVerdict
+            : { outcome: "not_reviewed", summary: item.reviewVerdict.summary },
+          boardLocale,
+        )
+      : null;
+
   return (
     <article
       className="board-m8-card board-m8-ready-card"
       data-board-m8-card="ready"
       data-work-item-id={item.workItemId}
+      data-ready-unreviewed={unreviewedReady ? "true" : undefined}
       data-merge-refused={visibleRefusal ? "true" : undefined}
       data-merge-rebuilding={visibleRebuild ? "true" : undefined}
     >
@@ -685,12 +698,16 @@ export function BoardM8ReadyCard({
             className="board-m8-status-line"
             data-review-verdict={item.reviewVerdict.code}
             title={
-              item.reviewVerdict.summary
+              localizedNotReviewedReason ??
+              (item.reviewVerdict.summary
                 ? decodeBasicHtmlEntities(item.reviewVerdict.summary)
-                : undefined
+                : undefined)
             }
           >
             {item.reviewVerdict.text}
+            {localizedNotReviewedReason && (
+              <span className="board-m8-counts">{localizedNotReviewedReason}</span>
+            )}
           </div>
         )}
         <FrozenBindingNote rev={item.frozenBindingRev} locale={boardLocale} />
@@ -754,7 +771,13 @@ export function BoardM8ReadyCard({
         />
       )}
 
-      {!isMerging && !visibleRefusal && <MergeFallbackLine fallback={mergeFallback} locale={boardLocale} />}
+      {!isMerging && !visibleRefusal && (
+        <MergeFallbackLine
+          fallback={mergeFallback}
+          item={liveWorkItem ?? { state: "ready", readyAt: item.since, candidateSha: item.candidateSha }}
+          locale={boardLocale}
+        />
+      )}
 
       {commitSubject && (
         <CommitSubjectLine

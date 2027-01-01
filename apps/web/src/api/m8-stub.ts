@@ -5220,7 +5220,7 @@ function buildRichDemoDiff(): string {
     });
   }
 
-  if (boardOptions.merge) {
+  if (boardOptions.merge === "waiting" || boardOptions.merge === "taken-back") {
     const items = workItemsByProject.get("records") ?? [];
     const change = (id: string, next: (item: WorkItem) => unknown) => {
       const index = items.findIndex(item => item.id === id);
@@ -5238,6 +5238,360 @@ function buildRichDemoDiff(): string {
       ...item,
       mergeFallback: { code: "checks_incomplete", reason: "The rebuilt checks skipped cases.", at },
     }));
+  } else if (boardOptions.merge === "conflict-repair" || boardOptions.merge === "conflict-resolved") {
+    const isResolved = boardOptions.merge === "conflict-resolved";
+    const items = workItemsByProject.get("records") ?? [];
+    const entries = (entriesByProject.get("records") ?? []).filter(
+      entry =>
+        entry.kind !== "card" ||
+        (entry.card.kind !== "approval" && entry.card.kind !== "question") ||
+        entry.card.resolution !== null,
+    );
+    const landedAt = new Date(demoNow - 150_000).toISOString();
+    const conflictAt = new Date(demoNow - 120_000).toISOString();
+    const repairCheckedAt = new Date(demoNow - 20_000).toISOString();
+    const repairedReadyAt = new Date(demoNow - 15_000).toISOString();
+    const task4Index = items.findIndex(item => item.id === "task-4");
+    if (task4Index >= 0) {
+      const base4 = items[task4Index]!;
+      const { wait: _w4, ...rest4 } = base4 as WorkItem & { wait?: unknown };
+      items[task4Index] = workItemSchema.parse({
+        ...rest4,
+        state: "landed",
+        targetBranch: "main",
+        baseSha: SHA_A,
+        tipSha: SHA_B,
+        targetSha: SHA_C,
+        candidateSha: SHA_24,
+        diffStat: " src/records.ts | 8 +++++---\n 1 file changed, 5 insertions(+), 3 deletions(-)",
+        checks: {
+          outcome: "passed",
+          candidateSha: SHA_24,
+          command: "bun test",
+          cwd: ".",
+          timeoutSec: 900,
+          exitCode: 0,
+          finishedAt: landedAt,
+          counts: { passed: 42, failed: 0, skipped: 0 },
+        },
+        landedAt,
+        updatedAt: landedAt,
+      });
+    }
+    const task5Index = items.findIndex(item => item.id === "task-5");
+    if (task5Index >= 0) {
+      const base5 = items[task5Index]!;
+      const { wait: _w5, ...rest5 } = base5 as WorkItem & { wait?: unknown };
+      const shared5 = {
+        ...rest5,
+        title: "Align record lookup with default column",
+        brief: "Update lookup formatting to match the default column behavior.",
+        targetBranch: "main",
+        dependsOn: [],
+        overlappingWorkItemIds: ["task-4"],
+        createdAt: new Date(demoNow - 240_000).toISOString(),
+        workStartedAt: new Date(demoNow - 200_000).toISOString(),
+        attemptReason: "base" as const,
+        mergeFallback: {
+          code: "conflict" as const,
+          reason: "The Task conflicts with the newer main.",
+          at: conflictAt,
+        },
+      };
+      items[task5Index] = workItemSchema.parse(
+        isResolved
+          ? {
+              ...shared5,
+              state: "ready",
+              readyAt: repairedReadyAt,
+              updatedAt: repairedReadyAt,
+              baseSha: SHA_C,
+              tipSha: SHA_D,
+              targetSha: SHA_24,
+              candidateSha: SHA_25,
+              diffStat: " src/records.ts | 10 +++++++---\n test/records.test.ts | 6 ++++++\n 2 files changed, 13 insertions(+), 3 deletions(-)",
+              checks: {
+                outcome: "passed",
+                candidateSha: SHA_25,
+                command: "bun test",
+                cwd: ".",
+                timeoutSec: 900,
+                exitCode: 0,
+                finishedAt: repairCheckedAt,
+                counts: { passed: 44, failed: 0, skipped: 0 },
+              },
+              reviewVerdict: {
+                outcome: "approved",
+                summary: "Conflict with #4 resolved cleanly; all tests pass.",
+              },
+              commit: {
+                subject: "Align record lookup with default column",
+                author: { name: "Alex Chen", email: "alex@example.com" },
+                committer: { name: "Alex Chen", email: "alex@example.com" },
+                identityFallback: false,
+                signingRequested: false,
+              },
+            }
+          : {
+              ...shared5,
+              state: "working",
+              phase: "repairing",
+              updatedAt: new Date(demoNow - 5_000).toISOString(),
+              lastActivityAt: new Date(demoNow - 5_000).toISOString(),
+              detail: "Merge conflict",
+            },
+      );
+    }
+    // Keep only task-4 and task-5 in focus (drop unrelated working/ready clutter) so the conflict state is unmistakable.
+    workItemsByProject.set(
+      "records",
+      items.filter(item => item.id === "task-4" || item.id === "task-5" || item.state === "landed"),
+    );
+    const keepIds = new Set(["task-4", "task-5"]);
+    const filteredEntries = entries.filter(
+      entry =>
+        entry.kind !== "card" ||
+        !("workItemId" in entry.card) ||
+        !entry.card.workItemId ||
+        keepIds.has(entry.card.workItemId),
+    );
+    let seq = filteredEntries.at(-1)?.seq ?? 0;
+    if (!filteredEntries.some(e => e.kind === "card" && e.card.kind === "task_created" && e.card.workItemId === "task-5")) {
+      seq += 1;
+      filteredEntries.push(
+        conversationEntrySchema.parse({
+          id: "card-created-conflict-5",
+          projectId: "records",
+          seq,
+          createdAt: new Date(demoNow - 240_000).toISOString(),
+          kind: "card",
+          card: {
+            kind: "task_created",
+            workItemId: "task-5",
+            taskNumber: 5,
+            title: "Align record lookup with default column",
+            overlappingWorkItemIds: ["task-4"],
+          },
+        }),
+      );
+    }
+    entriesByProject.set("records", filteredEntries);
+  }
+
+  if (
+    boardOptions.tasks === "stopped-review" ||
+    boardOptions.tasks === "unreviewed-ready" ||
+    boardOptions.tasks === "attempt-reason" ||
+    boardOptions.merge === "conflict-repair" ||
+    boardOptions.merge === "conflict-resolved"
+  ) {
+    const recordsConv = conversationsByProject.get("records");
+    if (recordsConv) {
+      recordsConv.acceptanceChecks = undefined;
+      if (recordsConv.coordinator) {
+        recordsConv.coordinator = {
+          profileId: recordsConv.coordinator.profileId,
+          model: recordsConv.coordinator.model,
+          sessionId: recordsConv.coordinator.sessionId,
+          status: "idle",
+        };
+      }
+    }
+  }
+
+  if (boardOptions.tasks === "stopped-review") {
+    const items = workItemsByProject.get("records") ?? [];
+    const t24 = items.find(item => item.id === "task-24");
+    if (t24 && t24.state === "reviewing") {
+      const { blockedBy: _b, ...rest24 } = t24;
+      const stopped24 = workItemSchema.parse({
+        ...rest24,
+        reviewStopped: true,
+        updatedAt: new Date(demoNow - 30_000).toISOString(),
+      });
+      workItemsByProject.set(
+        "records",
+        [...items.filter(item => item.state === "landed"), stopped24],
+      );
+    }
+    const entries = (entriesByProject.get("records") ?? []).filter(
+      entry =>
+        entry.id !== "approval-review-24" &&
+        (entry.kind !== "card" ||
+          ((entry.card.kind !== "approval" && entry.card.kind !== "question") ||
+            entry.card.resolution !== null)),
+    );
+    const keepIds = new Set(["task-24"]);
+    entriesByProject.set(
+      "records",
+      entries.filter(
+        entry =>
+          entry.kind !== "card" ||
+          !("workItemId" in entry.card) ||
+          !entry.card.workItemId ||
+          keepIds.has(entry.card.workItemId),
+      ),
+    );
+  }
+
+  if (boardOptions.tasks === "unreviewed-ready") {
+    const items = workItemsByProject.get("records") ?? [];
+    const keepIds = new Set(["task-25", "task-26", "task-27"]);
+    const nextItems = items
+      .filter(item => keepIds.has(item.id) || item.state === "landed")
+      .map(item => {
+        if (item.id === "task-25" && item.state === "ready") {
+          return workItemSchema.parse({
+            ...item,
+            readyAt: new Date(demoNow - 180_000).toISOString(),
+          });
+        }
+        if (item.id === "task-26" && item.state === "ready") {
+          return workItemSchema.parse({
+            ...item,
+            readyAt: new Date(demoNow - 120_000).toISOString(),
+            reviewVerdict: {
+              outcome: "not_reviewed",
+              summary: "the coordinator was interrupted",
+            },
+          });
+        }
+        if (item.id === "task-27" && item.state === "ready") {
+          return workItemSchema.parse({
+            ...item,
+            readyAt: new Date(demoNow - 60_000).toISOString(),
+            reviewVerdict: {
+              outcome: "not_reviewed",
+              code: "no_coordinator",
+              summary: "no coordinator",
+            },
+          });
+        }
+        return item;
+      });
+    workItemsByProject.set("records", nextItems);
+    const entries = (entriesByProject.get("records") ?? []).filter(
+      entry =>
+        entry.kind !== "card" ||
+        ((entry.card.kind !== "approval" && entry.card.kind !== "question") ||
+          entry.card.resolution !== null),
+    );
+    const updatedVerdictById = new Map<string, NonNullable<WorkItem["reviewVerdict"]>>();
+    for (const item of nextItems) {
+      if (item.state === "ready" && item.reviewVerdict) {
+        updatedVerdictById.set(item.id, item.reviewVerdict);
+      }
+    }
+    entriesByProject.set(
+      "records",
+      entries
+        .filter(
+          entry =>
+            entry.kind !== "card" ||
+            !("workItemId" in entry.card) ||
+            !entry.card.workItemId ||
+            keepIds.has(entry.card.workItemId),
+        )
+        .map(entry => {
+          if (entry.kind === "card" && entry.card.kind === "task_ready") {
+            const verdict = updatedVerdictById.get(entry.card.workItemId);
+            if (verdict) {
+              return conversationEntrySchema.parse({
+                ...entry,
+                card: {
+                  ...entry.card,
+                  candidate: { ...entry.card.candidate, reviewVerdict: verdict },
+                },
+              });
+            }
+          }
+          return entry;
+        }),
+    );
+  }
+
+  if (boardOptions.tasks === "attempt-reason") {
+    const items = workItemsByProject.get("records") ?? [];
+    const keepIds = new Set(["task-2", "task-25", "task-26", "task-27", "task-28"]);
+    const nextItems = items
+      .filter(item => keepIds.has(item.id) || item.state === "landed")
+      .map(item => {
+        if (item.id === "task-2") {
+          return workItemSchema.parse({
+            ...item,
+            reworkCount: undefined,
+            attemptReason: "message",
+          });
+        }
+        if (item.id === "task-25") {
+          return workItemSchema.parse({
+            ...item,
+            reworkCount: 1,
+            attemptReason: "review",
+          });
+        }
+        if (item.id === "task-26") {
+          return workItemSchema.parse({
+            ...item,
+            reworkCount: 1,
+            attemptReason: undefined,
+          });
+        }
+        if (item.id === "task-27") {
+          return workItemSchema.parse({
+            ...item,
+            reworkCount: 1,
+            attemptReason: "checks",
+          });
+        }
+        if (item.id === "task-28") {
+          return workItemSchema.parse({
+            ...item,
+            reworkCount: 1,
+            attemptReason: "base",
+          });
+        }
+        return item;
+      });
+    workItemsByProject.set("records", nextItems);
+    const entries = (entriesByProject.get("records") ?? []).filter(
+      entry =>
+        entry.kind !== "card" ||
+        ((entry.card.kind !== "approval" && entry.card.kind !== "question") ||
+          entry.card.resolution !== null),
+    );
+    const filtered = entries.filter(
+      entry =>
+        entry.kind !== "card" ||
+        !("workItemId" in entry.card) ||
+        !entry.card.workItemId ||
+        keepIds.has(entry.card.workItemId),
+    );
+    let seq = filtered.at(-1)?.seq ?? 0;
+    for (const id of ["task-2", "task-25", "task-26", "task-27", "task-28"]) {
+      const task = nextItems.find(item => item.id === id);
+      if (!task) continue;
+      if (!filtered.some(e => e.kind === "card" && e.card.kind === "task_created" && e.card.workItemId === id)) {
+        seq += 1;
+        filtered.push(
+          conversationEntrySchema.parse({
+            id: `card-created-attempt-${id}`,
+            projectId: "records",
+            seq,
+            createdAt: task.createdAt,
+            kind: "card",
+            card: {
+              kind: "task_created",
+              workItemId: task.id,
+              taskNumber: task.number,
+              title: task.title,
+              overlappingWorkItemIds: [],
+            },
+          }),
+        );
+      }
+    }
+    entriesByProject.set("records", filtered);
   }
 
   if (boardOptions.coordinator === "quota-reset") {
@@ -8799,7 +9153,16 @@ function buildRichDemoDiff(): string {
     // and resuming coordinator-handled #10 on its own.
     const activityTimers: ReturnType<typeof setTimeout>[] = [];
     const demoRecordsItems = workItemsByProject.get("records") ?? [];
-    if (boardOptions.tasks === "recent-step") {
+    if (boardOptions.merge === "conflict-repair") {
+      onMessage({
+        type: "m8_task_activity",
+        projectId: "records",
+        workItemId: "task-5",
+        activity: "thinking",
+        changedFiles: 2,
+        lastStep: { kind: "edit", at: new Date(demoNow - 8_000).toISOString() },
+      });
+    } else if (boardOptions.tasks === "recent-step") {
       onMessage({
         type: "m8_task_activity",
         projectId: "records",

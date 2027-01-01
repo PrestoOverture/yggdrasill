@@ -64,6 +64,13 @@
  *                                               dedup + feature-unit filter pills)
  *   tasks=recent-step                           Task #2 finished an edit 5 seconds ago and thinks
  *                                               (keep-up-with-the-person 2.3a)
+ *   tasks=stopped-review                        Task #24 waits in review after the person pressed
+ *                                               Stop (keep-up-with-the-person 2.2)
+ *   tasks=unreviewed-ready                      Ready #25 (reviewed) beside Ready #27 (not reviewed,
+ *                                               coded) and #26 (not reviewed, legacy summary) (2.2)
+ *   tasks=attempt-reason                        Attempt 2 Tasks showing all four reasons (new wish,
+ *                                               review findings, failed checks, changed base) beside
+ *                                               an older Attempt 2 Task without a reason (2.3)
  *
  * A remembered Merge (merge-in-one-click); Merge on Task #19 also leads there without the URL:
  *
@@ -71,6 +78,10 @@
  *                                               and #14 fell back: it needs a new click
  *   merge=taken-back                            the same, but #19's click was taken back: its checks
  *                                               run again and it stays in the tray and the Ready group
+ *   merge=conflict-repair                       #4 merged and #5 clicked Merge, hit a conflict, and
+ *                                               is being fitted to #4's changes beside live activity (2.7)
+ *   merge=conflict-resolved                     #5 finished repairing the conflict with #4 and is Ready
+ *                                               again with a calm note to click Merge once more (2.7)
  *
  * First-use folder creation and Board drafting (first-use):
  *
@@ -127,8 +138,8 @@ export type DemoBoardOptions = {
   verified?: "none" | "off";
   merged?: "clone";
   waiting?: "projects" | "arrive";
-  tasks?: "loose" | "six" | "recent-step";
-  merge?: "waiting" | "taken-back";
+  tasks?: "loose" | "six" | "recent-step" | "stopped-review" | "unreviewed-ready" | "attempt-reason";
+  merge?: "waiting" | "taken-back" | "conflict-repair" | "conflict-resolved";
   agents?: "unchecked";
   add?: "empty" | "no-commits" | "missing" | "manual";
   draft?: "error" | "sync-error" | "quota" | "unavailable";
@@ -148,8 +159,8 @@ const CHOICES = {
   verified: ["none", "off"],
   merged: ["clone"],
   waiting: ["projects", "arrive"],
-  tasks: ["loose", "six", "recent-step"],
-  merge: ["waiting", "taken-back"],
+  tasks: ["loose", "six", "recent-step", "stopped-review", "unreviewed-ready", "attempt-reason"],
+  merge: ["waiting", "taken-back", "conflict-repair", "conflict-resolved"],
   agents: ["unchecked"],
   add: ["empty", "no-commits", "missing", "manual"],
   draft: ["error", "sync-error", "quota", "unavailable"],

@@ -3,6 +3,7 @@ import type { ConversationEntry, WorkItem } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import { localizeDraftServerMessage } from "../state/board-draft.js";
 import type { PendingLandConfirmation } from "../state/m8-checks.js";
+import { formatNotReviewedReason, isReadyUnreviewed } from "../state/m8-checks.js";
 import { getActiveMergeRebuild, getActiveMergeRefusal } from "../state/m8-tasks.js";
 import {
   buildLandLinePayload,
@@ -308,6 +309,8 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
                     confirmingId === item.id ? props.confirmation!.confirmation : null;
                   const pending = merging ? undefined : item.pendingMerge;
                   const checkedAgain = !merging && !pending && isCheckedAgain(item);
+                  const unreviewed = !merging && !pending && !checkedAgain && isReadyUnreviewed(item);
+                  const unreviewedReason = unreviewed ? formatNotReviewedReason(item.reviewVerdict) : null;
                   const mergeBlockedByCommitEdit = Boolean(props.unsavedCommitTaskIds?.has(item.id));
                   const commitSubject =
                     !merging && !pending && !checkedAgain ? resolveReadyCommitSubject(item) : null;
@@ -322,6 +325,7 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
                       key={item.id}
                       className="m8-tray-ready-line-item"
                       data-tray-ready={item.id}
+                      data-ready-unreviewed={unreviewed ? "true" : undefined}
                       data-merge-waiting={pending || checkedAgain ? "true" : undefined}
                     >
                       <div className="m8-tray-ready-compact-row">
@@ -334,6 +338,15 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
                           <span className="m8-tray-ready-num">#{item.number}</span>
                           <span className="m8-tray-ready-compact-title">{item.title}</span>
                         </button>
+                        {unreviewed && (
+                          <span
+                            className="m8-tray-ready-unreviewed-badge"
+                            data-ready-unreviewed="true"
+                            title={unreviewedReason ?? undefined}
+                          >
+                            {STRINGS.checks.review.outcomes.not_reviewed}
+                          </span>
+                        )}
                         {commitSubject && (
                           <span
                             className="m8-tray-ready-compact-commit"
@@ -393,6 +406,7 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
                               className={`btn btn-xs ${
                                 isPrimarySingle ? "btn-primary" : "btn-subtle"
                               } m8-tray-merge-btn`}
+                              data-ready-unreviewed={unreviewed ? "true" : undefined}
                               data-merge-prominence={isPrimarySingle ? "primary" : "quiet"}
                               disabled={
                                 props.disconnected ||
@@ -438,7 +452,7 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
                           onOpenEdit={() => props.onOpenTask(item.id, "land")}
                         />
                       )}
-                      {!merging && !refusal && <MergeFallbackLine fallback={item.mergeFallback} />}
+                      {!merging && !refusal && <MergeFallbackLine fallback={item.mergeFallback} item={item} />}
                       {refusal && <MergeRefusalNotice refusal={refusal} compact />}
                       {rebuild && <MergeRebuildNotice rebuild={rebuild} compact />}
                       {props.error?.workItemId === item.id && (
@@ -530,6 +544,8 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
         const confirmation = confirmingId === item.id ? props.confirmation!.confirmation : null;
         const pending = merging ? undefined : item.pendingMerge;
         const checkedAgain = !merging && !pending && isCheckedAgain(item);
+        const unreviewed = !merging && !pending && !checkedAgain && isReadyUnreviewed(item);
+        const unreviewedReason = unreviewed ? formatNotReviewedReason(item.reviewVerdict) : null;
         const mergeBlockedByCommitEdit = Boolean(props.unsavedCommitTaskIds?.has(item.id));
         const commitSubject =
           !merging && !pending && !checkedAgain ? resolveReadyCommitSubject(item) : null;
@@ -569,6 +585,7 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
               key="merge"
               type="button"
               className="btn btn-xs btn-primary m8-tray-merge-btn"
+              data-ready-unreviewed={unreviewed ? "true" : undefined}
               disabled={
                 props.disconnected ||
                 merging ||
@@ -624,6 +641,7 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
             key={item.id}
             className="m8-tray-ready"
             data-tray-ready={item.id}
+            data-ready-unreviewed={unreviewed ? "true" : undefined}
             data-merge-waiting={pending || checkedAgain ? "true" : undefined}
           >
             <div className="m8-tray-ready-line">
@@ -636,6 +654,15 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
                 >
                   {item.title}
                 </button>
+                {unreviewed && (
+                  <span
+                    className="m8-tray-ready-unreviewed-badge"
+                    data-ready-unreviewed="true"
+                    title={unreviewedReason ?? undefined}
+                  >
+                    {STRINGS.checks.review.outcomes.not_reviewed}
+                  </span>
+                )}
                 <OnTopOfBadge buildsOn={buildsOn} compact />
               </div>
               {pending ? (
@@ -703,7 +730,7 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
                 onOpenEdit={() => props.onOpenTask(item.id, "land")}
               />
             )}
-            {!merging && !refusal && <MergeFallbackLine fallback={item.mergeFallback} />}
+            {!merging && !refusal && <MergeFallbackLine fallback={item.mergeFallback} item={item} />}
             {refusal && <MergeRefusalNotice refusal={refusal} compact />}
             {rebuild && <MergeRebuildNotice rebuild={rebuild} compact />}
             {props.error?.workItemId === item.id && (
