@@ -827,6 +827,19 @@ export function App({
     [activeM8State?.workItems],
   );
 
+  // A later run of the same Task is not a recheck of the edited message.
+  useEffect(() => {
+    const finished = (activeM8State?.workItems ?? []).filter(
+      item => commitRecheckingById[item.id] && item.state !== "working" && item.state !== "queued",
+    );
+    if (finished.length === 0) return;
+    setCommitRecheckingById(prev => {
+      const next = { ...prev };
+      for (const item of finished) delete next[item.id];
+      return next;
+    });
+  }, [activeM8State?.workItems, commitRecheckingById]);
+
   const mode = getProjectMode(preferences, selectedProjectId);
 
   const seenReplySeq = useSyncExternalStore(
