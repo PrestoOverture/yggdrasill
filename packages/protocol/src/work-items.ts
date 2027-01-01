@@ -173,8 +173,16 @@ export const workItemCandidateDiffFlagsSchema = z.object({
   existingTestsModified: z.boolean().optional(),
 });
 
+/** Why nobody reviewed a candidate. The summary stays the server's English text, for verdicts stored without a code. */
+export const notReviewedCodeSchema = z.enum([
+  "no_coordinator", "coordinator_unavailable", "coordinator_interrupted", "coordinator_failed",
+  "review_interrupted", "no_activity", "no_verdict",
+]);
+
 export const workItemReviewVerdictSchema = z.object({
   outcome: z.enum(["approved", "concern", "not_reviewed"]),
+  /** Only on "not_reviewed". */
+  code: notReviewedCodeSchema.optional(),
   mergeNote: z.string().trim().min(1).max(300).optional(),
   summary: z.string().min(1),
 });
@@ -266,6 +274,9 @@ export const mergeFallbackSchema = z.object({
   at: z.iso.datetime(),
 });
 
+/** What sent a Task back for its latest attempt: a new wish, review findings, failed checks or a changed base. */
+export const attemptReasonSchema = z.enum(["message", "review", "checks", "base"]);
+
 const workItemFields = z.object({
   id: z.string().min(1),
   projectId: z.string().min(1),
@@ -319,6 +330,8 @@ const workItemFields = z.object({
   reviewVerdict: workItemCandidateSchema.shape.reviewVerdict,
   personInstructionCount: workItemCandidateSchema.shape.personInstructionCount,
   reworkCount: workItemCandidateSchema.shape.reworkCount,
+  /** Only where the server knows it. Absent on a first attempt. */
+  attemptReason: attemptReasonSchema.optional(),
   acceptance: workItemCandidateSchema.shape.acceptance,
   acceptanceActivity: z.enum(["candidate", "base_revision"]).optional(),
   hostCheckRunning: z.literal(true).optional(),
@@ -338,7 +351,13 @@ export const workItemSchema = z.discriminatedUnion("state", [
     "queued", "working", "failed", "interrupted", "cancelled", "discarded",
   ]) }),
   workItemFields.extend({ state: z.literal("waiting"), wait: workItemWaitSchema }),
-  workItemFields.extend({ state: z.literal("reviewing"), blockedBy: reviewBlockerSchema.optional(), ...workItemCandidateSchema.shape }),
+  workItemFields.extend({
+    state: z.literal("reviewing"),
+    blockedBy: reviewBlockerSchema.optional(),
+    /** The person stopped the coordinator. The review waits for its next start, which the Stop doesn't cause. */
+    reviewStopped: z.literal(true).optional(),
+    ...workItemCandidateSchema.shape,
+  }),
   workItemFields.extend({ state: z.enum(["ready", "landing"]), ...workItemCandidateSchema.shape }),
   workItemFields.extend({
     state: z.literal("landed"),
@@ -408,6 +427,8 @@ export type WorkItemHostCheck = z.infer<typeof workItemHostCheckSchema>;
 export type WorkItemCandidateDiffFlags = z.infer<typeof workItemCandidateDiffFlagsSchema>;
 export type WorkItemCandidate = z.infer<typeof workItemCandidateSchema>;
 export type WorkItemReviewVerdict = z.infer<typeof workItemReviewVerdictSchema>;
+export type NotReviewedCode = z.infer<typeof notReviewedCodeSchema>;
+export type AttemptReason = z.infer<typeof attemptReasonSchema>;
 export type PendingMerge = z.infer<typeof pendingMergeSchema>;
 export type MergeFallback = z.infer<typeof mergeFallbackSchema>;
 export type WorkItem = z.infer<typeof workItemSchema>;
