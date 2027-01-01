@@ -140,3 +140,26 @@
 4. **Untranslated English strings inside Chinese History:** In `zh-CN`, session titles (`Draft board`), status badges (`Error`, `Idle`), and timeline event pills (`status notice`, `tool call`, `agent message`, `turn end`) remain in English ([18-zh-C5-history-failed.png](shots/18-zh-C5-history-failed.png)).
 5. **Noisy expanded "Couldn't be checked (5)" / "未能检查（5）" list in Settings → Agents:** On first visit to Settings → Agents, five uninstalled/unprobed CLIs expand by default with `Check could not complete` / `检查未能完成` rows right under Workers, whereas `Unavailable (3)` is neatly collapsed ([13-zh-C2-agents-opened.png](shots/13-zh-C2-agents-opened.png)). Collapsing `Couldn't be checked` by default would reduce clutter.
 6. **Chinese terminology check:** Coordinator is consistently labeled `主 Agent` across all screens, and no Chinese UI string observed during acceptance used the word `说`.
+
+
+---
+
+## Group 5 Re-test — C4, C5, Internal Labels & Chinese History
+
+- **Date:** 2027-01-01
+- **Branch:** `t3/first-use-5-fixes-from-the-browser`
+- **Browser:** Headless Google Chrome via Playwright (`channel="chrome"`), `1440×900` and `768×900`, real mouse clicks and keyboard input
+- **Servers tested (clean `env -i`, `YGG_NO_FOLDER_PICKER=1`, fresh data dirs & profiles under `~/projects/ygg-accept-first-use-2/`):**
+  - Chinese (`zh-CN`) pass: `127.0.0.1:4623`
+  - English (`en-US`) pass: `127.0.0.1:4624`
+- **Result:** **PASS in both languages for C4 (1440×900 & 768×900), C5 (immediate & after reload), internal-label cleanup (5.3), and Chinese History localization (5.4).**
+
+### Re-test Matrix
+
+| Check | `zh-CN` | `en-US` | Notes |
+| --- | :---: | :---: | --- |
+| Signed-out screen (5.3) | PASS | PASS | Shows `打开演示预览` / `Open demo preview` with no `M8` or `?demo=m8` ([21-zh-unpaired-clean.png](shots/21-zh-unpaired-clean.png)) |
+| C4 — Failed draft at 1440×900 (5.1) | PASS | PASS | Error title, agent pill (`Claude Code · nonexistent-model-xyz-999`), and full-width reason (`396 px`) stack cleanly above action buttons with zero overlap ([22-zh-C4-failed-draft.png](shots/22-zh-C4-failed-draft.png), [26-en-C4-failed-draft.png](shots/26-en-C4-failed-draft.png)) |
+| C4 — Failed draft at 768×900 (5.1) | PASS | PASS | Full-width reason and agent pill above action buttons inside empty Board card with collapsed rail sidebar; zero overlap ([23-zh-C4-failed-draft-768.png](shots/23-zh-C4-failed-draft-768.png), [27-en-C4-failed-draft-768.png](shots/27-en-C4-failed-draft-768.png)) |
+| C5 — Follow link to History (5.2, 5.3, 5.4) | PASS | PASS | Shows `状态提示` + `无法应用并验证所选模型，请检查配置与模型选择。` under `起草看板` / `错误` in ZH ([24-zh-C5-history-failed.png](shots/24-zh-C5-history-failed.png)) and `Status notice` + full reason under `Draft board` / `Error` in EN ([28-en-C5-history-failed.png](shots/28-en-C5-history-failed.png)); history notice describes Board drafts and other standalone sessions with no `M1–M7` or `M8` |
+| C5 — History after page reload (5.2, 5.4) | PASS | PASS | Reloading the page and opening Settings → History preserves the full failure reason and localized labels in both ZH ([25-zh-C5-history-after-reload.png](shots/25-zh-C5-history-after-reload.png)) and EN ([29-en-C5-history-after-reload.png](shots/29-en-C5-history-after-reload.png)) |

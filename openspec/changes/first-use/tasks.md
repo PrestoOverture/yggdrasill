@@ -24,11 +24,11 @@
 
 Findings and screenshots: `acceptance/report.md`.
 
-- [ ] 5.1 A failed draft is readable inside the narrow empty Board card: reason and agent at full width, buttons below, nothing overlapping, in both languages and at 768 px (C4)
-- [ ] 5.2 History shows the text of every status event that has one, so a failed draft's reason is there, also after a reload (C5); a test for it
-- [ ] 5.3 No internal names on screen: "M8", "M1–M7" and "?demo=m8" leave the texts a person sees, in both languages; the history notice describes what the list holds now
-- [ ] 5.4 In Chinese, History's status badges, event labels and the "Draft board" title are Chinese
-- [ ] 5.5 Run the full web checks; run C4 and C5 again in the browser in both languages and append the result with screenshots to `acceptance/report.md`
+- [x] 5.1 A failed draft is readable inside the narrow empty Board card: reason and agent at full width, buttons below, nothing overlapping, in both languages and at 768 px (C4)
+- [x] 5.2 History shows the text of every status event that has one, so a failed draft's reason is there, also after a reload (C5); a test for it
+- [x] 5.3 No internal names on screen: "M8", "M1–M7" and "?demo=m8" leave the texts a person sees, in both languages; the history notice describes what the list holds now
+- [x] 5.4 In Chinese, History's status badges, event labels and the "Draft board" title are Chinese
+- [x] 5.5 Run the full web checks; run C4 and C5 again in the browser in both languages and append the result with screenshots to `acceptance/report.md`
 
 ## 4. Claude: review and acceptance
 
