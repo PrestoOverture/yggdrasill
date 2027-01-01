@@ -2,10 +2,10 @@
 
 ## 1. Codex: server
 
-- [ ] 1.1 Own features of a Task in Working and Merged, others as also touched; time of a Merge; Success Conditions 1 and 2
-- [ ] 1.2 The worker's clock after Ready; Success Condition 3
-- [ ] 1.3 Guidance: no dead ends in a phase, and what it leaves out
-- [ ] 1.4 Affected server suites and the typecheck; all green
+- [x] 1.1 Own features of a Task in Working and Merged, others as also touched; time of a Merge; Success Conditions 1 and 2
+- [x] 1.2 The worker's clock after Ready; Success Condition 3
+- [x] 1.3 Guidance: no dead ends in a phase, and what it leaves out
+- [x] 1.4 Affected server suites and the typecheck; all green
 
 ## 2. Gemini: web
 

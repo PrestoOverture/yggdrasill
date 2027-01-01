@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Own features of a Task
-A Task that names features on the Board SHALL count in Working and Merged only for those. Other features it touches are listed with it as also touched and count in no filter because of it. A Task that names none is linked by what it touches.
+A Task that names features on the Board SHALL count in Working and Merged only for those. Other features it touches are listed with it as also touched and count in no filter because of it; while it runs, they aren't shown as being worked on. A Task that names none is linked by what it touches.
 
 #### Scenario: Shared file
 - **WHEN** a running #1 changes a file that also belongs to a feature only the waiting #2 names

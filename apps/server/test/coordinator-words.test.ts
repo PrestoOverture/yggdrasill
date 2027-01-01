@@ -22,11 +22,12 @@ sandboxTest("every kind of coordinator prompt carries the person's button names 
   expect(personWords).toContain('Diff is "改动"');
   expect(personWords).not.toContain("变基重测");
   expect(personWords).toContain("Never tell the person about your own tool calls");
-  expect(personWords).toContain("what they can now do and what happens next");
+  expect(personWords).toContain("what they can now do, what a phase leaves out and what happens next");
   expect(personWords).toContain("Name functions, Board ids, environment variables or report files only when they ask about the code");
   expect(personWords).toContain("Discard is in the Task's panel, not next to Merge");
   expect(personWords).toContain("a file as its plain path, never a file:// link");
   expect(dispatchGuidance).toContain("call one running only if its tool result's schedule says so");
+  expect(dispatchGuidance).toContain("have each brief ask that nothing the person can click leads nowhere");
   const h = await harness();
   try {
     await h.select("small");
