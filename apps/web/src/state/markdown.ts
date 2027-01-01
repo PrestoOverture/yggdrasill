@@ -1,4 +1,7 @@
-import { marked, type Token, type Tokens } from "marked";
+import { Marked, type Token, type Tokens } from "marked";
+import markedCjkFriendly from "marked-cjk-friendly";
+
+const markdownParser = new Marked({ gfm: true, breaks: false }, markedCjkFriendly());
 
 export const MAX_MARKDOWN_LENGTH = 65_536;
 
@@ -588,7 +591,7 @@ export function parseMarkdownDocument(text: string): MarkdownDocument {
     return { kind: "plain", text };
   }
   try {
-    const tokens = marked.lexer(text, { gfm: true, breaks: false });
+    const tokens = markdownParser.lexer(text);
     return {
       kind: "blocks",
       blocks: normalizeBlockTokens(tokens, 0),
