@@ -477,9 +477,10 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
             return { ...item, ...(failedCheckCards.length && { failedCheckCards }), personInstructions: personInstructions(db, sessions, id, [item]) };
           },
           diff: (taskId: string) => tasks.candidateDiff(current, taskId),
-          approveCandidate(taskId: string, sha: string, attempt: number, summary: string) {
+          approveCandidate(taskId: string, sha: string, attempt: number, summary: string, mergeNote?: string) {
             requireActiveReviewCoordinator(current, sessionId);
-            return tasks.approveCandidate(current, taskId, sha, attempt, sessions.redactTaskPatch(summary, false).trim());
+            return tasks.approveCandidate(current, taskId, sha, attempt, sessions.redactTaskPatch(summary, false).trim(),
+              mergeNote && sessions.redactTaskPatch(mergeNote, false).trim());
           },
           decideAcceptance(taskId: string, sha: string, attempt: number, decision: "rerun" | "keep") {
             requireActiveReviewCoordinator(current, sessionId);

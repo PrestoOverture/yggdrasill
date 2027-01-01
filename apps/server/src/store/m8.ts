@@ -99,7 +99,7 @@ export type TaskRecord = {
   // `order` counts the project's clicks. Only the worker commit the person clicked on may merge.
   mergeClick?: { order: number; at: string; tipSha: string; remembered?: true; afterTaskNumber?: number };
   // The coordinator's approval of exactly this worker commit, without a note that it was carried over.
-  approval?: { tipSha: string; summary: string };
+  approval?: { tipSha: string; summary: string; mergeNote?: string };
   readyAt?: string;
   // Saved before Merge first changes the checkout, and kept until those changes have landed or are gone.
   // It outlives a refused recovery, even if the Task gets a new candidate.

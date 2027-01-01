@@ -368,6 +368,15 @@ const connection = new AgentApp()
       await new Promise<void>(resolve => { finishCancellation = resolve; });
     }
 
+    if (process.env.FAKE_DRAFT_PID && prompt.text.startsWith("The live board")) {
+      await writeFile(process.env.FAKE_DRAFT_PID, String(process.pid));
+      if (agentArgs.includes("--draft-feature")) {
+        const written = await withMcp(mcp => mcp.callTool({
+          name: "upsert_feature", arguments: { featureId: "drafted", title: "Drafted feature", expectedRev: 7 },
+        }));
+        if (written.isError) throw new Error("Draft write failed");
+      }
+    }
     if (m8Role === "coordinator") {
       const failure = Bun.file(`${process.env.FAKE_COORDINATOR_BRIEFING_GATE}.fail`);
       const only = Bun.file(`${process.env.FAKE_COORDINATOR_BRIEFING_GATE}.fail-only`);
