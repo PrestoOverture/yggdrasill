@@ -3,11 +3,18 @@
 ## ADDED Requirements
 
 ### Requirement: Antigravity sessions
-Yggdrasill SHALL start the unmodified Antigravity CLI and SHALL NOT read, store or pass on its sign-in. Its coordinators and workers SHALL start without the person's own MCP servers, hooks and rules, and leave the person's Antigravity settings unchanged.
+Yggdrasill SHALL start the unmodified Antigravity CLI and SHALL NOT read, copy or pass on its sign-in. Its coordinators and workers SHALL start without the person's own MCP servers, hooks and rules, and leave the person's Antigravity settings unchanged.
 
 #### Scenario: Person has own MCP servers
 - **WHEN** the person configured MCP servers in Antigravity and a worker starts
 - **THEN** the worker has only the tools Yggdrasill gives it
+
+### Requirement: Account folders
+Only sessions and checks of an Antigravity profile SHALL be able to read that profile's account folder. Workers of other profiles and other agents SHALL be denied its contents and metadata.
+
+#### Scenario: Another worker looks
+- **WHEN** a Codex worker or a worker on another Antigravity account lists the folder
+- **THEN** the request fails
 
 ## MODIFIED Requirements
 
