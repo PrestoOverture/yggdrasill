@@ -419,10 +419,21 @@ export type DeriveCardActionsOptions = {
   latestLandedSeqByWorkItem?: ReadonlyMap<string, number>;
   /**
    * When rendered inside an already-open Task panel, the ID of that open Task so
-   * `task_created` cards for the same Task do not offer a redundant "Open Task" action.
+   * cards for the same Task do not offer a redundant "Open Task" action.
    */
   openTaskId?: string | null;
 };
+
+/**
+ * True when a card belongs to the same Task whose Thread panel is currently open,
+ * so self-opening "Open Task" buttons and links are omitted.
+ */
+export function isSelfTaskCard(
+  card: ConversationCard,
+  openTaskId?: string | null,
+): boolean {
+  return Boolean(openTaskId && "workItemId" in card && card.workItemId === openTaskId);
+}
 
 /**
  * Finds the newest `task_ready` card entry ID (by highest `seq`) for each `workItemId`.
@@ -768,14 +779,16 @@ export function deriveCardActions(
       return {
         kind: "task_worker_finished",
         isSettled: true,
-        canInspect: workItemsById.has(card.workItemId),
+        canInspect:
+          workItemsById.has(card.workItemId) && options?.openTaskId !== card.workItemId,
       };
 
     case "task_landed":
       return {
         kind: "task_landed",
         isSettled: true,
-        canInspect: workItemsById.has(card.workItemId),
+        canInspect:
+          workItemsById.has(card.workItemId) && options?.openTaskId !== card.workItemId,
       };
 
     default: {

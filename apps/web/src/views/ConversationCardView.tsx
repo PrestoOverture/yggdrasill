@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { BoardScene } from "@ygg/protocol";
 import { candidateFrozenBindingRev } from "../state/board-truth.js";
 import { FrozenBindingNote } from "./BoardTruth.js";
@@ -6,6 +6,7 @@ import {
   ApprovalDecisionPanel,
   ApprovalResolvedPanel,
   QuestionAnswerForm,
+  ScrollableQuestionText,
   type AnswerOutcome,
 } from "./M8DecisionControls.js";
 import { questionCardText } from "../state/task-confirmation.js";
@@ -21,7 +22,6 @@ import { resolveReadyCardMergeNote } from "../state/merge-note.js";
 import { stripCheckOutput } from "../state/terminal-text.js";
 import { localizeDraftServerMessage } from "../state/board-draft.js";
 import { STRINGS } from "../i18n/strings.js";
-import { MarkdownText } from "./MarkdownText.js";
 import { formatDiffStat } from "../state/diff-stat.js";
 import { WaitingTime } from "./WaitingTime.js";
 import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
@@ -40,6 +40,7 @@ import {
   getReassignOptions,
   isConflictMarkersCard,
   isLandRefusedCard,
+  isSelfTaskCard,
   isSupersededCoordinatorQuestion,
   resolveReassignSelection,
   toReassignRouteTarget,
@@ -138,6 +139,7 @@ export function ConversationCardView({
       : undefined;
   const actions = deriveCardActions(entry, workItemsById, mergedSuperseding);
   const { card } = entry;
+  const isSelfTask = isSelfTaskCard(card, openTaskId);
 
   const [busy, setBusy] = useState(false);
   const [landBusy, setLandBusy] = useState(false);
@@ -248,6 +250,42 @@ export function ConversationCardView({
       ? resolveMergeConflictDisplay({ card, item: liveWorkItem })
       : null;
 
+  const hasCardOverlayOpen = Boolean(
+    confirmDiscardOpen || activeLandConfirm || activeHostCheckConfirm || reassignOpen,
+  );
+  useEffect(() => {
+    if (!hasCardOverlayOpen || typeof window === "undefined") return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.isComposing || busy) return;
+      if (confirmDiscardOpen) {
+        event.preventDefault();
+        event.stopPropagation();
+        setConfirmDiscardOpen(false);
+        return;
+      }
+      if (activeLandConfirm) {
+        event.preventDefault();
+        event.stopPropagation();
+        setPendingLandConfirm(null);
+        return;
+      }
+      if (activeHostCheckConfirm) {
+        event.preventDefault();
+        event.stopPropagation();
+        setPendingHostCheckConfirm(null);
+        return;
+      }
+      if (reassignOpen) {
+        event.preventDefault();
+        event.stopPropagation();
+        setReassignOpen(false);
+        setRedirectRefused(false);
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [activeHostCheckConfirm, activeLandConfirm, busy, confirmDiscardOpen, hasCardOverlayOpen, reassignOpen]);
+
   async function runBusy(fn: () => Promise<void>, opts?: { isLand?: boolean }) {
     setBusy(true);
     if (opts?.isLand) setLandBusy(true);
@@ -317,32 +355,49 @@ export function ConversationCardView({
               {STRINGS.cards.landRefusedMergedLater}
             </span>
           )}
-          {"taskNumber" in card && (
-            <button
-              type="button"
-              className="m8-task-chip"
-              title={`#${card.taskNumber}`}
-              onClick={() => callbacks.onOpenTask(card.workItemId, "thread")}
-            >
-              {taskTitleById(card.workItemId) && (
-                <span className="m8-task-chip-title">{taskTitleById(card.workItemId)}</span>
-              )}
-              <span className="m8-task-chip-num">#{card.taskNumber}</span>
-            </button>
-          )}
-          {!("taskNumber" in card) && card.workItemId && (
-            <button
-              type="button"
-              className="m8-task-chip"
-              title={`#${taskNumberById(card.workItemId)}`}
-              onClick={() => callbacks.onOpenTask(card.workItemId!, "thread")}
-            >
-              {taskTitleById(card.workItemId) && (
-                <span className="m8-task-chip-title">{taskTitleById(card.workItemId)}</span>
-              )}
-              <span className="m8-task-chip-num">#{taskNumberById(card.workItemId)}</span>
-            </button>
-          )}
+          {"taskNumber" in card &&
+            (isSelfTask ? (
+              <span className="m8-task-chip is-static" title={`#${card.taskNumber}`}>
+                {taskTitleById(card.workItemId) && (
+                  <span className="m8-task-chip-title">{taskTitleById(card.workItemId)}</span>
+                )}
+                <span className="m8-task-chip-num">#{card.taskNumber}</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="m8-task-chip"
+                title={`#${card.taskNumber}`}
+                onClick={() => callbacks.onOpenTask(card.workItemId, "thread")}
+              >
+                {taskTitleById(card.workItemId) && (
+                  <span className="m8-task-chip-title">{taskTitleById(card.workItemId)}</span>
+                )}
+                <span className="m8-task-chip-num">#{card.taskNumber}</span>
+              </button>
+            ))}
+          {!("taskNumber" in card) &&
+            card.workItemId &&
+            (isSelfTask ? (
+              <span className="m8-task-chip is-static" title={`#${taskNumberById(card.workItemId)}`}>
+                {taskTitleById(card.workItemId) && (
+                  <span className="m8-task-chip-title">{taskTitleById(card.workItemId)}</span>
+                )}
+                <span className="m8-task-chip-num">#{taskNumberById(card.workItemId)}</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="m8-task-chip"
+                title={`#${taskNumberById(card.workItemId)}`}
+                onClick={() => callbacks.onOpenTask(card.workItemId!, "thread")}
+              >
+                {taskTitleById(card.workItemId) && (
+                  <span className="m8-task-chip-title">{taskTitleById(card.workItemId)}</span>
+                )}
+                <span className="m8-task-chip-num">#{taskNumberById(card.workItemId)}</span>
+              </button>
+            ))}
           {!("taskNumber" in card) && !card.workItemId && (
             <span className="m8-origin-label" data-card-origin="coordinator">
               {STRINGS.conversation.coordinatorLabel}
@@ -377,7 +432,7 @@ export function ConversationCardView({
               {card.overlappingWorkItemIds.map(id => `#${taskNumberById(id)}`).join(", ")}
             </div>
           )}
-          {openTaskId !== card.workItemId && (
+          {!isSelfTask && (
             <div className="m8-card-actions">
               <button
                 type="button"
@@ -401,6 +456,10 @@ export function ConversationCardView({
                 data-reassigned-to="coordinator"
               >
                 {STRINGS.cards.routedChipPrefix} {STRINGS.conversation.coordinatorLabel}
+              </span>
+            ) : isSelfTask ? (
+              <span className="m8-routing-chip is-static">
+                {STRINGS.cards.routedChipPrefix} #{card.taskNumber}
               </span>
             ) : (
               <button
@@ -517,14 +576,23 @@ export function ConversationCardView({
           />
           {readyPersonInstructionCount > 0 && (
             <div className="m8-person-instructions-row">
-              <button
-                type="button"
-                className="m8-person-instructions-link"
-                data-person-instructions={readyPersonInstructionCount}
-                onClick={() => callbacks.onOpenTask(card.workItemId, "thread")}
-              >
-                {STRINGS.cards.personInstructionsCount(readyPersonInstructionCount)}
-              </button>
+              {isSelfTask ? (
+                <span
+                  className="m8-person-instructions-link is-static"
+                  data-person-instructions={readyPersonInstructionCount}
+                >
+                  {STRINGS.cards.personInstructionsCount(readyPersonInstructionCount)}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="m8-person-instructions-link"
+                  data-person-instructions={readyPersonInstructionCount}
+                  onClick={() => callbacks.onOpenTask(card.workItemId, "thread")}
+                >
+                  {STRINGS.cards.personInstructionsCount(readyPersonInstructionCount)}
+                </button>
+              )}
             </div>
           )}
           {showAcceptance && <AcceptanceEvidence acceptance={readyAcceptance} />}
@@ -768,26 +836,30 @@ export function ConversationCardView({
                 summary={formatConflictMarkersFailure(card.failure)}
                 detail={card.detail}
               />
-              <div className="m8-card-actions">
-                <button
-                  type="button"
-                  className="btn btn-sm btn-subtle"
-                  onClick={() => callbacks.onOpenTask(card.workItemId, "thread")}
-                >
-                  {STRINGS.cards.inspectTask}
-                </button>
-                {actions.canDiscard && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-danger-subtle"
-                    disabled={busy}
-                    aria-expanded={confirmDiscardOpen}
-                    onClick={() => setConfirmDiscardOpen(true)}
-                  >
-                    {STRINGS.cards.discardButton}
-                  </button>
-                )}
-              </div>
+              {(!isSelfTask || actions.canDiscard) && (
+                <div className="m8-card-actions">
+                  {!isSelfTask && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-subtle"
+                      onClick={() => callbacks.onOpenTask(card.workItemId, "thread")}
+                    >
+                      {STRINGS.cards.inspectTask}
+                    </button>
+                  )}
+                  {actions.canDiscard && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger-subtle"
+                      disabled={busy}
+                      aria-expanded={confirmDiscardOpen}
+                      onClick={() => setConfirmDiscardOpen(true)}
+                    >
+                      {STRINGS.cards.discardButton}
+                    </button>
+                  )}
+                </div>
+              )}
               {confirmDiscardOpen && actions.canDiscard && (
                 <div
                   className="m8-confirm-box m8-discard-confirm-box"
@@ -840,26 +912,30 @@ export function ConversationCardView({
                   ? cardMergeConflict.label
                   : localizeDraftServerMessage(stripCheckOutput(card.detail))}
               </div>
-              <div className="m8-card-actions">
-                <button
-                  type="button"
-                  className="btn btn-sm btn-subtle"
-                  onClick={() => callbacks.onOpenTask(card.workItemId, "checks")}
-                >
-                  {STRINGS.cards.inspectTask}
-                </button>
-                {actions.canDiscard && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-danger-subtle"
-                    disabled={busy}
-                    aria-expanded={confirmDiscardOpen}
-                    onClick={() => setConfirmDiscardOpen(true)}
-                  >
-                    {STRINGS.cards.discardButton}
-                  </button>
-                )}
-              </div>
+              {(!isSelfTask || actions.canDiscard) && (
+                <div className="m8-card-actions">
+                  {!isSelfTask && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-subtle"
+                      onClick={() => callbacks.onOpenTask(card.workItemId, "checks")}
+                    >
+                      {STRINGS.cards.inspectTask}
+                    </button>
+                  )}
+                  {actions.canDiscard && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger-subtle"
+                      disabled={busy}
+                      aria-expanded={confirmDiscardOpen}
+                      onClick={() => setConfirmDiscardOpen(true)}
+                    >
+                      {STRINGS.cards.discardButton}
+                    </button>
+                  )}
+                </div>
+              )}
               {confirmDiscardOpen && actions.canDiscard && (
                 <div
                   className="m8-confirm-box m8-discard-confirm-box"
@@ -912,25 +988,29 @@ export function ConversationCardView({
             {STRINGS.cards.stallSince(formatBoardTimestamp(card.since))}
             {card.clearedAt ? ` · ${STRINGS.cards.stallCleared} ${formatBoardTimestamp(card.clearedAt)}` : ""}
           </div>
-          <div className="m8-card-actions">
-            <button
-              type="button"
-              className="btn btn-sm btn-subtle"
-              onClick={() => callbacks.onOpenTask(card.workItemId, "thread")}
-            >
-              {STRINGS.cards.inspectTask}
-            </button>
-            {actions.canCancel && (
-              <button
-                type="button"
-                className="btn btn-sm btn-danger-subtle"
-                disabled={busy}
-                onClick={() => void runBusy(() => callbacks.onCancelTask(card.workItemId))}
-              >
-                {STRINGS.cards.cancelTaskButton}
-              </button>
-            )}
-          </div>
+          {(!isSelfTask || actions.canCancel) && (
+            <div className="m8-card-actions">
+              {!isSelfTask && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-subtle"
+                  onClick={() => callbacks.onOpenTask(card.workItemId, "thread")}
+                >
+                  {STRINGS.cards.inspectTask}
+                </button>
+              )}
+              {actions.canCancel && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-danger-subtle"
+                  disabled={busy}
+                  onClick={() => void runBusy(() => callbacks.onCancelTask(card.workItemId))}
+                >
+                  {STRINGS.cards.cancelTaskButton}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -940,29 +1020,33 @@ export function ConversationCardView({
             {STRINGS.cards.baseBehindSummary(card.targetBranch, card.commitsBehind)} (
             <code className="board-sha">{formatShortSha(card.targetSha)}</code>)
           </div>
-          <div className="m8-card-actions">
-            {actions.canRebaseRetest && actions.rebaseCandidateSha && (
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                disabled={busy}
-                onClick={() =>
-                  void runBusy(() =>
-                    callbacks.onRebaseRetestTask(card.workItemId, actions.rebaseCandidateSha!),
-                  )
-                }
-              >
-                {STRINGS.cards.rebaseRetestButton}
-              </button>
-            )}
-            <button
-              type="button"
-              className="btn btn-sm btn-subtle"
-              onClick={() => callbacks.onOpenTask(card.workItemId, "land")}
-            >
-              {STRINGS.cards.inspectTask}
-            </button>
-          </div>
+          {(!isSelfTask || (actions.canRebaseRetest && actions.rebaseCandidateSha)) && (
+            <div className="m8-card-actions">
+              {actions.canRebaseRetest && actions.rebaseCandidateSha && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={busy}
+                  onClick={() =>
+                    void runBusy(() =>
+                      callbacks.onRebaseRetestTask(card.workItemId, actions.rebaseCandidateSha!),
+                    )
+                  }
+                >
+                  {STRINGS.cards.rebaseRetestButton}
+                </button>
+              )}
+              {!isSelfTask && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-subtle"
+                  onClick={() => callbacks.onOpenTask(card.workItemId, "land")}
+                >
+                  {STRINGS.cards.inspectTask}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -1012,9 +1096,11 @@ export function ConversationCardView({
 
       {card.kind === "question" && actions.kind === "question" && (
         <div className="m8-card-body">
-          <div id={`card-question-text-${entry.id}`} className="m8-card-main-text m8-question-text">
-            <MarkdownText text={questionCardText(card)} showCopy={false} className="md-question" />
-          </div>
+          <ScrollableQuestionText
+            id={`card-question-text-${entry.id}`}
+            text={questionCardText(card)}
+            className="m8-card-main-text m8-question-text"
+          />
           {card.resolution ? (
             <div className="m8-card-resolved">
               <span
@@ -1060,16 +1146,18 @@ export function ConversationCardView({
             <code className="board-sha" title={card.tipSha}>{formatShortSha(card.tipSha)}</code>
           </div>
           <pre className="m8-diffstat-box">{formatDiffStat(card.diffStat)}</pre>
-          <div className="m8-card-actions">
-            <button
-              type="button"
-              className="btn btn-sm btn-subtle"
-              disabled={!actions.canInspect}
-              onClick={() => callbacks.onOpenTask(card.workItemId, "diff")}
-            >
-              {STRINGS.cards.inspectTask}
-            </button>
-          </div>
+          {!isSelfTask && (
+            <div className="m8-card-actions">
+              <button
+                type="button"
+                className="btn btn-sm btn-subtle"
+                disabled={!actions.canInspect}
+                onClick={() => callbacks.onOpenTask(card.workItemId, "diff")}
+              >
+                {STRINGS.cards.inspectTask}
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -1084,16 +1172,18 @@ export function ConversationCardView({
               {formatShortSha(card.candidateSha)}
             </code>
           </div>
-          <div className="m8-card-actions">
-            <button
-              type="button"
-              className="btn btn-sm btn-subtle"
-              disabled={!actions.canInspect}
-              onClick={() => callbacks.onOpenTask(card.workItemId, "land")}
-            >
-              {STRINGS.cards.inspectTask}
-            </button>
-          </div>
+          {!isSelfTask && (
+            <div className="m8-card-actions">
+              <button
+                type="button"
+                className="btn btn-sm btn-subtle"
+                disabled={!actions.canInspect}
+                onClick={() => callbacks.onOpenTask(card.workItemId, "land")}
+              >
+                {STRINGS.cards.inspectTask}
+              </button>
+            </div>
+          )}
         </div>
       )}
 

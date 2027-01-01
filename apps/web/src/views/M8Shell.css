@@ -492,6 +492,16 @@
   max-width: 100%;
 }
 
+.m8-middle-header-right {
+  margin-left: auto;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+.m8-mode-switch {
+  flex-shrink: 0;
+}
+
 .m8-project-heading {
   margin: 0;
   font-size: 14px;
@@ -651,10 +661,15 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  overflow-anchor: none;
   padding: 14px 18px;
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.m8-transcript:focus {
+  outline: none;
 }
 
 .m8-sync-error-banner {
@@ -1295,6 +1310,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
 }
 
 .m8-question-form .input {
@@ -4435,7 +4451,9 @@
   white-space: nowrap;
   overflow: hidden;
   font-size: 11.5px;
+  line-height: 1.35;
   color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .m8-live-task-meta .m8-live-task-elapsed {
@@ -4444,13 +4462,22 @@
 }
 
 .m8-live-task-activity,
-.m8-live-task-files,
-.m8-live-task-last-step {
+.m8-live-task-files {
   display: inline-flex;
   align-items: center;
   min-width: 0;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.m8-live-task-last-step {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  white-space: nowrap;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .m8-live-task-activity {
@@ -4724,8 +4751,10 @@
   border: 1px solid rgba(217, 119, 6, 0.35);
   border-radius: 10px;
   background: var(--surface);
-  max-height: min(56vh, 480px);
+  max-height: min(50vh, 450px);
   min-height: 0;
+  flex-shrink: 0;
+  overflow: hidden;
 }
 
 .m8-decisions-tray-bar {
@@ -4735,6 +4764,9 @@
   gap: 8px;
   font-size: 12px;
   flex-shrink: 0;
+  position: relative;
+  z-index: 1;
+  background: var(--surface);
 }
 
 .m8-decisions-tray-count {
@@ -4746,15 +4778,23 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
 }
 
 .m8-tray-decision-card {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 6px;
   padding-top: 4px;
   border-top: 1px solid var(--border);
+  min-height: 0;
+}
+
+.m8-tray-decision-card:only-child {
+  flex: 0 1 auto;
+  max-height: 100%;
 }
 
 .m8-tray-decision-card:first-child {
@@ -4767,6 +4807,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .m8-tray-origin-btn,
@@ -4803,12 +4844,107 @@
 }
 
 .m8-tray-question-body {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 6px;
+  min-height: 0;
+  flex: 1 1 auto;
 }
 
 .m8-tray-question-text {
   font-size: 13px;
+}
+
+.board-m8-question-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+
+.m8-question-scroll-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 0 1 auto;
+}
+
+.m8-question-scroll-body {
+  overflow-y: auto;
+  min-height: 0;
+  max-height: min(32vh, 260px);
+  padding-right: 4px;
+  overscroll-behavior: contain;
+}
+
+.m8-card-question .m8-question-scroll-body {
+  max-height: min(38vh, 300px);
+}
+
+.board-m8-decision-card .m8-question-scroll-body {
+  max-height: min(34vh, 260px);
+}
+
+.m8-question-scroll-wrap[data-more-above="true"] .m8-question-scroll-body {
+  border-top: 1px solid var(--border);
+  padding-top: 4px;
+}
+
+.m8-question-scroll-wrap[data-more-below="true"] .m8-question-scroll-body {
+  padding-bottom: 18px;
+}
+
+.m8-question-scroll-wrap[data-more-below="true"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 8px;
+  bottom: 24px;
+  height: 28px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--surface) 92%);
+}
+
+.board-m8-decision-card .m8-question-scroll-wrap[data-more-below="true"]::after {
+  background: linear-gradient(to bottom, transparent, var(--surface-2, var(--surface)) 92%);
+}
+
+.m8-question-more-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding-top: 2px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  position: relative;
+  z-index: 1;
+}
+
+.board-m8-decision-card .m8-question-more-bar {
+  background: transparent;
+}
+
+.m8-question-more-cue {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #b45309;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.m8-question-more-cue:hover,
+.m8-question-more-cue:focus-visible {
+  background: rgba(217, 119, 6, 0.12);
 }
 
 .m8-approval-decision {
@@ -5056,13 +5192,22 @@
 }
 
 .m8-live-bar-task-files,
-.m8-live-bar-task-last-step,
 .m8-live-bar-task-elapsed {
   display: inline-flex;
   align-items: center;
   min-width: 0;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.m8-live-bar-task-last-step {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  white-space: nowrap;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .m8-live-bar-task-sep {
@@ -5231,9 +5376,26 @@
 }
 
 .m8-routed-inline-chip.is-coordinator,
-.m8-routing-chip.is-coordinator {
+.m8-routing-chip.is-coordinator,
+.m8-routing-chip.is-static,
+.m8-task-chip.is-static {
   cursor: default;
   color: var(--text-muted);
+}
+
+.m8-task-chip.is-static,
+.m8-routing-chip.is-static {
+  border-color: var(--border);
+  background: var(--surface-2);
+}
+
+.m8-person-instructions-link.is-static {
+  cursor: default;
+}
+
+.m8-person-instructions-link.is-static:hover {
+  color: var(--text-muted);
+  text-decoration: none;
 }
 
 .m8-routed-inline-chip.is-coordinator:hover {
@@ -5743,6 +5905,10 @@
   max-height: min(30vh, 260px);
 }
 
+.m8-decisions-tray:has(.m8-tray-ready-list) .m8-question-scroll-body {
+  max-height: min(20vh, 165px);
+}
+
 .m8-tray-ready-list {
   list-style: none;
   margin: 0;
@@ -6093,6 +6259,10 @@
   max-height: min(26vh, 220px);
 }
 
+.m8-decisions-tray:has(.m8-merge-note) .m8-question-scroll-body {
+  max-height: min(17vh, 140px);
+}
+
 .m8-tray-ready-list:has(.m8-merge-note) {
   min-height: min(18vh, 140px);
   max-height: min(28vh, 240px);
@@ -6216,6 +6386,14 @@
   border-radius: 50%;
   background: var(--accent);
   flex-shrink: 0;
+}
+
+.m8-mode-switch .m8-unread-dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 6px;
+  height: 6px;
 }
 
 .board-view.is-no-board .board-body {

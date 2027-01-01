@@ -83,10 +83,12 @@ import {
 import {
   adjustScrollTopAfterPrepend,
   createConversationScrollState,
+  distanceFromBottom,
   isEarlierPagePrepended,
   pinScrollOnSend,
   recordProgrammaticScrollToBottom,
   reduceTranscriptFocusScroll,
+  reduceTranscriptResize,
   reduceTranscriptScroll,
   type ConversationScrollState,
 } from "../state/conversation-scroll.js";
@@ -367,15 +369,20 @@ export function ConversationView({
     projectId: string | null;
     firstSeq: number | null;
     lastSeq: number | null;
+    clientWidth: number;
+    clientHeight: number;
     scrollHeight: number;
     scrollTop: number;
   }>({
     projectId: null,
     firstSeq: null,
     lastSeq: null,
+    clientWidth: 0,
+    clientHeight: 0,
     scrollHeight: 0,
     scrollTop: 0,
   });
+  const resizeFollowRafRef = useRef<number | null>(null);
 
   const scrollToBottom = useCallback(() => {
     const el = streamRef.current;
@@ -386,6 +393,50 @@ export function ConversationView({
       scrollHeight: el.scrollHeight,
       clientHeight: el.clientHeight,
     });
+  }, []);
+
+  const scheduleScrollToBottomSettled = useCallback(() => {
+    scrollToBottom();
+    if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
+      return;
+    }
+    if (resizeFollowRafRef.current !== null) {
+      window.cancelAnimationFrame(resizeFollowRafRef.current);
+    }
+    resizeFollowRafRef.current = window.requestAnimationFrame(() => {
+      resizeFollowRafRef.current = null;
+      const el = streamRef.current;
+      if (!el || !scrollStateRef.current.stickToBottom) return;
+      if (
+        distanceFromBottom({
+          scrollTop: el.scrollTop,
+          scrollHeight: el.scrollHeight,
+          clientHeight: el.clientHeight,
+        }) > 1
+      ) {
+        scrollToBottom();
+      }
+      prevEntriesBoundsRef.current = {
+        ...prevEntriesBoundsRef.current,
+        clientWidth: el.clientWidth,
+        clientHeight: el.clientHeight,
+        scrollHeight: el.scrollHeight,
+        scrollTop: el.scrollTop,
+      };
+    });
+  }, [scrollToBottom]);
+
+  useEffect(() => {
+    return () => {
+      if (
+        resizeFollowRafRef.current !== null &&
+        typeof window !== "undefined" &&
+        typeof window.cancelAnimationFrame === "function"
+      ) {
+        window.cancelAnimationFrame(resizeFollowRafRef.current);
+        resizeFollowRafRef.current = null;
+      }
+    };
   }, []);
 
   const disconnected = isConnectionDisconnected(connectionStatus, isDemoMode);
@@ -413,6 +464,8 @@ export function ConversationView({
       projectId,
       firstSeq: null,
       lastSeq: null,
+      clientWidth: 0,
+      clientHeight: 0,
       scrollHeight: 0,
       scrollTop: 0,
     };
@@ -637,6 +690,8 @@ export function ConversationView({
       projectId,
       firstSeq: firstEntrySeq,
       lastSeq: lastEntrySeq,
+      clientWidth: el.clientWidth,
+      clientHeight: el.clientHeight,
       scrollHeight: el.scrollHeight,
       scrollTop: el.scrollTop,
     };
@@ -660,25 +715,34 @@ export function ConversationView({
   ]);
 
   // Keep the newest message above growing bottom bars (Ready bar, decisions tray, live bar)
-  // and follow content growth while replies stream in, without moving when scrolled up.
+  // and follow width/height changes (panel opened/widened, window resized) or streaming growth,
+  // without moving when scrolled up.
   useEffect(() => {
     const el = streamRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
+      const prev = prevEntriesBoundsRef.current;
+      scrollStateRef.current = reduceTranscriptResize(
+        scrollStateRef.current,
+        {
+          clientWidth: prev.clientWidth,
+          clientHeight: prev.clientHeight,
+          scrollHeight: prev.scrollHeight,
+        },
+        {
+          clientWidth: el.clientWidth,
+          clientHeight: el.clientHeight,
+          scrollTop: el.scrollTop,
+          scrollHeight: el.scrollHeight,
+        },
+      );
       if (scrollStateRef.current.stickToBottom) {
-        if (prevEntriesBoundsRef.current.scrollHeight > 0) {
-          scrollStateRef.current = reduceTranscriptScroll(scrollStateRef.current, {
-            scrollTop: el.scrollTop,
-            scrollHeight: el.scrollHeight,
-            clientHeight: el.clientHeight,
-          });
-        }
-        if (scrollStateRef.current.stickToBottom) {
-          scrollToBottom();
-        }
+        scheduleScrollToBottomSettled();
       }
       prevEntriesBoundsRef.current = {
         ...prevEntriesBoundsRef.current,
+        clientWidth: el.clientWidth,
+        clientHeight: el.clientHeight,
         scrollHeight: el.scrollHeight,
         scrollTop: el.scrollTop,
       };
@@ -688,7 +752,7 @@ export function ConversationView({
       observer.observe(itemsRef.current);
     }
     return () => observer.disconnect();
-  }, [hasTimelineItems, scrollToBottom]);
+  }, [hasTimelineItems, scheduleScrollToBottomSettled]);
 
   function jumpToCard(cardId: string) {
     if (onShowApproval) {
@@ -813,6 +877,7 @@ export function ConversationView({
       <div
         ref={streamRef}
         className="m8-transcript"
+        tabIndex={-1}
         onFocus={() => {
           const el = streamRef.current;
           if (!el) return;
@@ -823,6 +888,8 @@ export function ConversationView({
           });
           prevEntriesBoundsRef.current = {
             ...prevEntriesBoundsRef.current,
+            clientWidth: el.clientWidth,
+            clientHeight: el.clientHeight,
             scrollHeight: el.scrollHeight,
             scrollTop: el.scrollTop,
           };
@@ -830,13 +897,23 @@ export function ConversationView({
         onScroll={() => {
           const el = streamRef.current;
           if (!el) return;
-          scrollStateRef.current = reduceTranscriptScroll(scrollStateRef.current, {
-            scrollTop: el.scrollTop,
-            scrollHeight: el.scrollHeight,
-            clientHeight: el.clientHeight,
-          });
+          const prev = prevEntriesBoundsRef.current;
+          const viewportResized =
+            (prev.clientWidth > 0 && prev.clientWidth !== el.clientWidth) ||
+            (prev.clientHeight > 0 && prev.clientHeight !== el.clientHeight);
+          if (viewportResized && scrollStateRef.current.stickToBottom) {
+            scheduleScrollToBottomSettled();
+          } else {
+            scrollStateRef.current = reduceTranscriptScroll(scrollStateRef.current, {
+              scrollTop: el.scrollTop,
+              scrollHeight: el.scrollHeight,
+              clientHeight: el.clientHeight,
+            });
+          }
           prevEntriesBoundsRef.current = {
             ...prevEntriesBoundsRef.current,
+            clientWidth: el.clientWidth,
+            clientHeight: el.clientHeight,
             scrollHeight: el.scrollHeight,
             scrollTop: el.scrollTop,
           };

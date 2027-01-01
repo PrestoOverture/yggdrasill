@@ -677,6 +677,43 @@ export function TaskPanel({
     () => resolveVisibleDiscardConfirmation(pendingDiscardConfirm, workItem, workItems),
     [pendingDiscardConfirm, workItem, workItems],
   );
+
+  // Inline confirmations inside the Task panel take Escape before the panel itself closes.
+  const hasInlineConfirmOpen = Boolean(
+    activeDiscardConfirm || activeLandConfirm || activeHostCheckConfirm,
+  );
+  useEffect(() => {
+    if (!hasInlineConfirmOpen || typeof window === "undefined") return;
+    function handleKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.key !== "Escape" || event.isComposing || actionBusy || landBusy) return;
+      if (activeDiscardConfirm) {
+        event.preventDefault();
+        event.stopPropagation();
+        setPendingDiscardConfirm(null);
+        return;
+      }
+      if (activeLandConfirm) {
+        event.preventDefault();
+        event.stopPropagation();
+        setPendingLandConfirm(null);
+        return;
+      }
+      if (activeHostCheckConfirm) {
+        event.preventDefault();
+        event.stopPropagation();
+        setPendingHostCheckConfirm(null);
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [
+    actionBusy,
+    activeDiscardConfirm,
+    activeHostCheckConfirm,
+    activeLandConfirm,
+    hasInlineConfirmOpen,
+    landBusy,
+  ]);
   const workItemsById = useMemo(
     () => new Map(workItems.map(item => [item.id, item])),
     [workItems],

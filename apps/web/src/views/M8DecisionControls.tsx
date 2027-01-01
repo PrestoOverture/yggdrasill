@@ -1,7 +1,18 @@
-import { useEffect, useId, useRef, useState, type FocusEvent, type FormEvent, type MouseEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FocusEvent,
+  type FormEvent,
+  type MouseEvent,
+} from "react";
 import type { ToolKind } from "@ygg/protocol";
 import { getStrings, type UiLocale } from "../i18n/strings.js";
 import { ConfirmChangedCoordinator, focusAfterConfirm, useCoordinatorConfirm } from "./ConfirmChangedCoordinator.js";
+import { MarkdownText } from "./MarkdownText.js";
 import {
   analyzeApprovalCommand,
   formatToolKindLabel,
@@ -11,6 +22,11 @@ import {
   type PendingAlwaysApprovalConfirm,
   type PreparedApprovalOption,
 } from "../state/m8-legibility.js";
+import {
+  isLikelyLongQuestionText,
+  measureQuestionScrollOverflow,
+  type QuestionScrollOverflow,
+} from "../state/question-scroll.js";
 import type { TaskAnswer } from "../state/task-confirmation.js";
 import { stripControlCodes } from "../state/terminal-text.js";
 
@@ -63,6 +79,21 @@ export function ApprovalAlwaysConfirmBox({
   onBack: () => void;
 }) {
   const strings = getStrings(locale);
+  const onBackRef = useRef(onBack);
+  onBackRef.current = onBack;
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.isComposing || busy) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onBackRef.current();
+    }
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [busy]);
+
   return (
     <div
       className="m8-confirm-box m8-approval-always-confirm"
@@ -620,6 +651,109 @@ export function ApprovalResolvedPanel({
 
 /** `false` keeps what was typed; `coordinator_changed` also offers to confirm and send it. */
 export type AnswerOutcome = boolean | void | "coordinator_changed";
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+/**
+ * Renders a question proposal inside a bounded scrollable region so long plans never push
+ * the reply field and button out of view, and shows a clear overflow fade and scroll cue
+ * whenever more text lies below the visible cut edge.
+ */
+export function ScrollableQuestionText({
+  id,
+  text,
+  className = "",
+  locale,
+}: {
+  id?: string;
+  text: string;
+  className?: string;
+  locale?: UiLocale;
+}) {
+  const strings = getStrings(locale);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [overflow, setOverflow] = useState<QuestionScrollOverflow>(() => {
+    const likelyLong = isLikelyLongQuestionText(text);
+    return {
+      hasOverflow: likelyLong,
+      hasMoreAbove: false,
+      hasMoreBelow: likelyLong,
+    };
+  });
+
+  const updateOverflow = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const next = measureQuestionScrollOverflow({
+      scrollTop: el.scrollTop,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    });
+    setOverflow(prev =>
+      prev.hasOverflow === next.hasOverflow &&
+      prev.hasMoreAbove === next.hasMoreAbove &&
+      prev.hasMoreBelow === next.hasMoreBelow
+        ? prev
+        : next,
+    );
+  }, []);
+
+  useIsomorphicLayoutEffect(() => {
+    updateOverflow();
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => updateOverflow());
+    observer.observe(el);
+    if (el.firstElementChild) {
+      observer.observe(el.firstElementChild);
+    }
+    return () => observer.disconnect();
+  }, [text, updateOverflow]);
+
+  function handleScrollMore() {
+    const el = scrollRef.current;
+    if (!el) return;
+    const step = Math.max(80, Math.round(el.clientHeight * 0.8));
+    if (typeof el.scrollBy === "function") {
+      el.scrollBy({ top: step, behavior: "smooth" });
+    } else {
+      el.scrollTop += step;
+    }
+    updateOverflow();
+  }
+
+  return (
+    <div
+      className="m8-question-scroll-wrap"
+      data-question-scroll="true"
+      data-question-overflow={overflow.hasOverflow ? "true" : "false"}
+      data-more-above={overflow.hasMoreAbove ? "true" : "false"}
+      data-more-below={overflow.hasMoreBelow ? "true" : "false"}
+    >
+      <div
+        ref={scrollRef}
+        className="m8-question-scroll-body"
+        tabIndex={overflow.hasOverflow ? 0 : undefined}
+        onScroll={updateOverflow}
+      >
+        <div id={id} className={className || undefined}>
+          <MarkdownText text={text} showCopy={false} className="md-question" />
+        </div>
+      </div>
+      {overflow.hasMoreBelow && (
+        <div className="m8-question-more-bar" data-question-more-cue="true">
+          <button
+            type="button"
+            className="m8-question-more-cue"
+            onClick={handleScrollMore}
+          >
+            <span aria-hidden="true">↓</span> {strings.cards.questionMoreBelow}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function QuestionAnswerForm({
   ariaLabel,

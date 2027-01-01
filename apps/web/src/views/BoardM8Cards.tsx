@@ -48,7 +48,11 @@ import {
   MergeRefusalNotice,
   UnsavedCommitEditNotice,
 } from "./CheckEvidence.js";
-import { ApprovalDecisionPanel, QuestionAnswerForm } from "./M8DecisionControls.js";
+import {
+  ApprovalDecisionPanel,
+  QuestionAnswerForm,
+  ScrollableQuestionText,
+} from "./M8DecisionControls.js";
 import {
   MergeLineDisabledNote,
   MergeLinePreviewList,
@@ -56,7 +60,6 @@ import {
   MergeLineTriggerButton,
   OnTopOfBadge,
 } from "./MergeLineControls.js";
-import { MarkdownText } from "./MarkdownText.js";
 import { WaitingTime } from "./WaitingTime.js";
 
 export type BoardM8DispatchFn = (opts: {
@@ -314,13 +317,13 @@ export function BoardM8DecisionCard({
           onSelectOption={optionId => void handleSelectOption(optionId)}
         />
       ) : (
-        <>
-          <div
+        <div className="board-m8-question-body">
+          <ScrollableQuestionText
             id={headlineId}
+            text={headline}
             className="board-m8-card-title board-m8-question-text"
-          >
-            <MarkdownText text={headline} showCopy={false} className="md-question" />
-          </div>
+            locale={boardLocale}
+          />
           <QuestionAnswerForm
             requestKey={decision.cardId}
             taskConfirmation={confirmationTitle !== undefined}
@@ -331,7 +334,7 @@ export function BoardM8DecisionCard({
             disabledReason={decision.intent.disabledReason ?? undefined}
             onSubmitAnswer={handleAnswerSubmit}
           />
-        </>
+        </div>
       )}
 
       {error && (
