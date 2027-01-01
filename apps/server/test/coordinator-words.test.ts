@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chineseButtons, personWords } from "../src/m8/alignment.js";
+import { chineseButtons, dispatchGuidance, personWords } from "../src/m8/alignment.js";
 import { harness, sandboxTest, until } from "./fixtures/coordinator-harness.js";
 import { isolateServerTemp } from "./fixtures/temp-root.js";
 
@@ -25,6 +25,8 @@ sandboxTest("every kind of coordinator prompt carries the person's button names 
   expect(personWords).toContain("what they can now do and what happens next");
   expect(personWords).toContain("Name functions, Board ids, environment variables or report files only when they ask about the code");
   expect(personWords).toContain("Discard is in the Task's panel, not next to Merge");
+  expect(personWords).toContain("a file as its plain path, never a file:// link");
+  expect(dispatchGuidance).toContain("call one running only if its tool result's schedule says so");
   const h = await harness();
   try {
     await h.select("small");
@@ -39,5 +41,6 @@ sandboxTest("every kind of coordinator prompt carries the person's button names 
     for (const start of ["You are this project's coordinator.", "Server candidate review for Task #1", "Server Task update."]) {
       expect(await prompt(start), start).toContain(personWords);
     }
+    expect(await prompt("Server Task update.")).toContain("never confirm a Merge a second time");
   } finally { await h.close(); }
 });

@@ -351,7 +351,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       if (decision) {
         const task = create ? create(tx, decision.chainId, decision.relatedChainIds, entry.id) : undefined;
         userTurn(current, entry, decision.chainId, decision.relatedChainIds, task
-          ? `\n\nServer confirmation: Task #${task.number} has been created.`
+          ? `\n\nServer confirmation: Task #${task.number} has been created. ${tasks.schedule(id, task.id)}`
           : "\n\nServer confirmation: The person declined the proposed Task.");
       } else if (card.workItemId) {
         tasks.queue(tx, tasks.check(id, card.workItemId), text, "user", { conversationMessageId: entry.id, questionCardId: cardId });
@@ -455,6 +455,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     tools(current: Project, sessionId: string, role?: string) {
       const id = current.id;
       if (role === "coordinator") {
+        const scheduled = <T extends object>(taskId: string, result: T) => ({ schedule: tasks.schedule(id, taskId), ...result });
         return { kind: "coordinator" as const,
           workerPool: () => db.project(id).settings.agents?.orchestration.workers,
           inspect: (command: string) => inspect(current, command),
@@ -484,12 +485,16 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
               return tasks.retryAcceptance(current, taskId, sha, attempt);
             },
           },
-          create: (request: CreateWorkItemRequest) => createTask(current, sessionId, request),
+          async create(request: CreateWorkItemRequest) {
+            const created = await createTask(current, sessionId, request);
+            // A question card instead of a Task waits for the person's confirmation.
+            return "kind" in created ? created : scheduled(created.id, created);
+          },
           message(taskId: string, text: string, title?: string) {
             const turn = activeCoordinator(current, sessionId);
             tasks.guardWorkerText(tasks.check(id, taskId), title ? `${title}\n${text}` : text);
-            return messageTask(current, taskId, sessions.redact(sessionId, text), "coordinator", turn.conversationMessageId,
-              title && sessions.redact(sessionId, title));
+            return scheduled(taskId, messageTask(current, taskId, sessions.redact(sessionId, text), "coordinator",
+              turn.conversationMessageId, title && sessions.redact(sessionId, title)));
           },
           cancel(taskId: string) {
             activeCoordinator(current, sessionId);

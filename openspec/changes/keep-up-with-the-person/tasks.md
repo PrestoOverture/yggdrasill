@@ -2,12 +2,12 @@
 
 ## 1. Server (Codex's seat; Sonnet 5.6 while Codex is out)
 
-- [ ] 1.1 A stopped review waits in review, with a mark the web app can read, and goes along with the coordinator's next start; Success Condition 1
-- [ ] 1.2 A code for every reason of "not reviewed", additive; Success Condition 2
-- [ ] 1.3 Waiting messages of the person go into one turn; Success Condition 3
-- [ ] 1.4 `create_task` and the tools that send a Task back say whether it runs, is queued or waits; guidance: follow it, no second confirmation of a Merge, file references as the app's own links or plain paths, never `file://`; Success Condition 4
-- [ ] 1.5 The reason of a later attempt in the protocol where the server knows it
-- [ ] 1.6 Affected server suites and the typecheck; all green
+- [x] 1.1 A stopped review waits in review, with a mark the web app can read, and goes along with the coordinator's next start; Success Condition 1
+- [x] 1.2 A code for every reason of "not reviewed", additive; Success Condition 2
+- [x] 1.3 Waiting messages of the person go into one turn; Success Condition 3
+- [x] 1.4 `create_task` and the tools that send a Task back say whether it runs, is queued or waits; guidance: follow it, no second confirmation of a Merge, file references as the app's own links or plain paths, never `file://`; Success Condition 4
+- [x] 1.5 The reason of a later attempt in the protocol where the server knows it
+- [x] 1.6 Affected server suites and the typecheck; all green
 
 ## 2. Gemini: web
 

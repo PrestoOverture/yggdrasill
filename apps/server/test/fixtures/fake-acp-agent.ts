@@ -599,6 +599,8 @@ const connection = new AgentApp()
         if (written.isError) throw new Error("Draft write failed");
       }
     }
+    // Messages that waited together arrive as one prompt. The first one's command still counts.
+    const command = /^\d+ messages from the person waited[^\n]*\n\nPerson message \d+\n([^\n]*)\n/.exec(prompt.text)?.[1] ?? prompt.text;
     if (m8Role === "coordinator") {
       const failure = Bun.file(`${process.env.FAKE_COORDINATOR_BRIEFING_GATE}.fail`);
       const only = Bun.file(`${process.env.FAKE_COORDINATOR_BRIEFING_GATE}.fail-only`);
@@ -657,7 +659,7 @@ const connection = new AgentApp()
           title: "Private search title" });
         await update({ sessionUpdate: "tool_call_update", toolCallId: "find", status: "completed" });
         await message("Search finished");
-      } else if (prompt.text === "hold at coordinator approval") {
+      } else if (command === "hold at coordinator approval") {
         await permission("read");
         await message("Coordinator approval settled");
       } else if (prompt.text === "hold coordinator" || prompt.text.startsWith("hold coordinator\n")) {
@@ -667,9 +669,12 @@ const connection = new AgentApp()
         const { TMPDIR, CLAUDE_CODE_TMPDIR } = process.env;
         await writeFile(join(CLAUDE_CODE_TMPDIR ?? TMPDIR!, "coordinator-marker"), "scratch fixture");
         await message(`Coordinator scratch: ${JSON.stringify({ TMPDIR, CLAUDE_CODE_TMPDIR })}`);
-      } else if (prompt.text === "fail coordinator turn") {
+      } else if (command === "fail after coordinator approval") {
+        await permission("read");
+        throw new RequestError(-32000, "Failed after the approval");
+      } else if (command === "fail coordinator turn") {
         throw new RequestError(-32000, `Gateway ${process.env.FAKE_AGENT_LABEL} rejected ${process.env.FAKE_AGENT_TOKEN}`);
-      } else if (prompt.text === "exit coordinator") {
+      } else if (command === "exit coordinator") {
         writeSync(2, `Lost ${process.env.FAKE_AGENT_LABEL}\n`);
         process.exit(7);
       } else if (prompt.text === "fail-coordinator-credits") {

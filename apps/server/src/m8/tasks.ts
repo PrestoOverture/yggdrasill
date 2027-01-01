@@ -3,7 +3,7 @@ import {
   landRefusalDetailsSchema, MAX_CHANGED_TEST_FILES, workItemCandidateSchema, workItemCommitMessageSchema,
 } from "@ygg/protocol";
 import type {
-  AgentEvent, BoardM8TaskContext, BoardRun, CreateWorkItemRequest, LandLineRequest, LandRefusalDetails, LandWorkItemRequest, MergeFallback, MergeLineResult, Project, SessionMode, TaskFailure, TaskOutcomeCaughtBy,
+  AgentEvent, BoardM8TaskContext, BoardRun, CreateWorkItemRequest, LandLineRequest, LandRefusalDetails, LandWorkItemRequest, MergeFallback, MergeLineResult, NotReviewedCode, Project, SessionMode, TaskFailure, TaskOutcomeCaughtBy,
   ReassignWorkItemResponse, TaskCandidateRef, UpdateWorkItemCommitMessageRequest, WorkItemCommitMessage, WorkItem, WorkItemCandidate, WorkItemCheck, WorkItemMessage, WorkItemReviewVerdict, WorkItemWait,
 } from "@ygg/protocol";
 import { changedBindingRev, makeAcceptanceLand } from "../acceptance/board-evidence.js";
@@ -43,6 +43,15 @@ import { builtAbove, lineHold, passedCandidate, recordedLine, stoppedBelow, task
 
 export type TaskSignal = (tx: ProjectStateWrite, record: TaskRecord, detail: string, report?: string, readyCandidateSha?: string) => void;
 export const readyToLandDetail = "Worker finished. Integration is ready to merge";
+const notReviewedSummaries: Record<NotReviewedCode, string> = {
+  no_coordinator: "no coordinator",
+  coordinator_unavailable: "the coordinator session is unavailable",
+  coordinator_interrupted: "the coordinator was interrupted",
+  coordinator_failed: "the coordinator errored or could not start a turn",
+  review_interrupted: "the coordinator review turn was interrupted",
+  no_activity: "the coordinator stopped reporting activity",
+  no_verdict: "the coordinator gave no verdict after a reminder",
+};
 
 const closedStates = new Set(["cancelled", "discarded", "landed", "failed", "landing"]);
 const terminalStates = new Set(["cancelled", "discarded", "landed", "failed"]);
@@ -165,6 +174,9 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     // Every write recomputes the offer of a Ready Task. No other state has one.
     if (item.state !== "ready") delete item.mergeLine;
     if (item.state !== "reviewing" && "blockedBy" in item) delete item.blockedBy;
+    // A Merge that is tried and refused brings a stopped review back.
+    if (item.state === "reviewing" && record.review?.stopped) item.reviewStopped = true;
+    else if ("reviewStopped" in item) delete item.reviewStopped;
     if (item.state !== "waiting" && "wait" in item) delete (item as Partial<typeof item>).wait;
     if (patch.lastActivityAt || record.item.state !== item.state || record.workerFinished && item.state === "working") {
       delete item.stall;
@@ -385,6 +397,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       ...clearCandidate, state: "working", buildsOn, tipSha: item.tipSha ?? item.baseSha,
       mergeFirst: buildsOn && check(item.projectId, buildsOn.workItemId).item.state !== "landed" ? buildsOn.taskNumber : undefined,
       detail: buildsOn ? `Rebuilding on the updated Task #${buildsOn.taskNumber}` : "Rebuilding on the target branch",
+      attemptReason: "base",
     });
     tx.task(next);
     return next;
@@ -832,6 +845,10 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
           clearStalls(tx, latest.item);
           const integrationRepairSent = queued.some(message => message.id !== latest.integrationRepairMessageId)
             ? false : latest.integrationRepairSent;
+          // The server's repair message keeps the reason its failure gave.
+          const own = queued.filter(message => message.id !== latest.integrationRepairMessageId);
+          // A message the coordinator passes on from the person names their message. Its review findings don't.
+          const findings = latest.reworkFrom && own.every(message => message.source === "coordinator" && !message.conversationMessageId);
           tx.task(update({
             ...latest, workerFinished: false, readyAt: undefined, pendingReady: undefined,
             pendingAcceptance: undefined, acceptanceResult: undefined, acceptanceRebuild: undefined,
@@ -841,6 +858,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
             ...clearCandidate, mergeLineResult: undefined, state: "working", lastActivityAt: date(), detail: undefined,
             // Only the first turn sets it. A Task saved before this field existed has already started, and gets none.
             ...(!latest.started && { workStartedAt: date() }),
+            ...(latest.started && own.length && { attemptReason: findings ? "review" : "message" }),
           }));
           if (latest.integrationBlocked) refreshDependents(tx, latest.item);
           for (const message of queued) tx.delivery({ ...message, delivery: "delivered" });
@@ -941,6 +959,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
           ...evidence, state: paused ? "interrupted" : "queued",
           detail: !canRepair ? `Send a message to continue after addressing the check failure. ${detail}` :
             paused ? `Send a message to continue after the integration retry. ${detail}` : detail,
+          attemptReason: caughtBy === "merge_conflict" ? "base" : "checks",
         });
         tx.task(rejected);
         db.outcomes.append(rejected, date(), "failed", caughtBy);
@@ -1101,7 +1120,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     return head && await candidateLanded(project, item, head) ? head : undefined;
   }
 
-  const notReviewed = (summary: string): WorkItemReviewVerdict => ({ outcome: "not_reviewed", summary });
+  const notReviewed = (code: NotReviewedCode): WorkItemReviewVerdict =>
+    ({ outcome: "not_reviewed", code, summary: notReviewedSummaries[code] });
   const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
   const concern = (record: TaskRecord): WorkItemReviewVerdict => ({
     outcome: "concern", summary: oneLine(record.reworkFindings!.at(-1)!),
@@ -1134,10 +1154,10 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
           summary: `${record.approval.summary} (approval carried over: the Task's work is unchanged)`,
         }, true);
       } else if (!starting && !coordinator?.sessionId) {
-        scheduleReady(tx, record, notReviewed("no coordinator"), true);
+        scheduleReady(tx, record, notReviewed("no_coordinator"), true);
       } else if (!starting && coordinator?.sessionId &&
           (!sessions.connected(coordinator.sessionId) || ["error", "interrupted", "closed"].includes(coordinator.status))) {
-        scheduleReady(tx, record, notReviewed("the coordinator session is unavailable"), false);
+        scheduleReady(tx, record, notReviewed("coordinator_unavailable"), false);
       } else {
         const reviewing = update({ ...record, reworkFrom: undefined, reworkAcceptance: undefined, approval: undefined }, { state: "reviewing", detail: undefined });
         const turnId = reviewWake(project, reviewing, false);
@@ -1149,7 +1169,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   function queueAcceptance(record: TaskRecord, tree: string | undefined, revision?: number) {
     return update({ ...record, review: undefined, pendingAcceptance: { tree, revision } }, {
       state: "working", detail: revision === undefined ? "Running acceptance on the candidate" : "Checking an acceptance revision on the base",
-      ...(revision !== undefined && { reviewVerdict: undefined }),
+      ...(revision !== undefined && { reviewVerdict: undefined, attemptReason: undefined }),
       acceptance: record.item.acceptance && { ...record.item.acceptance, stalled: undefined },
     });
   }
@@ -1247,7 +1267,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     }, record.review?.tree);
     const queued = projectState.write(project.id, tx => {
       clearStalls(tx, item);
-      return tx.task(update(pending, { reviewVerdict: undefined }));
+      return tx.task(update(pending, { reviewVerdict: undefined, attemptReason: undefined }));
     });
     pump(project);
     return queued;
@@ -1370,7 +1390,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       const revised = update({
         ...endClick(supersedeReview(record), "worker_changed", "The coordinator sent the Task back to the worker."), reworkFindings, reworkTree: record.review.tree, reworkFrom: candidate,
         reworkAcceptance: record.acceptance && { result: record.acceptanceResult, rebuild: record.acceptanceRebuild },
-      }, { reworkCount: reworkFindings.length, detail: "Coordinator requested rework" });
+      }, { reworkCount: reworkFindings.length, detail: "Coordinator requested rework", attemptReason: "review" });
       db.outcomes.append(record, date(), "failed", acceptanceFailed(record) ? "acceptance" : "review");
       const item = tx.task(revised);
       queue(tx, revised, `Coordinator review of candidate ${sha} (attempt ${attempt}) requested rework. Address these findings against the Task brief:\n\n${findings}`, "coordinator");
@@ -1476,6 +1496,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
           ? { tipSha, summary: record.approval?.summary ?? reviewVerdict.summary, mergeNote: reviewVerdict.mergeNote } : undefined,
       }, {
         ...clearCandidate, mergeFallback: undefined, state: "working", detail: "Rebuilding and checking on the current target",
+        // Also an edited commit message rebuilds. Only a moved target is a reason worth telling.
+        attemptReason: newTargetSha !== undefined || item.baseBehindBy ? "base" : undefined,
       }));
     });
   }
@@ -2020,6 +2042,24 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       (item.state === "waiting" && item.wait.reason === "approval")).length;
   }
 
+  /** Told to the coordinator about a Task it created or changed, so that it doesn't call a queued one running. */
+  function schedule(projectId: string, taskId: string) {
+    const record = check(projectId, taskId);
+    const { item } = record;
+    if (item.state === "waiting") return `Not running, waiting: ${item.wait.detail}`;
+    if (active.has(taskId)) {
+      return queuedMessages(projectId, taskId).length ? "Running. It gets the message when its current turn ends." : "Running.";
+    }
+    if (item.state === "queued" || (canDispatchFollowUp(record) && hasFollowUp(record))) {
+      const max = db.project(projectId).settings.maxConcurrentTasks;
+      return occupied(projectId) < max ? "Not running yet. It starts by itself in a moment." :
+        `Queued, not running: all ${max} places for running Tasks are taken. It starts by itself when one is free.`;
+    }
+    if (item.state !== "working") return `Not running: the Task is ${item.state}.`;
+    return record.pendingReady ? "No further worker turn: it goes to Ready with your findings." :
+      "No worker turn runs: the server is building and checking it.";
+  }
+
   function pump(project: Project) {
     if (stopped) return;
     const id = project.id;
@@ -2431,7 +2471,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     for (let record of records(id)) {
       if (record.item.state !== "reviewing" || limited || changedBelow(record.item)) continue;
       let { review } = record;
-      const finish = (reason: string) => projectState.write(id, tx => scheduleReady(tx, record, notReviewed(reason), false));
+      if (review?.stopped) continue;
+      const finish = (code: NotReviewedCode) => projectState.write(id, tx => scheduleReady(tx, record, notReviewed(code), false));
       if (review && !review.sessionId && coordinator.reviewStartPending(id)) continue;
       if (review && !review.sessionId && selected?.sessionId && sessions.connected(selected.sessionId) &&
           !["error", "interrupted", "closed"].includes(selected.status)) {
@@ -2440,20 +2481,20 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         db.tasks.set(id, record.item.id, record);
       }
       if (selected?.status === "interrupted" && selected.sessionId === review?.sessionId) {
-        finish("the coordinator was interrupted");
+        finish("coordinator_interrupted");
         continue;
       }
       if (selected?.status === "error" && (!review?.sessionId || selected.sessionId === review.sessionId)) {
-        finish("the coordinator errored or could not start a turn");
+        finish("coordinator_failed");
         continue;
       }
       if (!review?.sessionId || selected?.sessionId !== review.sessionId || !sessions.connected(review.sessionId)) {
-        finish("the coordinator session is unavailable");
+        finish("coordinator_unavailable");
         continue;
       }
       const turn = db.turns.get(id, review.turnId);
       if (turn?.state === "interrupted") {
-        finish("the coordinator review turn was interrupted");
+        finish("review_interrupted");
         continue;
       }
       const running = turn?.state === "running" ? turn :
@@ -2461,7 +2502,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       const stalled = running?.state === "running" && now() - (running.stallCancelAt ?? running.lastActivityAt ?? now()) >= activityMs;
       if (turn && turn.state !== "complete" && !stalled) continue;
       if (review.nudged) {
-        finish(stalled ? "the coordinator stopped reporting activity" : "the coordinator gave no verdict after a reminder");
+        finish(stalled ? "no_activity" : "no_verdict");
       } else {
         projectState.write(id, tx => {
           const turnId = reviewWake(project, record, true);
@@ -2517,7 +2558,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   }
 
   return {
-    check, records, occupied, prepare, boardContext, queue, queuedRoute, reassign, cancel, discard, moveToBranch, rebaseRetest, land, landLine, takeBackMerge, activity, refreshWait, reconcile, watchdog, pump,
+    check, records, occupied, schedule, prepare, boardContext, queue, queuedRoute, reassign, cancel, discard, moveToBranch, rebaseRetest, land, landLine, takeBackMerge, activity, refreshWait, reconcile, watchdog, pump,
     sweepTemp,
     setWorkerCommitMessage, updateCommitMessage, runHostCheck, approveCandidate, requestRework, decideAcceptance, retryAcceptance, stageAcceptanceCheck, watchReviews, guardWorkerText, scanWorkerEvent,
     stop() {

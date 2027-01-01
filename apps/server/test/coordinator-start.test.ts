@@ -249,8 +249,9 @@ for (const [text, detail] of [
       expect(failed).toMatchObject({ coordinator: { detail }, waitingMessageIds: [failing.id, behind.id] });
       await h.start();
       expect((await h.status("idle")).waitingMessageIds).toEqual([]);
-      expect(carrying(h, failing.seq)).toHaveLength(1);
-      expect(carrying(h, behind.seq)).toHaveLength(1);
+      // Both waited when the turn began, so the failed one took both, and one start delivers both once more.
+      expect(carrying(h, failing.seq)).toHaveLength(2);
+      expect(carrying(h, behind.seq)).toEqual(carrying(h, failing.seq));
     } finally { await h.close(); }
   });
 }
@@ -411,8 +412,8 @@ sandboxTest("an older message that fails in its own turn after a newer answer is
     await releaseStartup(h);
     expect((await h.status("error")).waitingMessageIds).toEqual([older.id, omitted.id]);
     await h.start();
-    // It is older than the last answer, so it follows the briefing as its own turn again.
-    await until("second failure", () => h.prompts().filter(({ text }) => text === "fail coordinator turn").length === 2 || undefined);
+    // It is older than the last answer, so it follows the briefing again, together with the message left out of it.
+    await until("second failure", () => carrying(h, omitted.seq).length === 2 || undefined);
     expect((await h.status("error")).waitingMessageIds).toEqual([older.id, omitted.id]);
     expect(carrying(h, newest.seq)).toHaveLength(1);
   } finally { await h.close(); }
@@ -449,9 +450,8 @@ sandboxTest("a message behind a failed turn starts by itself after a restart, an
     await h.select("small");
     await h.send("Hello");
     await h.status("idle");
-    await h.send("hold at coordinator approval");
+    const failing = await h.send("fail after coordinator approval");
     const card = await until("approval", async () => (await h.history()).pendingDecisions?.[0]);
-    const failing = await h.send("fail coordinator turn");
     const behind = await h.send("Behind the failing turn");
     await h.api("POST", `${h.path}/cards/${card.id}/approval`, 200, { optionId: "allow-current" });
     expect((await h.status("error")).waitingMessageIds).toEqual([failing.id, behind.id]);
