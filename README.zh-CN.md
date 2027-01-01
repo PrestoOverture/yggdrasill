@@ -50,7 +50,9 @@
 | 适合 | 提需求、问进度、回答问题 | 看懂 agent 做了什么、正在做什么 |
 | 能做什么 | 发消息，`#n` 找任务，在卡片上审批、合并 | 在功能卡上直接下指令；打开任务面板审批、回消息、合并 |
 
-看板不用你手画。它就存在仓库里（`.yggdrasill/board.json`）：先由 agent 读代码和测试起草，之后由主 Agent 维护，颜色由测试结果和 git 改动决定。
+看板不用你手画。先由 agent 读代码和测试起草，之后由主 Agent 维护，颜色由测试结果和 git 改动决定。看板默认只留在你的电脑上；想让别的克隆也看到，就从看板的菜单里共享它，这会把 `.yggdrasill/board.json` 提交到你的分支。
+
+每合并一个任务，你的分支上只多一条普通提交：用你的 Git 名字，提交信息由 worker 按仓库的习惯写好，内容只有这个任务的改动。合并前你可以改提交信息。
 
 ![看板模式下打开任务：不离开地图就能审批、发消息、合并](docs/images/board-with-task.zh.png)
 
@@ -90,7 +92,7 @@ bun install
 bun run start
 ```
 
-打开终端打印的一次性链接（`http://127.0.0.1:4317/pair#token=…`），之后即使重启服务端，浏览器也会保持登录（Settings → Browsers 可查看和撤销）。填入本地 Git 仓库的绝对路径添加项目，选一个主 Agent（它同时会成为第一个 worker）就能开始对话。新项目里，Claude Code 和 Codex 的 worker 不弹审批，也只能改自己那份仓库副本；想逐条审批，就在 Settings → Project → Task workers 里选 Ask。
+打开终端打印的一次性链接（`http://127.0.0.1:4317/pair#token=…`），之后即使重启服务端，浏览器也会保持登录（设置 → 浏览器 可查看和撤销）。界面跟随浏览器语言，也可以在设置顶部切换。添加一个文件夹（还没有 Git 仓库的话，点一下就能创建，不会动你的文件），选一个主 Agent（它同时会成为第一个 worker）就能开始对话。新项目里，Claude Code 和 Codex 的 worker 不弹审批，也只能改自己那份仓库副本；想逐条审批，就在 设置 → 项目 → 任务 Worker 里选“询问”。
 
 开发模式：`bun run dev`（打开打印的 Vite 地址）。选项：`--port` / `YGG_PORT`（`4317`），`--data-dir` / `YGG_DATA_DIR`（`~/.yggdrasill`）。设置 `YGG_NO_FOLDER_PICKER=1` 后，添加项目时直接输入路径，不再弹出 macOS 选文件夹窗口。
 

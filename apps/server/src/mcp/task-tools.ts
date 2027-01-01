@@ -4,7 +4,7 @@ import {
   acceptanceReviseInputSchema, acceptanceReviseOutputSchema, acceptanceStatusInputSchema, acceptanceStatusOutputSchema,
   approveCandidateRequestSchema, askCoordinatorQuestionRequestSchema, askWorkItemQuestionRequestSchema,
   createWorkItemRequestSchema, messageWorkItemToolRequestSchema,
-  requestReworkRequestSchema, workItemToolTargetSchema,
+  requestReworkRequestSchema, workItemCommitMessageSchema, workItemToolTargetSchema,
 } from "@ygg/protocol";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -12,6 +12,7 @@ import { acceptancePackageContract } from "../acceptance/contract.js";
 import { autonomousWorkerEligible } from "../agents/registry.js";
 import { BoardError } from "../board/git.js";
 import { ApiError } from "../http/errors.js";
+import { commitGuidance } from "../m8/commit-messages.js";
 import { alignFirst, blockingDecision } from "../m8/alignment.js";
 import { inspectOutputLimit, inspectTimeoutMs, type InspectResult } from "../m8/inspect.js";
 import { instructionText } from "../m8/person-instructions.js";
@@ -70,6 +71,10 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine, profiles?: 
     }
 
     if (tools.kind === "worker") {
+      server.registerTool("set_commit_message", {
+        description: commitGuidance,
+        inputSchema: workItemCommitMessageSchema,
+      }, message => result(() => tools.setCommitMessage(message)));
       server.registerTool("ask_question", {
         description: "Post a question for the person. Their answer will arrive as a new Task message.",
         inputSchema: askWorkItemQuestionRequestSchema,

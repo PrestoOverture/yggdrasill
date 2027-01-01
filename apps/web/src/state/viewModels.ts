@@ -6,6 +6,7 @@ import type {
   SessionStatus,
 } from "@ygg/protocol";
 import { STRINGS, type StringsCatalog } from "../i18n/strings.js";
+import { localizeDraftServerMessage } from "./board-draft.js";
 import type { WorkspaceState } from "./workspace.js";
 
 export type PlanEntry = {
@@ -103,21 +104,47 @@ export type SessionViewModel = {
   canClose: boolean;
 };
 
-const STATUS_BADGE_MAP: Record<SessionStatus, StatusBadgeMeta> = {
-  starting: { status: "starting", label: "Starting", tone: "active" },
-  idle: { status: "idle", label: "Idle", tone: "neutral" },
-  running: { status: "running", label: "Running", tone: "active" },
-  awaiting_approval: { status: "awaiting_approval", label: "Awaiting approval", tone: "warning" },
-  error: { status: "error", label: "Error", tone: "danger" },
-  closed: { status: "closed", label: "Closed", tone: "muted" },
-  interrupted: { status: "interrupted", label: "Interrupted", tone: "warning" },
+const STATUS_BADGE_TONE_MAP: Record<SessionStatus, StatusBadgeMeta["tone"]> = {
+  starting: "active",
+  idle: "neutral",
+  running: "active",
+  awaiting_approval: "warning",
+  error: "danger",
+  closed: "muted",
+  interrupted: "warning",
 };
 
-export function getStatusBadge(status: SessionStatus, detail?: string): StatusBadgeMeta {
+export function getStatusBadge(
+  status: SessionStatus,
+  detail?: string,
+  strings: StringsCatalog = STRINGS,
+): StatusBadgeMeta {
+  const labels = strings.settings.historyStatusBadges;
   if (status === "error" && detail === "quota") {
-    return { status: "error", label: "Quota exhausted", tone: "danger" };
+    return { status: "error", label: labels.quota, tone: "danger" };
   }
-  return STATUS_BADGE_MAP[status];
+  return { status, label: labels[status], tone: STATUS_BADGE_TONE_MAP[status] };
+}
+
+export function formatHistorySessionTitle(
+  title: string,
+  strings: StringsCatalog = STRINGS,
+): string {
+  const trimmed = title.trim();
+  if (!trimmed) return strings.settings.historySessionTitleUntitled;
+  if (trimmed === "Draft board") return strings.board.empty.draftStatusTitle;
+  if (trimmed === "Project coordinator") return strings.settings.historySessionTitleCoordinator;
+  return trimmed;
+}
+
+export function formatHistoryStatusDetail(
+  detail: string,
+  strings: StringsCatalog = STRINGS,
+): string {
+  const trimmed = detail.trim();
+  if (!trimmed) return "";
+  if (trimmed === "quota") return strings.settings.historyStatusBadges.quota;
+  return localizeDraftServerMessage(trimmed);
 }
 
 export function getSessionModeControl({ mode, status }: Pick<SessionInfo, "mode" | "status">) {
@@ -606,10 +633,26 @@ export function getHistoryEventPresentation(
     };
   }
 
-  return {
-    kindCode: item.kind,
-    label: item.kind.replace("_", " "),
-  };
+  switch (item.kind) {
+    case "agent_message":
+      return { kindCode: item.kind, label: STRINGS.settings.historyEventAgentMessage };
+    case "agent_thought":
+      return { kindCode: item.kind, label: STRINGS.settings.historyEventAgentThought };
+    case "tool_call":
+      return { kindCode: item.kind, label: STRINGS.settings.historyEventToolCall };
+    case "approval":
+      return { kindCode: item.kind, label: STRINGS.settings.historyEventApproval };
+    case "turn_end":
+      return { kindCode: item.kind, label: STRINGS.settings.historyEventTurnEnd };
+    case "status_notice":
+      return { kindCode: item.kind, label: STRINGS.settings.historyEventStatusNotice };
+    case "plan":
+      return { kindCode: item.kind, label: STRINGS.settings.historyEventPlan };
+    case "subagent":
+      return { kindCode: item.kind, label: STRINGS.settings.historyEventSubagent };
+    case "error":
+      return { kindCode: item.kind, label: STRINGS.settings.historyEventError };
+  }
 }
 
 export function isHistoryBriefingEvent(presentation: HistoryEventPresentation): boolean {

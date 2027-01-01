@@ -6,7 +6,7 @@ import {
   conversationMessageEntrySchema, pendingDecisionEntrySchema, projectConversationSchema, projectSettingsSchema,
   taskRoutedCardSchema,
 } from "./project-conversation.js";
-import { gitShaSchema, taskOutcomeSchema, workItemMessageSchema, workItemSchema } from "./work-items.js";
+import { commitIdentitySchema, gitShaSchema, taskOutcomeSchema, workItemCommitMessageSchema, workItemMessageSchema, workItemSchema } from "./work-items.js";
 
 const id = z.string().min(1);
 const messageText = z.string().refine(text => text.trim().length > 0, "Enter a message");
@@ -114,6 +114,9 @@ export const workItemListResponseSchema = z.object({ ...revision, workItems: z.a
 export const taskOutcomesResponseSchema = z.object({ outcomes: z.array(taskOutcomeSchema) });
 
 export const workItemDetailResponseSchema = z.object({
+  /** Actual range for a pre-upgrade candidate. New candidates carry workItem.commit instead. */
+  legacyCommits: z.array(z.object({ sha: gitShaSchema, subject: z.string(), author: commitIdentitySchema })).optional(),
+  legacyBoardChanged: z.boolean().optional(),
   ...revision,
   workItem: workItemSchema,
   messages: z.array(workItemMessageSchema),
@@ -128,6 +131,10 @@ export const reassignWorkItemRequestSchema = z.union([
 ]);
 export const reassignWorkItemResponseSchema = conversationCardEntrySchema.extend({ card: taskRoutedCardSchema });
 export const rebaseWorkItemRequestSchema = z.strictObject({ candidateSha: gitShaSchema });
+/** POST /tasks/:taskId/commit-message returns the rebuilding WorkItem (202). A later Merge needs a new click. */
+export const updateWorkItemCommitMessageRequestSchema = workItemCommitMessageSchema.extend({ candidateSha: gitShaSchema });
+export type UpdateWorkItemCommitMessageRequest = z.infer<typeof updateWorkItemCommitMessageRequestSchema>;
+
 export const runWorkItemHostCheckRequestSchema = z.strictObject({ candidateSha: gitShaSchema });
 export const landWorkItemRequestSchema = rebaseWorkItemRequestSchema.extend({
   confirmChecksUnavailable: z.literal(true).optional(),
@@ -164,6 +171,11 @@ export const workItemCandidateChangedSchema = apiErrorSchema.extend({
   code: z.literal("candidate_changed"),
   candidateSha: gitShaSchema.nullable(),
 });
+
+export const updateWorkItemCommitMessageRefusedSchema = z.union([
+  workItemCandidateChangedSchema,
+  apiErrorSchema.extend({ code: z.enum(["task_not_ready", "queued_follow_up", "host_check_running", "private_commit_message"]) }),
+]);
 
 // Coordinator create_task arguments. Profile and dependency lookup is server-owned.
 export const createWorkItemRequestSchema = z.strictObject({

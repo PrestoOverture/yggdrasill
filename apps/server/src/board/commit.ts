@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { boardFile, boardPath, isMissing } from "./files.js";
 import { BoardError, repositoryEnv, gitLine, withGitProcess } from "./git.js";
-import { boardPosition, boardRef, checkoutBranch, optionalTip, snapshotTrailer } from "./ref.js";
+import { boardPosition, boardRef, checkoutBranch, optionalTip } from "./ref.js";
 
 const progressMarkers = ["rebase-merge", "rebase-apply", "MERGE_HEAD"];
 
@@ -97,7 +97,7 @@ export async function saveBoard(write: Write, edit: { source: string; summary: s
     `verify refs/heads/${branch} ${head || zero}\noption no-deref\nupdate ${ref} ${commit} ${sha || zero}\n`, undefined, authorize);
 }
 
-export async function publicationCommit({ root, head, sha, position }: Write) {
+export async function publicationCommit({ root, head, position }: Write) {
   const tree = await withBoard(root, head, position.refBlob);
-  return plumbing(root, ["commit-tree", tree, "-p", head, "-m", "Publish Board edits", "-m", snapshotTrailer(sha)]);
+  return plumbing(root, ["commit-tree", tree, "-p", head, "-m", "Publish Board edits"]);
 }

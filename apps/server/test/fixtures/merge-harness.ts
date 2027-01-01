@@ -184,6 +184,12 @@ async function harness(files: Record<string, string>) {
         const { id, candidateSha } = await server.task(number);
         return workItemSchema.parse(await done("POST", `${base}/tasks/${id}/land`, 202, { candidateSha, ...confirm }));
       },
+      async host(number: number) {
+        const { id, candidateSha } = await server.task(number);
+        return request("POST", `${base}/tasks/${id}/host-check`, { candidateSha });
+      },
+      editMessage: async (number: number, body: unknown) =>
+        request("POST", `${base}/tasks/${(await server.task(number)).id}/commit-message`, body),
       takeBack: async (number: number) => request("POST", `${base}/tasks/${(await server.task(number)).id}/land/take-back`),
       retest: async (number: number) => {
         const { id, candidateSha } = await server.task(number);

@@ -32,6 +32,7 @@ export type AcceptanceLandRecord = {
   commit: string;
   candidateSha: string;
   targetSha: string;
+  boardRefSha?: string;
   workItemId: string;
   packageId: string;
   version: number;
@@ -174,7 +175,7 @@ export async function makeAcceptanceLand(root: string, board: Board | undefined 
   const affectedPaths = Object.fromEntries(affected.filter(entry => entry !== undefined));
   return {
     id: `acceptance-land-${integrationId}`, source: "acceptance", kind: "land", commit, candidateSha: commit,
-    targetSha, workItemId: item.id, packageId: version.packageId, version: version.version,
+    targetSha, boardRefSha: item.boardRefSha, workItemId: item.id, packageId: version.packageId, version: version.version,
     isolation: version.isolation, at: item.updatedAt, anchors, concern, affectedPaths, withheld,
     ...(version.privateReport.frozen && { frozenBindingRev: version.privateReport.frozen.rev }),
     ...(unanchored.length && { unanchored }),

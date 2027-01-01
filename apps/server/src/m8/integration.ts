@@ -1,18 +1,19 @@
 import {
-  DEFAULT_TEST_TIMEOUT_SEC, MAX_CHANGED_TEST_FILES, type Board, type Project, type WorkItem, type WorkItemCandidate, type WorkItemCheck,
+  DEFAULT_TEST_TIMEOUT_SEC, MAX_CHANGED_TEST_FILES, type Board, type Project, type WorkItemCommitMessage, type WorkItem, type WorkItemCandidate, type WorkItemCheck,
   type WorkItemCheckSetup, type WorkItemHostCheck,
 } from "@ygg/protocol";
 import { lstat, mkdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { boardDir, boardPath, committedBoard, within } from "../board/files.js";
-import { boardFile, boardPosition, boardRef, optionalTip, snapshotTrailer } from "../board/ref.js";
+import { boardFile, boardPosition, boardRef, optionalTip } from "../board/ref.js";
 import { BoardError, git, gitFields, gitLine, openRepository, repositoryEnv } from "../board/git.js";
 import { validateReport, type JUnitCase } from "../board/junit.js";
 import { readChangedReport, reportStamp, runCommand } from "../board/run.js";
 import { ApiError } from "../http/errors.js";
 import { createIntegrationWorktree, discardSnapshotWorktree } from "../orchestration/worktrees.js";
-import { mergeSubject, mergeTrailers } from "./commit-messages.js";
+import { commitIdentity, reserveCandidate } from "./candidate-record.js";
+import { commitText, pathSubject } from "./commit-messages.js";
 import { confine, scratchEnvironment } from "./confinement.js";
 import { candidateDiffEvidence, isTestPath } from "./diff-flags.js";
 import { setupCache, type SetupCacheOptions } from "./setup-cache.js";
@@ -133,8 +134,7 @@ export async function buildControl(project: Project, attempt: string, base: stri
   includeBoard = false) {
   signal.throwIfAborted();
   const { path } = await createIntegrationWorktree(project.path, `${attempt}-control`, base);
-  // Carry the server-pinned Board too. A runner may read its own configuration
-  // from the file, so the control and candidate need identical Board bytes.
+  // Only legacy candidates can carry a published Board different from their target.
   const paths = (await changedPaths(path, base, head)).filter(file => isTestPath(file) || (includeBoard && file === boardFile));
   if (!paths.length) return { path, sha: base };
   signal.throwIfAborted();
@@ -154,7 +154,8 @@ export async function buildControl(project: Project, attempt: string, base: stri
   return { path, sha };
 }
 
-export async function buildCandidate(project: Project, item: WorkItem, attempt: string, dataDir: string, signal: AbortSignal) {
+export async function buildCandidate(project: Project, item: WorkItem, attempt: string, dataDir: string, signal: AbortSignal,
+  message?: WorkItemCommitMessage, redact: (text: string) => string = text => text) {
   const { baseSha, tipSha } = item;
   if (!baseSha || !tipSha) throw new Error("Missing committed worker evidence");
   const targetSha = await targetTip(project, item);
@@ -186,15 +187,22 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
     regeneration = `Regenerated ${files.length === 1 ? "lockfile" : "lockfiles"} from merged manifests (${names}).`;
   }
 
-  if (position?.refBlob) {
-    // Only the server can supply this blob. The worker never selects the check command.
-    await git(path, ...gitOptions, "update-index", "--add", "--cacheinfo", `100644,${position.refBlob},${boardFile}`);
+  // A pin supplies settings and evidence only. Even a pre-upgrade worker or a
+  // merge driver cannot publish, remove or change the branch's Board.
+  if (await git(path, "diff", "--cached", "--name-only", "--no-renames", targetSha, "--", boardFile)) {
+    await git(path, ...gitOptions, "restore", "--staged", `--source=${targetSha}`, "--", boardFile);
   }
   const tree = await gitLine(path, "write-tree");
-  const mergeHead = await gitLine(path, "rev-parse", "--verify", "MERGE_HEAD").catch(() => undefined);
-  const candidateSha = await gitLine(path, ...gitOptions, "commit-tree", tree, "-p", targetSha,
-    ...(mergeHead ? ["-p", tipSha] : []), "-m", mergeSubject(item),
-    ...(regeneration ? ["-m", regeneration] : []), "-m", mergeTrailers(item, attempt, ...(sha ? [snapshotTrailer(sha)] : [])));
+  const identity = await commitIdentity(project.path);
+  const { author, committer, identityFallback, signingRequested } = identity;
+  const commit = {
+    ...(message ?? { subject: pathSubject(await changedPaths(path, targetSha, tree), redact) }),
+    author: { name: redact(author.name), email: redact(author.email) },
+    committer: { name: redact(committer.name), email: redact(committer.email) },
+    identityFallback, signingRequested,
+  };
+  const { candidateSha, recordSha } = await reserveCandidate(project.path,
+    { task: item.id, attempt, tree, targetSha, tipSha, boardRefSha }, commitText(commit), identity);
   if (regeneration) {
     // Discard all installer side effects, including ignored files, before normal setup and checks.
     await discardSnapshotWorktree(project.path, `integration-${attempt}`);
@@ -204,11 +212,10 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
   }
   const [stat, { diffFlags, changedTestFiles }] = await Promise.all([
     gitLine(path, "diff", "--shortstat", "--no-ext-diff", "--no-textconv", targetSha, candidateSha, "--"),
-    candidateDiffEvidence(path, targetSha, candidateSha, { boardIsEntryPoint: !position?.refBlob }),
+    candidateDiffEvidence(path, targetSha, candidateSha),
   ]);
-  await git(path, ...gitOptions, "update-ref", `refs/yggdrasill/candidates/${item.id}/${candidateSha}`, candidateSha);
-  return { path, tree, check, withoutConflict: !regeneration,
-    evidence: { baseSha, tipSha, targetSha, boardRefSha, boardRev: board?.rev, candidateSha,
+  return { path, tree, check, recordSha, withoutConflict: !regeneration,
+    evidence: { commit, baseSha, tipSha, targetSha, boardRefSha, boardRev: board?.rev, candidateSha,
       diffStat: [stat.trim(), regeneration].filter(Boolean).join("\n"), diffFlags,
       changedTestFiles: changedTestFiles.sort().slice(0, MAX_CHANGED_TEST_FILES) } };
 }

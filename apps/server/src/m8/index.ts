@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type {
   AgentEvent, AskCoordinatorQuestionRequest, ConversationHistoryQuery, ConversationMessageEntry, CreateWorkItemRequest, EventEnvelope,
-  Project, ReassignWorkItemRequest, SendConversationMessageRequest, UpdateProjectSettingsRequest,
+  Project, ReassignWorkItemRequest, SendConversationMessageRequest, UpdateProjectSettingsRequest, WorkItemCommitMessage,
 } from "@ygg/protocol";
 import { DEFAULT_CONVERSATION_PAGE_SIZE, parseTaskAddress, toolKindSchema } from "@ygg/protocol";
 import { DockerContainerEngine } from "../acceptance/docker.js";
@@ -494,6 +494,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       }
       if (role === "task-worker") {
         return { kind: "worker" as const,
+          setCommitMessage: (message: WorkItemCommitMessage) => tasks.setWorkerCommitMessage(id, sessionId, message),
           ask(text: string) {
             const record = tasks.fromSession(id, sessionId);
             if (!record?.activeDelivery) throw new ApiError(409, "A worker question requires an active Task turn");

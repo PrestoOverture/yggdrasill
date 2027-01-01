@@ -7,6 +7,7 @@ import { bodyHash, testTemplates } from "./body-hash.js";
 import { boardFile, committedBoard, reportFile } from "./files.js";
 import { git, gitFields, gitLine, isBoardMetadataPath, parsePorcelainDirtyFiles, readCommittedSource } from "./git.js";
 import { boundTestMatcher, testTemplateMatcher } from "./junit.js";
+import { currentBoardRef } from "./ref.js";
 import { matchFeaturesByPaths } from "./pathspecs.js";
 import { acceptanceAnchorMatches, type AcceptanceDiagnosticRecord, type AcceptanceLandRecord } from "../acceptance/board-evidence.js";
 
@@ -25,6 +26,7 @@ type RevertVerificationRecord = Omit<FalsificationRecord, "cases"> & {
   source: "revert";
   workItemId?: string;
   candidateSha: string;
+  boardRefSha?: string;
   cases: (FalsificationCase & { bodyHash?: string })[];
   observations: SampleObservation[];
 };
@@ -185,14 +187,29 @@ export function boardVerificationReader(root: string, head: string, runs: BoardR
     }
     return board;
   }
-  function boardsSince(commit: string) {
-    let check = boardChanges.get(commit);
+  let liveBoard: ReturnType<typeof currentBoardRef> | undefined;
+  function boardsBetween(from: string, to: string) {
+    const key = `${from}..${to}`;
+    let check = boardChanges.get(key);
     if (!check) {
-      check = gitLine(root, "log", "--first-parent", "--format=%H", `${commit}..${head}`, "--", boardFile)
+      check = gitLine(root, "log", "--first-parent", "--format=%H", key, "--", boardFile)
         .then(output => Promise.all(output.split("\n").filter(Boolean).reverse().map(boardAt)));
-      boardChanges.set(commit, check);
+      boardChanges.set(key, check);
     }
     return check;
+  }
+
+  // An edit followed by a reversal still changes a binding. Inspect local
+  // revisions since the pin as well as hand commits since landing. A deletion
+  // ends sharing without changing the bindings in the local Board.
+  async function boardsSince({ commit, boardRefSha }: RevertVerificationRecord | AcceptanceLandRecord) {
+    const published = (await changedSince(commit)).includes(boardFile) ? await boardsBetween(commit, head) : [];
+    if (!boardRefSha) return published;
+    liveBoard ??= currentBoardRef(root);
+    const { sha } = await liveBoard;
+    if (!sha) return published;
+    const local = sha !== boardRefSha && await isAncestor(boardRefSha, sha) ? await boardsBetween(boardRefSha, sha) : [];
+    return [...published.filter(board => board !== undefined), ...local];
   }
   let dirty: Promise<string[]> | undefined;
   const pathChanges = new Map<string, Promise<boolean>>();
@@ -234,7 +251,7 @@ export function boardVerificationReader(root: string, head: string, runs: BoardR
       verification: { ...provenance, state: "changed_since", reason }, status: "stale", reasons: [code], runCommit: land.commit,
     });
     if (!acceptanceAnchorMatches(feature, anchor) || (anchor.bodyHash && hash !== anchor.bodyHash) ||
-        (await changedSince(land.commit)).includes(boardFile) && (await boardsSince(land.commit)).some(board => {
+        (await boardsSince(land)).some(board => {
           const atCommit = board?.features.find(candidate => candidate.id === feature.id);
           return !atCommit || !acceptanceAnchorMatches(atCommit, anchor);
         })) {
@@ -350,8 +367,8 @@ export function boardVerificationReader(root: string, head: string, runs: BoardR
     return { source, commit, candidateSha, workItemId, state: "changed_since",
       reason: "The verification commit is outside the current history" };
 
-    async function bindingChanged(commit: string, boardChanged: boolean, caseFallback: boolean) {
-      const boards = boardChanged ? await boardsSince(commit) : [];
+    async function bindingChanged(record: RevertVerificationRecord, caseFallback: boolean) {
+      const boards = await boardsSince(record);
       if (!caseFallback) return boards.some(board => {
         const feature = board?.features.find(feature => feature.id === featureId);
         const bound = feature?.samples.find(sample => sample.id === sampleId)?.test;
@@ -362,7 +379,7 @@ export function boardVerificationReader(root: string, head: string, runs: BoardR
       // they must agree with the current Board throughout the remaining history.
       let sawFeature = false;
       let sawBinding = false;
-      for (const board of [await boardAt(commit), ...boards]) {
+      for (const board of [await boardAt(record.boardRefSha ?? record.commit), ...boards]) {
         if (board === null) return true;
         const feature = board?.features.find(feature => feature.id === featureId);
         const bound = feature?.samples.find(sample => sample.id === sampleId)?.test;
@@ -382,19 +399,18 @@ export function boardVerificationReader(root: string, head: string, runs: BoardR
       }
       const state = observationState(record, observation);
       if (state.state !== "verified") {
-        if (caseFallback && !observation.bodyHash && await bindingChanged(record.commit, record.commit !== head, true)) {
+        if (caseFallback && !observation.bodyHash && await bindingChanged(record, true)) {
           return expired("The test binding or feature paths changed");
         }
         return { ...provenance, ...state };
       }
       if (currentHash !== observation.bodyHash) return expired("The bound test body changed");
 
-      const changed = await changedSince(record.commit);
       if (await relevantChanges(record.commit, paths, file)) {
         return expired("The feature paths or bound test file changed");
       }
       if (await proofBlockedByLand(featureId, record.commit)) return expired("A later merge withheld verification");
-      if (await bindingChanged(record.commit, changed.includes(boardFile), caseFallback)) {
+      if (await bindingChanged(record, caseFallback)) {
         return expired("The test binding or feature paths changed");
       }
 
