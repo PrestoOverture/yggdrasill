@@ -12,6 +12,7 @@ import type {
   ProjectCoordinator,
   PublicProfile,
   TaskActivity,
+  TaskStep,
   ToolKind,
   TaskOutcome,
   WorkItem,
@@ -34,9 +35,11 @@ import {
   getActiveMergeRebuild,
   getActiveMergeRefusal,
   getReviewApprovalBlockerCardId,
+  isCoordinatorHandledWorkItem,
   type ActiveMergeRebuild,
   type ActiveMergeRefusal,
 } from "./m8-tasks.js";
+import { formatCoordinatorLiveBarText } from "./m8-coordinator.js";
 import { derivePendingDecisionsFromEntries } from "./m8-store.js";
 import {
   resolveTaskWorkerMark,
@@ -44,10 +47,11 @@ import {
 } from "./worker-mark.js";
 import { questionAnswerText, questionCardText } from "./task-confirmation.js";
 import {
-  formatTaskActivity,
-  isKnownTaskActivity,
+  formatTaskActivityParts,
   isTaskWorkerRunning,
+  normalizeTaskActivityValue,
   type TaskActivityByWorkItem,
+  type TaskActivityValue,
 } from "./task-activity.js";
 import { stripCheckOutput } from "./terminal-text.js";
 import {
@@ -138,6 +142,11 @@ export type TaskRowViewModel = {
   statusLabel: string;
   activity: TaskActivity | null;
   activityLabel: string | null;
+  changedFiles: number | null;
+  changedFilesLabel: string | null;
+  lastStepKind: TaskStep["kind"] | null;
+  lastStepLabel: string | null;
+  activitySummary: string | null;
   needsYouKind: TaskRowNeedsYouKind;
   needsYouLabel: string | null;
   animated: boolean;
@@ -192,6 +201,7 @@ export type ConversationTimelineItem =
       seq: number;
       entry: ConversationMessageEntry;
       routedChip: RoutedChipViewModel | null;
+      routedChips: readonly RoutedChipViewModel[];
     }
   | {
       kind: "task_row";
@@ -486,6 +496,7 @@ export function isLiveWorkItemForTimer(
   pendingDecisions: readonly PendingDecisionEntry[] = [],
 ): boolean {
   if (item.stall) return true;
+  if (isCoordinatorHandledWorkItem(item)) return true;
   if (item.state === "working" || item.state === "reviewing" || item.state === "landing") {
     return true;
   }
@@ -496,21 +507,53 @@ export function isLiveWorkItemForTimer(
 }
 
 /**
- * Chooses a single shared clock interval for all visible Task rows:
- * - 1 s while any live elapsed timer is under a minute (seconds ticking live)
- * - 15 s when live timers exist and all are at least a minute old
+ * Chooses a single shared clock interval for all visible Task rows and coordinator live bar:
+ * - 1 s while any live elapsed timer is under a minute, any running Task shows live activity
+ *   with ticking seconds (elapsed < 10m or recent lastStep), or the coordinator's active turn
+ *   displays seconds
+ * - 15 s when live timers exist and all are longer than the fast-tick window
  * - 30 s when only finished rows show relative completion times ("just now" -> "1m ago" ...)
- * - `null` when no timed Task rows exist (e.g. empty or only queued/dependency-waiting rows)
+ * - `null` when no timed rows or active coordinator turn exist
  */
 export function resolveTaskRowClockIntervalMs(params: {
   workItems: readonly WorkItem[];
   pendingDecisions?: readonly PendingDecisionEntry[];
   acceptanceChecks?: ProjectConversation["acceptanceChecks"];
+  coordinator?: ProjectCoordinator | null;
+  taskActivities?: TaskActivityByWorkItem | null;
   nowMs: number;
 }): number | null {
-  const { workItems, pendingDecisions = [], acceptanceChecks = [], nowMs } = params;
+  const {
+    workItems,
+    pendingDecisions = [],
+    acceptanceChecks = [],
+    coordinator = null,
+    taskActivities = null,
+    nowMs,
+  } = params;
   let hasLiveSlow = false;
   let hasFinishedRelative = false;
+
+  if (coordinator?.status === "running" && coordinator.activity) {
+    const turnStartMs = coordinator.activity.turnStartedAt
+      ? Date.parse(coordinator.activity.turnStartedAt)
+      : Number.NaN;
+    if (Number.isFinite(turnStartMs) && Number.isFinite(nowMs)) {
+      if (nowMs - turnStartMs < 10 * 60_000) {
+        return CLOCK_TICK_LIVE_FAST_MS;
+      }
+      hasLiveSlow = true;
+    }
+    const lastStepMs = coordinator.activity.lastStep?.at
+      ? Date.parse(coordinator.activity.lastStep.at)
+      : Number.NaN;
+    if (Number.isFinite(lastStepMs) && Number.isFinite(nowMs)) {
+      if (nowMs - lastStepMs < 60_000) {
+        return CLOCK_TICK_LIVE_FAST_MS;
+      }
+      hasLiveSlow = true;
+    }
+  }
 
   for (const check of acceptanceChecks) {
     const startMs = Date.parse(check.since);
@@ -527,6 +570,16 @@ export function resolveTaskRowClockIntervalMs(params: {
       const startMs = Date.parse(item.createdAt);
       if (Number.isFinite(startMs) && Number.isFinite(nowMs) && nowMs - startMs < 60_000) {
         return CLOCK_TICK_LIVE_FAST_MS;
+      }
+      const act = normalizeTaskActivityValue(taskActivities?.get(item.id));
+      if (act && isTaskWorkerRunning(item)) {
+        if (Number.isFinite(startMs) && Number.isFinite(nowMs) && nowMs - startMs < 10 * 60_000) {
+          return CLOCK_TICK_LIVE_FAST_MS;
+        }
+        const stepMs = act.lastStep?.at ? Date.parse(act.lastStep.at) : Number.NaN;
+        if (Number.isFinite(stepMs) && Number.isFinite(nowMs) && nowMs - stepMs < 60_000) {
+          return CLOCK_TICK_LIVE_FAST_MS;
+        }
       }
       hasLiveSlow = true;
       continue;
@@ -1358,7 +1411,7 @@ export function deriveTaskRowViewModel(params: {
   /** From `reviewLimitText`: shown for a Task whose review waits for the usage limit. */
   reviewLimit?: string | null;
   /** Live worker activity from `m8_task_activity` (shown only while the worker runs). */
-  taskActivity?: TaskActivity | string | null;
+  taskActivity?: TaskActivityValue | string | null;
   nowMs?: number;
   strings?: StringsCatalog;
 }): TaskRowViewModel {
@@ -1489,6 +1542,10 @@ export function deriveTaskRowViewModel(params: {
   } else if (state === "landed") {
     tone = "merged";
     statusLabel = strings.legibility.states.merged;
+  } else if (isCoordinatorHandledWorkItem(item)) {
+    tone = "working";
+    statusLabel = strings.legibility.states.coordinatorHandling;
+    animated = !disconnected;
   } else if (state === "failed") {
     tone = "failed";
     statusLabel = failureOneLine ?? strings.legibility.states.failed;
@@ -1535,15 +1592,25 @@ export function deriveTaskRowViewModel(params: {
   const checkedAgain = state === "working" && !activeStall && isCheckedAgain(item);
   if (checkedAgain) statusLabel = strings.mergeWait.checkedAgain;
 
-  const candidateActivity = isKnownTaskActivity(taskActivity) ? taskActivity : null;
-  const activity =
+  const candidateActivity = normalizeTaskActivityValue(taskActivity);
+  const activeSnapshot =
     candidateActivity !== null &&
     needsYouKind === null &&
     reviewBlockedByCardId === null &&
     (item ? isTaskWorkerRunning(item) : state === "working")
       ? candidateActivity
       : null;
-  const activityLabel = formatTaskActivity(activity, strings);
+  const activityParts = formatTaskActivityParts(activeSnapshot, {
+    nowMs,
+    localeOrStrings: strings,
+  });
+  const activity = activityParts?.activity ?? null;
+  const activityLabel = activityParts?.activityLabel ?? null;
+  const changedFiles = activityParts?.changedFiles ?? null;
+  const changedFilesLabel = activityParts?.changedFilesLabel ?? null;
+  const lastStepKind = activityParts?.lastStepKind ?? null;
+  const lastStepLabel = activityParts?.lastStepLabel ?? null;
+  const activitySummary = activityParts?.summary ?? null;
 
   let timeKind: TaskRowTimeKind = null;
   let elapsedLabel: string | null = null;
@@ -1601,6 +1668,9 @@ export function deriveTaskRowViewModel(params: {
   });
 
   const tooltipParts = [strings.legibility.taskNumberTitle(taskNumber, title), statusLabel];
+  if (activitySummary) {
+    tooltipParts.push(activitySummary);
+  }
   if (secondaryDurationNote) {
     tooltipParts.push(secondaryDurationNote);
   }
@@ -1620,6 +1690,11 @@ export function deriveTaskRowViewModel(params: {
     statusLabel,
     activity,
     activityLabel,
+    changedFiles,
+    changedFilesLabel,
+    lastStepKind,
+    lastStepLabel,
+    activitySummary,
     needsYouKind,
     needsYouLabel,
     animated,
@@ -1632,7 +1707,7 @@ export function deriveTaskRowViewModel(params: {
     attempt,
     showAttempt,
     attemptLabel,
-    canContinue: state === "interrupted" && !item?.hostCheckRunning,
+    canContinue: state === "interrupted" && !item?.hostCheckRunning && !item?.coordinatorHandles,
     canMerge: state === "ready" && !pendingMerge,
     buildsOn: getTaskBuildsOnDisplay(item),
     mergeFirst: item?.mergeFirst ?? null,
@@ -1732,7 +1807,8 @@ export function buildConversationTimeline(params: {
   // Pass 1: group lifecycle cards by workItemId and locate the anchor entry id per Task
   const lifecycleByWorkItem = new Map<string, ConversationCard[]>();
   const anchorEntryIdByWorkItem = new Map<string, string>();
-  const routedByMessageId = new Map<string, RoutedChipViewModel>();
+  const routedByMessageId = new Map<string, RoutedChipViewModel[]>();
+  const routedByEntryId = new Map<string, RoutedChipViewModel>();
   const entriesById = new Map(entries.map(entry => [entry.id, entry] as const));
   const answerMessageByQuestionCardId = new Map<string, ConversationMessageEntry>();
   const absorbedAnswerEntryIds = new Set<string>();
@@ -1761,7 +1837,7 @@ export function buildConversationTimeline(params: {
       const routedItem = workItemsById.get(card.workItemId);
       const title = routedItem?.title ?? strings.legibility.shortNumber(card.taskNumber);
       const isDuplicate = (titleCounts.get(title.trim().toLowerCase()) ?? 0) > 1;
-      routedByMessageId.set(card.messageId, {
+      const chip: RoutedChipViewModel = {
         entryId: entry.id,
         workItemId: card.workItemId,
         taskNumber: card.taskNumber,
@@ -1771,7 +1847,14 @@ export function buildConversationTimeline(params: {
         ...(card.source ? { source: card.source } : {}),
         previousWorkItemId: card.previousWorkItemId,
         ...(card.reassignedTo ? { reassignedTo: card.reassignedTo } : {}),
-      });
+      };
+      routedByEntryId.set(entry.id, chip);
+      const existing = routedByMessageId.get(card.messageId);
+      if (existing) {
+        existing.push(chip);
+      } else {
+        routedByMessageId.set(card.messageId, [chip]);
+      }
     }
   }
 
@@ -1800,12 +1883,14 @@ export function buildConversationTimeline(params: {
       if (absorbedAnswerEntryIds.has(entry.id)) {
         continue;
       }
+      const routedChips = routedByMessageId.get(entry.id) ?? [];
       items.push({
         kind: "message",
         id: entry.id,
         seq: entry.seq,
         entry,
-        routedChip: routedByMessageId.get(entry.id) ?? null,
+        routedChip: routedChips[0] ?? null,
+        routedChips,
       });
       continue;
     }
@@ -1868,8 +1953,8 @@ export function buildConversationTimeline(params: {
     if (card.kind === "task_routed") {
       // Attached to its user message when present on the page; otherwise keep an inline chip
       if (!entriesById.has(card.messageId)) {
-        const chip = routedByMessageId.get(card.messageId);
-        if (chip && chip.entryId === entry.id) {
+        const chip = routedByEntryId.get(entry.id);
+        if (chip) {
           items.push({
             kind: "routed_chip",
             id: entry.id,
@@ -2038,7 +2123,12 @@ export function buildLiveBarViewModel(params: {
 
   let fallbackWaitingWithoutCard = 0;
   for (const item of workItems) {
-    if (item.state === "working" || item.state === "reviewing" || item.state === "landing") {
+    if (
+      item.state === "working" ||
+      item.state === "reviewing" ||
+      item.state === "landing" ||
+      isCoordinatorHandledWorkItem(item)
+    ) {
       workingCount += 1;
     } else if (item.state === "ready") {
       if (!item.pendingMerge) readyCount += 1;
@@ -2066,27 +2156,15 @@ export function buildLiveBarViewModel(params: {
   if (disconnected) {
     activityText = strings.legibility.reconnectingLastKnown;
     activityAnimated = false;
-  } else if (coordinator?.status === "running") {
-    if (coordinator.activity?.kind === "tool") {
-      const toolLabel =
-        formatToolKindLabel(coordinator.activity.toolKind, strings) ??
-        strings.toolKinds.other;
-      activityText = strings.coordinatorActivity.usingTool(toolLabel);
-      activityAnimated = true;
-    } else {
-      activityText = strings.coordinatorActivity.thinking;
-      activityAnimated = true;
-    }
-  } else if (canStop) {
-    if (coordinator?.status === "starting") {
-      activityText = strings.coordinatorActivity.starting;
-      activityAnimated = true;
-    } else if (coordinator?.status === "awaiting_approval") {
-      activityText = strings.coordinatorActivity.awaitingApproval;
-      activityAnimated = false;
-    } else {
-      activityText = strings.coordinatorActivity.thinking;
-      activityAnimated = true;
+  } else {
+    const liveActivity = formatCoordinatorLiveBarText(coordinator, {
+      nowMs,
+      canStop,
+      strings,
+    });
+    if (liveActivity) {
+      activityText = liveActivity.text;
+      activityAnimated = liveActivity.animated;
     }
   }
 

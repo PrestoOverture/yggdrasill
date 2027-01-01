@@ -30,6 +30,7 @@ import {
 } from "../api/client.js";
 import type { LandConfirmationRequired, M8Client } from "../api/m8-client.js";
 import type { LandConfirmOptions } from "./m8-checks.js";
+import { isCoordinatorHandledWorkItem } from "./m8-tasks.js";
 import { isFeatureActivelyWorking, isWorkingRefRunning } from "./board-filters.js";
 import { computeBackoffMs } from "./reconnect.js";
 
@@ -638,6 +639,7 @@ export function buildL0WorkingTasks(
     .sort((a, b) => a.entry.task.number - b.entry.task.number)
     .map(({ entry, featureIds, executing, blockedBy }) => {
       const live = workItemsById?.get(entry.task.workItemId);
+      const coordinatorHandled = isCoordinatorHandledWorkItem(live);
       const stateCode: L0WorkingTaskViewModel["stateCode"] =
         live?.state === "reviewing"
           ? "reviewing"
@@ -646,7 +648,9 @@ export function buildL0WorkingTasks(
             : blockedBy
               ? "reviewing"
               : "working";
-      const stateText = strings.task.status[stateCode];
+      const stateText = coordinatorHandled
+        ? strings.task.status.coordinatorHandling
+        : strings.task.status[stateCode];
       const features = resolveBoardFeatureLinks(scene, featureIds);
       const visibleFeatures = features.slice(0, L0_WORKING_TASK_MAX_FEATURES);
       const moreFeaturesCount = Math.max(0, features.length - visibleFeatures.length);
@@ -883,7 +887,7 @@ export function buildBoardInterruptedTasks(params: {
 
   if (workItemsById) {
     for (const item of workItemsById.values()) {
-      if (item.state !== "interrupted" || item.hostCheckRunning) continue;
+      if (item.state !== "interrupted" || item.hostCheckRunning || item.coordinatorHandles) continue;
       byId.set(item.id, {
         workItemId: item.id,
         number: item.number,
@@ -904,7 +908,7 @@ export function buildBoardInterruptedTasks(params: {
     if (problem.kind !== "parked_task" || !problem.task) continue;
     const id = problem.task.workItemId;
     const live = workItemsById?.get(id);
-    if (live && live.state !== "interrupted") continue;
+    if (live && (live.state !== "interrupted" || live.coordinatorHandles)) continue;
     const existing = byId.get(id);
     if (existing) {
       for (const fid of problem.featureIds) {

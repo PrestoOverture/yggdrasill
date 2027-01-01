@@ -1852,13 +1852,13 @@ describe("Settings -> Agents and no-picker project open (23.3)", () => {
       landedAt: "2026-12-13T06:12:00.000Z",
     };
 
-    expect(classifyWorkItemGroup(discardedTask)).toBe("discarded");
+    expect(classifyWorkItemGroup(discardedTask)).toBe("closed");
     expect(classifyWorkItemGroup(landedTask)).toBe("done");
 
     // Project with ONLY a discarded task must NOT show a "Done" group
     const onlyDiscardedGroups = groupWorkItemsForSidebar([discardedTask]);
     expect(onlyDiscardedGroups.done).toHaveLength(0);
-    expect(onlyDiscardedGroups.discarded.map(t => t.id)).toEqual(["task-disc-1"]);
+    expect(onlyDiscardedGroups.closed.map(t => t.id)).toEqual(["task-disc-1"]);
 
     const onlyDiscardedHtml = renderToStaticMarkup(
       <SidebarContent
@@ -1876,8 +1876,8 @@ describe("Settings -> Agents and no-picker project open (23.3)", () => {
       />,
     );
     expect(onlyDiscardedHtml).not.toContain('data-sidebar-group="done"');
-    expect(onlyDiscardedHtml).toContain('data-sidebar-group="discarded"');
-    expect(onlyDiscardedHtml).toContain(STRINGS_EN.sidebar.groups.discarded);
+    expect(onlyDiscardedHtml).toContain('data-sidebar-group="closed"');
+    expect(onlyDiscardedHtml).toContain(STRINGS_EN.sidebar.groups.closed);
     expect(onlyDiscardedHtml).toContain("Abandoned experiment");
 
     // Project with both landed and discarded separates them cleanly
@@ -1898,12 +1898,12 @@ describe("Settings -> Agents and no-picker project open (23.3)", () => {
       />,
     );
     const doneSection = mixedHtml.match(/data-sidebar-group="done"[\s\S]*?<\/details>/)?.[0] ?? "";
-    const discardedSection =
-      mixedHtml.match(/data-sidebar-group="discarded"[\s\S]*?<\/details>/)?.[0] ?? "";
+    const closedSection =
+      mixedHtml.match(/data-sidebar-group="closed"[\s\S]*?<\/details>/)?.[0] ?? "";
     expect(doneSection).toContain("Merged fix");
     expect(doneSection).not.toContain("Abandoned experiment");
-    expect(discardedSection).toContain("Abandoned experiment");
-    expect(discardedSection).not.toContain("Merged fix");
+    expect(closedSection).toContain("Abandoned experiment");
+    expect(closedSection).not.toContain("Merged fix");
 
     // ZH localization
     setUiLocale("zh");
@@ -1923,7 +1923,7 @@ describe("Settings -> Agents and no-picker project open (23.3)", () => {
       />,
     );
     expect(zhHtml).not.toContain('data-sidebar-group="done"');
-    expect(zhHtml).toContain(STRINGS_ZH.sidebar.groups.discarded);
+    expect(zhHtml).toContain(STRINGS_ZH.sidebar.groups.closed);
   });
 });
 

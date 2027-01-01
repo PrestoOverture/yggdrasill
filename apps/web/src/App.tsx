@@ -141,8 +141,10 @@ import { reviewLimitText } from "./state/review-limit.js";
 import {
   applyTaskActivitySignal,
   clearAllTaskActivities,
+  computeRunningDiffRefetchDelayMs,
   EMPTY_TASK_ACTIVITIES,
   getProjectTaskActivities,
+  getTaskDiffRefreshFingerprint,
   type TaskActivityByProject,
 } from "./state/task-activity.js";
 import { deriveProjectRuns } from "./state/orchestration.js";
@@ -792,6 +794,86 @@ export function App({
     : null;
   const activeTaskActivities = getProjectTaskActivities(taskActivities, selectedProjectId);
   const taskOutcomes = activeM8State?.taskOutcomes;
+
+  // Refetch a running Task's unfinished checkout diff when `lastStep` or `changedFiles`
+  // changes, throttled to at most once every few seconds and only while the Diff tab is open.
+  const openDiffTaskId = rightPanel?.kind === "task" && rightPanel.tab === "diff" ? rightPanel.taskId : null;
+  const openDiffWorkItem = openDiffTaskId
+    ? activeM8State?.workItems.find(item => item.id === openDiffTaskId)
+    : undefined;
+  const openDiffDetail =
+    selectedProjectId && openDiffTaskId
+      ? taskDetailState.detailsByTaskKey.get(makeTaskDetailKey(selectedProjectId, openDiffTaskId))
+      : undefined;
+  const openDiffFingerprint = openDiffTaskId
+    ? getTaskDiffRefreshFingerprint(activeTaskActivities?.get(openDiffTaskId))
+    : null;
+  const diffRefetchTrackerRef = useRef<{
+    key: string | null;
+    fingerprint: string | null;
+    lastFetchAtMs: number;
+  }>({ key: null, fingerprint: null, lastFetchAtMs: 0 });
+
+  useEffect(() => {
+    if (!selectedProjectId || !m8 || !openDiffTaskId) {
+      diffRefetchTrackerRef.current = { key: null, fingerprint: null, lastFetchAtMs: 0 };
+      return;
+    }
+    const taskKey = makeTaskDetailKey(selectedProjectId, openDiffTaskId);
+    const isTaskRunningOrUnfinished = Boolean(
+      openDiffWorkItem?.state === "working" || openDiffDetail?.unfinished,
+    );
+    if (diffRefetchTrackerRef.current.key !== taskKey) {
+      diffRefetchTrackerRef.current = {
+        key: taskKey,
+        fingerprint: openDiffFingerprint,
+        lastFetchAtMs: Date.now(),
+      };
+      return;
+    }
+    const nowMs = Date.now();
+    const delayMs = computeRunningDiffRefetchDelayMs({
+      isDiffTabOpen: true,
+      isTaskRunningOrUnfinished,
+      prevFingerprint: diffRefetchTrackerRef.current.fingerprint,
+      nextFingerprint: openDiffFingerprint,
+      lastFetchAtMs: diffRefetchTrackerRef.current.lastFetchAtMs,
+      nowMs,
+    });
+    if (delayMs === null) return;
+
+    let cancelled = false;
+    const triggerFetch = () => {
+      if (cancelled) return;
+      diffRefetchTrackerRef.current = {
+        key: taskKey,
+        fingerprint: openDiffFingerprint,
+        lastFetchAtMs: Date.now(),
+      };
+      void loadTaskDetail(selectedProjectId, openDiffTaskId, false);
+    };
+
+    if (delayMs === 0) {
+      triggerFetch();
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const timerId = window.setTimeout(triggerFetch, delayMs);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timerId);
+    };
+  }, [
+    loadTaskDetail,
+    m8,
+    openDiffDetail?.unfinished,
+    openDiffFingerprint,
+    openDiffTaskId,
+    openDiffWorkItem?.state,
+    selectedProjectId,
+  ]);
 
   const projectTaskDetailsByWorkItemId = useMemo(() => {
     const map = new Map<string, WorkItemDetailResponse>();
@@ -2066,7 +2148,7 @@ export function App({
                 taskGroups.upNext[0] ??
                 taskGroups.ready[0] ??
                 taskGroups.done[0] ??
-                taskGroups.discarded[0];
+                taskGroups.closed[0];
               if (firstTask) handleOpenTask(firstTask.id, "thread");
             }
           }}

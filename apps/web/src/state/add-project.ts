@@ -6,6 +6,7 @@ export type AddProjectPhase = "idle" | "picking" | "adding";
 
 export type AddProjectOptions = {
   initializeGit?: boolean;
+  createFolder?: boolean;
 };
 
 export type PendingGitInitOffer = {
@@ -83,8 +84,18 @@ export function localizeAddProjectServerMessage(
       return s.pickerAlreadyOpen;
     case "Could not pick a folder":
       return s.pickerFailed;
-    default:
+    case "This folder doesn't exist yet.":
+      return s.folderMissing;
+    default: {
+      const parentMissing =
+        /^The folder [“"](.+)[”"] doesn't exist\. Create it first, or choose another place\.$/.exec(
+          trimmed,
+        );
+      if (parentMissing?.[1]) {
+        return getStrings(locale).serverMessageFormats.parentFolderMissing(parentMissing[1]);
+      }
       return trimmed;
+    }
   }
 }
 
@@ -95,7 +106,9 @@ export function extractGitInitOffer(
   if (
     err instanceof ApiClientError &&
     err.status === 400 &&
-    (err.code === "not_git_repository" || err.code === "no_commits")
+    (err.code === "not_git_repository" ||
+      err.code === "no_commits" ||
+      err.code === "folder_missing")
   ) {
     return { path, code: err.code };
   }
@@ -115,6 +128,16 @@ export function getGitInitOfferCopy(
   code: ProjectGitRequired["code"],
   strings: StringsCatalog = getStrings(),
 ): GitInitOfferCopy {
+  if (code === "folder_missing") {
+    return {
+      title: strings.addProject.folderMissingTitle,
+      body: strings.addProject.folderMissingBody,
+      filesNote: strings.addProject.folderMissingNote,
+      confirmLabel: strings.addProject.folderMissingCreate,
+      declineLabel: strings.addProject.gitInitDecline,
+      busyLabel: strings.addProject.gitInitCreating,
+    };
+  }
   if (code === "no_commits") {
     return {
       title: strings.addProject.gitInitFirstCommitTitle,
@@ -323,7 +346,10 @@ export function createAddProjectFlowController(
     });
 
     try {
-      await options.onAdd(offer.path, { initializeGit: true });
+      await options.onAdd(
+        offer.path,
+        offer.code === "folder_missing" ? { createFolder: true } : { initializeGit: true },
+      );
       if (!active) return;
       updateState({
         ...clearPendingGitInit(state),
@@ -478,7 +504,10 @@ export function createFallbackAddProjectDialogController(
     updateState({ ...state, submitting: true, error: null });
 
     try {
-      await options.onAdd(offer.path, { initializeGit: true });
+      await options.onAdd(
+        offer.path,
+        offer.code === "folder_missing" ? { createFolder: true } : { initializeGit: true },
+      );
       if (!active) return;
       active = false;
       options.onClose();

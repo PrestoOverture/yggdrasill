@@ -1,10 +1,11 @@
 import { useContext } from "react";
 import type { AgentChoice, Project, ProjectCoordinator } from "@ygg/protocol";
-import { STRINGS } from "../i18n/strings.js";
+import { getStrings, STRINGS } from "../i18n/strings.js";
 import { buildCoordinatorTrouble, coordinatorReason } from "../state/coordinator-trouble.js";
 import {
   describeCoordinatorActivity,
   describeCoordinatorInactiveState,
+  formatCoordinatorLiveBarText,
   formatLimitTime,
 } from "../state/m8-coordinator.js";
 import type { ViewMode } from "../state/preferences.js";
@@ -63,6 +64,13 @@ export function MiddleHeader({
   const profileName = useContext(CoordinatorConfirmContext)?.profileName || coordinatorProfileName;
   const inactiveCoordinator = disconnected ? null : describeCoordinatorInactiveState(coordinator, undefined, profileName);
   const activeCoordinator = describeCoordinatorActivity(coordinator, disconnected, uiLocale);
+  const activeCoordinatorDetail =
+    !disconnected && activeCoordinator
+      ? formatCoordinatorLiveBarText(coordinator, {
+          nowMs: Date.now(),
+          strings: getStrings(uiLocale),
+        })
+      : null;
   const trouble = !disconnected && coordinator?.status === "error" ? buildCoordinatorTrouble({ coordinator }) : null;
   const errorLabel = STRINGS.coordinatorTrouble.errorStatus;
   const resets = trouble?.quota?.resetsAt && formatLimitTime(trouble.quota.resetsAt, { reset: true });
@@ -89,7 +97,7 @@ export function MiddleHeader({
       : trouble
         ? `${STRINGS.coordinator.statusPrefix}: ${errorLabel}${errorReason ? ` — ${errorReason}` : ""}`
         : activeCoordinator
-          ? `${STRINGS.coordinator.statusPrefix}: ${activeCoordinator.label}`
+          ? `${STRINGS.coordinator.statusPrefix}: ${activeCoordinatorDetail?.text ?? activeCoordinator.label}`
           : coordinator
             ? `${STRINGS.coordinator.statusPrefix}: ${STRINGS.task.timeline.sessionStatus[coordinator.status]}`
             : effectiveChoice

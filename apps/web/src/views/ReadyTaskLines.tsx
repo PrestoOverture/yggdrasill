@@ -326,38 +326,48 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
                         ) : checkedAgain ? (
                           <CheckedAgainLine item={item} />
                         ) : (
-                          <button
-                            type="button"
-                            className={`btn btn-xs ${
-                              isPrimarySingle ? "btn-primary" : "btn-subtle"
-                            } m8-tray-merge-btn`}
-                            data-merge-prominence={isPrimarySingle ? "primary" : "quiet"}
-                            disabled={
-                              props.disconnected ||
-                              merging ||
-                              lineBusy ||
-                              mergeFirst !== null ||
-                              mergeBlockedByCommitEdit ||
-                              (item.state === "ready" && Boolean(item.hostCheckRunning))
-                            }
-                            title={
-                              mergeFirst !== null
-                                ? STRINGS.chain.mergeFirst(mergeFirst)
-                                : mergeBlockedByCommitEdit
-                                  ? STRINGS.task.commit.unsavedBlocksMerge
-                                  : undefined
-                            }
-                            onClick={() => {
-                              if (mergeFirst !== null || mergeBlockedByCommitEdit) return;
-                              props.onLandClick(item);
-                            }}
-                          >
-                            {merging
-                              ? STRINGS.legibility.states.merging
-                              : mergeFirst !== null
-                                ? STRINGS.chain.mergeFirst(mergeFirst)
-                                : STRINGS.legibility.merge}
-                          </button>
+                          <div className="m8-tray-ready-compact-actions">
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-subtle m8-tray-diff-btn"
+                              data-action="open-diff"
+                              onClick={() => props.onOpenTask(item.id, "diff")}
+                            >
+                              {STRINGS.legibility.diff}
+                            </button>
+                            <button
+                              type="button"
+                              className={`btn btn-xs ${
+                                isPrimarySingle ? "btn-primary" : "btn-subtle"
+                              } m8-tray-merge-btn`}
+                              data-merge-prominence={isPrimarySingle ? "primary" : "quiet"}
+                              disabled={
+                                props.disconnected ||
+                                merging ||
+                                lineBusy ||
+                                mergeFirst !== null ||
+                                mergeBlockedByCommitEdit ||
+                                (item.state === "ready" && Boolean(item.hostCheckRunning))
+                              }
+                              title={
+                                mergeFirst !== null
+                                  ? STRINGS.chain.mergeFirst(mergeFirst)
+                                  : mergeBlockedByCommitEdit
+                                    ? STRINGS.task.commit.unsavedBlocksMerge
+                                    : undefined
+                              }
+                              onClick={() => {
+                                if (mergeFirst !== null || mergeBlockedByCommitEdit) return;
+                                props.onLandClick(item);
+                              }}
+                            >
+                              {merging
+                                ? STRINGS.legibility.states.merging
+                                : mergeFirst !== null
+                                  ? STRINGS.chain.mergeFirst(mergeFirst)
+                                  : STRINGS.legibility.merge}
+                            </button>
+                          </div>
                         )}
                       </div>
 
@@ -437,6 +447,15 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
 
         const mergeButtons = (
           <div className="m8-tray-ready-buttons">
+            <button
+              key="diff"
+              type="button"
+              className="btn btn-xs btn-subtle m8-tray-diff-btn"
+              data-action="open-diff"
+              onClick={() => props.onOpenTask(item.id, "diff")}
+            >
+              {STRINGS.legibility.diff}
+            </button>
             <button
               key="merge"
               type="button"

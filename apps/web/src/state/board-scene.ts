@@ -1133,7 +1133,7 @@ export function resolveFeatureNodeBox(
   };
 }
 
-function formatLocalizedBranchStatusLine(
+export function formatLocalizedBranchStatusLine(
   featureCount: number,
   featureStatusCounts: Readonly<Record<SampleStatus, number>>,
   verifiedSamples: number,
@@ -1147,11 +1147,12 @@ function formatLocalizedBranchStatusLine(
       parts.push(strings.board.branchStatusCount(featureStatusCounts[status], status));
     }
   }
-  if (verifiedSamples > 0) {
-    parts.push(strings.board.branchStatusCount(verifiedSamples, "passed_verified"));
+  const passedSamples = verifiedSamples + unfalsifiedSamples;
+  if (passedSamples > 0) {
+    parts.push(strings.board.branchPassedSamples(passedSamples));
   }
-  if (unfalsifiedSamples > 0) {
-    parts.push(strings.board.branchStatusCount(unfalsifiedSamples, "passed_unfalsified"));
+  if (verifiedSamples > 0) {
+    parts.push(strings.board.branchVerifiedSamples(verifiedSamples));
   }
   return parts.join(" · ");
 }
@@ -1263,6 +1264,17 @@ export function buildHudViewModel(
       emphasized: false,
       statusCode: null,
     },
+    ...((rawCounts.deferred ?? 0) > 0
+      ? [
+          {
+            key: "deferred" as const,
+            label: STRINGS.board.counts.deferred,
+            count: rawCounts.deferred!,
+            emphasized: false,
+            statusCode: null,
+          },
+        ]
+      : []),
   ];
 
   const lensControls: HudLensControl[] = [];
@@ -1559,6 +1571,7 @@ export function buildBranchNodeViewModels(
     let verifiedSamples = 0;
     let unfalsifiedSamples = 0;
     for (const f of branchFeatures) {
+      if (f.scope?.state === "deferred") continue;
       featureStatusCounts[f.status.code] += 1;
       const detail = railFeaturesById.get(f.featureId);
       if (detail) {
@@ -1859,8 +1872,10 @@ export function buildBranchRailViewModel(
     }))
     .sort((a, b) => a.place - b.place || a.index - b.index)
     .map(({ leaf, place }) => {
-      leafStatusCounts[leaf.status.code] += 1;
       const mapFeature = mapFeatureById.get(leaf.featureId);
+      if (mapFeature?.scope?.state !== "deferred") {
+        leafStatusCounts[leaf.status.code] += 1;
+      }
       const railFeature = railFeatureById.get(leaf.featureId);
       const rawSignal = mapFeature ? localizeBoardSignal(mapFeature.signal, uiLocale) : null;
       const staleActive =
@@ -1891,6 +1906,7 @@ export function buildBranchRailViewModel(
   };
   for (const feature of scene.rail.features) {
     if (!leafIds.has(feature.featureId)) continue;
+    if (mapFeatureById.get(feature.featureId)?.scope?.state === "deferred") continue;
     sampleCountTotals.failed += feature.sampleCounts.failed;
     sampleCountTotals.stale += feature.sampleCounts.stale;
     sampleCountTotals.untested += feature.sampleCounts.untested;

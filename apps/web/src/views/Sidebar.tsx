@@ -112,7 +112,7 @@ export function SidebarContent({
     taskGroups.upNext.length +
     taskGroups.ready.length +
     taskGroups.done.length +
-    taskGroups.discarded.length;
+    taskGroups.closed.length;
 
   const disconnected = isConnectionDisconnected(connectionStatus, isDemoMode);
   const connLabel = isDemoMode
@@ -301,17 +301,17 @@ export function SidebarContent({
                   </ul>
                 </details>
               )}
-              {taskGroups.discarded.length > 0 && (
+              {taskGroups.closed.length > 0 && (
                 <details
                   className="m8-sidebar-collapsible m8-sidebar-discarded"
-                  data-sidebar-group="discarded"
+                  data-sidebar-group="closed"
                 >
                   <summary className="m8-sidebar-collapsible-summary">
-                    <span>{STRINGS.sidebar.groups.discarded}</span>
-                    <span className="m8-sidebar-count">{taskGroups.discarded.length}</span>
+                    <span>{STRINGS.sidebar.groups.closed}</span>
+                    <span className="m8-sidebar-count">{taskGroups.closed.length}</span>
                   </summary>
                   <ul className="m8-sidebar-list m8-sidebar-done-list">
-                    {taskGroups.discarded.map(item => {
+                    {taskGroups.closed.map(item => {
                       const meta = getWorkItemStatusMeta(item);
                       const active = item.id === selectedTaskId;
                       return (

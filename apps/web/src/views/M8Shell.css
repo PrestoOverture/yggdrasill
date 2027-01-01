@@ -1667,6 +1667,72 @@
   max-width: 100%;
 }
 
+.m8-task-brief-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.m8-task-brief-head-actions {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.m8-task-brief-head-actions .md-copy-btn {
+  position: static;
+}
+
+.m8-task-brief-text.is-folded {
+  max-height: 4.8em;
+  overflow: hidden;
+  position: relative;
+  mask-image: linear-gradient(to bottom, #000 62%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 62%, transparent 100%);
+}
+
+.m8-task-brief-toggle {
+  align-self: flex-start;
+  border: 0;
+  padding: 2px 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.m8-task-brief-toggle:hover {
+  text-decoration: underline;
+}
+
+.m8-diff-unfinished-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.m8-diff-truncated-note {
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
 .m8-commit-preview-head {
   display: flex;
   align-items: center;
@@ -4343,51 +4409,67 @@
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 7px;
+  gap: 0;
   margin-left: auto;
-  flex-shrink: 0;
+  flex: 0 1 auto;
   min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  font-size: 11.5px;
+  color: var(--text-muted);
 }
 
 .m8-live-task-meta .m8-live-task-elapsed {
   margin-left: 0;
+  font-size: inherit;
+}
+
+.m8-live-task-activity,
+.m8-live-task-files,
+.m8-live-task-last-step {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .m8-live-task-activity {
-  flex: 0 0 11.5em;
-  min-width: 0;
-  font-size: 11.5px;
+  color: var(--accent);
+}
+
+.m8-live-task-meta-sep {
   color: var(--text-muted);
-  text-align: right;
-  white-space: nowrap;
+  flex-shrink: 0;
+  white-space: pre;
+}
+
+.m8-live-task-row-wrap[data-has-activity="true"] .m8-live-task-sep,
+.m8-live-task-row-wrap[data-has-activity="true"] .m8-live-task-status {
+  display: none;
+}
+
+.m8-live-task-row-wrap[data-has-activity="true"] .m8-live-task-row-btn {
+  flex-wrap: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+@container (max-width: 640px) {
+  .m8-live-task-row-wrap[data-has-activity="true"] .m8-live-task-last-step {
+    display: none;
+  }
 }
 
 @container (max-width: 480px) {
-  .m8-live-task-row-wrap[data-has-activity="true"] .m8-live-task-row-btn {
-    flex-wrap: wrap;
-    row-gap: 3px;
+  .m8-live-task-row-wrap[data-has-activity="true"] .m8-live-task-files {
+    display: none;
   }
+}
 
-  .m8-live-task-row-wrap[data-has-activity="true"] .m8-live-task-main {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    flex: 1 0 100%;
-    min-width: 0;
-  }
-
-  .m8-live-task-row-wrap[data-has-activity="true"] .m8-live-task-meta {
-    flex: 1 0 100%;
-    margin-left: 0;
-    padding-left: 21px;
-    justify-content: space-between;
-  }
-
-  .m8-live-task-row-wrap[data-has-activity="true"] .m8-live-task-activity {
-    flex: 1 1 auto;
-    text-align: left;
+@container (max-width: 340px) {
+  .m8-live-task-row-wrap[data-has-activity="true"] .m8-live-task-activity,
+  .m8-live-task-row-wrap[data-has-activity="true"] .m8-live-task-elapsed-sep {
+    display: none;
   }
 }
 
@@ -4480,6 +4562,17 @@
 
 .m8-live-task-confirm {
   padding-left: 16px;
+}
+
+.m8-routed-inline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+}
+
+.m8-routed-inline-list .m8-routed-inline {
+  margin-top: 0;
 }
 
 .m8-routed-inline {
@@ -6308,6 +6401,14 @@
   white-space: nowrap;
   min-width: 0;
   flex: 0 1 auto;
+}
+
+.m8-tray-ready-compact-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
 .m8-tray-note {

@@ -4251,6 +4251,8 @@ function buildRichDemoDiff(): string {
 }
 
   const lineDiffsByTaskId = new Map<string, { baseSha: string; candidateSha: string; diff: string }>();
+  const unfinishedDiffsByTaskId = new Set<string>();
+  const truncatedDiffsByTaskId = new Set<string>();
 
   const diffsByTaskId = new Map<string, string>([
     [
@@ -4752,6 +4754,183 @@ function buildRichDemoDiff(): string {
   (workItemsByProject.get("records") ?? []).filter(item => item.state === "ready").forEach((item, index) => {
     item.readyAt ??= new Date(demoNow - Math.max(0, 14 - index) * 60_000).toISOString();
   });
+
+  if (boardOptions.see === "work") {
+    const recordsConv = conversationsByProject.get("records");
+    if (recordsConv?.coordinator) {
+      recordsConv.coordinator = {
+        ...recordsConv.coordinator,
+        status: "running",
+        activeTurnId: "turn-see-work-1",
+        activity: {
+          kind: "thinking",
+          turnStartedAt: new Date(demoNow - 72_000).toISOString(),
+          lastStep: {
+            kind: "board",
+            at: new Date(demoNow - 5_000).toISOString(),
+          },
+        },
+      };
+    }
+
+    const recordsItems = workItemsByProject.get("records") ?? [];
+    const runningTask = recordsItems.find(item => item.id === "task-2");
+    if (runningTask) {
+      // Keep updatedAt at or below the fixture max (demoNow - 120s) so resolveDemoClockMs
+      // stays aligned with demoNow (elapsed = 2m 40s, lastStep = 40s ago, coordinator = 1m 12s).
+      runningTask.createdAt = new Date(demoNow - 160_000).toISOString();
+      runningTask.updatedAt = new Date(demoNow - 120_000).toISOString();
+      runningTask.lastActivityAt = new Date(demoNow - 120_000).toISOString();
+      runningTask.brief = [
+        "Clarify CLI and lookup help copy and include keyboard shortcut hints across the app.",
+        "",
+        "- Keep command examples short and match the actual flags supported by `records lookup`.",
+        "- Show `/` for focus search, `Enter` to open a record, and `Esc` to clear the filter.",
+        "- Update both the interactive help panel and the inline empty-state hint text.",
+        "- Verify existing lookup and help formatting tests stay green without changing public IDs.",
+      ].join("\n");
+
+      seedWorkerEvent("worker-2", {
+        kind: "agent_message",
+        messageId: "w2-m1",
+        text: "Reading existing help text and shortcut bindings across `src/help.ts` and `src/lookup.ts`.",
+        final: true,
+      });
+      seedWorkerEvent("worker-2", {
+        kind: "tool_call",
+        toolCallId: "w2-tc1",
+        title: "read src/help.ts",
+        toolKind: "read",
+        status: "completed",
+      });
+      seedWorkerEvent("worker-2", {
+        kind: "tool_call",
+        toolCallId: "w2-tc2",
+        title: "edit src/help.ts",
+        toolKind: "edit",
+        status: "completed",
+      });
+      seedWorkerEvent("worker-2", {
+        kind: "agent_message",
+        messageId: "w2-m2",
+        text: "Updated the CLI usage block and added `/` and `Esc` shortcut hints.",
+        final: true,
+      });
+      seedWorkerEvent("worker-2", {
+        kind: "tool_call",
+        toolCallId: "w2-tc3",
+        title: "edit src/shortcuts.ts",
+        toolKind: "edit",
+        status: "completed",
+      });
+      seedWorkerEvent("worker-2", {
+        kind: "tool_call",
+        toolCallId: "w2-tc4",
+        title: "bun test test/help.test.ts",
+        toolKind: "execute",
+        status: "completed",
+        output: "12 pass, 0 fail",
+      });
+      seedWorkerEvent("worker-2", {
+        kind: "agent_message",
+        messageId: "w2-m3",
+        text: "Checking the empty-state copy in `src/empty-state.ts` before updating the remaining help docs.",
+        final: false,
+      });
+
+      const makeSeeWorkDiffFile = (path: string, lines: readonly string[]) =>
+        [
+          `diff --git a/${path} b/${path}`,
+          `--- a/${path}`,
+          `+++ b/${path}`,
+          `@@ -1,4 +1,${lines.length + 2} @@`,
+          " export const HELP_VERSION = 2;",
+          ...lines.map(line => `+${line}`),
+          " export default HELP_VERSION;",
+        ].join("\n");
+
+      diffsByTaskId.set(
+        "task-2",
+        [
+          makeSeeWorkDiffFile(
+            "src/help.ts",
+            Array.from(
+              { length: 24 },
+              (_, i) => `export const HELP_LINE_${i + 1} = "Shortcut hint #${i + 1}: press / to search";`,
+            ),
+          ),
+          makeSeeWorkDiffFile(
+            "src/shortcuts.ts",
+            Array.from(
+              { length: 24 },
+              (_, i) => `export const SHORTCUT_${i + 1} = { key: "k${i + 1}", action: "lookup_${i + 1}" };`,
+            ),
+          ),
+          makeSeeWorkDiffFile("src/empty-state.ts", [
+            'export const EMPTY_HINT = "Press / to search by exact record ID or prefix.";',
+            'export const CLEAR_HINT = "Press Esc to clear the active filter.";',
+          ]),
+        ].join("\n"),
+      );
+      unfinishedDiffsByTaskId.add("task-2");
+    }
+
+    // Task #10 is interrupted, but the coordinator is handling it — not Needs you, no Continue.
+    const handledTask = recordsItems.find(item => item.id === "task-10");
+    if (handledTask) {
+      handledTask.coordinatorHandles = true;
+    }
+
+    // Multi-routed message: route `followup` to both #2 and #6 so two chips show beneath it,
+    // and replace the old stall card on #2 with a task_created card so #2 reads cleanly as running.
+    const recordsEntries = entriesByProject.get("records") ?? [];
+    const mappedEntries = recordsEntries.map(entry =>
+      entry.kind === "card" &&
+      entry.card.kind === "task_stalled" &&
+      entry.card.workItemId === "task-2"
+        ? conversationEntrySchema.parse({
+            id: entry.id,
+            projectId: entry.projectId,
+            seq: entry.seq,
+            createdAt: entry.createdAt,
+            kind: "card",
+            card: {
+              kind: "task_created",
+              workItemId: "task-2",
+              taskNumber: 2,
+              title: "Improve the help text",
+              overlappingWorkItemIds: [],
+            },
+          })
+        : entry,
+    );
+    entriesByProject.set("records", mappedEntries);
+    const followupMsg = mappedEntries.find(
+      entry => entry.id === "followup" && entry.kind === "message",
+    );
+    if (followupMsg && followupMsg.kind === "message") {
+      followupMsg.message.text = "#2 #6 Include the keyboard shortcut and refresh the fixtures.";
+    }
+    const maxEntrySeq = mappedEntries.reduce((max, entry) => Math.max(max, entry.seq), 0);
+    mappedEntries.push(
+      conversationEntrySchema.parse({
+        id: "routed-second",
+        projectId: "records",
+        seq: maxEntrySeq + 1,
+        createdAt: "2026-12-03T09:00:05.000Z",
+        kind: "card",
+        card: {
+          kind: "task_routed",
+          workItemId: "task-6",
+          taskNumber: 6,
+          messageId: "followup",
+          workItemMessageId: "worker-msg-2",
+          delivery: "queued",
+          source: "user",
+        },
+      }),
+    );
+  }
 
   /** "conduit" is a second project whose requests the person doesn't see while looking at Records. */
   function askInConduit(kind: "approval" | "question") {
@@ -6473,12 +6652,16 @@ function buildRichDemoDiff(): string {
             }
           : {};
       const lineDiff = lineDiffsByTaskId.get(taskId);
+      const isUnfinished = unfinishedDiffsByTaskId.has(taskId) && workItem.state === "working";
+      const isTruncated = truncatedDiffsByTaskId.has(taskId);
       return {
         revision: projectRevisions.get(projectId) ?? 0,
         workItem,
         messages: [...(taskMessagesByTaskId.get(taskId) ?? [])],
         cards,
         diff: diffsByTaskId.get(taskId) ?? null,
+        ...(isUnfinished ? { unfinished: true as const } : {}),
+        ...(isTruncated ? { diffTruncated: true as const } : {}),
         ...(lineDiff && workItem.candidateSha === lineDiff.candidateSha ? { lineDiff } : {}),
         ...legacy,
       };
@@ -7568,6 +7751,20 @@ function buildRichDemoDiff(): string {
       if (lower === "/workspace/missing" || lower.endsWith("/missing")) {
         throw new ApiClientError(400, "Choose an existing folder.");
       }
+      if (lower === "/workspace/no-parent/new-folder" || lower.includes("/no-parent/")) {
+        throw new ApiClientError(
+          400,
+          "The folder “/workspace/no-parent” doesn't exist. Create it first, or choose another place.",
+        );
+      }
+      if (
+        !options?.createFolder &&
+        (lower === "/workspace/new-folder" ||
+          lower === "/workspace/missing-folder" ||
+          lower.endsWith("/new-folder"))
+      ) {
+        throw new ApiClientError(400, "This folder doesn't exist yet.", "folder_missing");
+      }
       if (
         !options?.initializeGit &&
         (lower === "/workspace/empty" ||
@@ -7627,6 +7824,12 @@ function buildRichDemoDiff(): string {
         return pickDirectoryResponseSchema.parse({
           status: "picked",
           path: "/workspace/unborn-repo",
+        });
+      }
+      if (boardOptions.add === "missing") {
+        return pickDirectoryResponseSchema.parse({
+          status: "picked",
+          path: "/workspace/new-folder",
         });
       }
       return pickDirectoryResponseSchema.parse({
@@ -8297,43 +8500,136 @@ function buildRichDemoDiff(): string {
         setTimeout(() => askInConduit("question"), DEMO_ARRIVE_MS + 1_000)]
       : [];
 
-    // Demo running Task activity: walks through several kinds and ends on null.
+    // Demo running Task activity: walks through several kinds and ends on null,
+    // or in `see=work` keeps #2 silent 40s after edits while growing its unfinished diff
+    // and resuming coordinator-handled #10 on its own.
     const activityTimers: ReturnType<typeof setTimeout>[] = [];
     const demoRecordsItems = workItemsByProject.get("records") ?? [];
-    const demoActivityTask =
-      demoRecordsItems.find(item => item.id === "task-2" && item.state === "working") ??
-      demoRecordsItems.find(item => item.id === "loose-1" && item.state === "working");
-    if (demoActivityTask) {
-      const activitySteps = [
-        "thinking",
-        "read",
-        "search",
-        "edit",
-        "execute",
-        null,
-      ] as const;
-      const activityStepMs = 2_500;
-      const workItemId = demoActivityTask.id;
+    if (boardOptions.see === "work") {
+      const silentAtIso = new Date(demoNow - 40_000).toISOString();
       onMessage({
         type: "m8_task_activity",
         projectId: "records",
-        workItemId,
-        activity: activitySteps[0],
+        workItemId: "task-2",
+        activity: "thinking",
+        changedFiles: 12,
+        lastStep: { kind: "edit", at: silentAtIso },
       });
-      for (let i = 1; i < activitySteps.length; i += 1) {
-        const nextActivity = activitySteps[i]!;
+
+      const growthFiles = [
+        {
+          count: 13,
+          path: "src/help-shortcuts.ts",
+          lines: [
+            'export const SHORTCUT_SUMMARY = "Press / to search, Enter to open, Esc to clear.";',
+            'export const SHORTCUT_KEY_LIST = ["/", "Enter", "Escape"] as const;',
+          ],
+        },
+        {
+          count: 14,
+          path: "test/help-shortcuts.test.ts",
+          lines: [
+            'test("formats shortcut summary", () => {',
+            '  expect(SHORTCUT_SUMMARY).toContain("/");',
+            "});",
+          ],
+        },
+      ] as const;
+
+      growthFiles.forEach((step, idx) => {
         const timer = setTimeout(() => {
-          const current = (workItemsByProject.get("records") ?? []).find(item => item.id === workItemId);
-          if (nextActivity !== null && current?.state !== "working") return;
+          const current = (workItemsByProject.get("records") ?? []).find(item => item.id === "task-2");
+          if (current?.state !== "working") return;
+          const prevDiff = diffsByTaskId.get("task-2") ?? "";
+          if (!prevDiff.includes(step.path)) {
+            const addedChunk = [
+              `diff --git a/${step.path} b/${step.path}`,
+              "new file mode 100644",
+              "--- /dev/null",
+              `+++ b/${step.path}`,
+              `@@ -0,0 +1,${step.lines.length} @@`,
+              ...step.lines.map(line => `+${line}`),
+            ].join("\n");
+            diffsByTaskId.set("task-2", prevDiff ? `${prevDiff}\n${addedChunk}` : addedChunk);
+          }
           onMessage({
             type: "m8_task_activity",
             projectId: "records",
-            workItemId,
-            activity: nextActivity,
+            workItemId: "task-2",
+            activity: "thinking",
+            changedFiles: step.count,
+            lastStep: { kind: "edit", at: silentAtIso },
           });
-        }, i * activityStepMs);
+        }, (idx + 1) * 4_500);
         (timer as { unref?: () => void }).unref?.();
         activityTimers.push(timer);
+      });
+
+      // Coordinator-handled Task #10 goes on by itself after a few seconds.
+      const resumeTimer = setTimeout(() => {
+        const items = workItemsByProject.get("records") ?? [];
+        const handled = items.find(item => item.id === "task-10");
+        if (!handled || handled.state !== "interrupted" || !handled.coordinatorHandles) return;
+        const nowIso = new Date(demoNow + (Date.now() - createdAtMs)).toISOString();
+        const { coordinatorHandles: _cleared, ...rest } = handled;
+        const resumed: WorkItem = workItemSchema.parse({
+          ...rest,
+          state: "working",
+          detail: undefined,
+          updatedAt: nowIso,
+          lastActivityAt: nowIso,
+        });
+        const idx = items.findIndex(item => item.id === "task-10");
+        if (idx >= 0) items[idx] = resumed;
+        const rev = nextRev("records");
+        emit({ type: "m8_work_item", revision: rev, workItem: localizeDemoWorkItem(resumed) });
+        onMessage({
+          type: "m8_task_activity",
+          projectId: "records",
+          workItemId: "task-10",
+          activity: "read",
+          changedFiles: 2,
+          lastStep: { kind: "read", at: nowIso },
+        });
+      }, 6_500);
+      (resumeTimer as { unref?: () => void }).unref?.();
+      activityTimers.push(resumeTimer);
+    } else {
+      const demoActivityTask =
+        demoRecordsItems.find(item => item.id === "task-2" && item.state === "working") ??
+        demoRecordsItems.find(item => item.id === "loose-1" && item.state === "working");
+      if (demoActivityTask) {
+        const activitySteps = [
+          "thinking",
+          "read",
+          "search",
+          "edit",
+          "execute",
+          null,
+        ] as const;
+        const activityStepMs = 2_500;
+        const workItemId = demoActivityTask.id;
+        onMessage({
+          type: "m8_task_activity",
+          projectId: "records",
+          workItemId,
+          activity: activitySteps[0],
+        });
+        for (let i = 1; i < activitySteps.length; i += 1) {
+          const nextActivity = activitySteps[i]!;
+          const timer = setTimeout(() => {
+            const current = (workItemsByProject.get("records") ?? []).find(item => item.id === workItemId);
+            if (nextActivity !== null && current?.state !== "working") return;
+            onMessage({
+              type: "m8_task_activity",
+              projectId: "records",
+              workItemId,
+              activity: nextActivity,
+            });
+          }, i * activityStepMs);
+          (timer as { unref?: () => void }).unref?.();
+          activityTimers.push(timer);
+        }
       }
     }
 

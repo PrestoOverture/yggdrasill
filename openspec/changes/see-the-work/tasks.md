@@ -13,12 +13,12 @@
 
 ## 2. Gemini: web (after group 1 and group 5 of `unattended-chains`)
 
-- [ ] 2.1 Activity of Tasks and of the coordinator, in the row, the live bar, the header and the Board
-- [ ] 2.2 Panel: folded brief, newest step, diff while the worker writes; the way to the diff next to Merge
-- [ ] 2.3 Sidebar groups; a Task the coordinator handles; chips for every Task a message went to
-- [ ] 2.4 Board: wording of passes, deferred features, the More menu
-- [ ] 2.5 Adding a folder that doesn't exist yet
-- [ ] 2.6 Demo for all of it; Success Condition 6; web checks green
+- [x] 2.1 Activity of Tasks and of the coordinator, in the row, the live bar, the header and the Board
+- [x] 2.2 Panel: folded brief, newest step, diff while the worker writes; the way to the diff next to Merge
+- [x] 2.3 Sidebar groups; a Task the coordinator handles; chips for every Task a message went to
+- [x] 2.4 Board: wording of passes, deferred features, the More menu
+- [x] 2.5 Adding a folder that doesn't exist yet
+- [x] 2.6 Demo for all of it; Success Condition 6; web checks green
 
 ## 3. Claude: review and acceptance
 

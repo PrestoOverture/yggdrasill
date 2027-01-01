@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { BoardScene } from "@ygg/protocol";
 import type { UpdateCommitMessageResult } from "../api/m8-client.js";
 import { candidateFrozenBindingRev } from "../state/board-truth.js";
@@ -83,9 +83,17 @@ import {
   getWorkItemEffectiveMode,
   getWorkItemHeaderBase,
   getWorkItemStatusMeta,
+  isTaskWorkerStarted,
   resolveVisibleDiscardConfirmation,
+  shouldFoldTaskBrief,
   type PendingDiscardConfirmation,
 } from "../state/m8-tasks.js";
+import {
+  createConversationScrollState,
+  pinScrollOnSend,
+  recordProgrammaticScrollToBottom,
+  reduceTranscriptScroll,
+} from "../state/conversation-scroll.js";
 import { analyzeApprovalCommand } from "../state/m8-legibility.js";
 import {
   buildLandLinePayload,
@@ -437,7 +445,17 @@ export function TaskPanel({
   };
   const [diffScope, setDiffScope] = useState<"task" | "line">("task");
   const [diffFoldOverrides, setDiffFoldOverrides] = useState<Readonly<Record<string, boolean>>>({});
-  const [highlightedDiffFileId, setHighlightedDiffFileId] = useState<string | null>(null);
+  const [highlightedDiffFilePath, setHighlightedDiffFilePath] = useState<string | null>(null);
+  const [briefExpanded, setBriefExpanded] = useState(false);
+  const panelBodyRef = useRef<HTMLDivElement | null>(null);
+  const threadRootRef = useRef<HTMLDivElement | null>(null);
+  const threadScrollStateRef = useRef(createConversationScrollState());
+  const diffScrollAnchorRef = useRef<{
+    filePath: string | null;
+    offsetWithinFile: number;
+    scrollTop: number;
+  } | null>(null);
+  const lastDiffContextRef = useRef<string | null>(null);
   const diffSectionRefs = useRef<Map<string, HTMLElement>>(new Map());
   const commitEditorRef = useRef<HTMLDivElement | null>(null);
   const commitSubjectRef = useRef<HTMLInputElement | null>(null);
@@ -449,18 +467,20 @@ export function TaskPanel({
 
   useEffect(() => {
     setDiffScope("task");
+    setBriefExpanded(false);
   }, [workItem.id, hasLineDiff]);
 
   useEffect(() => {
     setDiffFoldOverrides({});
-    setHighlightedDiffFileId(null);
-  }, [activeDiffText]);
+    setHighlightedDiffFilePath(null);
+    diffScrollAnchorRef.current = null;
+  }, [workItem.id, activeDiffScope]);
 
   function handleJumpToDiffFile(file: ParsedDiffFile) {
-    setDiffFoldOverrides(prev => expandDiffFile(prev, file.id));
-    setHighlightedDiffFileId(file.id);
+    setDiffFoldOverrides(prev => expandDiffFile(prev, file.path));
+    setHighlightedDiffFilePath(file.path);
     const scrollToTarget = () => {
-      const target = diffSectionRefs.current.get(file.id);
+      const target = diffSectionRefs.current.get(file.path);
       if (target && typeof target.scrollIntoView === "function") {
         target.scrollIntoView({ block: "start", behavior: "smooth" });
       }
@@ -695,6 +715,133 @@ export function TaskPanel({
     return deriveSessionViewModel(syntheticSession, filteredEvents);
   }, [taskCards, workerEvents, workItem, uiLocale]);
 
+  const hasTimelineActivity =
+    workerVm.items.length > 0 || taskMessages.length > 0 || taskCards.length > 0;
+  const workerStarted = isTaskWorkerStarted(workItem, hasTimelineActivity);
+  const briefFoldable = shouldFoldTaskBrief(workItem, hasTimelineActivity);
+  const briefFolded = briefFoldable && !briefExpanded;
+
+  const lastWorkerItem = workerVm.items[workerVm.items.length - 1];
+  const threadScrollSignature = `${workerVm.items.length}:${
+    lastWorkerItem
+      ? `${lastWorkerItem.key}:${
+          lastWorkerItem.kind === "agent_message" || lastWorkerItem.kind === "agent_thought"
+            ? lastWorkerItem.text.length
+            : lastWorkerItem.kind === "tool_call"
+              ? `${lastWorkerItem.status}:${lastWorkerItem.output?.length ?? 0}`
+              : lastWorkerItem.kind
+        }`
+      : ""
+  }:${taskMessages.length}:${taskCards.length}`;
+
+  const scrollPanelBodyToBottom = () => {
+    const body = panelBodyRef.current;
+    if (!body) return;
+    body.scrollTop = body.scrollHeight;
+    threadScrollStateRef.current = recordProgrammaticScrollToBottom({
+      scrollTop: body.scrollTop,
+      scrollHeight: body.scrollHeight,
+      clientHeight: body.clientHeight,
+    });
+  };
+
+  // On opening a started Task's Thread tab, start pinned to the newest step.
+  useLayoutEffect(() => {
+    if (activeTab !== "thread") return;
+    threadScrollStateRef.current = {
+      stickToBottom: workerStarted,
+      lastScrollTop: 0,
+    };
+    if (workerStarted) {
+      scrollPanelBodyToBottom();
+    }
+  }, [workItem.id, activeTab]);
+
+  // Follow new steps in Thread unless the person scrolled up.
+  useLayoutEffect(() => {
+    if (activeTab !== "thread") return;
+    if (!threadScrollStateRef.current.stickToBottom) return;
+    scrollPanelBodyToBottom();
+  }, [activeTab, threadScrollSignature, workerStarted]);
+
+  useEffect(() => {
+    if (activeTab !== "thread" || typeof ResizeObserver === "undefined") return;
+    const node = threadRootRef.current;
+    if (!node) return;
+    const observer = new ResizeObserver(() => {
+      if (threadScrollStateRef.current.stickToBottom) {
+        scrollPanelBodyToBottom();
+      }
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [activeTab, workItem.id]);
+
+  // Preserve the reading position when a running Task's Diff refreshes.
+  useLayoutEffect(() => {
+    const contextKey = `${workItem.id}:${activeDiffScope}`;
+    if (activeTab !== "diff") {
+      lastDiffContextRef.current = null;
+      return;
+    }
+    const body = panelBodyRef.current;
+    if (lastDiffContextRef.current !== contextKey) {
+      lastDiffContextRef.current = contextKey;
+      diffScrollAnchorRef.current = null;
+      if (body) body.scrollTop = 0;
+      return;
+    }
+    const anchor = diffScrollAnchorRef.current;
+    if (!body || !anchor) return;
+    if (anchor.scrollTop <= 0) {
+      body.scrollTop = 0;
+      return;
+    }
+    if (anchor.filePath) {
+      const target = diffSectionRefs.current.get(anchor.filePath);
+      if (target) {
+        const nextTop = Math.max(0, target.offsetTop + anchor.offsetWithinFile);
+        body.scrollTop = nextTop;
+        return;
+      }
+    }
+    body.scrollTop = Math.min(anchor.scrollTop, Math.max(0, body.scrollHeight - body.clientHeight));
+  }, [activeTab, activeDiffText, workItem.id, activeDiffScope]);
+
+  function handlePanelBodyScroll() {
+    const body = panelBodyRef.current;
+    if (!body) return;
+    if (activeTab === "thread") {
+      threadScrollStateRef.current = reduceTranscriptScroll(threadScrollStateRef.current, {
+        scrollTop: body.scrollTop,
+        scrollHeight: body.scrollHeight,
+        clientHeight: body.clientHeight,
+      });
+      return;
+    }
+    if (activeTab === "diff") {
+      const scrollTop = body.scrollTop;
+      let anchorFilePath: string | null = null;
+      let offsetWithinFile = 0;
+      if (scrollTop > 0) {
+        for (const [filePath, section] of diffSectionRefs.current.entries()) {
+          const top = section.offsetTop;
+          const bottom = top + section.offsetHeight;
+          if (bottom > scrollTop + 4) {
+            anchorFilePath = filePath;
+            offsetWithinFile = scrollTop - top;
+            break;
+          }
+        }
+      }
+      diffScrollAnchorRef.current = {
+        filePath: anchorFilePath,
+        offsetWithinFile,
+        scrollTop,
+      };
+    }
+  }
+
   async function handleContinueTask() {
     if (disconnected || actionBusy || continueInFlightRef.current || !actions.canContinue) return;
     setContinueBusy(true);
@@ -750,6 +897,7 @@ export function TaskPanel({
     setActionBusy(true);
     setActionError(null);
     setMessageErrorCanRetry(false);
+    threadScrollStateRef.current = pinScrollOnSend(threadScrollStateRef.current);
     try {
       await onSendMessage(workItem.id, trimmed);
       setMessageDraft("");
@@ -1093,14 +1241,50 @@ export function TaskPanel({
         </div>
       )}
 
-      <div className="m8-task-panel-body">
+      <div
+        ref={panelBodyRef}
+        className="m8-task-panel-body"
+        onScroll={handlePanelBodyScroll}
+      >
         {activeTab === "thread" && (
-          <div className="m8-task-thread">
-            <div className="m8-task-brief-card">
-              <div className="m8-section-mini-label">{STRINGS.task.briefHeading}</div>
-              <div className="m8-task-brief-text">
-                <MarkdownText text={workItem.brief} />
+          <div ref={threadRootRef} className="m8-task-thread">
+            <div className="m8-task-brief-card" data-brief-folded={briefFolded ? "true" : "false"}>
+              <div className="m8-task-brief-head">
+                <div className="m8-section-mini-label">{STRINGS.task.briefHeading}</div>
+                {workItem.brief.trim().length > 0 && (
+                  <div className="m8-task-brief-head-actions">
+                    <CopyMarkdownButton text={workItem.brief} />
+                  </div>
+                )}
               </div>
+              <div
+                className={`m8-task-brief-text ${briefFolded ? "is-folded" : ""}`}
+                data-brief-folded={briefFolded ? "true" : "false"}
+              >
+                <MarkdownText text={workItem.brief} showCopy={false} />
+              </div>
+              {briefFoldable && (
+                <button
+                  type="button"
+                  className="m8-task-brief-toggle"
+                  data-action="toggle-brief"
+                  aria-expanded={!briefFolded}
+                  onClick={() => {
+                    setBriefExpanded(prev => {
+                      const next = !prev;
+                      if (next) {
+                        threadScrollStateRef.current = {
+                          ...threadScrollStateRef.current,
+                          stickToBottom: false,
+                        };
+                      }
+                      return next;
+                    });
+                  }}
+                >
+                  {briefFolded ? STRINGS.task.briefExpand : STRINGS.task.briefCollapse}
+                </button>
+              )}
               {workItem.state === "waiting" && (
                 <div
                   className="m8-task-wait-box"
@@ -1218,6 +1402,16 @@ export function TaskPanel({
             data-diff-panel="true"
             data-active-diff-scope={activeDiffScope}
           >
+            {activeDiffScope === "task" && detail?.unfinished && (
+              <div className="m8-diff-unfinished-banner" data-diff-unfinished="true" role="status">
+                <span>{STRINGS.task.diff.unfinishedNotice}</span>
+              </div>
+            )}
+            {activeDiffScope === "task" && detail?.diffTruncated && (
+              <div className="m8-diff-truncated-note" data-diff-truncated="true">
+                {STRINGS.task.diff.truncatedNotice}
+              </div>
+            )}
             {hasLineDiff && detail?.lineDiff && (
               <div
                 className="m8-diff-scope-bar"
@@ -1289,10 +1483,10 @@ export function TaskPanel({
                     {parsedDiff.files.map(file => {
                       const statusLabel = diffStatusLabel(file.status);
                       return (
-                        <li key={file.id} className="m8-diff-file-list-item">
+                        <li key={file.path} className="m8-diff-file-list-item">
                           <button
                             type="button"
-                            className={`m8-diff-file-jump ${highlightedDiffFileId === file.id ? "is-active" : ""}`}
+                            className={`m8-diff-file-jump ${highlightedDiffFilePath === file.path ? "is-active" : ""}`}
                             data-diff-file-jump={file.path}
                             data-file-status={file.status}
                             data-fold-reason={file.foldReason ?? undefined}
@@ -1340,17 +1534,17 @@ export function TaskPanel({
                     const statusLabel = diffStatusLabel(file.status);
                     return (
                       <section
-                        key={file.id}
+                        key={file.path}
                         id={`task-diff-${workItem.id}-${file.id}`}
                         ref={node => {
                           if (node) {
-                            diffSectionRefs.current.set(file.id, node);
+                            diffSectionRefs.current.set(file.path, node);
                           } else {
-                            diffSectionRefs.current.delete(file.id);
+                            diffSectionRefs.current.delete(file.path);
                           }
                         }}
                         className={`m8-diff-file-section ${folded ? "is-folded" : "is-open"} ${
-                          highlightedDiffFileId === file.id ? "is-highlighted" : ""
+                          highlightedDiffFilePath === file.path ? "is-highlighted" : ""
                         }`}
                         data-diff-file={file.path}
                         data-file-status={file.status}
@@ -1789,6 +1983,14 @@ export function TaskPanel({
                   )}
                   <MergeNote note={resolveWorkItemMergeNote(workItem)} />
                   <div className="m8-land-actions">
+                    <button
+                      type="button"
+                      className="btn btn-subtle"
+                      data-action="open-diff"
+                      onClick={() => onChangeTab("diff")}
+                    >
+                      {STRINGS.legibility.diff}
+                    </button>
                     <button
                       type="button"
                       className="btn btn-primary"
