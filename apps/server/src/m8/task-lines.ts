@@ -39,6 +39,18 @@ export function recordedLine(item: WorkItem, get: (id: string) => TaskRecord | u
   return { below };
 }
 
+/** Follow Task identities even when a candidate has already been withdrawn or replaced. */
+export function builtAbove(records: readonly TaskRecord[], root: WorkItem) {
+  const affected = new Set([root.id]);
+  // Dependencies always point to earlier Tasks. Landed work is independent of later changes.
+  return records.filter(({ item }) => {
+    if (!item.buildsOn || !affected.has(item.buildsOn.workItemId) ||
+        ["cancelled", "discarded", "landed", "failed"].includes(item.state)) return false;
+    affected.add(item.id);
+    return true;
+  });
+}
+
 export function taskLines(records: readonly TaskRecord[], busy: (record: TaskRecord) => boolean) {
   const byId = new Map(records.map(record => [record.item.id, record]));
   const get = (id: string) => byId.get(id);

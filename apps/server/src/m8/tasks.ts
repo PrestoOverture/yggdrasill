@@ -36,7 +36,7 @@ import {
   targetBranch, taskDiff, taskDiffLimit, taskRef, validateFeatureIds, verifyTaskBase,
 } from "./task-git.js";
 import { openWorkerMerge, WorkerCheckoutError } from "./worker-merge.js";
-import { passedCandidate, recordedLine, taskLines, type DependencyPlan } from "./task-lines.js";
+import { builtAbove, passedCandidate, recordedLine, taskLines, type DependencyPlan } from "./task-lines.js";
 
 export type TaskSignal = (tx: ProjectStateWrite, record: TaskRecord, detail: string, report?: string, readyCandidateSha?: string) => void;
 export const readyToLandDetail = "Worker finished. Integration is ready to merge";
@@ -269,27 +269,56 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     return dirty && cardFields(dirty.item);
   }
 
+  function pauseOnBase(tx: ProjectStateWrite, record: TaskRecord, wait: WorkItemWait) {
+    const { item, review } = record;
+    // A turn that has already taken its messages finishes and commits privately, including after a restart.
+    if (record.activeDelivery || record.pendingFinish || item.state === "interrupted" ||
+        (item.state === "waiting" && item.wait.reason !== "dependency")) return record;
+    if (item.state === "waiting" && item.wait.detail === wait.detail) return record;
+    clearStalls(tx, item);
+    // Preserve only completed Ready evidence for a possible withdrawal. No running gate or
+    // review can resume with the old attempt, even if the message goes away before it finishes.
+    const keep = record.readyAt && item.reviewVerdict;
+    const paused = update({
+      ...record, review: undefined, pendingReady: undefined, pendingAcceptance: undefined,
+      ...(!keep && { acceptanceResult: undefined, acceptanceRebuild: undefined, readyAt: undefined }),
+    }, {
+      ...(!keep && clearCandidate), state: "waiting", wait, detail: wait.detail, hostCheckRunning: undefined,
+    });
+    tx.task(paused);
+    integrations.get(item.id)?.controller.abort();
+    hostChecks.get(item.id)?.controller.abort();
+    if (review?.sessionId && tx.project.turn?.id === review.turnId) {
+      const project = store.getProject(item.projectId);
+      if (project) cancelStalledReview(project, review.turnId, review.sessionId);
+    }
+    return paused;
+  }
+
+  function changedWait(changed: ReturnType<typeof cardFields>): WorkItemWait {
+    const detail = `Task #${changed.taskNumber} changed. Waiting for a rebuild on the updated work.`;
+    return { ...waiting("dependency", detail, { kind: "work_item", workItemId: changed.workItemId }),
+      dependency: { code: "changed", ...changed } };
+  }
+
+  function pauseAbove(tx: ProjectStateWrite, item: WorkItem) {
+    const wait = changedWait(cardFields(item));
+    for (const record of builtAbove(records(item.projectId), item)) pauseOnBase(tx, record, wait);
+  }
+
   /** Keep the checkout and the pin. Never turn a previously dispatched Task back into a new dependency selection. */
   function checkBase(record: TaskRecord) {
     const { item } = record;
-    if (!item.buildsOn || closedStates.has(item.state) || item.state === "interrupted" ||
+    if (!item.buildsOn || closedStates.has(item.state) || item.state === "interrupted" || record.pendingFinish ||
         (item.state === "waiting" && item.wait.reason !== "dependency")) return record;
     const changed = changedBelow(item);
     if (changed) {
       if (item.state === "waiting") return record;
-      const detail = `Task #${changed.taskNumber} changed. Waiting for a rebuild on the updated work.`;
-      const wait: WorkItemWait = {
-        ...waiting("dependency", detail, { kind: "work_item", workItemId: changed.workItemId }),
-        dependency: { code: "changed", workItemId: changed.workItemId, taskNumber: changed.taskNumber },
-      };
-      integrations.get(item.id)?.controller.abort();
-      const paused = update({ ...record, review: undefined }, { state: "waiting", wait, detail });
-      projectState.write(item.projectId, tx => { clearStalls(tx, item); tx.task(paused); });
-      return paused;
+      return projectState.write(item.projectId, tx => pauseOnBase(tx, record, changedWait(changed)));
     }
     if (item.state === "waiting" && item.wait.dependency?.code === "changed") {
       // A queued message can be withdrawn. Only the identical underlying commits reach this path.
-      const state = record.readyAt && item.reviewVerdict ? "ready" : record.workerFinished || record.pendingFinish ? "working" : "queued";
+      const state = record.readyAt && item.reviewVerdict ? "ready" : record.workerFinished ? "working" : "queued";
       record = update(record, { state, detail: undefined });
       projectState.write(item.projectId, tx => tx.task(record));
     }
@@ -371,6 +400,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       conversationMessageId: opts.conversationMessageId, questionCardId: opts.questionCardId,
     };
     tx.delivery(message);
+    pauseAbove(tx, item);
     if (opts.route && opts.conversationMessageId) {
       tx.card({
         kind: "task_routed", ...cardFields(item), messageId: opts.conversationMessageId,
@@ -428,6 +458,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       const revised = beforeMessage(target);
       if (revised !== target) tx.task(revised);
       tx.delivery({ ...message, workItemId: targetId });
+      pauseAbove(tx, target.item);
       return tx.entry({ ...route, card: { ...card, ...cardFields(target.item), previousWorkItemId: taskId } });
     });
     pump(project);
@@ -561,7 +592,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         const latest = current();
         const hasQueued = queuedMessages(id, taskId).length > 0;
         const { reworkFrom } = latest;
-        if (!hasQueued && reworkFrom?.tipSha === evidence.tipSha) {
+        if (!hasQueued && reworkFrom?.tipSha === evidence.tipSha && !changedBelow(latest.item)) {
           scheduleReady(tx, update({
             ...latest, workerFinished: true, pendingFinish: undefined, conflictRepair: undefined,
             acceptanceResult: latest.reworkAcceptance?.result, acceptanceRebuild: latest.reworkAcceptance?.rebuild,
@@ -974,6 +1005,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       integrationAttempt: (record.integrationAttempt ?? 1) + 1,
     }, tree, revision);
     tx.task(pending);
+    pauseAbove(tx, record.item);
     return pending;
   }
 
@@ -1271,6 +1303,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         });
       }
       clearStalls(tx, item);
+      pauseAbove(tx, item);
       const acceptanceRebuild = record.acceptance && item.candidateSha && item.targetSha && record.acceptanceResult
         ? { candidateSha: item.candidateSha, targetSha: item.targetSha, previous: record.acceptanceResult }
         : undefined;
@@ -1336,19 +1369,21 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const done = Promise.resolve().then(async () => {
       let results: JUnitCase[] | undefined;
       const hostCheck = await checkHostCandidate(project, candidate, attempt, controller.signal, date, cases => { results = cases; });
-      if (results) db.checkResults.save(record, sha, attempt, "host", results);
       await removeHostCheck(attempt).catch(() => console.error("Could not remove the host check checkout"));
       if (stopped) return;
       const latest = check(project.id, taskId);
+      if (latest.hostCheckId !== attempt) return;
+      if (controller.signal.aborted || latest.item.state !== "ready" || latest.item.candidateSha !== sha || changedBelow(latest.item)) {
+        projectState.write(project.id, tx => tx.task(update({ ...latest, hostCheckId: undefined }, { hostCheckRunning: undefined })));
+        return;
+      }
+      if (results) db.checkResults.save(record, sha, attempt, "host", results);
       projectState.write(project.id, tx => {
         tx.task(update({ ...latest, hostCheckId: undefined }, {
-          hostCheckRunning: undefined,
-          ...(latest.item.candidateSha === sha && { hostCheck }),
+          hostCheckRunning: undefined, hostCheck,
         }));
-        if (latest.item.state === "ready" && latest.item.candidateSha === sha) {
-          tx.card({ kind: "task_ready", ...cardFields(latest.item),
-            candidate: { ...workItemCandidateSchema.parse(latest.item), hostCheck } });
-        }
+        tx.card({ kind: "task_ready", ...cardFields(latest.item),
+          candidate: { ...workItemCandidateSchema.parse(latest.item), hostCheck } });
       });
     }).finally(() => {
       hostChecks.delete(taskId);
@@ -1895,8 +1930,10 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
 
   async function reconcile(project: Project, activityMs: number) {
     const merged: TaskRecord[] = [];
-    for (let record of records(project.id)) {
+    for (const saved of records(project.id)) {
       if (stopped) return;
+      // Resolving an earlier landing may have changed the pins or paused this Task.
+      let record = check(project.id, saved.item.id);
       // Older records carry the watchdog alert only in conversation history.
       if (["working", "waiting", "ready"].includes(record.item.state)) {
         const alert = projectState.cards(project.id, record.item.id).find(({ card }) =>
@@ -2010,6 +2047,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       for (const record of merged) if (!stopped) await cleanupLandedCheckouts(project, record);
     })().finally(() => cleanups.delete(cleanup));
     cleanups.add(cleanup);
+    // In particular, never release an obsolete review as "not reviewed" on restart.
+    for (const record of records(project.id)) checkBase(record);
     watchReviews(project, activityMs);
   }
 
@@ -2020,7 +2059,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const selected = conversation.coordinator;
     const limited = quotaHolds(id);
     for (let record of records(id)) {
-      if (record.item.state !== "reviewing" || limited) continue;
+      if (record.item.state !== "reviewing" || limited || changedBelow(record.item)) continue;
       let { review } = record;
       const finish = (reason: string) => projectState.write(id, tx => scheduleReady(tx, record, notReviewed(reason), false));
       if (review && !review.sessionId && coordinator.reviewStartPending(id)) continue;
