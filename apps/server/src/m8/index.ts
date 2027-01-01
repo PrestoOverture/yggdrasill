@@ -14,6 +14,7 @@ import type { Store } from "../store/index.js";
 import type { CoordinatorTurn } from "../store/m8.js";
 import type { createWebSocketHub } from "../ws/hub.js";
 import { createBoardM8Signals, createWaitingSignals, readBoardM8Snapshot } from "./board-snapshot.js";
+import { recoverSandboxes } from "./sandbox-processes.js";
 import { inspectProject } from "./inspect.js";
 import { createCoordinator, personTurnText } from "./coordinator.js";
 import { personInstructions } from "./person-instructions.js";
@@ -141,6 +142,8 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
         }
       }
     }
+    // Stop orphaned code before reusing a checkout or starting another attempt.
+    await recoverSandboxes(dataDir);
     // Interrupted Merges and queued Tasks use the same checkouts.
     await publicationsRecovered;
     if (!stopped) await Promise.all(projects.map(current => tasks.reconcile(current, timings.activityMs)));

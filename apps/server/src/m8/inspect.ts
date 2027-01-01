@@ -12,7 +12,7 @@ import {
   withCanonicalPaths,
 } from "./confinement.js";
 import { coordinatorReadEnvironment } from "./coordinator-reads.js";
-import { killSandbox, processIds, sandboxMark } from "./sandbox-processes.js";
+import { killSandbox, processIds, registerSandbox } from "./sandbox-processes.js";
 import { registerWorkerTemp, releaseWorkerTemp, workerTempMarker } from "./worker-temp.js";
 
 export const inspectTimeoutMs = 30_000;
@@ -47,7 +47,7 @@ const sysctlNames = [
   "security.mac.lockdown_mode_state", "sysctl.name2oid", "sysctl.proc_translated", "vm.loadavg", "vm.malloc_ranges",
 ];
 
-function policy(id: string, readable: string[], denied: string[], scratch: string) {
+function policy(mark: string, readable: string[], denied: string[], scratch: string) {
   return [
     "(version 1)",
     "(deny default)",
@@ -58,7 +58,7 @@ function policy(id: string, readable: string[], denied: string[], scratch: strin
     // Without this limit a command could read the environment of another process, such as this server or an agent.
     "(allow process-info* (target same-sandbox))",
     "(allow signal (target same-sandbox))",
-    `(allow mach-lookup (global-name ${JSON.stringify(sandboxMark(id))}))`,
+    mark,
     `(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name-prefix "kern.os") (sysctl-name-prefix "machdep.cpu.") ${
       sysctlNames.map(name => `(sysctl-name ${JSON.stringify(name)})`).join(" ")})`,
     "(allow file-read-metadata file-test-existence)",
@@ -130,10 +130,11 @@ export async function inspectProject(projectPath: string, dataDir: string, comma
       ...inspectEnvironment(sourceEnv), ...await scratchEnvironment(scratch), ...coordinatorReadEnvironment,
       HOME: scratch, TERM: "dumb", PAGER: "cat", GIT_PAGER: "cat", GIT_TERMINAL_PROMPT: "0", YGG_CONFINED: "1", ...noBrowserEnv,
     };
-    const rules = policy(id, [...tools, ...(xcode ? [xcode] : []), root, commonDir], denied, scratch);
+    const processes = await registerSandbox(serverData);
+    const rules = policy(processes.rules, [...tools, ...(xcode ? [xcode] : []), root, commonDir], denied, scratch);
     // One file of at most 1 GB, 5 minutes of processor time in case this server dies, and room for 200 more processes.
     const limits = `ulimit -c 0 -f 2097152 -t 300 -u ${processIds().length + 200}; exec "$@"`;
-    return await run(id, ["-p", rules, "/bin/sh", "-c", limits, "--",
+    return await run(processes, ["-p", rules, "/bin/sh", "-c", limits, "--",
       // zsh keeps here-documents in the scratch. Apple's bash wants a shared temporary folder for them.
       "/bin/zsh", "--emulate", "sh", "-f", "-o", "no_ignore_braces", "-c", command], root, env, timeoutMs, outputLimit, signal);
   } finally {
@@ -141,9 +142,12 @@ export async function inspectProject(projectPath: string, dataDir: string, comma
   }
 }
 
-async function run(id: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, timeoutMs: number, outputLimit: number,
-  signal?: AbortSignal): Promise<InspectResult> {
-  signal?.throwIfAborted();
+async function run(processes: Awaited<ReturnType<typeof registerSandbox>>, args: string[], cwd: string, env: NodeJS.ProcessEnv,
+  timeoutMs: number, outputLimit: number, signal?: AbortSignal): Promise<InspectResult> {
+  if (signal?.aborted) {
+    await processes.release();
+    signal.throwIfAborted();
+  }
   const child = spawn(sandbox, args, { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   const chunks: Buffer[] = [];
   let size = 0;
@@ -152,12 +156,13 @@ async function run(id: string, args: string[], cwd: string, env: NodeJS.ProcessE
   let stopped: Promise<boolean> | undefined;
   const stop = () => stopped ??= (async () => {
     try {
-      if (child.pid) process.kill(-child.pid, "SIGKILL");
-    } catch { /* The group has already exited. */ }
-    const gone = await killSandbox(id);
+      if (child.exitCode === null && !child.signalCode) child.kill("SIGKILL");
+    } catch { /* The launcher has already exited. */ }
+    const gone = await killSandbox(processes.id);
+    if (gone) await processes.release();
     // Nobody is left to write, unless that failed. Then keep trying without holding up the answer.
     if (!gone) {
-      void killSandbox(id, 5 * 60_000).catch(() => {});
+      void killSandbox(processes.id, 5 * 60_000).then(async done => { if (done) await processes.release(); }).catch(() => {});
       child.stdout.destroy();
       child.stderr.destroy();
     }

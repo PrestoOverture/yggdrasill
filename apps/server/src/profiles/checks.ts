@@ -68,7 +68,7 @@ export function createProfileChecks(profiles: Profiles, launch: (id: string, mod
       const adapter = isolated.adapter ?? config;
       connection = spawnAcp({
         agentId: config.agentId, command: isolated.command, cwd: isolated.cwd,
-        args: [...isolated.args, adapter.command, ...adapter.args], profileCheck: true,
+        args: [...isolated.args, adapter.command, ...adapter.args], profileCheck: true, confined: true,
         env: { ...config.effectiveEnv, ...isolated.env }, secretValues: config.secretValues,
       });
       await connection.initialize();

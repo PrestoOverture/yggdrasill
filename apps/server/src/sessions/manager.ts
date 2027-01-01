@@ -392,7 +392,7 @@ export function createSessionManager({
         ...config, cwd: session.cwd, secretValues, env,
         privateAcceptance: role === "coordinator",
         projectSettingsOnly: role === "task-worker",
-        command: boundary?.command ?? config.command,
+        command: boundary?.command ?? config.command, confined: !!boundary,
         args: boundary ? [...boundary.args, adapter.command, ...adapter.args] : adapter.args,
       });
       const owned: LiveSession = {
