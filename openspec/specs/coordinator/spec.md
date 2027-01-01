@@ -46,11 +46,15 @@ Only the selected coordinator session SHALL have coordinator tool access for its
 - **THEN** the edit cannot advance the Board
 
 ### Requirement: Managed tool approvals
-For managed sessions the server SHALL allow a recognized scoped MCP request once when offered, matching the live session's own server and a registered tool. It uses Claude tool metadata or a marked Codex execution with a matching tool call. On Claude coordinator cards it SHALL remove always-allow only if allow-once remains.
+For managed sessions the server SHALL allow a recognized scoped MCP request once when offered, matching the live session's own server and a registered tool. It uses Claude tool metadata, a marked Codex execution with a matching tool call, or the server and tool named in the input of an Antigravity MCP call. On Claude coordinator cards it SHALL remove always-allow only if allow-once remains.
 
 #### Scenario: Different server
 - **WHEN** a coordinator asks for an identically named tool on another server
 - **THEN** the scoped shortcut does not apply
+
+#### Scenario: Antigravity coordinator
+- **WHEN** an Antigravity coordinator reads the Board or asks the person a question with Yggdrasill's tools
+- **THEN** no approval is asked
 
 ### Requirement: Quiet command requests
 Only recognized foreground Claude Bash or Codex execution requests from the confined coordinator itself SHALL qualify for a one-time read approval. Codex must report the project root and no extra content or inputs. Claude may omit the directory until the person allows a tool outside read, search, think and fetch. Unrecognized requests, extra permissions and subagent commands require a decision.
