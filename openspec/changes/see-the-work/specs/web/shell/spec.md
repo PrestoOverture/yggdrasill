@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Sidebar Task groups
-The sidebar SHALL group the selected project's Tasks into Needs you (approvals, questions, and failed, interrupted or blocked Tasks the coordinator isn't handling), Working (merging, reviewing, working, and those the coordinator handles), Up next (queued Tasks and those that wait for another Task), and Ready, plus collapsed Done (merged) and Closed (cancelled, discarded). Empty groups aren't shown. A Task whose worker runs shows what it does. Clicking any Task SHALL open its Task panel and highlight the row.
+The sidebar SHALL group the selected project's Tasks into Needs you (approvals, questions, and failed, interrupted or blocked Tasks the coordinator isn't handling), Working (also those the coordinator handles), Up next (queued or waiting for another Task) and Ready, plus collapsed Done (merged) and Closed (cancelled, discarded). Empty groups aren't shown. A running Task shows what it does. Clicking any Task SHALL open its panel and highlight the row.
 
 #### Scenario: Clicking a Task in the sidebar
 - **WHEN** the person clicks a Task row in the sidebar

@@ -98,11 +98,15 @@ The coordinator SHALL be able to cancel a checking version, defaulting to the la
 - **THEN** the former frozen version remains active and its saved gate can return to review
 
 ### Requirement: Task attachment
-A Task SHALL attach only an active frozen version from its project matching the target tip. The server rechecks that base before worker checkout and keeps the attachment private during dispatch. The worker prompt receives no package identifier.
+A Task SHALL attach only an active frozen version from its project matching the target tip, or the candidate below when the Task builds on one. The server rechecks that base before worker checkout and keeps the attachment private during dispatch. The worker prompt receives no package identifier.
 
 #### Scenario: Target advances
 - **WHEN** a packaged Task waits until its dispatch base has moved
 - **THEN** dispatch fails and the coordinator needs a Task for the new base
+
+#### Scenario: Candidate below
+- **WHEN** a package was frozen on the candidate of #2 and a Task that depends on #2 attaches it
+- **THEN** it is accepted, and a package frozen on the branch tip is not
 
 ### Requirement: Worker text guard
 The server SHALL refuse worker-bound text containing a recognized package identifier or the ygg-acc- volume prefix, case-insensitively. For attached Tasks it also rejects exact whole-token test names from package bindings, base reports across versions and available candidate results. Letters, numbers and underscores extend tokens. The guard covers briefs, messages, answers, reassignment, repair prompts and rework.

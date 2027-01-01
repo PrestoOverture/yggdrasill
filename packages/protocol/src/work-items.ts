@@ -291,6 +291,8 @@ const workItemFields = z.object({
   updatedAt: z.iso.datetime(),
   /** When the Task became Ready. Present only while it waits at Ready. */
   readyAt: z.iso.datetime().optional(),
+  /** When its first worker turn started. Time spent waiting for a slot or another Task comes before it. */
+  workStartedAt: z.iso.datetime().optional(),
   lastActivityAt: z.iso.datetime().optional(),
   phase: workItemPhaseSchema.optional(),
   stall: workItemStallSchema.optional(),
