@@ -285,3 +285,19 @@ sandboxTest("a sandbox that isn't running has no processes", async () => {
   expect(sandboxedProcesses("absent")).toEqual([]);
   expect(await killSandbox("absent")).toBe(true);
 });
+
+sandboxTest("reads this project's worker checkouts outside it, and not another project's", async () => {
+  const other = join(dir, "other-project");
+  await mkdir(other);
+  await git(other, "init", "--quiet", "--template=", "-b", "main");
+  await write(join(other, "secret.txt"), "other\n");
+  await git(other, "add", "--all");
+  await git(other, ...identity, "commit", "--quiet", "-m", "first");
+  const own = (await createTaskWorktree(root, "inspect-own", await gitLine(root, "rev-parse", "HEAD"))).path;
+  const foreign = (await createTaskWorktree(other, "inspect-foreign", await gitLine(other, "rev-parse", "HEAD"))).path;
+  await write(join(own, "wip.txt"), "in progress\n");
+  expect(await inspect(`cat ${quote(join(own, "wip.txt"))}`)).toMatchObject({ exitCode: 0, output: "in progress\n" });
+  const denied = await inspect(`cat ${quote(join(foreign, "secret.txt"))}`);
+  expect(denied.exitCode).not.toBe(0);
+  expect(denied.output).toContain("not permitted");
+});

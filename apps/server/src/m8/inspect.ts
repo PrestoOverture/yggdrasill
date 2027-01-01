@@ -7,6 +7,8 @@ import { within } from "../board/files.js";
 import { openRepository } from "../board/git.js";
 import { ApiError } from "../http/errors.js";
 import { noBrowserEnv } from "../no-browser.js";
+import { checkoutsRoot, isCheckoutPlace } from "../orchestration/checkout-place.js";
+import { listWorktrees } from "../orchestration/worktrees.js";
 import {
   homePaths, homeReadDenied, pathRules, privateDataPaths, privateServerPaths, sandbox, scratchEnvironment, supportsConfinement,
   withCanonicalPaths,
@@ -101,7 +103,8 @@ export async function inspectProject(projectPath: string, dataDir: string, comma
   { signal, timeoutMs = inspectTimeoutMs, outputLimit = inspectOutputLimit, env: sourceEnv = process.env, accountHome = userInfo().homedir }:
   InspectOptions = {}): Promise<InspectResult> {
   if (!supportsConfinement()) throw new ApiError(409, "Looking at the project requires the macOS sandbox");
-  const { root, commonDir } = await openRepository(projectPath);
+  const repo = await openRepository(projectPath);
+  const { root, commonDir } = repo;
   const serverData = await realpath(dataDir);
   const homes = [...new Set([accountHome, ...(sourceEnv.HOME ? [sourceEnv.HOME] : [])])];
   const canonicalHomes = await withCanonicalPaths(homes);
@@ -122,6 +125,11 @@ export async function inspectProject(projectPath: string, dataDir: string, comma
     // A legacy scratch root can hold the project itself.
     .filter(path => path === serverData || !within(path, root));
 
+  // Worker checkouts of this project, which lie outside it.
+  const checkoutFolder = await checkoutsRoot();
+  const checkouts = (await listWorktrees(repo)).map(({ path }) => path)
+    .filter(path => isCheckoutPlace(checkoutFolder, commonDir, path) && !within(commonDir, path));
+
   const id = randomUUID();
   const scratch = await mkdtemp(join(tempRoot, `ygg-${id}-`));
   try {
@@ -131,7 +139,7 @@ export async function inspectProject(projectPath: string, dataDir: string, comma
       HOME: scratch, TERM: "dumb", PAGER: "cat", GIT_PAGER: "cat", GIT_TERMINAL_PROMPT: "0", YGG_CONFINED: "1", ...noBrowserEnv,
     };
     const processes = await registerSandbox(serverData);
-    const rules = policy(processes.rules, [...tools, ...(xcode ? [xcode] : []), root, commonDir], denied, scratch);
+    const rules = policy(processes.rules, [...tools, ...(xcode ? [xcode] : []), root, commonDir, ...checkouts], denied, scratch);
     // One file of at most 1 GB, 5 minutes of processor time in case this server dies, and room for 200 more processes.
     const limits = `ulimit -c 0 -f 2097152 -t 300 -u ${processIds().length + 200}; exec "$@"`;
     return await run(processes, ["-p", rules, "/bin/sh", "-c", limits, "--",

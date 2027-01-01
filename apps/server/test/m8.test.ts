@@ -37,7 +37,7 @@ import { createTaskWorktree } from "../src/orchestration/worktrees.js";
 import { openStore } from "../src/store/index.js";
 import { node, nodeTestCommand } from "./fixtures/node-project.js";
 import { testAgentEnvironment } from "./fixtures/server-env.js";
-import { isolateServerTemp } from "./fixtures/temp-root.js";
+import { checkoutPath, isolateServerTemp } from "./fixtures/temp-root.js";
 import { FakePackageEngine, keepGreen, newRed } from "./fixtures/fake-package-engine.js";
 
 isolateServerTemp();
@@ -2520,7 +2520,7 @@ sandboxTest("checks the merged target with pinned cwd and timeout while the manu
     expect(getRunningBoardRun(repo)?.id).toBe(runId);
     expect(await Bun.file(join(repo.commonDir, "yggdrasill", "state.json")).exists()).toBeFalse();
     const integrationId = h.store.m8.tasks.get(h.project.id, worker.id)!.integrationId!;
-    const integration = join(repo.commonDir, "yggdrasill", "worktrees", `integration-${integrationId}`);
+    const integration = checkoutPath(h.root, `integration-${integrationId}`);
     expect(await gitLine(integration, "rev-parse", "HEAD")).toBe(ready.candidateSha);
     const workerPath = h.store.getSession(worker.sessionId!)!.cwd;
     expect(workerPath).not.toBe(integration);
@@ -2664,7 +2664,7 @@ sandboxTest("setup failure pauses unless the candidate changed dependencies and 
       const card = await h.card("task_failed", card => card.kind === "task_failed" && card.workItemId === item.id);
       expect(card.card).toMatchObject({ detail: expect.stringContaining("Dependency setup with bun") });
       const attempt = h.store.m8.tasks.get(h.project.id, item.id)!.integrationId!;
-      expect(await Bun.file(join(h.root, ".git", "yggdrasill", "worktrees", `integration-${attempt}`, "test-ran")).exists()).toBeFalse();
+      expect(await Bun.file(join(checkoutPath(h.root, `integration-${attempt}`), "test-ran")).exists()).toBeFalse();
     }
   } finally {
     restorePath();
@@ -3066,10 +3066,10 @@ sandboxTest("worker-added conflict markers stop integration before checks while 
     expect(paused).not.toHaveProperty("candidateSha");
     expect(paused).not.toHaveProperty("checks");
     expect((await h.detail(paused)).messages.some(message => message.delivery === "delivered")).toBeTrue();
-    const worktrees = await readdir(join(h.root, ".git", "yggdrasill", "worktrees"));
+    const worktrees = await readdir(dirname(checkoutPath(h.root, "any")));
     const integrationTrees = worktrees.filter(name => name.startsWith("integration-"));
     expect(integrationTrees).toEqual([`integration-${h.store.m8.tasks.get(h.project.id, ready.id)!.integrationId!}`]);
-    expect(await Bun.file(join(h.root, ".git", "yggdrasill", "worktrees", integrationTrees[0], "test-ran")).exists()).toBeTrue();
+    expect(await Bun.file(join(checkoutPath(h.root, integrationTrees[0]), "test-ran")).exists()).toBeTrue();
     expect((await h.outcomes()).filter(row => row.workItemId === broken.id)).toMatchObject([
       { event: "failed", caughtBy: "conflict_markers", attempt: 1 },
       { event: "failed", caughtBy: "conflict_markers", attempt: 2 },
@@ -3539,7 +3539,7 @@ sandboxTest("a deliberate host check uses the pinned check in a fresh checkout a
     await until("host checkout marker", async () => await Bun.file(started).exists() || undefined);
     const [cwd, sha, gitDir] = (await readFile(started, "utf8")).trim().split("\n");
     const integration = h.store.m8.tasks.get(h.project.id, ready.id)!.integrationId!;
-    const integrationPath = join(h.root, ".git", "yggdrasill", "worktrees", `integration-${integration}`);
+    const integrationPath = checkoutPath(h.root, `integration-${integration}`);
     expect(cwd).not.toBe(join(h.root, "checks"));
     expect(cwd).not.toBe(join(integrationPath, "checks"));
     expect(gitDir).toBe(join(cwd, "..", ".git"));
@@ -3784,7 +3784,7 @@ sandboxTest("landing marks other ready Tasks base behind and retest preserves th
     expect(await gitLine(h.root, "rev-parse", beta.branch)).toBe(beta.tipSha);
     expect(await gitLine(h.root, "show", `${retested.candidateSha}:alpha.txt`)).toBe("worker file: alpha.txt");
     const attempt = h.store.m8.tasks.get(h.project.id, beta.id)!.integrationId!;
-    const integration = join(h.root, ".git", "yggdrasill", "worktrees", `integration-${attempt}`);
+    const integration = checkoutPath(h.root, `integration-${attempt}`);
     await h.api("POST", `${h.taskPath(beta)}/discard`, 200);
     expect(await Bun.file(join(integration, ".git")).exists()).toBeFalse();
     expect(await gitLine(h.root, "rev-parse", `refs/yggdrasill/tasks/${beta.id}`)).toBe(beta.tipSha);
@@ -3887,7 +3887,7 @@ sandboxTest("legacy worktree discard cannot remove an in-flight integration chec
     await h.create({ title: "Protected candidate", brief: "quick" });
     const task = await h.item(1, item => item.state === "working" && Boolean(item.candidateSha));
     const id = `integration-${h.store.m8.tasks.get(h.project.id, task.id)!.integrationId}`;
-    const gitFile = join(h.root, ".git", "yggdrasill", "worktrees", id, ".git");
+    const gitFile = join(checkoutPath(h.root, id), ".git");
     expect(await Bun.file(gitFile).exists()).toBeTrue();
     await h.api("POST", `/worktrees/${id}/discard`, 409);
     expect(await Bun.file(gitFile).exists()).toBeTrue();
@@ -3987,7 +3987,7 @@ sandboxTest("restart rebuilds interrupted integration and Land attempts, and rec
     await writeFile(release, "");
     const checkedAfterRestart = await h.ready(1);
     expect(checkedAfterRestart.candidateSha).not.toBe(checking.candidateSha);
-    expect(await Bun.file(join(h.root, ".git", "yggdrasill", "worktrees", `integration-${attempt}`, ".git")).exists()).toBeFalse();
+    expect(await Bun.file(join(checkoutPath(h.root, `integration-${attempt}`), ".git")).exists()).toBeFalse();
     const record = h.store.m8.tasks.get(h.project.id, checking.id)!;
     h.store.m8.tasks.set(h.project.id, checking.id, { ...record, item: workItemSchema.parse({
       ...checkedAfterRestart, state: "working", candidateSha: undefined, targetSha: undefined, checks: undefined,
@@ -5328,7 +5328,7 @@ sandboxTest("M9 cancellation stops a control and restart resumes it for the appr
     expect(workItemSchema.parse(await h.api("POST", `${h.taskPath(checking)}/cancel`, 200)).state).toBe("cancelled");
     const first = h.store.m8.tasks.get(h.project.id, checking.id)!;
     const repo = await openRepository(h.root);
-    const control = (id: string) => join(repo.commonDir, "yggdrasill", "worktrees", `integration-${id}-control`);
+    const control = (id: string) => checkoutPath(h.root, `integration-${id}-control`);
     expect(await access(control(first.integrationId!)).then(() => true, () => false)).toBeFalse();
     expect((await h.detail(checking)).cards.some(entry => entry.card.kind === "task_ready")).toBeFalse();
 
@@ -5437,7 +5437,7 @@ sandboxTest("M10 checks, exact coordinator approval, and then opted-in revert co
     const reviewing = await h.item(1, item => item.state === "reviewing");
     const record = h.store.m8.tasks.get(h.project.id, reviewing.id)!;
     const repo = await openRepository(h.root);
-    const control = join(repo.commonDir, "yggdrasill", "worktrees", `integration-${record.integrationId}-control`);
+    const control = checkoutPath(h.root, `integration-${record.integrationId}-control`);
     expect(reviewing.checks?.outcome).toBe("passed");
     expect(reviewing.falsification).toBeUndefined();
     expect(await access(control).then(() => true, () => false)).toBeFalse();
@@ -8113,6 +8113,8 @@ sandboxTest("restart finds sandbox orphans of a dead server and skips the live s
     const former = Bun.spawn([process.execPath, "-e", `
       import { confine } from ${JSON.stringify(join(import.meta.dir, "../src/m8/confinement.ts"))};
       const [root, checkout, data] = ${JSON.stringify([h.root, tree.path, h.dataDir])};
+      // A child doesn't get what this process added to its environment.
+      process.env.YGG_WORKTREE_DIR = ${JSON.stringify(process.env.YGG_WORKTREE_DIR)};
       for (const role of ["task-worker", "coordinator", "integration-check"]) {
         const cwd = role === "coordinator" ? root : checkout;
         const boundary = await confine(role, cwd, root, data, crypto.randomUUID());

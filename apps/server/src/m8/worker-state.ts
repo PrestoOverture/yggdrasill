@@ -27,7 +27,7 @@ function regexQuote(path: string) {
 }
 
 export async function workerState(agentId: string | undefined, cwd: string, accountHome: string,
-  env: NodeJS.ProcessEnv, fixtureHome?: string) {
+  env: NodeJS.ProcessEnv, fixtureHome?: string, otherFolders: string[] = []) {
   const home = await canonicalPath(resolve(cwd, env.HOME || accountHome));
   const homes = [...new Set([home, accountHome, ...(fixtureHome ? [fixtureHome] : [])])];
   const claude = await canonicalPath(resolve(cwd, env.CLAUDE_CONFIG_DIR || join(home, ".claude")));
@@ -55,9 +55,11 @@ export async function workerState(agentId: string | undefined, cwd: string, acco
       claudeUserSettings.push(...["settings.json", "settings.local.json", "CLAUDE.md", "rules"].map(name => join(root, name)));
     }
     // Native project configuration can be discovered above cwd. Use the worktree's copy.
-    for (let parent = dirname(cwd); ; parent = dirname(parent)) {
-      claudeUserSettings.push(...[".mcp.json", "CLAUDE.md", ".claude/CLAUDE.md", ".claude/rules"].map(name => join(parent, name)));
-      if (parent === dirname(parent)) break;
+    for (const start of [dirname(cwd), ...otherFolders]) {
+      for (let parent = start; ; parent = dirname(parent)) {
+        claudeUserSettings.push(...[".mcp.json", "CLAUDE.md", ".claude/CLAUDE.md", ".claude/rules"].map(name => join(parent, name)));
+        if (parent === dirname(parent)) break;
+      }
     }
   }
   const protectedEntries = [

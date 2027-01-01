@@ -123,7 +123,7 @@ async function fixture() {
     }
     const child = Bun.spawn([process.execPath, serverFixture, dataDir], {
       env: { ...testAgentEnvironment, PATH: path, TMPDIR: process.env.TMPDIR, HOME: join(dir, "home"), YGG_NO_FOLDER_PICKER: "1",
-        YGG_WORKER_ADAPTER_DIR: process.env.YGG_WORKER_ADAPTER_DIR },
+        YGG_WORKER_ADAPTER_DIR: process.env.YGG_WORKER_ADAPTER_DIR, YGG_WORKTREE_DIR: process.env.YGG_WORKTREE_DIR },
       stdin: "ignore", stdout: "pipe", stderr: "inherit",
     });
     running.add(child);

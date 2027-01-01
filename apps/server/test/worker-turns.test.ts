@@ -1,9 +1,9 @@
 import { expect } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { readdir, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { gitLine } from "../src/board/git.js";
-import { isolateServerTemp } from "./fixtures/temp-root.js";
+import { checkoutPath, isolateServerTemp } from "./fixtures/temp-root.js";
 import { exists, mergeTest, put, readText, until, type MergeHarness, type MergeServer } from "./fixtures/merge-harness.js";
 
 isolateServerTemp();
@@ -272,6 +272,6 @@ mergeTest("a merged worker's checkout goes with its installed dependencies, and 
   await rm(join(paths[1], "notes.txt"));
   server = await h.start();
   await until("the second checkout to go", async () => !await exists(paths[1]) && (await branches()).length === 2 || undefined);
-  expect((await readdir(join(h.root, ".git/yggdrasill/worktrees"))).filter(name => !name.startsWith("integration-"))).toHaveLength(2);
+  expect((await readdir(dirname(checkoutPath(h.root, "any")))).filter(name => !name.startsWith("integration-"))).toHaveLength(2);
   expect((await server.detail(1)).diff).toContain("installed.txt");
 });

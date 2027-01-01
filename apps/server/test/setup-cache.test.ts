@@ -10,6 +10,9 @@ import { confine } from "../src/m8/confinement.js";
 import { checkConfinedCommit, removeIntegration } from "../src/m8/integration.js";
 import { cloneDependencyTree, setupCacheDirectory, type SetupCacheOptions } from "../src/m8/setup-cache.js";
 import { createIntegrationWorktree, createTaskWorktree } from "../src/orchestration/worktrees.js";
+import { isolateCheckouts } from "./fixtures/temp-root.js";
+
+isolateCheckouts();
 
 const skipReason = process.env.YGG_CONFINED === "1" ? "sandbox-exec cannot be nested under YGG_CONFINED=1" :
   process.platform !== "darwin" ? "requires macOS sandbox-exec" : undefined;

@@ -1,6 +1,8 @@
-import { access, lstat, mkdir, realpath } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { access, lstat, mkdir, realpath, rmdir } from "node:fs/promises";
+import { basename, dirname, join, sep } from "node:path";
+import { within } from "../board/files.js";
 import { git, gitFields, gitLine, openRepository, type Repository } from "../board/git.js";
+import { checkoutsRoot, isCheckoutPlace, legacyCheckouts, projectFolder } from "./checkout-place.js";
 
 export class WorktreeError extends Error {
   constructor(readonly status: number, message: string) {
@@ -49,8 +51,10 @@ export async function waitForLocks(root: string, names: string[]): Promise<strin
   }
 }
 
+const idPattern = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+
 function validateId(id: string): void {
-  if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(id)) throw new WorktreeError(400, "Invalid worktree ID");
+  if (!idPattern.test(id)) throw new WorktreeError(400, "Invalid worktree ID");
 }
 
 async function statIfPresent(path: string) {
@@ -61,20 +65,21 @@ async function statIfPresent(path: string) {
   }
 }
 
-async function managedPath(repo: Repository, id: string, create = false): Promise<string> {
+/** Where a new checkout of this repository goes. */
+async function newCheckoutPath(repo: Repository, mainRoot: string, id: string): Promise<string> {
   validateId(id);
-  let path = repo.commonDir;
-  for (const part of ["yggdrasill", "worktrees"]) {
-    path = join(path, part);
-    if (create) {
-      await mkdir(path).catch(error => {
-        if (error.code !== "EEXIST") throw error;
-      });
-    }
-    const entry = await statIfPresent(path);
-    if (entry && !entry.isDirectory()) throw new WorktreeError(409, "Invalid worktrees directory");
+  const root = await checkoutsRoot();
+  // The sandbox closes the whole folder, so it may neither lie in the project nor hold it.
+  if (root.split(sep).includes(".git") ||
+      [repo.root, mainRoot, repo.commonDir].some(path => within(path, root) || within(root, path))) {
+    throw new WorktreeError(409, "The checkout folder (YGG_WORKTREE_DIR) must be outside the project and every .git folder");
   }
-  return join(path, id);
+  const folder = join(root, projectFolder(repo.commonDir));
+  await mkdir(folder).catch(error => {
+    if (error.code !== "EEXIST") throw error;
+  });
+  if (!(await lstat(folder)).isDirectory()) throw new WorktreeError(409, "Invalid worktrees directory");
+  return join(folder, id);
 }
 
 export async function listWorktrees(repo: Repository): Promise<Worktree[]> {
@@ -89,20 +94,36 @@ export async function listWorktrees(repo: Repository): Promise<Worktree[]> {
   });
 }
 
-function findManagedWorktree(worktrees: Worktree[], path: string, id: string): ManagedWorktree | undefined {
+/** Git's entry for the server's checkout with this ID, in the present place or the earlier one. */
+function findCheckout(worktrees: Worktree[], root: string, commonDir: string, id: string): Worktree | undefined {
   // The first porcelain entry represents the repository's main worktree.
-  const worktree = worktrees.slice(1).find(entry => entry.path === path);
-  if (worktree?.branch === `refs/heads/ygg/${id}`) return { id, path, branch: `ygg/${id}` };
-  if (worktree?.detached) return { id, path, branch: null };
+  return worktrees.slice(1).find(entry => basename(entry.path) === id && isCheckoutPlace(root, commonDir, entry.path));
+}
+
+function findManagedWorktree(worktrees: Worktree[], root: string, commonDir: string, id: string): ManagedWorktree | undefined {
+  const worktree = findCheckout(worktrees, root, commonDir, id);
+  if (worktree?.branch === `refs/heads/ygg/${id}`) return { id, path: worktree.path, branch: `ygg/${id}` };
+  if (worktree?.detached) return { id, path: worktree.path, branch: null };
 }
 
 export async function requireManagedWorktree(repo: Repository, worktrees: Worktree[], id: string) {
-  const path = await managedPath(repo, id);
-  const worktree = findManagedWorktree(worktrees, path, id);
+  validateId(id);
+  const root = await checkoutsRoot();
+  const worktree = findManagedWorktree(worktrees, root, repo.commonDir, id);
   if (!worktree) throw new WorktreeError(404, "Worktree not found");
-  const entry = await statIfPresent(path);
-  if (entry && !entry.isDirectory()) throw new WorktreeError(409, "Invalid worktree directory");
+  // A link on the way could lead a commit or a removal elsewhere.
+  const from = within(repo.commonDir, worktree.path) ? repo.commonDir : root;
+  for (let path = worktree.path; path !== from; path = dirname(path)) {
+    const entry = await statIfPresent(path);
+    if (entry && !entry.isDirectory()) throw new WorktreeError(409, "Invalid worktree directory");
+  }
   return worktree;
+}
+
+/** Removes a checkout, and the project's folder for checkouts once it is empty. */
+async function removeCheckout(repo: Repository, path: string, force: boolean): Promise<void> {
+  await git(repo.root, "worktree", "remove", ...(force ? ["--force"] : []), "--", path);
+  if (!within(repo.commonDir, path)) await rmdir(dirname(path)).catch(() => {});
 }
 
 export function worktreeStatus(path: string) {
@@ -191,20 +212,21 @@ async function worktreeBase(repo: Repository, branch: string): Promise<string | 
 
 export async function readManagedWorktrees(repo: Repository, paths: ReadonlySet<string>) {
   const worktrees = await listWorktrees(repo);
+  const root = await checkoutsRoot();
   const managed = [];
   for (const { path } of worktrees.slice(1)) {
     if (!paths.has(path)) continue;
     const id = basename(path);
-    const expected = await managedPath(repo, id).catch(() => undefined);
-    if (expected !== path || await realpath(path).catch(() => undefined) !== path) continue;
-    const worktree = findManagedWorktree(worktrees, path, id);
-    if (worktree) managed.push(worktree);
+    if (!idPattern.test(id) || await realpath(path).catch(() => undefined) !== path) continue;
+    const worktree = findManagedWorktree(worktrees, root, repo.commonDir, id);
+    if (worktree?.path === path) managed.push(worktree);
   }
   return { mainPath: worktrees[0].path, managed };
 }
 
 export async function findWorktreeProject(projectPaths: string[], id: string): Promise<string> {
   validateId(id);
+  const root = await checkoutsRoot();
   let project: string | undefined;
   const visited = new Set<string>();
   for (const path of projectPaths) {
@@ -212,8 +234,7 @@ export async function findWorktreeProject(projectPaths: string[], id: string): P
     if (!repo || visited.has(repo.commonDir)) continue;
     visited.add(repo.commonDir);
 
-    const worktreePath = join(repo.commonDir, "yggdrasill", "worktrees", id);
-    if (findManagedWorktree(await listWorktrees(repo), worktreePath, id)) {
+    if (findManagedWorktree(await listWorktrees(repo), root, repo.commonDir, id)) {
       if (project) throw new WorktreeError(409, "Worktree ID matches more than one repository");
       project = repo.root;
     }
@@ -224,8 +245,10 @@ export async function findWorktreeProject(projectPaths: string[], id: string): P
 
 async function addWorktree(projectPath: string, id: string, snapshot: boolean, commit = "HEAD", serverManaged = false): Promise<ManagedWorktree> {
   return mutateWorktrees(projectPath, async repo => {
-    const path = await managedPath(repo, id, true);
-    if (await statIfPresent(path)) throw new WorktreeError(409, "Worktree path already exists");
+    const path = await newCheckoutPath(repo, (await listWorktrees(repo))[0].path, id);
+    if (await statIfPresent(path) || await statIfPresent(join(legacyCheckouts(repo.commonDir), id))) {
+      throw new WorktreeError(409, "Worktree path already exists");
+    }
     const branch = snapshot ? null : `ygg/${id}`;
     const base = branch ? await gitLine(repo.root, "rev-parse", commit) : commit;
     const gitOptions = serverManaged ? ["-c", "core.hooksPath=/dev/null"] : [];
@@ -241,7 +264,7 @@ async function addWorktree(projectPath: string, id: string, snapshot: boolean, c
       try {
         await git(repo.root, "config", "--local", `branch.${branch}.ygg-base`, base);
       } catch (error) {
-        await git(repo.root, "worktree", "remove", "--force", "--", path).catch(() => {});
+        await removeCheckout(repo, path, true).catch(() => {});
         await git(repo.root, "branch", "-D", "--", branch).catch(() => {});
         throw error;
       }
@@ -337,33 +360,37 @@ export function mergeWorktree(projectPath: string, id: string, task?: string): P
 export function discardWorktree(projectPath: string, id: string, wait = false): Promise<void> {
   return mutateWorktrees(projectPath, async repo => {
     const worktree = await requireManagedWorktree(repo, await listWorktrees(repo), id);
-    await git(repo.root, "worktree", "remove", "--force", "--", worktree.path);
+    await removeCheckout(repo, worktree.path, true);
     if (worktree.branch) await git(repo.root, "branch", "-D", "--", worktree.branch);
   }, wait);
 }
 
 export function removeLandedWorktree(projectPath: string, id: string, tip: string, verifyLanding: () => Promise<void>): Promise<void> {
   return mutateWorktrees(projectPath, async repo => {
-    const path = await managedPath(repo, id);
+    validateId(id);
+    const root = await checkoutsRoot();
     const branch = `refs/heads/ygg/${id}`;
     const worktrees = await listWorktrees(repo);
-    const registered = worktrees.slice(1).find(entry => entry.path === path);
+    const registered = findCheckout(worktrees, root, repo.commonDir, id);
+    const path = registered?.path;
     if (worktrees.some(entry => entry.branch === branch && entry.path !== path)) {
       throw new WorktreeError(409, "The worker branch is checked out elsewhere");
     }
-    const entry = await statIfPresent(path);
-    if ((registered && (registered.branch !== branch || !entry?.isDirectory() ||
-        await realpath(path) !== path || (await openRepository(path)).commonDir !== repo.commonDir ||
-        await gitLine(path, "symbolic-ref", "--quiet", "HEAD") !== branch)) || (!registered && entry)) {
+    // A folder that Git doesn't list, in either place, is not the server's to delete.
+    const unlisted = path ? [] : [join(root, projectFolder(repo.commonDir), id), join(legacyCheckouts(repo.commonDir), id)];
+    if ((await Promise.all(unlisted.map(statIfPresent))).some(Boolean) ||
+        (path && (registered!.branch !== branch || !(await statIfPresent(path))?.isDirectory() ||
+          await realpath(path) !== path || (await openRepository(path)).commonDir !== repo.commonDir ||
+          await gitLine(path, "symbolic-ref", "--quiet", "HEAD") !== branch))) {
       throw new WorktreeError(409, "The worker checkout could not be verified");
     }
     const current = await gitLine(repo.root, "rev-parse", "--verify", "--quiet", branch).catch(error => {
       if (error.code !== 1) throw error;
     });
-    if (!registered && !current) return;
+    if (!path && !current) return;
     if (current !== tip) throw new WorktreeError(409, "The worker branch moved after the candidate was built");
     await verifyLanding();
-    if (registered) {
+    if (path) {
       // Ignored files, such as installed dependencies, go with the checkout.
       if (await git(path, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1",
           "--untracked-files=all", "--ignore-submodules=none")) {
@@ -373,7 +400,7 @@ export function removeLandedWorktree(projectPath: string, id: string, tip: strin
       if (index.some(file => /^[a-zS] /.test(file))) {
         throw new WorktreeError(409, "The worker index can hide local changes");
       }
-      await git(repo.root, "worktree", "remove", "--", path);
+      await removeCheckout(repo, path, false);
     }
     await gitLine(repo.root, "update-ref", "-d", branch, tip);
   }, true);
@@ -386,6 +413,6 @@ export function discardSnapshotWorktree(projectPath: string, id: string): Promis
     });
     if (!worktree) return;
     if (worktree.branch) throw new WorktreeError(409, "Expected a snapshot worktree");
-    await git(repo.root, "worktree", "remove", "--force", "--", worktree.path);
+    await removeCheckout(repo, worktree.path, true);
   }, true);
 }
