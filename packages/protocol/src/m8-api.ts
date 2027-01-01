@@ -6,7 +6,7 @@ import {
   conversationMessageEntrySchema, pendingDecisionEntrySchema, projectConversationSchema, projectSettingsSchema,
   taskRoutedCardSchema,
 } from "./project-conversation.js";
-import { commitIdentitySchema, gitShaSchema, taskOutcomeSchema, workItemCommitMessageSchema, workItemMessageSchema, workItemSchema } from "./work-items.js";
+import { commitIdentitySchema, gitShaSchema, taskOutcomeSchema, workItemCommitMessageSchema, workItemMessageSchema, workItemReviewVerdictSchema, workItemSchema } from "./work-items.js";
 
 const id = z.string().min(1);
 const messageText = z.string().refine(text => text.trim().length > 0, "Enter a message");
@@ -188,11 +188,13 @@ export const createWorkItemRequestSchema = z.strictObject({
 });
 
 export const workItemToolTargetSchema = z.strictObject({ workItemId: id });
-const reviewCandidateTargetSchema = workItemToolTargetSchema.extend({
+export const reviewCandidateTargetSchema = workItemToolTargetSchema.extend({
   candidateSha: gitShaSchema,
   attempt: z.int().positive(),
 });
-export const approveCandidateRequestSchema = reviewCandidateTargetSchema.extend({ summary: messageText });
+export const approveCandidateRequestSchema = reviewCandidateTargetSchema.extend({
+  summary: messageText, mergeNote: workItemReviewVerdictSchema.shape.mergeNote,
+});
 export const requestReworkRequestSchema = reviewCandidateTargetSchema.extend({ findings: messageText });
 export const messageWorkItemToolRequestSchema = workItemToolTargetSchema.extend(messageWorkItemRequestSchema.shape);
 export const askWorkItemQuestionRequestSchema = z.strictObject({ text: messageText });

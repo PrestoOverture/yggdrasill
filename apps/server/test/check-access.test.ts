@@ -203,15 +203,15 @@ confinedTest("workers and every check phase are denied the same private data and
 
 confinedTest("every confined role can stop its own processes and nobody else's", async h => {
   const marker = `ygg-signal-${randomUUID()}`;
-  const outsider = Bun.spawn(["/bin/sh", "-c", `sleep 25; : ${marker}`]);
+  const outsider = Bun.spawn(["/bin/sh", "-c", `sleep 120; : ${marker}`]);
   try {
     const { run, trusted } = await h.launchers();
     // The grandchild has its own session, as in an agent that starts each command in one.
     const script = `
-      /bin/sh -c "sleep 10; : ${marker}" >/dev/null 2>&1 & child=$!
+      /bin/sh -c "sleep 120; : ${marker}" >/dev/null 2>&1 & child=$!
       grandchild=$(${shellQuote(process.execPath)} -e '
         const { spawn } = require("node:child_process");
-        console.log(spawn("/bin/sleep", ["10"], { detached: true, stdio: "ignore" }).pid); process.exit();')
+        console.log(spawn("/bin/sleep", ["120"], { detached: true, stdio: "ignore" }).pid); process.exit();')
       kill -0 $child $grandchild || echo "cannot see its own"
       kill -TERM -$grandchild || echo "cannot stop the grandchild"
       pkill -f ${marker} 2>/dev/null
@@ -272,7 +272,7 @@ confinedTest("node, npm and bun still start child processes in every confined ro
       npm run --silent outer
       ${shellQuote(process.execPath)} run --silent nested
       ${shellQuote(process.execPath)} test a.test.ts >/dev/null 2>&1 && echo tested
-      sleep 5 & pgrep -P $$ sleep >/dev/null && pkill -P $$ sleep && echo managed`);
+      sleep 60 & for i in $(seq 100); do pgrep -P $$ sleep >/dev/null && break; /bin/sleep 0.1; done; pkill -P $$ sleep && echo managed`);
     expect({ status, stdout }, `${name}: ${stderr}`).toEqual({ status: 0, stdout: "fork true\n2\n2\ntested\nmanaged\n" });
   }));
 });

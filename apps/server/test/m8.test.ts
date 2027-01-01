@@ -564,7 +564,13 @@ sandboxTest("a briefing carrying the first message replies in the conversation a
     expect(briefing?.text).toContain("Align first.");
     expect(briefing?.text).toContain("Hidden acceptance readiness: not ready. No default acceptance image");
     expect(briefing?.text).toContain("skip hidden tests in that same proposal");
-    expect(briefing?.text).toContain("must post a visible card with ask_question");
+    expect(briefing?.text).toContain("For every decision you wait for, including the first alignment, you must post a visible card with ask_question");
+    expect(briefing?.text).toContain("In a few lines on the card, give the recommended plan and exactly what a short “yes” starts");
+    expect(briefing?.text).toContain("Start only Tasks the person requested or agreed to");
+    expect(briefing?.text).toContain("Combine small requests touching the same files into one Task");
+    expect(briefing?.text).toContain("Run independent Tasks in parallel. Use dependsOn only when a Task cannot be built without another's result");
+    expect(briefing?.text).toContain("Widen set_test_command only after the added tests pass on the target branch");
+    expect(briefing?.text).toContain("Include missing reporter support in the first Task only with the person's agreement");
     expect(briefing?.text).toContain("Write every person-visible text in the language the person writes in");
     expect(briefing?.text).toContain("Board text you author, review messages, approve_candidate summaries and request_rework findings");
     expect(briefing?.text).toContain("propose a short plan with options and a recommendation");
@@ -5443,19 +5449,23 @@ sandboxTest("M10 checks, exact coordinator approval, and then opted-in revert co
     expect(prompt.text).toContain("get_task_diff");
     expect(prompt.text).toContain(`use inspect, for example with git show ${reviewing.candidateSha}:path`);
     expect(prompt.text).toContain('"brief":"m9:falsified"');
+    expect(prompt.text).toContain("mergeNote on approve_candidate only for consequences the person cannot see in the diff summary");
     expect(prompt.text).toContain('"checks":{"outcome":"passed"');
     expect(prompt.text).toContain('<untrusted_worker_data>\n"Worker added the falsification fixture"');
 
     const target = reviewTarget(h, reviewing);
     const results = await h.scriptReview(reviewing,
       { name: "get_task_diff", args: { workItemId: reviewing.id } },
-      { name: "approve_candidate", args: { ...target, summary: `Matches the Task brief\nwith a focused test ${secret}` } });
+      { name: "approve_candidate", args: { ...target, summary: `Matches the Task brief\nwith a focused test ${secret}`,
+        mergeNote: `Back up data.db before the upgrade. ${secret}` } });
     expect(results[0].structuredContent).toMatchObject({ ...target, checks: { outcome: "passed" } });
     expect(results[1].isError).toBeUndefined();
     await h.item(1, item => item.detail === "Checking falsification");
     await writeFile(release, "");
     const ready = await h.ready(1);
-    const reviewVerdict = { outcome: "approved", summary: "Matches the Task brief with a focused test ••••" };
+    const reviewVerdict = { outcome: "approved", summary: "Matches the Task brief with a focused test ••••",
+      mergeNote: "Back up data.db before the upgrade. ••••" };
+    expect((await h.boardScene()).scene.m8!.ready[0].reviewVerdict?.mergeNote).toBe(reviewVerdict.mergeNote);
     expect(ready).toMatchObject({ candidateSha: reviewing.candidateSha, reviewVerdict,
       falsification: { outcome: "completed", counts: { falsified: 1 } } });
     expect((await h.card("task_ready")).card).toMatchObject({ candidate: { reviewVerdict, candidateSha: reviewing.candidateSha } });
@@ -5554,17 +5564,19 @@ sandboxTest("M10 verdict tools reject stale SHAs, stale attempts, and candidates
     await h.create({ title: "Validate exact review calls", brief: "quick" });
     const reviewing = await h.item(1, item => item.state === "reviewing");
     const target = reviewTarget(h, reviewing);
-    const approve = { name: "approve_candidate", args: { ...target, summary: "Matches the Task brief" } };
+    const approve = { name: "approve_candidate", args: { ...target, summary: "Matches the Task brief", mergeNote: "Stale note" } };
     const rework = { name: "request_rework", args: { ...target, findings: "Rework this candidate" } };
     const results = await h.scriptReview(reviewing,
       { ...approve, args: { ...approve.args, candidateSha: h.head } },
       { ...rework, args: { ...rework.args, candidateSha: h.head } },
       { ...approve, args: { ...approve.args, attempt: target.attempt + 1 } },
       { ...rework, args: { ...rework.args, attempt: target.attempt + 1 } },
-      approve, approve, rework);
-    expect(results.map(result => result.isError ?? false)).toEqual([true, true, true, true, false, true, true]);
+      { ...approve, args: { ...approve.args, mergeNote: "字".repeat(301) } },
+      { ...approve, args: { ...approve.args, mergeNote: "字".repeat(300) } }, approve, rework);
+    expect(results.map(result => result.isError ?? false)).toEqual([true, true, true, true, true, false, true, true]);
     for (const result of results.slice(0, 4)) expect(result.content[0].text).toMatch(/SHA or attempt changed/);
-    for (const result of results.slice(5)) expect(result.content[0].text).toMatch(/no longer reviewing/);
+    for (const result of results.slice(6)) expect(result.content[0].text).toMatch(/no longer reviewing/);
+    expect((await h.ready(1)).reviewVerdict?.mergeNote).toBe("字".repeat(300));
     expect((await h.ready(1)).reviewVerdict?.outcome).toBe("approved");
     expect((await h.outcomes()).some(outcome => outcome.caughtBy === "review")).toBeFalse();
   } finally { await h.close(); }
@@ -7783,6 +7795,9 @@ sandboxTest("two merges persist one upkeep wake with public test identities, pat
     if (response.kind !== "message") throw new Error("Expected an upkeep wake");
     expect(response.message.text).toContain('"changedPaths":["alpha.txt","beta.txt"]');
     expect(response.message.text).not.toContain("Integration is ready");
+    expect(response.message.text).toContain("For unmatched tests, adjust the Board bindings or leave them unbound");
+    expect(response.message.text).toContain("Get the person's agreement before changing project code or tests for the Board");
+    expect(response.message.text).toContain("Widen set_test_command only after the added tests pass on the target branch, since it gates every open Task");
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -8022,4 +8037,105 @@ sandboxTest("a deleted shared Board becomes local, keeps its history and merges 
     expect(await share()).toMatchObject({ state: "in_sync", branchHasBoard: true });
     expect(await gitLine(h.root, "diff", "--name-only", ready.candidateSha, "HEAD")).toBe(checkoutBoard);
   } finally { await h.close(); }
+}, testTimeout);
+
+function runningProcess(pid: number) {
+  if (!Number.isSafeInteger(pid) || pid < 2) throw new Error("Invalid fixture PID");
+  try { process.kill(pid, 0); return true; }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+    throw error;
+  }
+}
+
+sandboxTest("merging a Task stops its detached orphan and leaves the other worker, coordinator and person alone", async () => {
+  const h = await harness();
+  const person = Bun.spawn(["/bin/sleep", "45"], { cwd: h.root, env: {} });
+  try {
+    await h.select();
+    const brief = "leave a detached child";
+    await h.send(brief);
+    const reply = await h.reply("Detached pid ");
+    if (reply.kind !== "message") throw new Error("Expected coordinator PID");
+    const coordinator = Number(reply.message.text.split(" ").at(-1));
+    await h.create({ title: "One", brief }, { title: "Two", brief });
+    const first = await h.ready(1);
+    const second = await h.ready(2);
+    const worker = (item: WorkItem) => Number(h.workerMessages(item.sessionId!).join("").match(/Detached pid (\d+)/)?.[1]);
+    const one = worker(first), two = worker(second);
+    for (const pid of [one, two, coordinator, person.pid]) expect(runningProcess(pid)).toBeTrue();
+    await h.land(first, true);
+    await h.card("task_landed");
+    await until("merged worker orphan gone", () => !runningProcess(one) || undefined);
+    for (const pid of [two, coordinator, person.pid]) expect(runningProcess(pid)).toBeTrue();
+    await h.restart();
+    expect(runningProcess(two)).toBeFalse();
+    expect(runningProcess(coordinator)).toBeFalse();
+    expect(runningProcess(person.pid)).toBeTrue();
+  } finally {
+    person.kill();
+    await person.exited;
+    await h.close();
+  }
+}, testTimeout);
+
+sandboxTest("a confined check ends detached children holding its output open on success and timeout", async () => {
+  const h = await harness();
+  const tree = await createTaskWorktree(h.root, "check-cleanup", h.head);
+  const boundary = await confine("integration-check", tree.path, h.root, h.dataDir, randomUUID());
+  try {
+    const script = `
+      const child = require("node:child_process").spawn("/bin/sleep", ["45"], { env: {}, detached: true, stdio: "inherit" });
+      child.unref(); console.log(child.pid);`;
+    for (const timedOut of [false, true]) {
+      let text = "";
+      const result = await runCommand(`${shellQuote(process.execPath)} -e ${shellQuote(script)}${timedOut ? "; sleep 45" : ""}`,
+        tree.path, undefined, timedOut ? 1000 : 4000, {
+          env: { ...testAgentEnvironment, ...boundary.env }, launcher: boundary, output: chunk => { text += chunk; },
+        });
+      expect(result).toMatchObject({ timedOut, exitCode: timedOut ? null : 0 });
+      expect(runningProcess(Number(text))).toBeFalse();
+    }
+  } finally {
+    await boundary.dispose();
+    await h.close();
+  }
+}, testTimeout);
+
+sandboxTest("restart finds sandbox orphans of a dead server and skips the live server using the same data", async () => {
+  const h = await harness();
+  const tree = await createTaskWorktree(h.root, "orphaned", h.head);
+  const live = await confine("task-worker", tree.path, h.root, h.dataDir, randomUUID());
+  const other = Bun.spawn([live.command, ...live.args, "/bin/sleep", "45"], { cwd: tree.path });
+  const person = Bun.spawn(["/bin/sleep", "45"], { cwd: tree.path, env: live.env });
+  try {
+    // A separate process exits without running any of the registered disposers.
+    const former = Bun.spawn([process.execPath, "-e", `
+      import { confine } from ${JSON.stringify(join(import.meta.dir, "../src/m8/confinement.ts"))};
+      const [root, checkout, data] = ${JSON.stringify([h.root, tree.path, h.dataDir])};
+      for (const role of ["task-worker", "coordinator", "integration-check"]) {
+        const cwd = role === "coordinator" ? root : checkout;
+        const boundary = await confine(role, cwd, root, data, crypto.randomUUID());
+        const child = Bun.spawn([boundary.command, ...boundary.args, "/bin/sleep", "45"],
+          { cwd, detached: true, env: {}, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+        child.unref();
+        console.log(child.pid);
+      }
+      process.exit(0);`], { stdout: "pipe", stderr: "inherit" });
+    expect(await former.exited).toBe(0);
+    const orphans = (await new Response(former.stdout).text()).trim().split("\n").map(Number);
+    expect(orphans).toHaveLength(3);
+    expect(orphans.every(runningProcess)).toBeTrue();
+    await h.restart();
+    expect(orphans.filter(runningProcess)).toEqual([]);
+    expect(runningProcess(other.pid)).toBeTrue();
+    expect(runningProcess(person.pid)).toBeTrue();
+    expect(await readdir(join(h.dataDir, "sandboxes"))).toHaveLength(1);
+  } finally {
+    person.kill();
+    await person.exited;
+    await live.dispose();
+    await other.exited;
+    await h.close();
+  }
 }, testTimeout);

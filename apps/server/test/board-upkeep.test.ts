@@ -51,14 +51,14 @@ async function harness() {
     await writeFile(join(root, "src", area, "track.ts"), "export {};\n");
   }
   await writeFile(join(dir, "agents.json"), JSON.stringify([
-    { id: "fake", args: [fixture] },
+    { id: "fake", args: [fixture, "--draft-feature"] },
     { id: "codex", args: [fixture, "--models"] },
     { id: "limited", args: [fixture, "--models", "--quota"] },
     { id: "stdio", args: [fixture, "--stdio-mcp"] },
     { id: "no-mcp", args: [fixture, "--no-mcp"] },
   ].map(agent => ({
     ...agent, name: agent.id, command: process.execPath,
-    env: { FAKE_PROMPT_FILE: promptFile, FAKE_MCP_CONFIG_FILE: configFile,
+    env: { FAKE_DRAFT_PID: promptFile + ".pid", FAKE_PROMPT_FILE: promptFile, FAKE_MCP_CONFIG_FILE: configFile,
       FAKE_MODE_TRACE: trace, FAKE_REFUSED_MODEL: "wrong-model", FAKE_RESETS_AT: String(reset) },
   }))));
   await gitLine(root, "init", "--quiet", "--template=", "--initial-branch=main");
@@ -362,26 +362,22 @@ test("draft launches a titled session and sends the draft prompt only with MCP s
       const events = h.store.replayEvents(0, sessionId).map(({ event }) => event);
       expect(events.filter(event => event.kind === "user_message")).toEqual([{ kind: "user_message", text: draftBoardPrompt }]);
       expect(await readFile(h.promptFile, "utf8")).toBe(draftBoardPrompt);
+      const pid = Number(await readFile(h.promptFile + ".pid", "utf8"));
+      expect(pid).toBeGreaterThan(1);
+      await until(() => {
+        try { process.kill(pid, 0); return false; }
+        catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+      });
       const mcp = JSON.parse(await readFile(h.configFile, "utf8"));
       expect(mcp).toHaveLength(1);
       if (agent === "fake") {
-        const client = new Client({ name: "board-draft-test", version: "1.0.0" });
-        try {
-          await client.connect(new StreamableHTTPClientTransport(new URL(mcp[0].url)));
-          const written = await client.callTool({
-            name: "upsert_feature",
-            arguments: { featureId: "drafted", title: "Drafted feature", expectedRev: 7 },
-          });
-          expect(written.isError).toBe(false);
-          const overview = await h.boardAPI("GET", "/scene");
-          expect(overview.status).toBe(200);
-          const scene = boardSceneSchema.parse(await overview.json());
-          const card = scene.map.features.find(card => card.featureId === "drafted");
-          expect(card?.signal).toBeNull();
-          expect(scene.rail.attention).toEqual([]);
-        } finally {
-          await client.close();
-        }
+        const overview = await h.boardAPI("GET", "/scene");
+        expect(overview.status).toBe(200);
+        const scene = boardSceneSchema.parse(await overview.json());
+        const card = scene.map.features.find(card => card.featureId === "drafted");
+        expect(card?.signal).toBeNull();
+        expect(scene.rail.attention).toEqual([]);
+        expect((await fetch(mcp[0].url)).ok).toBeFalse();
       }
     }
   } finally {
@@ -581,6 +577,9 @@ test("draft board prompt instructs using get_board, batching changes, and config
   expect(draftBoardPrompt).toMatch(/1[–-]3/);
   expect(draftBoardPrompt).toContain("set_test_command");
   expect(draftBoardPrompt).toContain("testCommand");
+  expect(draftBoardPrompt).toContain("project's own test command (for example the test script in package.json)");
+  expect(draftBoardPrompt).toContain("Preserve its flags, working directory, file patterns and exclusions");
+  expect(draftBoardPrompt).toContain("do not add src/adapters/*.test.ts or use recursive discovery");
   expect(draftBoardPrompt).toContain("testCwd");
   expect(draftBoardPrompt).toMatch(/instead of.*\bcd\b/i);
   expect(draftBoardPrompt).toMatch(/repository-relative/i);

@@ -64,6 +64,8 @@ mergeTest("one click on each of three Ready Tasks merges all three, also when th
 
 mergeTest("an approval is carried over when only main moved, and says so once", async h => {
   await h.finished("Add one", { "one.txt": "one\n" });
+  const mergeNote = "Back up the database first.";
+  h.edit(1, record => { record.approval!.mergeNote = mergeNote; });
   const server = await h.start();
   await server.state(1, "ready");
   for (const change of ["a", "b"]) {
@@ -71,7 +73,7 @@ mergeTest("an approval is carried over when only main moved, and says so once", 
     await h.commit({ [`${change}.txt`]: change });
     await server.retest(1);
     const ready = await server.when(1, "is rebuilt", item => item.state === "ready" && item.candidateSha !== candidateSha);
-    expect(ready.reviewVerdict).toEqual({ outcome: "approved",
+    expect(ready.reviewVerdict).toEqual({ outcome: "approved", mergeNote,
       summary: "Does what the brief asks (approval carried over: the Task's work is unchanged)" });
     expect(ready.mergeFallback).toBeUndefined();
   }
