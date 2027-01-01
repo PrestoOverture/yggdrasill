@@ -6,6 +6,9 @@ import { createAcceptancePackages, exposesPackage, type PackageWake } from "../s
 import { git, gitLine } from "../src/board/git.js";
 import { openStore } from "../src/store/index.js";
 import { FakePackageEngine, keepGreen, newRed } from "./fixtures/fake-package-engine.js";
+import { isolateCheckouts } from "./fixtures/temp-root.js";
+
+isolateCheckouts();
 
 async function fixture() {
   const root = await realpath(await mkdtemp(join(tmpdir(), "ygg-package-store-")));
