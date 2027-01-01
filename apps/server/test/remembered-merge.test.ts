@@ -283,6 +283,8 @@ mergeTest("a merge that an earlier version made is recognised after a kill", asy
   const old = await h.git("-c", "user.name=Yggdrasill", "-c", "user.email=ygg@localhost", "commit-tree", `${candidateSha}^{tree}`,
     "-p", targetSha!, "-p", tipSha!, "-m", `ygg integration: task #1 (${crypto.randomUUID()})`);
   h.edit(1, record => {
+    delete record.candidateRecordSha;
+    delete record.item.commit;
     record.item = { ...record.item, state: "landing", candidateSha: old, checks: { ...record.item.checks, candidateSha: old } } as typeof record.item;
   });
   await h.git("read-tree", "-m", "-u", targetSha!, old);

@@ -62,6 +62,24 @@ export async function taskDiff(project: Project, item: WorkItem, redact: (text: 
   return git(project.path, ...taskDiffArgs, from, to, "--").then(patch => redact(patch, false)).catch(() => null);
 }
 
+/** Old candidates can include all worker turns, a merge commit and a Board snapshot. */
+export async function legacyHistory(project: Project, item: WorkItem, redact: (text: string, truncated: boolean) => string) {
+  const { targetSha, candidateSha, commit } = item;
+  if (commit || !targetSha || !candidateSha || !isCommitId(targetSha) || !isCommitId(candidateSha)) return;
+  const [log, board] = await Promise.all([
+    git(project.path, "--no-replace-objects", "log", "--no-show-signature", "--no-notes", "--no-color",
+      "--format=%H%x00%s%x00%an%x00%ae", "-z", `${targetSha}..${candidateSha}`, "--"),
+    git(project.path, ...taskDiffArgs, "--name-only", targetSha, candidateSha, "--", boardFile),
+  ]);
+  const fields = gitFields(log);
+  const legacyCommits = [];
+  for (let i = 0; i < fields.length; i += 4) {
+    legacyCommits.push({ sha: fields[i], subject: redact(fields[i + 1], false),
+      author: { name: redact(fields[i + 2], false), email: redact(fields[i + 3], false) } });
+  }
+  return { legacyCommits, legacyBoardChanged: !!board };
+}
+
 export const taskDiffLimit = { maxBytes: 64 * 1024, maxFiles: 100 };
 
 export async function candidatePatch(project: Project, from: string, to: string,

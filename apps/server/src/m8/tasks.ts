@@ -32,7 +32,7 @@ import { advanceCandidate, candidateLanded, LandRefusal, type CheckoutUpdate } f
 import type { ProjectStateManager, ProjectStateWrite } from "./project-state.js";
 import { sweepWorkerTemp } from "./worker-temp.js";
 import {
-  boardOverlap, candidatePatch, ensureTaskWorktree, finishTaskWorktree, openTaskWorktree,
+  boardOverlap, candidatePatch, ensureTaskWorktree, finishTaskWorktree, legacyHistory, openTaskWorktree,
   targetBranch, taskDiff, taskDiffLimit, taskRef, validateFeatureIds, verifyTaskBase,
 } from "./task-git.js";
 import { openWorkerMerge, WorkerCheckoutError } from "./worker-merge.js";
@@ -1134,7 +1134,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         ? (await changedPaths(project.path, targetSha, candidateSha)).filter(isTestPath)
         : changedTestFiles;
       const frozen = record.acceptance && acceptance.version(projectId, record.acceptance)?.privateReport.frozen;
-      const frozenBindingRev = frozen && changedBindingRev(frozen, (await committedBoard(project.path, candidateSha))?.features ?? []);
+      const frozenBindingRev = frozen && changedBindingRev(frozen, (await committedBoard(project.path, candidate.boardRefSha ?? candidateSha))?.features ?? []);
       const evidence: WorkItemCandidate = {
         ...candidate, frozenBindingRev, reviewVerdict: pendingReady.verdict,
         personInstructionCount: db.personInstructionCount(projectId, [id]),
@@ -1385,7 +1385,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const { id, candidateSha, targetSha, checks } = item;
     const repo = await openRepository(project.path);
     const version = record.acceptance && acceptance.version(project.id, record.acceptance);
-    const board = await committedBoard(repo.root, candidateSha).catch(error => {
+    const board = await committedBoard(repo.root, item.boardRefSha ?? candidateSha).catch(error => {
       if (version && error instanceof BoardError) return null;
       throw error;
     });
@@ -1402,8 +1402,9 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const paths = version || falsification ? await changedPaths(repo.root, targetSha, candidateSha) : [];
     if (version) evidence.push(await makeAcceptanceLand(repo.root, board, record, version, paths, run));
     if (board && run && falsification) {
-      const base = await committedBoard(repo.root, item.boardRefSha ?? targetSha);
-      evidence.push(await makeBoardVerification(repo.root, board, base, paths, run, falsification, id));
+      const base = item.boardRefSha ? board : await committedBoard(repo.root, targetSha);
+      const comparison = await makeBoardVerification(repo.root, board, base, paths, run, falsification, id);
+      evidence.push({ ...comparison, boardRefSha: item.boardRefSha });
     }
     if (board && run) appendBoardRun(await boardStatePath(repo), run);
     // Evidence belongs to the candidate. A refresh advertises the live revision,
@@ -2015,7 +2016,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       const cards = projectState.cards(id, taskId);
       const thread = messages(id, taskId);
       const diff = await taskDiff(project, workItem, sessions.redactTaskPatch);
-      return { revision, workItem, cards, messages: thread, diff };
+      const legacy = await legacyHistory(project, workItem, sessions.redactTaskPatch).catch(() => undefined);
+      return { revision, workItem, cards, messages: thread, diff, ...legacy };
     },
     resume(project: Project, record: TaskRecord) {
       if (record.item.state !== "interrupted") throw new ApiError(409, "Task is not interrupted");

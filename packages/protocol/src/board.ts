@@ -248,6 +248,8 @@ export const featureViewSchema = featureSchema.extend({
 });
 
 export const boardSyncSchema = z.object({
+  /** True only for a Board file in the branch commit, irrespective of local edits or checkout files. */
+  branchHasBoard: z.boolean().optional(),
   state: z.enum(["in_sync", "pending", "diverged"]),
   branch: z.string(),
   refSha: z.string().optional(),

@@ -6,7 +6,7 @@ import {
   conversationMessageEntrySchema, pendingDecisionEntrySchema, projectConversationSchema, projectSettingsSchema,
   taskRoutedCardSchema,
 } from "./project-conversation.js";
-import { gitShaSchema, taskOutcomeSchema, workItemCommitMessageSchema, workItemMessageSchema, workItemSchema } from "./work-items.js";
+import { commitIdentitySchema, gitShaSchema, taskOutcomeSchema, workItemCommitMessageSchema, workItemMessageSchema, workItemSchema } from "./work-items.js";
 
 const id = z.string().min(1);
 const messageText = z.string().refine(text => text.trim().length > 0, "Enter a message");
@@ -114,6 +114,9 @@ export const workItemListResponseSchema = z.object({ ...revision, workItems: z.a
 export const taskOutcomesResponseSchema = z.object({ outcomes: z.array(taskOutcomeSchema) });
 
 export const workItemDetailResponseSchema = z.object({
+  /** Actual range for a pre-upgrade candidate. New candidates carry workItem.commit instead. */
+  legacyCommits: z.array(z.object({ sha: gitShaSchema, subject: z.string(), author: commitIdentitySchema })).optional(),
+  legacyBoardChanged: z.boolean().optional(),
   ...revision,
   workItem: workItemSchema,
   messages: z.array(workItemMessageSchema),

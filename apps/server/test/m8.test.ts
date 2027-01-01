@@ -3893,7 +3893,7 @@ sandboxTest("legacy worktree discard cannot remove an in-flight integration chec
   } finally { await h.close(); }
 }, testTimeout);
 
-sandboxTest("confined and host checks install and run from the target's pinned settings after a candidate Board edit", async () => {
+sandboxTest("confined and host checks install and run from the target's pinned settings despite an attempted worker Board edit", async () => {
   const h = await harness();
   const hostAttempt = randomUUID();
   const restorePath = await fakeBun(h.dir, `
@@ -3926,7 +3926,7 @@ sandboxTest("confined and host checks install and run from the target's pinned s
       featureIds: [], dependsOn: [], overlappingWorkItemIds: [], state: "working", baseSha, tipSha,
     });
     const candidate = await buildCandidate(h.project, task, "pin-check", h.dataDir, new AbortController().signal);
-    expect(JSON.parse(await gitLine(h.root, "show", `${candidate.evidence.candidateSha}:${checkoutBoard}`)).testCommand).toBe("exit 91");
+    expect(JSON.parse(await gitLine(h.root, "show", `${candidate.evidence.candidateSha}:${checkoutBoard}`)).testCommand).toBe(command);
     expect(candidate.evidence.diffFlags).toEqual({
       testsChanged: true, testEntryPointsChanged: true, dependencyFilesChanged: true, existingTestsModified: false,
     });
@@ -4581,6 +4581,7 @@ test("commit_board refuses overlap with paths, then publishes one commit and pre
     const file = join(h.root, checkoutBoard);
     const before = await readFile(file);
     const originalScene = await h.boardRefresh();
+    expect(originalScene.scene.hud.boardSync?.branchHasBoard).toBeTrue();
     await updateBoard(h.root, 1, board => { board.trunk = "Pending"; });
     const old = await h.boardRefresh();
     expect(old.base.seq).toBeGreaterThan(originalScene.base.seq);
@@ -4597,7 +4598,8 @@ test("commit_board refuses overlap with paths, then publishes one commit and pre
     expect(await readFile(file, "utf8")).toBe("do not overwrite");
     expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(h.head);
     await writeFile(file, before);
-    expect(await publish(200)).toMatchObject({ state: "in_sync", refRev: 3 });
+    expect(await publish(200)).toMatchObject({ state: "in_sync", branchHasBoard: true, refRev: 3 });
+    expect(await gitLine(h.root, "show", "-s", "--format=%B", "HEAD")).not.toContain("Ygg-");
     expect(await gitLine(h.root, "rev-parse", "HEAD^")).toBe(h.head);
     expect(await gitLine(h.root, "diff", "--name-only", h.head, "HEAD")).toBe(checkoutBoard);
     expect(await gitLine(h.root, "status", "--porcelain")).toBe("M  staged.txt");
@@ -4668,13 +4670,13 @@ for (const choice of ["keep_board", "use_branch"] as const) {
   }, testTimeout);
 }
 
-sandboxTest("Ready retains its pinned Board for checks and Merge while new edits stay pending", async () => {
+sandboxTest("Ready retains its pinned Board for checks while Merge leaves tracked bytes and all local edits alone", async () => {
   const h = await harness();
   try {
     await enableRevertControl(h);
     await updateBoard(h.root, 1, board => {
       board.trunk = "Checked";
-      board.testCommand = `grep -q Checked ${checkoutBoard} && ${m9Bun}`;
+      board.testCommand = `! grep -q Checked ${checkoutBoard} && ${m9Bun}`;
     });
     const pin = await gitLine(h.root, "rev-parse", localBoard);
     await h.select();
@@ -4683,7 +4685,7 @@ sandboxTest("Ready retains its pinned Board for checks and Merge while new edits
     expect(ready).toMatchObject({ boardRefSha: pin, boardRev: 2, targetSha: h.head,
       checks: { outcome: "passed" }, falsification: { counts: { falsified: 1 } } });
     expect(await gitLine(h.root, "rev-parse", ready.candidateSha + ":" + checkoutBoard))
-      .toBe(await gitLine(h.root, "rev-parse", pin + ":" + checkoutBoard));
+      .toBe(await gitLine(h.root, "rev-parse", h.head + ":" + checkoutBoard));
     await updateBoard(h.root, 2, board => { board.testCommand = "exit 42"; board.trunk = "Later"; });
     const { candidateSha } = ready;
     await h.api("POST", `${h.taskPath(ready)}/host-check`, 202, { candidateSha });
@@ -4691,10 +4693,10 @@ sandboxTest("Ready retains its pinned Board for checks and Merge while new edits
     await h.land(ready);
     expect(await h.item(1, item => item.state === "landed")).toMatchObject({ candidateSha, boardRefSha: pin });
     expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(candidateSha);
-    expect(await Bun.file(join(h.root, checkoutBoard)).json()).toMatchObject({ trunk: "Checked", rev: 2 });
+    expect(await Bun.file(join(h.root, checkoutBoard)).json()).toMatchObject({ rev: 1 });
     const { scene } = await h.boardRefresh();
     expect(scene.map.trunk).toBe("Later");
-    expect(scene.hud.boardSync).toMatchObject({ state: "pending", pendingRevs: 1, refRev: 3 });
+    expect(scene.hud.boardSync).toMatchObject({ state: "pending", branchHasBoard: true, pendingRevs: 2, refRev: 3 });
     expect(await gitLine(h.root, "status", "--porcelain")).toBe("");
   } finally { await h.close(); }
 }, testTimeout);
@@ -7938,5 +7940,82 @@ sandboxTest("the worker writes a redacted cumulative message in the repository's
     await h.land(edited);
     await h.card("task_landed");
     expect(await gitLine(h.root, "show", "-s", "--format=%B", "HEAD")).toBe(`${edited.commit!.subject}\n\n${edited.commit!.body}\n`);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("a never-shared Board drives confined, host, control and acceptance checks and retains their evidence", async () => {
+  const engine = new FakePackageEngine();
+  engine.reports.push([newRed], [newRed], [acceptanceGreen]);
+  const h = await harness({ containerEngine: engine, reviewMode: "scripted" });
+  try {
+    await gitLine(h.root, "switch", "--orphan", "local");
+    await writeFile(join(h.root, "tracked.txt"), "main checkout\n");
+    const target = await commitFiles(h.root, "Start without a Board");
+    const command = `test ! -e ${checkoutBoard} && ${m9Bun}`;
+    await updateBoard(h.root, 0, board => {
+      board.testCommand = command;
+      board.branches = [{ id: "main", name: "Main" }];
+      board.features = [{ id: "one", title: "Feature", branchId: "main", place: 0, paths: ["tracked.txt", m9File],
+        behaviours: [], samples: [{ id: "sample", text: "Behaviour", layer: "intent", test: { file: m9File, name: "case" } }] }];
+    });
+    const pin = await gitLine(h.root, "rev-parse", "refs/yggdrasill/board/local");
+    const { hud } = (await h.boardRefresh()).scene;
+    expect(hud.boardSync).toMatchObject({ branchHasBoard: false, state: "pending", refSha: pin });
+    expect(hud.boardSyncIntents).toMatchObject([{ code: "commit_board" }]);
+    await enableRevertControl(h);
+    await h.select();
+    const packageId = await freezeForTask(h, { bindings: { [newRed.test]: m9Anchor } });
+    const task = await packagedTask(h, packageId, "m9:falsified");
+    const reviewing = await h.item(task.number, item => item.state === "reviewing");
+    await approveReview(h, reviewing);
+    const ready = await h.ready(task.number);
+    expect(ready).toMatchObject({ targetSha: target, boardRefSha: pin, checks: { command, outcome: "passed" },
+      falsification: { counts: { falsified: 1 } } });
+    expect(ready.frozenBindingRev).toBeUndefined();
+    await updateBoard(h.root, 1, board => { board.trunk = "Later"; board.testCommand = "exit 91"; });
+    await h.api("POST", `${h.taskPath(ready)}/host-check`, 202, { candidateSha: ready.candidateSha });
+    expect((await h.ready(1, item => !!item.hostCheck)).hostCheck).toMatchObject({ outcome: "passed", command });
+    await h.land(ready);
+    await h.item(1, item => item.state === "landed");
+    expect(await gitLine(h.root, "ls-tree", "HEAD", "--", checkoutBoard)).toBe("");
+    const board = await acceptanceBoard(h);
+    expect(board.boardSync).toMatchObject({ branchHasBoard: false, state: "pending", refRev: 2 });
+    expect(board.lastRun).toMatchObject({ source: "land", commit: ready.candidateSha });
+    expect(board.features[0].samples[0]).toMatchObject({ status: "passed_verified",
+      verification: { source: "acceptance", state: "verified", commit: ready.candidateSha } });
+    expect(proofRecords(h)).toContainEqual(expect.objectContaining({ source: "revert", boardRefSha: pin, commit: ready.candidateSha }));
+    await updateBoard(h.root, 2, board => { board.features[0].samples[0].test!.name = "other"; });
+    await updateBoard(h.root, 3, board => { board.features[0].samples[0].test!.name = "case"; });
+    expect((await acceptanceBoard(h)).features[0].samples[0].verification?.state).toBe("changed_since");
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("a deleted shared Board becomes local, keeps its history and merges until explicitly shared again", async () => {
+  const h = await harness();
+  try {
+    await updateBoard(h.root, 1, board => { board.trunk = "Shared"; });
+    const share = async () => h.api("POST", `${h.base}/board/commit`, 200, (await h.boardRefresh()).scene.hud.boardSyncIntents![0].params);
+    await share();
+    const shared = await gitLine(h.root, "rev-parse", localBoard);
+    await updateBoard(h.root, 2, board => { board.trunk = "Only local"; board.testCommand = `test ! -e ${checkoutBoard}`; });
+    const local = await gitLine(h.root, "rev-parse", localBoard);
+    await rm(join(h.root, checkoutBoard));
+    const target = await commitFiles(h.root, "Stop sharing the Board");
+    const { scene } = await h.boardRefresh();
+    expect(scene.hud.boardSync).toMatchObject({ state: "pending", branchHasBoard: false, refSha: local, refRev: 3 });
+    expect(scene.hud.boardSyncIntents?.map(intent => intent.code)).toEqual(["commit_board"]);
+    expect(scene.map.trunk).toBe("Only local");
+    await h.select();
+    await h.create({ title: "Local check", brief: "file:worker.txt" });
+    const ready = await h.ready(1);
+    expect(ready).toMatchObject({ boardRefSha: local, targetSha: target, checks: { outcome: "passed" } });
+    await h.land(ready);
+    await h.item(1, item => item.state === "landed");
+    expect(await gitLine(h.root, "diff", "--name-only", target, "HEAD")).toBe("worker.txt");
+    expect(await gitLine(h.root, "rev-parse", localBoard)).toBe(local);
+    expect(await gitLine(h.root, "rev-parse", localBoard + "^")).toBe(shared);
+    expect((await h.boardRefresh()).scene.map.trunk).toBe("Only local");
+    expect(await share()).toMatchObject({ state: "in_sync", branchHasBoard: true });
+    expect(await gitLine(h.root, "diff", "--name-only", ready.candidateSha, "HEAD")).toBe(checkoutBoard);
   } finally { await h.close(); }
 }, testTimeout);

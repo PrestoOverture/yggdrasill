@@ -1,4 +1,6 @@
 import { expect } from "bun:test";
+import { boardRef, boardSync } from "../src/board/ref.js";
+import { updateBoard } from "../src/board/write.js";
 import { candidateRecordRef, commitIdentity, reserveCandidate } from "../src/m8/candidate-record.js";
 import { exists, mergeTest, until } from "./fixtures/merge-harness.js";
 import { isolateServerTemp } from "./fixtures/temp-root.js";
@@ -161,3 +163,48 @@ mergeTest("a message edit ends at the next changed worker tip", async h => {
   expect(next.commit?.subject).toBe("Update one.txt and 1 other file");
   expect(h.record(1).commitMessageEdit).toBeUndefined();
 });
+
+for (const rebuild of [false, true]) {
+  mergeTest(`a Ready candidate from before the upgrade ${rebuild ? "adopts the new format on rebuild" : "lands as checked"}`, async h => {
+    const worker = await h.finished("Add one", { "one.txt": "one" });
+    await updateBoard(h.root, 1, board => { board.trunk = "Checked snapshot"; });
+    const pin = await h.git("rev-parse", boardRef("main"));
+    const before = await h.start();
+    const { id, targetSha, tipSha } = await before.state(1, "ready");
+    await before.kill();
+    const tree = await h.git("merge-tree", "--write-tree", pin, tipSha!);
+    const old = await h.git("-c", "user.name=Yggdrasill", "-c", "user.email=ygg@localhost",
+      "commit-tree", tree, "-p", targetSha!, "-p", tipSha!, "-m", "Merge Task #1: Add one",
+      "-m", `Ygg-Task: ${id}\nYgg-Board-Snapshot: ${pin}`);
+    await updateBoard(h.root, 2, board => { board.trunk = "Later"; });
+    h.edit(1, record => {
+      delete record.item.commit;
+      delete record.candidateRecordSha;
+      record.item.candidateSha = old;
+      record.item.checks!.candidateSha = old;
+    });
+    const server = await h.start();
+    const detail = await server.detail(1);
+    expect(detail.workItem.commit).toBeUndefined();
+    expect(detail.legacyBoardChanged).toBeTrue();
+    expect(detail.legacyCommits).toMatchObject([
+      { sha: old, subject: "Merge Task #1: Add one", author: { name: "Yggdrasill", email: "ygg@localhost" } },
+      { sha: tipSha, subject: "Add one" },
+    ]);
+    if (rebuild) {
+      await server.retest(1);
+      const ready = await server.state(1, "ready");
+      expect(ready.commit?.subject).toBe("Update one.txt");
+      expect(ready.candidateSha).not.toBe(old);
+      expect((await server.detail(1)).legacyCommits).toBeUndefined();
+    }
+    await server.click(1);
+    const landed = await server.state(1, "landed");
+    expect(await h.git("rev-parse", "main")).toBe(rebuild ? landed.candidateSha! : old);
+    expect(await h.git("show", "-s", "--format=%P", "main")).toBe(rebuild ? targetSha! : `${targetSha} ${tipSha}`);
+    expect(await boardSync(h.root, landed.candidateSha!, 3)).toMatchObject({
+      branchHasBoard: true, state: "pending", pendingRevs: rebuild ? 2 : 1,
+    });
+    await until("cleanup after upgrade", async () => !await exists(worker) || undefined);
+  });
+}

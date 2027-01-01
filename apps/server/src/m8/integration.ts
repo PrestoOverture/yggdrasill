@@ -134,8 +134,7 @@ export async function buildControl(project: Project, attempt: string, base: stri
   includeBoard = false) {
   signal.throwIfAborted();
   const { path } = await createIntegrationWorktree(project.path, `${attempt}-control`, base);
-  // Carry the server-pinned Board too. A runner may read its own configuration
-  // from the file, so the control and candidate need identical Board bytes.
+  // Only legacy candidates can carry a published Board different from their target.
   const paths = (await changedPaths(path, base, head)).filter(file => isTestPath(file) || (includeBoard && file === boardFile));
   if (!paths.length) return { path, sha: base };
   signal.throwIfAborted();
@@ -188,9 +187,10 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
     regeneration = `Regenerated ${files.length === 1 ? "lockfile" : "lockfiles"} from merged manifests (${names}).`;
   }
 
-  if (position?.refBlob) {
-    // Only the server can supply this blob. The worker never selects the check command.
-    await git(path, ...gitOptions, "update-index", "--add", "--cacheinfo", `100644,${position.refBlob},${boardFile}`);
+  // A pin supplies settings and evidence only. Even a pre-upgrade worker or a
+  // merge driver cannot publish, remove or change the branch's Board.
+  if (await git(path, "diff", "--cached", "--name-only", "--no-renames", targetSha, "--", boardFile)) {
+    await git(path, ...gitOptions, "restore", "--staged", `--source=${targetSha}`, "--", boardFile);
   }
   const tree = await gitLine(path, "write-tree");
   const identity = await commitIdentity(project.path);
@@ -212,7 +212,7 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
   }
   const [stat, { diffFlags, changedTestFiles }] = await Promise.all([
     gitLine(path, "diff", "--shortstat", "--no-ext-diff", "--no-textconv", targetSha, candidateSha, "--"),
-    candidateDiffEvidence(path, targetSha, candidateSha, { boardIsEntryPoint: !position?.refBlob }),
+    candidateDiffEvidence(path, targetSha, candidateSha),
   ]);
   return { path, tree, check, recordSha, withoutConflict: !regeneration,
     evidence: { commit, baseSha, tipSha, targetSha, boardRefSha, boardRev: board?.rev, candidateSha,
