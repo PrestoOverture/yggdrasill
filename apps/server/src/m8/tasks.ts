@@ -1874,7 +1874,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const listed = below ? item.buildsOn?.workItemId === below.workItemId && item.buildsOn.candidateSha === below.candidateSha :
       !item.buildsOn || lower?.item.state === "landed";
     if (!listed) return stopAt(entry, "candidate_changed", `The Tasks below #${item.number} are not the ones you clicked on`);
-    const hold = lineHold(record, lower, stopping.has(item.id) || hostChecks.has(item.id) ||
+    const hold = lineHold(record, lower, stopping.has(item.id) || landings.has(item.id) || hostChecks.has(item.id) ||
       !!queuedMessages(id, item.id).length || db.pendingDecisionCards(id).some(({ card }) => card.workItemId === item.id));
     if (!hold) return;
     const code = hold.code === "confirmation_required" ? hold.code : hold.code === "base_changed" ? "candidate_changed" : "not_ready";
