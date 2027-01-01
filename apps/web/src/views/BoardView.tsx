@@ -161,6 +161,7 @@ import {
   type TakeBackMergeFn,
 } from "./PendingMerge.js";
 import { isCheckedAgain } from "../state/pending-merge.js";
+import { isTopOfReadyLine, type LandLineFn } from "../state/merge-line.js";
 import { resolveBoardReadyMergeNote } from "../state/merge-note.js";
 import { buildCoordinatorTrouble, heldMessageIds, type CoordinatorStartStore } from "../state/coordinator-trouble.js";
 import { describeCoordinatorActivity } from "../state/m8-coordinator.js";
@@ -223,6 +224,7 @@ type BoardViewProps = {
   onOpenTask?: (taskId: string, tab?: TaskPanelTab) => void;
   onShowApproval?: (cardId: string) => void;
   onTakeBackMerge?: TakeBackMergeFn;
+  onLandLine?: LandLineFn;
   unsavedCommitTaskIds?: ReadonlySet<string>;
   rightPanelOverride?: ReactNode;
   rightPanelWide?: boolean;
@@ -546,6 +548,7 @@ export function L0AttentionRail({
   disconnected = false,
   connectionStatus,
   onTakeBack,
+  onLandLine,
   unsavedCommitTaskIds,
   reviewLimit,
 }: {
@@ -556,6 +559,7 @@ export function L0AttentionRail({
   disconnected?: boolean;
   connectionStatus?: ConnectionStatus;
   onTakeBack?: TakeBackMergeFn;
+  onLandLine?: LandLineFn;
   unsavedCommitTaskIds?: ReadonlySet<string>;
   rail: L0RailViewModel;
   truth?: L0Truth;
@@ -814,6 +818,7 @@ export function L0AttentionRail({
                       <BoardM8ReadyCard
                         key={ready.workItemId}
                         item={ready}
+                        liveWorkItem={liveItem}
                         features={ready.features}
                         boardLocale={rail.boardLocale}
                         mutationBusy={mutationBusy}
@@ -822,10 +827,16 @@ export function L0AttentionRail({
                         mergeFallback={liveItem ? liveItem.mergeFallback : ready.mergeFallback}
                         mergeNote={resolveBoardReadyMergeNote(ready, liveItem)}
                         isLanding={liveItem?.state === "landing"}
+                        isTopOfLine={isTopOfReadyLine(
+                          ready.workItemId,
+                          workItemsById ? [...workItemsById.values()] : readyItems,
+                        )}
                         commitSubject={resolveReadyCommitSubject(liveItem)}
                         canEditCommit={Boolean(liveItem && !disconnected && canEditCommitMessage(liveItem))}
                         mergeBlockedByCommitEdit={Boolean(unsavedCommitTaskIds?.has(ready.workItemId))}
+                        unsavedCommitTaskIds={unsavedCommitTaskIds}
                         onOpenCommitEdit={onOpenTask ? () => onOpenTask(ready.workItemId, "land") : undefined}
+                        onLandLine={onLandLine}
                         onDispatchIntent={onDispatchIntent}
                         onDispatchM8={dispatchM8}
                       />
@@ -996,6 +1007,7 @@ export function L1FeatureRail({
   onShowApproval,
   onMessageTask,
   onTakeBack,
+  onLandLine,
   unsavedCommitTaskIds,
   disconnected = false,
   connectionStatus,
@@ -1007,6 +1019,7 @@ export function L1FeatureRail({
   /** From `reviewLimitText`: shown for a Task whose review waits for the usage limit. */
   reviewLimit?: string | null;
   onTakeBack?: TakeBackMergeFn;
+  onLandLine?: LandLineFn;
   unsavedCommitTaskIds?: ReadonlySet<string>;
   disconnected?: boolean;
   connectionStatus?: ConnectionStatus;
@@ -1226,6 +1239,7 @@ export function L1FeatureRail({
                     <BoardM8ReadyCard
                       key={`ready-${entry.ready.workItemId}`}
                       item={entry.ready}
+                      liveWorkItem={liveItem}
                       features={entry.ready.otherFeatures}
                       featurePrefix={rail.waitingForYou!.alsoAffectsTitle}
                       boardLocale={rail.boardLocale}
@@ -1235,10 +1249,16 @@ export function L1FeatureRail({
                       mergeFallback={liveItem ? liveItem.mergeFallback : entry.ready.mergeFallback}
                       mergeNote={resolveBoardReadyMergeNote(entry.ready, liveItem)}
                       isLanding={liveItem?.state === "landing"}
+                      isTopOfLine={isTopOfReadyLine(
+                        entry.ready.workItemId,
+                        workItemsById ? [...workItemsById.values()] : rail.waitingForYou!.ready,
+                      )}
                       commitSubject={resolveReadyCommitSubject(liveItem)}
                       canEditCommit={Boolean(liveItem && !disconnected && canEditCommitMessage(liveItem))}
                       mergeBlockedByCommitEdit={Boolean(unsavedCommitTaskIds?.has(entry.ready.workItemId))}
+                      unsavedCommitTaskIds={unsavedCommitTaskIds}
                       onOpenCommitEdit={onOpenTask ? () => onOpenTask(entry.ready.workItemId, "land") : undefined}
+                      onLandLine={onLandLine}
                       onDispatchIntent={onDispatchIntent}
                       onDispatchM8={dispatchM8}
                     />
@@ -2068,6 +2088,7 @@ export function EmptyBoardWaitingRail({
   onShowApproval,
   onMessageTask,
   onTakeBack,
+  onLandLine,
   unsavedCommitTaskIds,
   onOpenAgentSettings,
 }: {
@@ -2086,6 +2107,7 @@ export function EmptyBoardWaitingRail({
   onShowApproval?: (cardId: string) => void;
   onMessageTask?: (taskId: string, text: string) => Promise<void>;
   onTakeBack?: TakeBackMergeFn;
+  onLandLine?: LandLineFn;
   unsavedCommitTaskIds?: ReadonlySet<string>;
   onOpenAgentSettings?: () => void;
 }) {
@@ -2204,6 +2226,7 @@ export function EmptyBoardWaitingRail({
                   <BoardM8ReadyCard
                     key={ready.workItemId}
                     item={ready}
+                    liveWorkItem={liveItem}
                     features={[]}
                     boardLocale={emptyM8.boardLocale}
                     mutationBusy={mutationBusy}
@@ -2212,10 +2235,16 @@ export function EmptyBoardWaitingRail({
                     mergeFallback={liveItem ? liveItem.mergeFallback : ready.mergeFallback}
                     mergeNote={resolveBoardReadyMergeNote(ready, liveItem)}
                     isLanding={liveItem?.state === "landing"}
+                    isTopOfLine={isTopOfReadyLine(
+                      ready.workItemId,
+                      [...workItemsById.values()],
+                    )}
                     commitSubject={resolveReadyCommitSubject(liveItem)}
                     canEditCommit={Boolean(liveItem && !disconnected && canEditCommitMessage(liveItem))}
                     mergeBlockedByCommitEdit={Boolean(unsavedCommitTaskIds?.has(ready.workItemId))}
+                    unsavedCommitTaskIds={unsavedCommitTaskIds}
                     onOpenCommitEdit={onOpenTask ? () => onOpenTask(ready.workItemId, "land") : undefined}
+                    onLandLine={onLandLine}
                     onDispatchIntent={noopIntent}
                     onDispatchM8={dispatchM8}
                   />
@@ -2289,6 +2318,7 @@ export function BoardView({
   onOpenTask,
   onShowApproval,
   onTakeBackMerge,
+  onLandLine,
   unsavedCommitTaskIds,
   rightPanelOverride,
   rightPanelWide = false,
@@ -3434,6 +3464,7 @@ export function BoardView({
                     onShowApproval={onShowApproval}
                     onMessageTask={onMessageTask}
                     onTakeBack={onTakeBackMerge}
+                    onLandLine={onLandLine}
                     unsavedCommitTaskIds={unsavedCommitTaskIds}
                     onOpenAgentSettings={onOpenAgentSettings}
                   />
@@ -4319,6 +4350,7 @@ export function BoardView({
                 disconnected={disconnected}
                 connectionStatus={connectionStatus}
                 onTakeBack={onTakeBackMerge}
+                onLandLine={onLandLine}
                 unsavedCommitTaskIds={unsavedCommitTaskIds}
               />
             )}
@@ -4349,6 +4381,7 @@ export function BoardView({
                 disconnected={disconnected}
                 connectionStatus={connectionStatus}
                 onTakeBack={onTakeBackMerge}
+                onLandLine={onLandLine}
                 unsavedCommitTaskIds={unsavedCommitTaskIds}
               />
             )}
@@ -4370,6 +4403,7 @@ export function BoardView({
                 onShowApproval={onShowApproval}
                 onMessageTask={onMessageTask}
                 onTakeBack={onTakeBackMerge}
+                onLandLine={onLandLine}
                 unsavedCommitTaskIds={unsavedCommitTaskIds}
                 disconnected={disconnected}
                 connectionStatus={connectionStatus}
@@ -4397,6 +4431,7 @@ export function BoardView({
                 disconnected={disconnected}
                 connectionStatus={connectionStatus}
                 onTakeBack={onTakeBackMerge}
+                onLandLine={onLandLine}
                 unsavedCommitTaskIds={unsavedCommitTaskIds}
               />
             )}

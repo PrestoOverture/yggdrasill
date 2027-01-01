@@ -87,6 +87,13 @@
  *   diff=rich                                   Task #1 carries a multi-file diff with a long lock
  *                                               file, the Board file, very long lines, a renamed,
  *                                               a deleted and a binary file
+ *
+ * Unattended chains (unattended-chains):
+ *
+ *   chain=line | confirm | stop                 a line of four Tasks (#2, #3, #4 Ready in order,
+ *                                               #5 waiting); `confirm` puts partial checks on #3
+ *                                               so the line button is replaced by a reason naming
+ *                                               #3; `stop` lands #2 and stops at #3 on local edits
  */
 import { boardSyncSchema, reportProblem, type BoardSync, type BoardSyncIntent, type BoardView } from "@ygg/protocol";
 import { formatBoardSyncRefusal, type BoardSyncActionResult } from "../state/board-truth.js";
@@ -112,6 +119,7 @@ export type DemoBoardOptions = {
   draft?: "error" | "sync-error" | "quota" | "unavailable";
   empty?: "ready" | "question" | "working" | "error";
   diff?: "rich";
+  chain?: "line" | "confirm" | "stop";
 };
 
 const CHOICES = {
@@ -131,6 +139,7 @@ const CHOICES = {
   draft: ["error", "sync-error", "quota", "unavailable"],
   empty: ["ready", "question", "working", "error"],
   diff: ["rich"],
+  chain: ["line", "confirm", "stop"],
 } as const;
 
 export function parseDemoBoardOptions(params: URLSearchParams): DemoBoardOptions {

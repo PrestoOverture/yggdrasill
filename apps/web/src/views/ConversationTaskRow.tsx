@@ -11,6 +11,13 @@ import {
   type WorkerTooltipPlacement,
 } from "../state/worker-mark.js";
 import { canEditCommitMessage, resolveReadyCommitSubject } from "../state/commit-message.js";
+import {
+  buildLandLinePayload,
+  hasUnsavedCommitInLine,
+  resolveOpenMergeLineCandidates,
+  type LandLineFn,
+} from "../state/merge-line.js";
+import { localizeDraftServerMessage } from "../state/board-draft.js";
 import { resolveWorkItemMergeNote } from "../state/merge-note.js";
 import {
   CommitSubjectLine,
@@ -20,6 +27,13 @@ import {
   MergeRefusalNotice,
   UnsavedCommitEditNotice,
 } from "./CheckEvidence.js";
+import {
+  MergeLineDisabledNote,
+  MergeLinePreviewList,
+  MergeLineStopNotice,
+  MergeLineTriggerButton,
+  OnTopOfBadge,
+} from "./MergeLineControls.js";
 import { WorkerMark } from "./WorkerMark.js";
 import { MergeFallbackLine, TakeBackButton, type TakeBackMergeFn } from "./PendingMerge.js";
 import { FrozenBindingNote } from "./BoardTruth.js";
@@ -166,6 +180,8 @@ export type ConversationTaskRowProps = {
   connectionStatus?: ConnectionStatus;
   landBusy: boolean;
   mergeBlockedByCommitEdit?: boolean;
+  unsavedCommitTaskIds?: ReadonlySet<string>;
+  isTopOfLine?: boolean;
   landConfirmation: PendingLandConfirmation | null;
   onOpenTask: (workItemId: string, tab?: "thread" | "diff" | "checks" | "land") => void;
   onShowApproval?: (cardId: string) => void;
@@ -173,6 +189,7 @@ export type ConversationTaskRowProps = {
   onLandClick: (workItem: WorkItem) => void;
   onConfirmLand: (confirmation: PendingLandConfirmation, workItem: WorkItem) => void;
   onCancelLand: () => void;
+  onLandLine?: LandLineFn;
   onTakeBack?: TakeBackMergeFn;
 };
 
@@ -184,6 +201,8 @@ export function ConversationTaskRow({
   connectionStatus,
   landBusy,
   mergeBlockedByCommitEdit = false,
+  unsavedCommitTaskIds,
+  isTopOfLine = true,
   landConfirmation,
   onOpenTask,
   onShowApproval,
@@ -191,16 +210,27 @@ export function ConversationTaskRow({
   onLandClick,
   onConfirmLand,
   onCancelLand,
+  onLandLine,
   onTakeBack,
 }: ConversationTaskRowProps) {
   const uiLocale = useUiLocale();
   const [continueBusy, setContinueBusy] = useState(false);
   const [continueError, setContinueError] = useState<string | null>(null);
   const continueInFlightRef = useRef(false);
+  const [openedLineSnapshot, setOpenedLineSnapshot] = useState<
+    readonly { workItemId: string; candidateSha: string }[] | null
+  >(null);
+  const [lineBusy, setLineBusy] = useState(false);
+  const [lineError, setLineError] = useState<string | null>(null);
 
   useEffect(() => {
     setContinueError(null);
   }, [row.workItemId, row.state]);
+
+  useEffect(() => {
+    setOpenedLineSnapshot(null);
+    setLineError(null);
+  }, [row.workItemId]);
 
   async function handleContinue() {
     if (!workItem || !onContinueTask || disconnected || continueInFlightRef.current) return;
@@ -246,6 +276,37 @@ export function ConversationTaskRow({
       workItem &&
       canEditCommitMessage(workItem),
   );
+  const activeMergeLine =
+    row.canMerge && !row.isMerging && isTopOfLine ? workItem?.mergeLine : undefined;
+  const enabledMergeLine = activeMergeLine?.enabled ? activeMergeLine : null;
+  const disabledMergeLine = activeMergeLine && !activeMergeLine.enabled ? activeMergeLine : null;
+  const openLineCandidates = resolveOpenMergeLineCandidates(openedLineSnapshot, activeMergeLine);
+  const lineBlockedByUnsaved = hasUnsavedCommitInLine(activeMergeLine, unsavedCommitTaskIds);
+  const stopResult =
+    !row.isMerging && !lineBusy && workItem?.state !== "landed"
+      ? workItem?.mergeLineResult
+      : undefined;
+
+  async function handleConfirmMergeLine() {
+    if (!workItem || !onLandLine || !openLineCandidates || disconnected || lineBusy || lineBlockedByUnsaved) {
+      return;
+    }
+    const payload = buildLandLinePayload(openLineCandidates);
+    setLineBusy(true);
+    setLineError(null);
+    try {
+      await onLandLine(workItem.id, payload.candidates);
+      setOpenedLineSnapshot(null);
+    } catch (err) {
+      setLineError(
+        err instanceof Error && err.message.trim()
+          ? localizeDraftServerMessage(err.message.trim(), uiLocale)
+          : STRINGS.conversation.sendFailedGeneric,
+      );
+    } finally {
+      setLineBusy(false);
+    }
+  }
   const timeRef = useRef<HTMLSpanElement | null>(null);
   const [timeTooltipPlacement, setTimeTooltipPlacement] =
     useState<WorkerTooltipPlacement>("above");
@@ -325,6 +386,7 @@ export function ConversationTaskRow({
             >
               {displayedStatusLabel}
             </span>
+            <OnTopOfBadge buildsOn={row.buildsOn} compact />
             {row.needsYouLabel && row.statusLabel !== row.needsYouLabel && (
               <span className="m8-live-task-needs-badge" data-needs-kind={row.needsYouKind ?? undefined}>
                 {row.needsYouLabel}
@@ -400,19 +462,50 @@ export function ConversationTaskRow({
                 type="button"
                 className="btn btn-xs btn-primary m8-live-task-merge-btn"
                 disabled={
+                  row.mergeFirst !== null ||
                   landBusy ||
+                  lineBusy ||
                   mergeBlockedByCommitEdit ||
                   (workItem.state === "ready" && Boolean(workItem.hostCheckRunning))
                 }
-                title={mergeBlockedByCommitEdit ? STRINGS.task.commit.unsavedBlocksMerge : undefined}
+                title={
+                  row.mergeFirst !== null
+                    ? STRINGS.chain.mergeFirst(row.mergeFirst)
+                    : mergeBlockedByCommitEdit
+                      ? STRINGS.task.commit.unsavedBlocksMerge
+                      : undefined
+                }
                 onClick={event => {
                   event.stopPropagation();
-                  if (mergeBlockedByCommitEdit) return;
+                  if (row.mergeFirst !== null || mergeBlockedByCommitEdit) return;
                   onLandClick(workItem);
                 }}
               >
-                {landBusy ? STRINGS.legibility.states.merging : STRINGS.legibility.merge}
+                {landBusy
+                  ? STRINGS.legibility.states.merging
+                  : row.mergeFirst !== null
+                    ? STRINGS.chain.mergeFirst(row.mergeFirst)
+                    : STRINGS.legibility.merge}
               </button>
+            )}
+            {enabledMergeLine && onLandLine && (
+              <MergeLineTriggerButton
+                mergeLine={enabledMergeLine}
+                open={openLineCandidates !== null}
+                busy={lineBusy}
+                disabled={disconnected || landBusy}
+                onToggle={() => {
+                  setLineError(null);
+                  setOpenedLineSnapshot(prev =>
+                    resolveOpenMergeLineCandidates(prev, enabledMergeLine)
+                      ? null
+                      : enabledMergeLine.candidates.map(({ workItemId, candidateSha }) => ({
+                          workItemId,
+                          candidateSha,
+                        })),
+                  );
+                }}
+              />
             )}
             {row.isMerging && (
               <span className="meta-pill">{STRINGS.legibility.states.merging}</span>
@@ -530,6 +623,36 @@ export function ConversationTaskRow({
             onConfirm={() => onConfirmLand(landConfirmation, workItem)}
             onCancel={onCancelLand}
           />
+        </div>
+      )}
+
+      {openLineCandidates && (
+        <div className="m8-live-task-merge-line" onClick={event => event.stopPropagation()}>
+          <MergeLinePreviewList
+            candidates={openLineCandidates}
+            busy={lineBusy}
+            disabled={disconnected}
+            blockedNote={lineBlockedByUnsaved ? STRINGS.chain.mergeLineUnsavedBlock : null}
+            error={lineError}
+            compact
+            onConfirm={() => void handleConfirmMergeLine()}
+            onClose={() => {
+              setOpenedLineSnapshot(null);
+              setLineError(null);
+            }}
+          />
+        </div>
+      )}
+
+      {disabledMergeLine && (
+        <div className="m8-live-task-merge-line" onClick={event => event.stopPropagation()}>
+          <MergeLineDisabledNote mergeLine={disabledMergeLine} compact />
+        </div>
+      )}
+
+      {stopResult?.stopped && (
+        <div className="m8-live-task-merge-line" onClick={event => event.stopPropagation()}>
+          <MergeLineStopNotice result={stopResult} compact />
         </div>
       )}
     </div>

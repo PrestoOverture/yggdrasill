@@ -360,8 +360,16 @@ export function localizeBoardDisabledReason(
       return strings.board.railControls.noRelations;
     case "No first-parent base for this feature. Provide a base commit":
       return strings.board.disabledReasons.noBaseCommit;
-    default:
+    default: {
+      const mergeFirstMatch = /^(?:Merge #(\d+) first|请先合并 #(\d+)|先合并 #(\d+))$/.exec(reason);
+      if (mergeFirstMatch) {
+        const num = Number(mergeFirstMatch[1] ?? mergeFirstMatch[2] ?? mergeFirstMatch[3]);
+        if (Number.isInteger(num) && num > 0) {
+          return strings.chain.mergeFirst(num);
+        }
+      }
       return reason;
+    }
   }
 }
 

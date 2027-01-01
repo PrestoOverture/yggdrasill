@@ -29,10 +29,10 @@ One group at a time, in order. Each ends with the affected server suites and the
 
 ## 5. Gemini: web (after group 1 is merged)
 
-- [ ] 5.1 Waiting texts, "On top of #n", "Merge #n first"
-- [ ] 5.2 Merging a line, with its list and the notice when it stops, in the conversation, the Ready bar, the panel and the Board
-- [ ] 5.3 The diff of the whole line
-- [ ] 5.4 Demo with a line of four, one of them waiting; tests: Success Condition 8
+- [x] 5.1 Waiting texts, "On top of #n", "Merge #n first"
+- [x] 5.2 Merging a line, with its list and the notice when it stops, in the conversation, the Ready bar, the panel and the Board
+- [x] 5.3 The diff of the whole line
+- [x] 5.4 Demo with a line of four, one of them waiting; tests: Success Condition 8
 
 ## 6. Claude: review and acceptance
 

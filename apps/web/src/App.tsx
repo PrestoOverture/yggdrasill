@@ -1429,6 +1429,24 @@ export function App({
       return { status: "accepted" };
     },
 
+    async onLandLine(taskId, candidates) {
+      if (!m8 || !selectedProjectId) {
+        throw new Error("M8 API unavailable");
+      }
+      const projectId = selectedProjectId;
+      const result = await m8.landLine(projectId, taskId, { candidates });
+      const list = await m8.listWorkItems(projectId);
+      updateProjectM8State(projectId, state =>
+        applyWorkItemsSnapshot(state, list, { onlyWhenNotSyncing: true }),
+      );
+      void refreshTaskOutcomes(projectId);
+      if (rightPanel?.kind === "task") {
+        void loadTaskDetail(projectId, rightPanel.taskId, false);
+      }
+      setM8BoardRefreshTick(tick => tick + 1);
+      return result;
+    },
+
     async onTakeBackMerge(taskId) {
       if (!m8 || !selectedProjectId) {
         throw new Error("M8 API unavailable");
@@ -1669,7 +1687,9 @@ export function App({
       onDiscard: cardCallbacks.onDiscardTask,
       onRebaseRetest: cardCallbacks.onRebaseRetestTask,
       onLand: cardCallbacks.onLandTask,
+      onLandLine: cardCallbacks.onLandLine,
       onRunHostCheck: cardCallbacks.onRunHostCheckTask,
+      unsavedCommitTaskIds,
       onUpdateCommitMessage: handleUpdateCommitMessage,
       cardCallbacks,
       connectionStatus,
@@ -2121,6 +2141,7 @@ export function App({
                 onOpenTask={handleOpenTask}
                 onShowApproval={handleShowApproval}
                 onTakeBackMerge={cardCallbacks?.onTakeBackMerge}
+                onLandLine={cardCallbacks?.onLandLine}
                 unsavedCommitTaskIds={unsavedCommitTaskIds}
                 rightPanelOverride={renderRightPanelContent(true)}
                 rightPanelWide={hasOpenRightPanelItem && rightPanelWide}

@@ -17,6 +17,7 @@ import {
   getMatchingHostCheck,
   hasPassedHostCheck,
 } from "./m8-checks.js";
+import { formatDependencyWait } from "./merge-line.js";
 
 export type TaskSidebarGroupKey = "needs_you" | "working" | "up_next" | "ready" | "done" | "discarded";
 
@@ -470,6 +471,7 @@ export type WorkItemActionState = {
   canCancel: boolean;
   canDiscard: boolean;
   canLand: boolean;
+  mergeFirst: number | null;
   landCandidateSha: string | null;
   needsUnreviewedConfirm: boolean;
   needsChecksUnavailableConfirm: boolean;
@@ -903,10 +905,14 @@ function getLiveWorkItemStatusMeta(
           : item.wait.reason === "input"
             ? STRINGS.task.status.needsInput
             : STRINGS.task.status.waitingOnTask;
+      const sublabel =
+        item.wait.reason === "dependency" && item.wait.dependency
+          ? formatDependencyWait(item.wait.dependency)
+          : item.wait.detail;
       return {
         label: reasonLabel,
         tone: item.wait.reason === "dependency" && item.wait.owner.kind !== "user" ? "neutral" : "warning",
-        sublabel: item.wait.detail,
+        sublabel,
       };
     }
     case "ready": {
@@ -929,7 +935,12 @@ function getLiveWorkItemStatusMeta(
         return {
           label: STRINGS.task.status.ready,
           tone: "positive",
-          sublabel: behind > 0 ? STRINGS.task.status.baseBehind(behind) : STRINGS.checks.hostPassedSublabel,
+          sublabel:
+            behind > 0
+              ? STRINGS.task.status.baseBehind(behind)
+              : item.mergeFirst !== undefined
+                ? STRINGS.chain.onTopOf(item.mergeFirst)
+                : STRINGS.checks.hostPassedSublabel,
         };
       }
       const matchingHost = getMatchingHostCheck(item.hostCheck, item.candidateSha);
@@ -948,7 +959,9 @@ function getLiveWorkItemStatusMeta(
               ? hostFailed
                 ? STRINGS.checks.hostFailedSublabel
                 : STRINGS.checks.partialSublabel(item.checks.counts.skipped)
-              : undefined;
+              : item.mergeFirst !== undefined
+                ? STRINGS.chain.onTopOf(item.mergeFirst)
+                : undefined;
       return {
         label: STRINGS.task.status.ready,
         tone: item.checks.outcome === "partial" ? "warning" : "positive",
@@ -1015,6 +1028,7 @@ export function getWorkItemActions(item: WorkItem): WorkItemActionState {
         item.state === "interrupted" ||
         item.state === "cancelled"),
     canLand: isLandable && !hostCheckRunning,
+    mergeFirst: item.mergeFirst ?? null,
     landCandidateSha: isLandable && !hostCheckRunning ? item.candidateSha : null,
     needsUnreviewedConfirm: isReviewing && !hostCheckRunning,
     needsChecksUnavailableConfirm:
@@ -1024,8 +1038,11 @@ export function getWorkItemActions(item: WorkItem): WorkItemActionState {
       needsPartialChecksConfirm && item.checks.outcome === "partial"
         ? item.checks.counts.skipped
         : null,
-    canRebaseRetest: isReady && !hostCheckRunning && behind > 0,
-    rebaseCandidateSha: isReady && !hostCheckRunning && behind > 0 ? item.candidateSha : null,
+    canRebaseRetest: isReady && !hostCheckRunning && behind > 0 && item.mergeFirst === undefined,
+    rebaseCandidateSha:
+      isReady && !hostCheckRunning && behind > 0 && item.mergeFirst === undefined
+        ? item.candidateSha
+        : null,
     hostCheckRunning,
     canRunHostCheck,
     hostCheckCandidateSha: canRunHostCheck && isReady ? item.candidateSha : null,
