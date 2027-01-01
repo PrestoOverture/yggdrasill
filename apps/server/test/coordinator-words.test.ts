@@ -22,6 +22,9 @@ sandboxTest("every kind of coordinator prompt carries the person's button names 
   expect(personWords).toContain('Diff is "改动"');
   expect(personWords).not.toContain("变基重测");
   expect(personWords).toContain("Never tell the person about your own tool calls");
+  expect(personWords).toContain("what they can now do and what happens next");
+  expect(personWords).toContain("Name functions, Board ids, environment variables or report files only when they ask about the code");
+  expect(personWords).toContain("Discard is in the Task's panel, not next to Merge");
   const h = await harness();
   try {
     await h.select("small");

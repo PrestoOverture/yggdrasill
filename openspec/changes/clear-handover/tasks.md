@@ -2,10 +2,10 @@
 
 ## 1. Server (Sonnet 5.6 for Codex)
 
-- [ ] 1.1 One wake after a line's Merge, for everything that merged in it; Success Condition 1
-- [ ] 1.2 The wake about an ended lower Task says which Tasks above still run and which wait; Success Condition 2
-- [ ] 1.3 Words: results as the person sees them, no internal names; with a question card no second copy of the plan in a message; Discard is in the Task's panel; Success Condition 3
-- [ ] 1.4 Affected server suites and the typecheck; all green
+- [x] 1.1 One wake after a line's Merge, for everything that merged in it; Success Condition 1
+- [x] 1.2 The wake about an ended lower Task says which Tasks above still run and which wait; Success Condition 2
+- [x] 1.3 Words: results as the person sees them, no internal names; with a question card no second copy of the plan in a message; Discard is in the Task's panel; Success Condition 3
+- [x] 1.4 Affected server suites and the typecheck; all green
 
 ## 2. Gemini: web
 
