@@ -11,6 +11,7 @@ import type {
   ProjectConversation,
   ProjectCoordinator,
   PublicProfile,
+  TaskActivity,
   ToolKind,
   TaskOutcome,
   WorkItem,
@@ -42,6 +43,12 @@ import {
   type TaskWorkerMarkViewModel,
 } from "./worker-mark.js";
 import { questionAnswerText, questionCardText } from "./task-confirmation.js";
+import {
+  formatTaskActivity,
+  isKnownTaskActivity,
+  isTaskWorkerRunning,
+  type TaskActivityByWorkItem,
+} from "./task-activity.js";
 import { stripCheckOutput } from "./terminal-text.js";
 
 export const LIFECYCLE_CARD_KINDS = new Set<ConversationCard["kind"]>([
@@ -124,6 +131,8 @@ export type TaskRowViewModel = {
   phase: WorkItemPhase | null;
   tone: TaskRowVisualTone;
   statusLabel: string;
+  activity: TaskActivity | null;
+  activityLabel: string | null;
   needsYouKind: TaskRowNeedsYouKind;
   needsYouLabel: string | null;
   animated: boolean;
@@ -1340,6 +1349,8 @@ export function deriveTaskRowViewModel(params: {
   disconnected?: boolean;
   /** From `reviewLimitText`: shown for a Task whose review waits for the usage limit. */
   reviewLimit?: string | null;
+  /** Live worker activity from `m8_task_activity` (shown only while the worker runs). */
+  taskActivity?: TaskActivity | string | null;
   nowMs?: number;
   strings?: StringsCatalog;
 }): TaskRowViewModel {
@@ -1358,6 +1369,7 @@ export function deriveTaskRowViewModel(params: {
     duplicateTitle = false,
     disconnected = false,
     reviewLimit = null,
+    taskActivity = null,
     nowMs = Date.now(),
     strings = STRINGS,
   } = params;
@@ -1501,6 +1513,16 @@ export function deriveTaskRowViewModel(params: {
   const checkedAgain = state === "working" && !activeStall && isCheckedAgain(item);
   if (checkedAgain) statusLabel = strings.mergeWait.checkedAgain;
 
+  const candidateActivity = isKnownTaskActivity(taskActivity) ? taskActivity : null;
+  const activity =
+    candidateActivity !== null &&
+    needsYouKind === null &&
+    reviewBlockedByCardId === null &&
+    (item ? isTaskWorkerRunning(item) : state === "working")
+      ? candidateActivity
+      : null;
+  const activityLabel = formatTaskActivity(activity, strings);
+
   let timeKind: TaskRowTimeKind = null;
   let elapsedLabel: string | null = null;
   let relativeTimeLabel: string | null = null;
@@ -1574,6 +1596,8 @@ export function deriveTaskRowViewModel(params: {
     phase,
     tone,
     statusLabel,
+    activity,
+    activityLabel,
     needsYouKind,
     needsYouLabel,
     animated,
@@ -1657,6 +1681,7 @@ export function buildConversationTimeline(params: {
   cachedModelNames?: ModelNameCache | null;
   disconnected?: boolean;
   reviewLimit?: string | null;
+  taskActivities?: TaskActivityByWorkItem | null;
   nowMs?: number;
   strings?: StringsCatalog;
 }): readonly ConversationTimelineItem[] {
@@ -1671,6 +1696,7 @@ export function buildConversationTimeline(params: {
     cachedModelNames,
     disconnected = false,
     reviewLimit,
+    taskActivities,
     nowMs = Date.now(),
     strings = STRINGS,
   } = params;
@@ -1791,6 +1817,7 @@ export function buildConversationTimeline(params: {
           duplicateTitle,
           disconnected,
           reviewLimit,
+          taskActivity: taskActivities?.get(workItemId) ?? null,
           nowMs,
           strings,
         });

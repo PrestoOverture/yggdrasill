@@ -49,6 +49,7 @@ import {
   type RoutedChipViewModel,
 } from "../state/m8-legibility.js";
 import { reviewLimitText } from "../state/review-limit.js";
+import type { TaskActivityByWorkItem } from "../state/task-activity.js";
 import { useUiLocale } from "./LanguageSwitcher.js";
 import { derivePendingDecisionsFromEntries } from "../state/m8-store.js";
 import type { CoordinatorAgentInfo } from "../state/m8-coordinator.js";
@@ -261,6 +262,7 @@ type ConversationViewProps = {
   connectionStatus?: ConnectionStatus;
   isDemoMode?: boolean;
   workItems: readonly WorkItem[];
+  taskActivities?: TaskActivityByWorkItem;
   taskOutcomes?: readonly TaskOutcome[];
   taskDetailsByWorkItemId?: ReadonlyMap<string, WorkItemDetailResponse>;
   boardScene: BoardScene | null;
@@ -307,6 +309,7 @@ export function ConversationView({
   connectionStatus = "Connected",
   isDemoMode = false,
   workItems,
+  taskActivities,
   taskOutcomes,
   boardScene,
   profiles,
@@ -492,6 +495,7 @@ export function ConversationView({
         cachedModelNames,
         disconnected,
         reviewLimit,
+        taskActivities,
         nowMs: effectiveNowMs,
       }),
     [
@@ -505,6 +509,7 @@ export function ConversationView({
       cachedModelNames,
       disconnected,
       reviewLimit,
+      taskActivities,
       effectiveNowMs,
       uiLocale,
     ],

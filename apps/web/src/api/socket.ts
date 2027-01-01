@@ -1,9 +1,11 @@
 import {
   m8ServerMessageSchema,
   projectWaitingSignalSchema,
+  taskActivitySignalSchema,
   type BoardM8Signal,
   type M8ServerMessage,
   type ProjectWaitingSignal,
+  type TaskActivitySignal,
 } from "@ygg/protocol";
 import { parseBoardM8Signal, parseBoardWsMessage, type BoardWsMessage } from "../state/board.js";
 import {
@@ -20,7 +22,12 @@ import {
 import type { WebSessionInfo } from "../state/orchestration.js";
 
 export type { ConnectionStatus };
-export type WebServerMessage = M8ServerMessage | BoardWsMessage | BoardM8Signal | ProjectWaitingSignal;
+export type WebServerMessage =
+  | M8ServerMessage
+  | BoardWsMessage
+  | BoardM8Signal
+  | ProjectWaitingSignal
+  | TaskActivitySignal;
 
 export type AuthProbeResult = "ok" | "unauthorized" | "unreachable";
 
@@ -213,6 +220,12 @@ export function connectSocketController(
       const waiting = projectWaitingSignalSchema.safeParse(json);
       if (waiting.success) {
         onMessage(waiting.data);
+        return;
+      }
+
+      const activity = taskActivitySignalSchema.safeParse(json);
+      if (activity.success) {
+        onMessage(activity.data);
         return;
       }
 

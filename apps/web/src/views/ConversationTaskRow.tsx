@@ -283,6 +283,7 @@ export function ConversationTaskRow({
       data-merge-refused={visibleMergeRefusal ? "true" : undefined}
       data-merge-rebuilding={visibleMergeRebuild ? "true" : undefined}
       data-merge-waiting={(row.pendingMerge || row.checkedAgain) && !row.isMerging ? "true" : undefined}
+      data-has-activity={row.activityLabel ? "true" : undefined}
       data-task-animated={row.animated && !disconnected ? "true" : "false"}
     >
       <div className="m8-live-task-row">
@@ -300,51 +301,78 @@ export function ConversationTaskRow({
           title={row.tooltip}
           onClick={() => onOpenTask(row.workItemId, "thread")}
         >
-          <TaskRowStatusIcon
-            tone={row.tone}
-            animated={row.animated && !disconnected}
-            hasWarningMark={row.hasWarningMark}
-          />
-          <span className="m8-live-task-title">{row.title}</span>
-          {row.duplicateTitle && (
-            <span className="m8-live-task-number-secondary">
-              {STRINGS.legibility.shortNumber(row.taskNumber)}
+          <span className="m8-live-task-main">
+            <TaskRowStatusIcon
+              tone={row.tone}
+              animated={row.animated && !disconnected}
+              hasWarningMark={row.hasWarningMark}
+            />
+            <span className="m8-live-task-title">{row.title}</span>
+            {row.duplicateTitle && (
+              <span className="m8-live-task-number-secondary">
+                {STRINGS.legibility.shortNumber(row.taskNumber)}
+              </span>
+            )}
+            <span className="m8-live-task-sep" aria-hidden="true">
+              ·
             </span>
-          )}
-          <span className="m8-live-task-sep" aria-hidden="true">
-            ·
-          </span>
-          <span
-            className="m8-live-task-status"
-            data-tone={row.tone}
-            data-merge-conflict={row.mergeConflict ? "true" : undefined}
-            data-merge-refused={visibleMergeRefusal ? "true" : undefined}
-            title={displayedStatusLabel}
-          >
-            {displayedStatusLabel}
-          </span>
-          {row.needsYouLabel && row.statusLabel !== row.needsYouLabel && (
-            <span className="m8-live-task-needs-badge" data-needs-kind={row.needsYouKind ?? undefined}>
-              {row.needsYouLabel}
-            </span>
-          )}
-          {displayAttempt && (
-            <span className="m8-live-task-attempt" data-task-attempt={row.attempt}>
-              {displayAttempt}
-            </span>
-          )}
-          {row.timeLabel && (
             <span
-              ref={timeRef}
-              className="m8-live-task-elapsed"
-              data-time-kind={row.timeKind ?? undefined}
-              data-tooltip-placement={timeTooltipPlacement}
-              data-time-tooltip={row.timeTitle ?? undefined}
-              title={row.timeTitle ?? undefined}
-              onMouseEnter={updateTimeTooltipPlacement}
+              className="m8-live-task-status"
+              data-tone={row.tone}
+              data-merge-conflict={row.mergeConflict ? "true" : undefined}
+              data-merge-refused={visibleMergeRefusal ? "true" : undefined}
+              title={displayedStatusLabel}
             >
-              {row.timeLabel}
+              {displayedStatusLabel}
             </span>
+            {row.needsYouLabel && row.statusLabel !== row.needsYouLabel && (
+              <span className="m8-live-task-needs-badge" data-needs-kind={row.needsYouKind ?? undefined}>
+                {row.needsYouLabel}
+              </span>
+            )}
+            {displayAttempt && (
+              <span className="m8-live-task-attempt" data-task-attempt={row.attempt}>
+                {displayAttempt}
+              </span>
+            )}
+          </span>
+          {row.activityLabel ? (
+            <span className="m8-live-task-meta">
+              <span
+                className="m8-live-task-activity"
+                data-task-activity={row.activity ?? undefined}
+                title={row.activityLabel}
+              >
+                {row.activityLabel}
+              </span>
+              {row.timeLabel && (
+                <span
+                  ref={timeRef}
+                  className="m8-live-task-elapsed"
+                  data-time-kind={row.timeKind ?? undefined}
+                  data-tooltip-placement={timeTooltipPlacement}
+                  data-time-tooltip={row.timeTitle ?? undefined}
+                  title={row.timeTitle ?? undefined}
+                  onMouseEnter={updateTimeTooltipPlacement}
+                >
+                  {row.timeLabel}
+                </span>
+              )}
+            </span>
+          ) : (
+            row.timeLabel && (
+              <span
+                ref={timeRef}
+                className="m8-live-task-elapsed"
+                data-time-kind={row.timeKind ?? undefined}
+                data-tooltip-placement={timeTooltipPlacement}
+                data-time-tooltip={row.timeTitle ?? undefined}
+                title={row.timeTitle ?? undefined}
+                onMouseEnter={updateTimeTooltipPlacement}
+              >
+                {row.timeLabel}
+              </span>
+            )
           )}
         </button>
 

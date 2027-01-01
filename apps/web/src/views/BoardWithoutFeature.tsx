@@ -1,5 +1,10 @@
 import type { BoardM8WithoutFeature, WorkItem } from "@ygg/protocol";
 import { getStrings, type UiLocale } from "../i18n/strings.js";
+import {
+  formatTaskActivity,
+  resolveTaskActivity,
+  type TaskActivityByWorkItem,
+} from "../state/task-activity.js";
 import type { BoardM8DispatchFn } from "./BoardM8Cards.js";
 import { WaitingMergeLine, type TakeBackMergeFn } from "./PendingMerge.js";
 
@@ -11,12 +16,16 @@ export function WithoutFeatureSection({
   onDispatchM8,
   onShowApproval,
   workItemsById,
+  taskActivities,
+  pendingDecisionWorkItemIds,
   onTakeBack,
   reviewLimit,
 }: {
   /** From `reviewLimitText`: shown for a Task whose review waits for the usage limit. */
   reviewLimit?: string | null;
   workItemsById?: ReadonlyMap<string, WorkItem>;
+  taskActivities?: TaskActivityByWorkItem;
+  pendingDecisionWorkItemIds?: ReadonlySet<string>;
   onTakeBack?: TakeBackMergeFn;
   tasks: readonly BoardM8WithoutFeature[];
   disconnected: boolean;
@@ -40,6 +49,16 @@ export function WithoutFeatureSection({
             task.state.code === "queued" || task.state.code === "waiting"
               ? strings.board.m8.upcomingState[task.state.code]
               : strings.task.status[task.state.code];
+          const activity = resolveTaskActivity({
+            workItemId: task.workItemId,
+            activities: taskActivities,
+            workItem: live,
+            hasPendingDecision:
+              Boolean(task.blockedBy) || Boolean(pendingDecisionWorkItemIds?.has(task.workItemId)),
+            boardWorkerRunning:
+              task.state.code === "working" && task.executing && !task.blockedBy && !pendingMerge,
+          });
+          const activityLabel = formatTaskActivity(activity, locale);
           return (
             <li key={task.workItemId} className="board-m8-coming-up-item" data-without-feature={task.workItemId}>
               <div className="board-m8-coming-up-row">
@@ -62,6 +81,11 @@ export function WithoutFeatureSection({
                 </button>
                 {!limit && <span className="board-m8-state-pill">{stateText}</span>}
               </div>
+              {activityLabel && (
+                <div className="board-working-task-activity" data-task-activity={activity ?? undefined}>
+                  {activityLabel}
+                </div>
+              )}
               {pendingMerge && (
                 <WaitingMergeLine
                   taskId={task.workItemId}

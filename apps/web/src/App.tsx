@@ -138,6 +138,13 @@ import {
 } from "./state/m8-store.js";
 import { groupWorkItemsForSidebar } from "./state/m8-tasks.js";
 import { reviewLimitText } from "./state/review-limit.js";
+import {
+  applyTaskActivitySignal,
+  clearAllTaskActivities,
+  EMPTY_TASK_ACTIVITIES,
+  getProjectTaskActivities,
+  type TaskActivityByProject,
+} from "./state/task-activity.js";
 import { deriveProjectRuns } from "./state/orchestration.js";
 import {
   getProjectBoardView,
@@ -276,6 +283,9 @@ export function App({
   const [, setPresets] = useState<readonly Preset[]>([]);
 
   const [m8States, setM8States] = useState<ReadonlyMap<string, M8ProjectState>>(() => new Map());
+  const [taskActivities, setTaskActivities] = useState<TaskActivityByProject>(
+    () => EMPTY_TASK_ACTIVITIES,
+  );
   const [m8LoadingByProject, setM8LoadingByProject] = useState<Readonly<Record<string, boolean>>>({});
   const [m8UnavailableByProject, setM8UnavailableByProject] = useState<
     Readonly<Record<string, boolean>>
@@ -664,6 +674,7 @@ export function App({
 
       if (isM8ServerUpdate(message)) {
         if (message.type === "m8_ready") {
+          setTaskActivities(clearAllTaskActivities());
           const activeId = selectedProjectIdRef.current;
           if (activeId) {
             void syncProjectM8(activeId);
@@ -710,6 +721,11 @@ export function App({
 
       if (message.type === "project_waiting") {
         dispatch(message);
+        return;
+      }
+
+      if (message.type === "m8_task_activity") {
+        setTaskActivities(prev => applyTaskActivitySignal(prev, message));
         return;
       }
 
@@ -774,6 +790,7 @@ export function App({
   const activeM8State = selectedProjectId
     ? (m8States.get(selectedProjectId) ?? createInitialM8ProjectState(selectedProjectId))
     : null;
+  const activeTaskActivities = getProjectTaskActivities(taskActivities, selectedProjectId);
   const taskOutcomes = activeM8State?.taskOutcomes;
 
   const projectTaskDetailsByWorkItemId = useMemo(() => {
@@ -2057,6 +2074,7 @@ export function App({
                 cachedModelNames={cachedModelNames}
                 sessions={sessionVms}
                 workItems={activeM8State?.workItems ?? []}
+                taskActivities={activeTaskActivities}
                 conversationEntries={activeM8State?.entries ?? []}
                 pendingDecisions={activeM8State?.pendingDecisions}
                 boardSignal={workspace.boardSignal}
@@ -2181,6 +2199,7 @@ export function App({
                 connectionStatus={connectionStatus}
                 isDemoMode={demoEnabled}
                 workItems={activeM8State?.workItems ?? []}
+                taskActivities={activeTaskActivities}
                 taskDetailsByWorkItemId={projectTaskDetailsByWorkItemId}
                 taskOutcomes={taskOutcomes}
                 boardScene={activeBoardScene}

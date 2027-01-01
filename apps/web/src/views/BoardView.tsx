@@ -146,6 +146,11 @@ import { BoardRelationRail } from "./BoardRelationRail.js";
 import { CoordinatorNotice } from "./CoordinatorNotice.js";
 import { createRepeatClickGuard } from "../state/repeat-click.js";
 import { reviewLimitText } from "../state/review-limit.js";
+import {
+  formatTaskActivity,
+  resolveTaskActivity,
+  type TaskActivityByWorkItem,
+} from "../state/task-activity.js";
 import { WithoutFeatureSection } from "./BoardWithoutFeature.js";
 import {
   CheckedAgainLine,
@@ -202,6 +207,7 @@ type BoardViewProps = {
   cachedModelNames?: ModelNameCache | null;
   sessions: readonly SessionViewModel[];
   workItems?: readonly WorkItem[];
+  taskActivities?: TaskActivityByWorkItem;
   conversationEntries?: readonly ConversationEntry[];
   /** Open cards, including those older than the loaded conversation. */
   pendingDecisions?: readonly PendingDecisionEntry[];
@@ -529,6 +535,8 @@ export function L0AttentionRail({
   truth,
   mutationBusy = false,
   workItemsById,
+  taskActivities,
+  pendingDecisions,
   conversationEntries,
   onDispatchIntent,
   onDispatchM8,
@@ -553,6 +561,8 @@ export function L0AttentionRail({
   truth?: L0Truth;
   mutationBusy?: boolean;
   workItemsById?: ReadonlyMap<string, WorkItem>;
+  taskActivities?: TaskActivityByWorkItem;
+  pendingDecisions?: readonly PendingDecisionEntry[];
   conversationEntries?: readonly ConversationEntry[];
   onDispatchIntent: (intent: BoardIntent) => void;
   onDispatchM8?: BoardM8DispatchFn;
@@ -574,6 +584,16 @@ export function L0AttentionRail({
   );
   const withoutFeatureTasks = truth?.scene.m8?.withoutFeature ?? rail.withoutFeature;
   const withoutFeatureIds = new Set(withoutFeatureTasks.map(task => task.workItemId));
+  const pendingDecisionWorkItemIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const decision of truth?.scene.m8?.decisions ?? []) {
+      if (decision.task?.workItemId) ids.add(decision.task.workItemId);
+    }
+    for (const decision of pendingDecisions ?? []) {
+      if (decision.card.workItemId) ids.add(decision.card.workItemId);
+    }
+    return ids;
+  }, [truth?.scene.m8?.decisions, pendingDecisions]);
   const waitingMerges = waitingMergeItems(workItemsById, item => !withoutFeatureIds.has(item.id));
   const extraRebuildingItems = workItemsById
     ? [...workItemsById.values()]
@@ -658,8 +678,19 @@ export function L0AttentionRail({
                   ) : entry.kind === "working_task" ? (
                     (() => {
                       const { task } = entry;
+                      const liveItem = workItemsById?.get(task.workItemId);
                       const limit = task.stateCode === "reviewing" && !task.blockedBy ? reviewLimit : null;
                       const executing = task.executing && !limit && !disconnected;
+                      const activity = resolveTaskActivity({
+                        workItemId: task.workItemId,
+                        activities: taskActivities,
+                        workItem: liveItem,
+                        hasPendingDecision:
+                          Boolean(task.blockedBy) || pendingDecisionWorkItemIds.has(task.workItemId),
+                        boardWorkerRunning:
+                          task.stateCode === "working" && task.executing && !task.blockedBy,
+                      });
+                      const activityLabel = formatTaskActivity(activity, rail.boardLocale);
                       const featuresLine =
                         task.visibleFeatures.length > 0
                           ? `${task.visibleFeatures.map(f => f.label).join(" · ")}${
@@ -696,6 +727,14 @@ export function L0AttentionRail({
                               <span className="board-m8-task-number">#{task.number}</span>
                               <span className="board-working-task-title">{task.title}</span>
                             </div>
+                            {activityLabel && (
+                              <span
+                                className="board-working-task-activity"
+                                data-task-activity={activity ?? undefined}
+                              >
+                                {activityLabel}
+                              </span>
+                            )}
                             {featuresLine && (
                               <span className="board-working-task-features" data-working-task-features="true">
                                 {featuresLine}
@@ -819,6 +858,8 @@ export function L0AttentionRail({
           tasks={withoutFeatureTasks.filter(task => !isCheckedAgain(workItemsById?.get(task.workItemId)))}
           reviewLimit={reviewLimit}
           workItemsById={workItemsById}
+          taskActivities={taskActivities}
+          pendingDecisionWorkItemIds={pendingDecisionWorkItemIds}
           onTakeBack={onTakeBack}
           disconnected={disconnected}
           locale={rail.boardLocale}
@@ -945,6 +986,8 @@ export function L1FeatureRail({
   rail,
   mutationBusy,
   workItemsById,
+  taskActivities,
+  pendingDecisions,
   conversationEntries,
   onDispatchIntent,
   onDispatchM8,
@@ -973,6 +1016,8 @@ export function L1FeatureRail({
   rail: L1RailViewModel;
   mutationBusy: boolean;
   workItemsById?: ReadonlyMap<string, WorkItem>;
+  taskActivities?: TaskActivityByWorkItem;
+  pendingDecisions?: readonly PendingDecisionEntry[];
   conversationEntries?: readonly ConversationEntry[];
   onDispatchIntent: (intent: BoardIntent) => void;
   onDispatchM8?: BoardM8DispatchFn;
@@ -1003,6 +1048,19 @@ export function L1FeatureRail({
     [scene, workItemsById, rail.featureId, rail.boardLocale],
   );
   const workingIds = new Set(rail.workingTasks.map(entry => entry.task.workItemId));
+  const pendingDecisionWorkItemIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const decision of scene?.m8?.decisions ?? []) {
+      if (decision.task?.workItemId) ids.add(decision.task.workItemId);
+    }
+    for (const decision of rail.waitingForYou?.decisions ?? []) {
+      if (decision.task?.workItemId) ids.add(decision.task.workItemId);
+    }
+    for (const decision of pendingDecisions ?? []) {
+      if (decision.card.workItemId) ids.add(decision.card.workItemId);
+    }
+    return ids;
+  }, [scene?.m8?.decisions, rail.waitingForYou?.decisions, pendingDecisions]);
   const readyIds = new Set(
     rail.waitingForYou?.items.flatMap(entry => entry.kind === "ready" ? [entry.ready.workItemId] : []) ?? [],
   );
@@ -1282,6 +1340,17 @@ export function L1FeatureRail({
                       : null;
                     const limit = liveItem?.state === "reviewing" && !entry.blockedBy ? reviewLimit : null;
                     const executing = entry.executing && !limit;
+                    const activity = resolveTaskActivity({
+                      workItemId: entry.task.workItemId,
+                      activities: taskActivities,
+                      workItem: liveItem,
+                      hasPendingDecision:
+                        Boolean(entry.blockedBy) ||
+                        pendingDecisionWorkItemIds.has(entry.task.workItemId),
+                      boardWorkerRunning:
+                        entry.executing && !entry.blockedBy && !entry.pendingMerge,
+                    });
+                    const activityLabel = formatTaskActivity(activity, rail.boardLocale);
                     return (
                       <div key={entry.task.workItemId} className="board-m8-working-item">
                         <button
@@ -1312,6 +1381,14 @@ export function L1FeatureRail({
                             </span>
                           )}
                         </div>
+                        {activityLabel && (
+                          <div
+                            className="board-m8-working-activity"
+                            data-task-activity={activity ?? undefined}
+                          >
+                            {activityLabel}
+                          </div>
+                        )}
                         {entry.blockedBy?.kind === "coordinator_approval" && (
                           <div className="board-m8-review-blocked-row">
                             <button
@@ -1977,6 +2054,7 @@ export function hasEmptyBoardWaitingContent({
 
 export function EmptyBoardWaitingRail({
   workItems,
+  taskActivities,
   pendingDecisions,
   conversationEntries = [],
   conversation,
@@ -1994,6 +2072,7 @@ export function EmptyBoardWaitingRail({
   onOpenAgentSettings,
 }: {
   workItems: readonly WorkItem[];
+  taskActivities?: TaskActivityByWorkItem;
   pendingDecisions: readonly PendingDecisionEntry[];
   conversationEntries?: readonly ConversationEntry[];
   conversation?: ProjectConversation | null;
@@ -2023,6 +2102,13 @@ export function EmptyBoardWaitingRail({
     () => new Map(workItems.map(item => [item.id, item] as const)),
     [workItems],
   );
+  const pendingDecisionWorkItemIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const decision of pendingDecisions) {
+      if (decision.card.workItemId) ids.add(decision.card.workItemId);
+    }
+    return ids;
+  }, [pendingDecisions]);
   const interruptedTasks = useMemo(
     () => buildBoardInterruptedTasks({ scene: null, workItemsById, locale: uiLocale }),
     [workItemsById, uiLocale],
@@ -2162,6 +2248,8 @@ export function EmptyBoardWaitingRail({
           tasks={emptyM8.withoutFeature.filter(task => !isCheckedAgain(workItemsById.get(task.workItemId)))}
           reviewLimit={reviewLimit}
           workItemsById={workItemsById}
+          taskActivities={taskActivities}
+          pendingDecisionWorkItemIds={pendingDecisionWorkItemIds}
           onTakeBack={onTakeBack}
           disconnected={disconnected}
           locale={emptyM8.boardLocale}
@@ -2186,6 +2274,7 @@ export function BoardView({
   cachedModelNames,
   sessions,
   workItems,
+  taskActivities,
   conversationEntries = [],
   pendingDecisions,
   boardSignal,
@@ -3331,6 +3420,7 @@ export function BoardView({
                 ) : (
                   <EmptyBoardWaitingRail
                     workItems={resolvedWorkItems}
+                    taskActivities={taskActivities}
                     pendingDecisions={resolvedPending}
                     conversationEntries={conversationEntries}
                     conversation={conversation}
@@ -4217,6 +4307,8 @@ export function BoardView({
                 truth={l0Truth}
                 mutationBusy={actionBusy}
                 workItemsById={workItemsById}
+                taskActivities={taskActivities}
+                pendingDecisions={pendingDecisions}
                 conversationEntries={conversationEntries}
                 reviewLimit={reviewLimit}
                 onDispatchIntent={intent => void dispatchIntent(intent)}
@@ -4245,6 +4337,8 @@ export function BoardView({
                 truth={l0Truth}
                 mutationBusy={actionBusy}
                 workItemsById={workItemsById}
+                taskActivities={taskActivities}
+                pendingDecisions={pendingDecisions}
                 conversationEntries={conversationEntries}
                 reviewLimit={reviewLimit}
                 onDispatchIntent={intent => void dispatchIntent(intent)}
@@ -4265,6 +4359,8 @@ export function BoardView({
                 rail={l1RailVm}
                 mutationBusy={actionBusy}
                 workItemsById={workItemsById}
+                taskActivities={taskActivities}
+                pendingDecisions={pendingDecisions}
                 conversationEntries={conversationEntries}
                 reviewLimit={reviewLimit}
                 onDispatchIntent={intent => void dispatchIntent(intent)}
@@ -4289,6 +4385,8 @@ export function BoardView({
                 truth={l0Truth}
                 mutationBusy={actionBusy}
                 workItemsById={workItemsById}
+                taskActivities={taskActivities}
+                pendingDecisions={pendingDecisions}
                 conversationEntries={conversationEntries}
                 reviewLimit={reviewLimit}
                 onDispatchIntent={intent => void dispatchIntent(intent)}

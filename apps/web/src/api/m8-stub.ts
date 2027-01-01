@@ -7126,8 +7126,49 @@ function buildRichDemoDiff(): string {
         setTimeout(() => askInConduit("question"), DEMO_ARRIVE_MS + 1_000)]
       : [];
 
+    // Demo running Task activity: walks through several kinds and ends on null.
+    const activityTimers: ReturnType<typeof setTimeout>[] = [];
+    const demoRecordsItems = workItemsByProject.get("records") ?? [];
+    const demoActivityTask =
+      demoRecordsItems.find(item => item.id === "task-2" && item.state === "working") ??
+      demoRecordsItems.find(item => item.id === "loose-1" && item.state === "working");
+    if (demoActivityTask) {
+      const activitySteps = [
+        "thinking",
+        "read",
+        "search",
+        "edit",
+        "execute",
+        null,
+      ] as const;
+      const activityStepMs = 2_500;
+      const workItemId = demoActivityTask.id;
+      onMessage({
+        type: "m8_task_activity",
+        projectId: "records",
+        workItemId,
+        activity: activitySteps[0],
+      });
+      for (let i = 1; i < activitySteps.length; i += 1) {
+        const nextActivity = activitySteps[i]!;
+        const timer = setTimeout(() => {
+          const current = (workItemsByProject.get("records") ?? []).find(item => item.id === workItemId);
+          if (nextActivity !== null && current?.state !== "working") return;
+          onMessage({
+            type: "m8_task_activity",
+            projectId: "records",
+            workItemId,
+            activity: nextActivity,
+          });
+        }, i * activityStepMs);
+        (timer as { unref?: () => void }).unref?.();
+        activityTimers.push(timer);
+      }
+    }
+
     return () => {
       arrivals.forEach(clearTimeout);
+      activityTimers.forEach(clearTimeout);
       listeners.delete(onMessage);
     };
   }
