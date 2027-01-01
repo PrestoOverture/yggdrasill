@@ -143,6 +143,14 @@ const DEMO_CHAIN_NOTES = {
     en: "Back up records.db before merging.",
     zh: "合并前请先备份 records.db。",
   },
+  c5: {
+    en: "CSV export changes the default column order to match the query fields.",
+    zh: "CSV 导出会按查询字段调整默认列顺序。",
+  },
+  c6: {
+    en: "CLI prints a summary line after export; scripts reading stdout should pass --quiet.",
+    zh: "命令行导出后会多输出一行汇总，读取标准输出的脚本请加 --quiet。",
+  },
 } as const;
 
 function getDemoMergeNote(locale: UiLocale = getUiLocale()): string {
@@ -4982,6 +4990,31 @@ function buildRichDemoDiff(): string {
       "+});",
     ].join("\n");
 
+    const diffC5 = [
+      "diff --git a/src/csv-export.ts b/src/csv-export.ts",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/src/csv-export.ts",
+      "@@ -0,0 +1,6 @@",
+      "+import { filterByQuery } from \"./filter.js\";",
+      "+export function exportMatchesCsv(raw: string, values: readonly string[]): string {",
+      "+  const matches = filterByQuery(raw, values);",
+      "+  return [\"id\", ...matches].join(\"\\n\");",
+      "+}",
+    ].join("\n");
+    const diffC6 = [
+      "diff --git a/src/cli-export.ts b/src/cli-export.ts",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/src/cli-export.ts",
+      "@@ -0,0 +1,6 @@",
+      "+import { exportMatchesCsv } from \"./csv-export.js\";",
+      "+export function runExportCli(raw: string, values: readonly string[], quiet = false): string {",
+      "+  const body = exportMatchesCsv(raw, values);",
+      "+  return quiet ? body : `${body}\\n# exported ${values.length} rows`;",
+      "+}",
+    ].join("\n");
+
     diffsByTaskId.set("chain-2", diffC2);
     diffsByTaskId.set("chain-3", diffC3);
     diffsByTaskId.set("chain-4", diffC4);
@@ -4997,9 +5030,12 @@ function buildRichDemoDiff(): string {
     });
 
     const isConfirm = boardOptions.chain === "confirm";
+    const isLineFive = boardOptions.chain === "line-5";
     const c2ReadyAt = "2026-12-04T08:40:00.000Z";
     const c3ReadyAt = "2026-12-04T08:50:00.000Z";
     const c4ReadyAt = "2026-12-04T09:00:00.000Z";
+    const c5ReadyAt = "2026-12-04T09:10:00.000Z";
+    const c6ReadyAt = "2026-12-04T09:20:00.000Z";
 
     const chain2 = workItemSchema.parse({
       id: "chain-2",
@@ -5089,42 +5125,44 @@ function buildRichDemoDiff(): string {
       dependsOn: ["chain-3"],
       buildsOn: { workItemId: "chain-3", taskNumber: 3, candidateSha: SHA_23 },
       mergeFirst: 3,
-      mergeLine: isConfirm
-        ? {
-            enabled: false,
-            taskNumber: 3,
-            code: "confirmation_required",
-            reason: "Task #3 requires confirmation before merging.",
-          }
-        : {
-            enabled: true,
-            candidates: [
-              {
-                workItemId: "chain-2",
-                taskNumber: 2,
-                candidateSha: SHA_22,
-                title: chain2.title,
-                subject: "feat: add structured query parser",
-                mergeNote: DEMO_CHAIN_NOTES.c2.en,
-              },
-              {
-                workItemId: "chain-3",
-                taskNumber: 3,
-                candidateSha: SHA_23,
-                title: chain3.title,
-                subject: "feat: index parsed query fields",
-                mergeNote: DEMO_CHAIN_NOTES.c3.en,
-              },
-              {
-                workItemId: "chain-4",
-                taskNumber: 4,
-                candidateSha: SHA_24,
-                title: "Filter records using query index",
-                subject: "feat: filter records with the query index",
-                mergeNote: DEMO_CHAIN_NOTES.c4.en,
-              },
-            ],
-          },
+      mergeLine: isLineFive
+        ? undefined
+        : isConfirm
+          ? {
+              enabled: false,
+              taskNumber: 3,
+              code: "confirmation_required",
+              reason: "Task #3 requires confirmation before merging.",
+            }
+          : {
+              enabled: true,
+              candidates: [
+                {
+                  workItemId: "chain-2",
+                  taskNumber: 2,
+                  candidateSha: SHA_22,
+                  title: chain2.title,
+                  subject: "feat: add structured query parser",
+                  mergeNote: DEMO_CHAIN_NOTES.c2.en,
+                },
+                {
+                  workItemId: "chain-3",
+                  taskNumber: 3,
+                  candidateSha: SHA_23,
+                  title: chain3.title,
+                  subject: "feat: index parsed query fields",
+                  mergeNote: DEMO_CHAIN_NOTES.c3.en,
+                },
+                {
+                  workItemId: "chain-4",
+                  taskNumber: 4,
+                  candidateSha: SHA_24,
+                  title: "Filter records using query index",
+                  subject: "feat: filter records with the query index",
+                  mergeNote: DEMO_CHAIN_NOTES.c4.en,
+                },
+              ],
+            },
       overlappingWorkItemIds: [],
       createdAt: "2026-12-04T08:52:00.000Z",
       updatedAt: c4ReadyAt,
@@ -5150,106 +5188,373 @@ function buildRichDemoDiff(): string {
       },
     });
 
-    const chain5 = workItemSchema.parse({
-      id: "chain-5",
-      projectId: "records",
-      number: 5,
-      title: "Export filtered matches to CSV",
-      brief: "Export records matched by the query filter once #4 has merged.",
-      profileId: "default:codex",
-      branch: "ygg/task-5",
-      targetBranch: "main",
-      featureIds: ["csv"],
-      dependsOn: ["chain-4"],
-      overlappingWorkItemIds: [],
-      createdAt: "2026-12-04T09:02:00.000Z",
-      updatedAt: "2026-12-04T09:02:00.000Z",
-      state: "waiting",
-      wait: {
-        reason: "dependency",
-        dependency: { code: "merge", workItemId: "chain-4", taskNumber: 4 },
-        detail: "Waiting for #4 to merge",
-        owner: { kind: "work_item", workItemId: "chain-4" },
-        since: "2026-12-04T09:02:00.000Z",
-        nextCheckAt: "2026-12-04T09:07:00.000Z",
-      },
-    });
+    if (isLineFive) {
+      diffsByTaskId.set("chain-5", diffC5);
+      diffsByTaskId.set("chain-6", diffC6);
+      lineDiffsByTaskId.set("chain-5", {
+        baseSha: SHA_E,
+        candidateSha: SHA_25,
+        diff: [diffC2, diffC3, diffC4, diffC5].join("\n"),
+      });
+      lineDiffsByTaskId.set("chain-6", {
+        baseSha: SHA_E,
+        candidateSha: SHA_26,
+        diff: [diffC2, diffC3, diffC4, diffC5, diffC6].join("\n"),
+      });
 
-    workItemsByProject.set("records", [chain2, chain3, chain4, chain5]);
-    entriesByProject.set("records", [
-      conversationEntrySchema.parse({
-        id: "chain-msg-user",
+      const chain5Ready = workItemSchema.parse({
+        id: "chain-5",
         projectId: "records",
-        seq: 1,
-        createdAt: "2026-12-04T08:28:00.000Z",
-        kind: "message",
-        message: {
-          role: "user",
-          text: "Add structured query parsing, indexing, filtering, and CSV export in order.",
-          anchors: [],
-        },
-      }),
-      conversationEntrySchema.parse({
-        id: "chain-card-2",
-        projectId: "records",
-        seq: 2,
-        createdAt: "2026-12-04T08:30:00.000Z",
-        kind: "card",
-        card: {
-          kind: "task_created",
-          workItemId: "chain-2",
-          taskNumber: 2,
-          title: chain2.title,
-          featureIds: ["lookup"],
-          overlappingWorkItemIds: [],
-        },
-      }),
-      conversationEntrySchema.parse({
-        id: "chain-card-3",
-        projectId: "records",
-        seq: 3,
-        createdAt: "2026-12-04T08:42:00.000Z",
-        kind: "card",
-        card: {
-          kind: "task_created",
-          workItemId: "chain-3",
-          taskNumber: 3,
-          title: chain3.title,
-          featureIds: ["lookup"],
-          overlappingWorkItemIds: [],
-        },
-      }),
-      conversationEntrySchema.parse({
-        id: "chain-card-4",
-        projectId: "records",
-        seq: 4,
-        createdAt: "2026-12-04T08:52:00.000Z",
-        kind: "card",
-        card: {
-          kind: "task_created",
-          workItemId: "chain-4",
-          taskNumber: 4,
-          title: chain4.title,
-          featureIds: ["csv"],
-          overlappingWorkItemIds: [],
-        },
-      }),
-      conversationEntrySchema.parse({
-        id: "chain-card-5",
-        projectId: "records",
-        seq: 5,
+        number: 5,
+        title: "Export filtered matches to CSV",
+        brief: "Export records matched by the query filter on top of #4.",
+        profileId: "default:codex",
+        branch: "ygg/task-5",
+        targetBranch: "main",
+        featureIds: ["csv"],
+        dependsOn: ["chain-4"],
+        buildsOn: { workItemId: "chain-4", taskNumber: 4, candidateSha: SHA_24 },
+        mergeFirst: 4,
+        overlappingWorkItemIds: [],
         createdAt: "2026-12-04T09:02:00.000Z",
-        kind: "card",
-        card: {
-          kind: "task_created",
-          workItemId: "chain-5",
-          taskNumber: 5,
-          title: chain5.title,
-          featureIds: ["csv"],
-          overlappingWorkItemIds: [],
+        updatedAt: c5ReadyAt,
+        readyAt: c5ReadyAt,
+        state: "ready",
+        baseSha: SHA_24,
+        tipSha: SHA_25,
+        targetSha: SHA_24,
+        candidateSha: SHA_25,
+        diffStat: "1 file changed, 6 insertions(+)",
+        commit: {
+          subject: "feat: export filtered query matches to CSV",
+          author: chainCommitAuthor,
+          committer: chainCommitAuthor,
+          identityFallback: false,
+          signingRequested: false,
         },
-      }),
-    ]);
+        checks: chainChecks(SHA_25, c5ReadyAt),
+        reviewVerdict: {
+          outcome: "approved",
+          summary: "Exports filtered matches with deterministic column order.",
+          mergeNote: DEMO_CHAIN_NOTES.c5.en,
+        },
+      });
+
+      const chain6Ready = workItemSchema.parse({
+        id: "chain-6",
+        projectId: "records",
+        number: 6,
+        title: "Add CLI summary flag for CSV export",
+        brief: "Print an export summary line with a --quiet option on top of #5.",
+        profileId: "default:claude",
+        branch: "ygg/task-6",
+        targetBranch: "main",
+        featureIds: ["csv"],
+        dependsOn: ["chain-5"],
+        buildsOn: { workItemId: "chain-5", taskNumber: 5, candidateSha: SHA_25 },
+        mergeFirst: 5,
+        mergeLine: {
+          enabled: true,
+          candidates: [
+            {
+              workItemId: "chain-2",
+              taskNumber: 2,
+              candidateSha: SHA_22,
+              title: chain2.title,
+              subject: "feat: add structured query parser",
+              mergeNote: DEMO_CHAIN_NOTES.c2.en,
+            },
+            {
+              workItemId: "chain-3",
+              taskNumber: 3,
+              candidateSha: SHA_23,
+              title: chain3.title,
+              subject: "feat: index parsed query fields",
+              mergeNote: DEMO_CHAIN_NOTES.c3.en,
+            },
+            {
+              workItemId: "chain-4",
+              taskNumber: 4,
+              candidateSha: SHA_24,
+              title: chain4.title,
+              subject: "feat: filter records with the query index",
+              mergeNote: DEMO_CHAIN_NOTES.c4.en,
+            },
+            {
+              workItemId: "chain-5",
+              taskNumber: 5,
+              candidateSha: SHA_25,
+              title: chain5Ready.title,
+              subject: "feat: export filtered query matches to CSV",
+              mergeNote: DEMO_CHAIN_NOTES.c5.en,
+            },
+            {
+              workItemId: "chain-6",
+              taskNumber: 6,
+              candidateSha: SHA_26,
+              title: "Add CLI summary flag for CSV export",
+              subject: "feat: add CLI export summary with --quiet flag",
+              mergeNote: DEMO_CHAIN_NOTES.c6.en,
+            },
+          ],
+        },
+        overlappingWorkItemIds: [],
+        createdAt: "2026-12-04T09:12:00.000Z",
+        updatedAt: c6ReadyAt,
+        readyAt: c6ReadyAt,
+        state: "ready",
+        baseSha: SHA_25,
+        tipSha: SHA_26,
+        targetSha: SHA_25,
+        candidateSha: SHA_26,
+        diffStat: "1 file changed, 6 insertions(+)",
+        commit: {
+          subject: "feat: add CLI export summary with --quiet flag",
+          author: chainCommitAuthor,
+          committer: chainCommitAuthor,
+          identityFallback: false,
+          signingRequested: false,
+        },
+        checks: chainChecks(SHA_26, c6ReadyAt),
+        reviewVerdict: {
+          outcome: "approved",
+          summary: "Clean CLI summary output with --quiet opt-out.",
+          mergeNote: DEMO_CHAIN_NOTES.c6.en,
+        },
+      });
+
+      const chain7Waiting = workItemSchema.parse({
+        id: "chain-7",
+        projectId: "records",
+        number: 7,
+        title: "Write export timing metrics",
+        brief: "Record export duration once the line has room.",
+        profileId: "default:codex",
+        branch: "ygg/task-7",
+        targetBranch: "main",
+        featureIds: ["csv"],
+        dependsOn: ["chain-6"],
+        overlappingWorkItemIds: [],
+        createdAt: "2026-12-04T09:22:00.000Z",
+        updatedAt: "2026-12-04T09:22:00.000Z",
+        state: "waiting",
+        wait: {
+          reason: "dependency",
+          dependency: { code: "line_full", workItemId: "chain-6", taskNumber: 6 },
+          detail: "Line full; waiting for #6 to merge",
+          owner: { kind: "work_item", workItemId: "chain-6" },
+          since: "2026-12-04T09:22:00.000Z",
+          nextCheckAt: "2026-12-04T09:27:00.000Z",
+        },
+      });
+
+      workItemsByProject.set("records", [chain2, chain3, chain4, chain5Ready, chain6Ready, chain7Waiting]);
+      entriesByProject.set("records", [
+        conversationEntrySchema.parse({
+          id: "chain-msg-user",
+          projectId: "records",
+          seq: 1,
+          createdAt: "2026-12-04T08:28:00.000Z",
+          kind: "message",
+          message: {
+            role: "user",
+            text: "Add structured query parsing, indexing, filtering, CSV export, CLI summary, and timing metrics in order.",
+            anchors: [],
+          },
+        }),
+        conversationEntrySchema.parse({
+          id: "chain-card-2",
+          projectId: "records",
+          seq: 2,
+          createdAt: "2026-12-04T08:30:00.000Z",
+          kind: "card",
+          card: {
+            kind: "task_created",
+            workItemId: "chain-2",
+            taskNumber: 2,
+            title: chain2.title,
+            featureIds: ["lookup"],
+            overlappingWorkItemIds: [],
+          },
+        }),
+        conversationEntrySchema.parse({
+          id: "chain-card-3",
+          projectId: "records",
+          seq: 3,
+          createdAt: "2026-12-04T08:42:00.000Z",
+          kind: "card",
+          card: {
+            kind: "task_created",
+            workItemId: "chain-3",
+            taskNumber: 3,
+            title: chain3.title,
+            featureIds: ["lookup"],
+            overlappingWorkItemIds: [],
+          },
+        }),
+        conversationEntrySchema.parse({
+          id: "chain-card-4",
+          projectId: "records",
+          seq: 4,
+          createdAt: "2026-12-04T08:52:00.000Z",
+          kind: "card",
+          card: {
+            kind: "task_created",
+            workItemId: "chain-4",
+            taskNumber: 4,
+            title: chain4.title,
+            featureIds: ["csv"],
+            overlappingWorkItemIds: [],
+          },
+        }),
+        conversationEntrySchema.parse({
+          id: "chain-card-5",
+          projectId: "records",
+          seq: 5,
+          createdAt: "2026-12-04T09:02:00.000Z",
+          kind: "card",
+          card: {
+            kind: "task_created",
+            workItemId: "chain-5",
+            taskNumber: 5,
+            title: chain5Ready.title,
+            featureIds: ["csv"],
+            overlappingWorkItemIds: [],
+          },
+        }),
+        conversationEntrySchema.parse({
+          id: "chain-card-6",
+          projectId: "records",
+          seq: 6,
+          createdAt: "2026-12-04T09:12:00.000Z",
+          kind: "card",
+          card: {
+            kind: "task_created",
+            workItemId: "chain-6",
+            taskNumber: 6,
+            title: chain6Ready.title,
+            featureIds: ["csv"],
+            overlappingWorkItemIds: [],
+          },
+        }),
+        conversationEntrySchema.parse({
+          id: "chain-card-7",
+          projectId: "records",
+          seq: 7,
+          createdAt: "2026-12-04T09:22:00.000Z",
+          kind: "card",
+          card: {
+            kind: "task_created",
+            workItemId: "chain-7",
+            taskNumber: 7,
+            title: chain7Waiting.title,
+            featureIds: ["csv"],
+            overlappingWorkItemIds: [],
+          },
+        }),
+      ]);
+    } else {
+      const chain5 = workItemSchema.parse({
+        id: "chain-5",
+        projectId: "records",
+        number: 5,
+        title: "Export filtered matches to CSV",
+        brief: "Export records matched by the query filter once #4 has merged.",
+        profileId: "default:codex",
+        branch: "ygg/task-5",
+        targetBranch: "main",
+        featureIds: ["csv"],
+        dependsOn: ["chain-4"],
+        overlappingWorkItemIds: [],
+        createdAt: "2026-12-04T09:02:00.000Z",
+        updatedAt: "2026-12-04T09:02:00.000Z",
+        state: "waiting",
+        wait: {
+          reason: "dependency",
+          dependency: { code: "merge", workItemId: "chain-4", taskNumber: 4 },
+          detail: "Waiting for #4 to merge",
+          owner: { kind: "work_item", workItemId: "chain-4" },
+          since: "2026-12-04T09:02:00.000Z",
+          nextCheckAt: "2026-12-04T09:07:00.000Z",
+        },
+      });
+
+      workItemsByProject.set("records", [chain2, chain3, chain4, chain5]);
+      entriesByProject.set("records", [
+        conversationEntrySchema.parse({
+          id: "chain-msg-user",
+          projectId: "records",
+          seq: 1,
+          createdAt: "2026-12-04T08:28:00.000Z",
+          kind: "message",
+          message: {
+            role: "user",
+            text: "Add structured query parsing, indexing, filtering, and CSV export in order.",
+            anchors: [],
+          },
+        }),
+        conversationEntrySchema.parse({
+          id: "chain-card-2",
+          projectId: "records",
+          seq: 2,
+          createdAt: "2026-12-04T08:30:00.000Z",
+          kind: "card",
+          card: {
+            kind: "task_created",
+            workItemId: "chain-2",
+            taskNumber: 2,
+            title: chain2.title,
+            featureIds: ["lookup"],
+            overlappingWorkItemIds: [],
+          },
+        }),
+        conversationEntrySchema.parse({
+          id: "chain-card-3",
+          projectId: "records",
+          seq: 3,
+          createdAt: "2026-12-04T08:42:00.000Z",
+          kind: "card",
+          card: {
+            kind: "task_created",
+            workItemId: "chain-3",
+            taskNumber: 3,
+            title: chain3.title,
+            featureIds: ["lookup"],
+            overlappingWorkItemIds: [],
+          },
+        }),
+        conversationEntrySchema.parse({
+          id: "chain-card-4",
+          projectId: "records",
+          seq: 4,
+          createdAt: "2026-12-04T08:52:00.000Z",
+          kind: "card",
+          card: {
+            kind: "task_created",
+            workItemId: "chain-4",
+            taskNumber: 4,
+            title: chain4.title,
+            featureIds: ["csv"],
+            overlappingWorkItemIds: [],
+          },
+        }),
+        conversationEntrySchema.parse({
+          id: "chain-card-5",
+          projectId: "records",
+          seq: 5,
+          createdAt: "2026-12-04T09:02:00.000Z",
+          kind: "card",
+          card: {
+            kind: "task_created",
+            workItemId: "chain-5",
+            taskNumber: 5,
+            title: chain5.title,
+            featureIds: ["csv"],
+            overlappingWorkItemIds: [],
+          },
+        }),
+      ]);
+    }
   }
   // The one project whose coordinator the URL broke, and how. Cleared once it runs again.
   let trouble: DemoCoordinatorTrouble | undefined =

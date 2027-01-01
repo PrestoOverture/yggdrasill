@@ -90,10 +90,13 @@
  *
  * Unattended chains (unattended-chains):
  *
- *   chain=line | confirm | stop                 a line of four Tasks (#2, #3, #4 Ready in order,
- *                                               #5 waiting); `confirm` puts partial checks on #3
- *                                               so the line button is replaced by a reason naming
- *                                               #3; `stop` lands #2 and stops at #3 on local edits
+ *   chain=line | line-5 | confirm | stop        a line of four Tasks (#2, #3, #4 Ready in order,
+ *                                               #5 waiting); `line-5` (or `chain=line&count=5`)
+ *                                               shows five Ready Tasks (#2–#6) all with notes
+ *                                               before Merge and #7 waiting on a full line;
+ *                                               `confirm` puts partial checks on #3 so the line
+ *                                               button is replaced by a reason naming #3; `stop`
+ *                                               lands #2 and stops at #3 on local edits
  */
 import { boardSyncSchema, reportProblem, type BoardSync, type BoardSyncIntent, type BoardView } from "@ygg/protocol";
 import { formatBoardSyncRefusal, type BoardSyncActionResult } from "../state/board-truth.js";
@@ -119,7 +122,7 @@ export type DemoBoardOptions = {
   draft?: "error" | "sync-error" | "quota" | "unavailable";
   empty?: "ready" | "question" | "working" | "error";
   diff?: "rich";
-  chain?: "line" | "confirm" | "stop";
+  chain?: "line" | "line-5" | "confirm" | "stop";
 };
 
 const CHOICES = {
@@ -139,14 +142,23 @@ const CHOICES = {
   draft: ["error", "sync-error", "quota", "unavailable"],
   empty: ["ready", "question", "working", "error"],
   diff: ["rich"],
-  chain: ["line", "confirm", "stop"],
+  chain: ["line", "line-5", "confirm", "stop"],
 } as const;
 
 export function parseDemoBoardOptions(params: URLSearchParams): DemoBoardOptions {
-  return Object.fromEntries(Object.entries(CHOICES).flatMap(([key, allowed]) => {
-    const value = params.get(key);
-    return value && (allowed as readonly string[]).includes(value) ? [[key, value]] : [];
-  }));
+  const parsed: DemoBoardOptions = Object.fromEntries(
+    Object.entries(CHOICES).flatMap(([key, allowed]) => {
+      const value = params.get(key);
+      return value && (allowed as readonly string[]).includes(value) ? [[key, value]] : [];
+    }),
+  );
+  if (
+    parsed.chain === "line" &&
+    (params.get("count") === "5" || params.get("tasks") === "5" || params.get("notes") === "5")
+  ) {
+    parsed.chain = "line-5";
+  }
+  return parsed;
 }
 
 export const DEMO_ACCEPTANCE_UNAVAILABLE =

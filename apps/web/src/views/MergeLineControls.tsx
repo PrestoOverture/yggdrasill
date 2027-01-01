@@ -59,6 +59,7 @@ export function MergeLineTriggerButton({
   title,
   locale,
   size = "xs",
+  variant = "subtle",
   onToggle,
 }: {
   mergeLine: MergeLineEnabled;
@@ -68,6 +69,7 @@ export function MergeLineTriggerButton({
   title?: string;
   locale?: UiLocale;
   size?: "xs" | "sm" | "md";
+  variant?: "primary" | "subtle";
   onToggle: () => void;
 }) {
   const strings = getStrings(locale);
@@ -75,11 +77,13 @@ export function MergeLineTriggerButton({
     ? strings.chain.mergeLineBusy
     : formatMergeLineButtonLabel(mergeLine, strings);
   const sizeClass = size === "xs" ? "btn-xs" : size === "sm" ? "btn-sm" : "";
+  const variantClass = variant === "primary" ? "btn-primary" : "btn-subtle";
   return (
     <button
       type="button"
-      className={`btn ${sizeClass} btn-subtle m8-merge-line-btn ${open ? "is-open" : ""}`}
+      className={`btn ${sizeClass} ${variantClass} m8-merge-line-btn ${open ? "is-open" : ""}`}
       data-action="open-merge-line"
+      data-merge-prominence={variant === "primary" ? "primary" : "quiet"}
       aria-expanded={open}
       disabled={disabled || busy}
       title={title}

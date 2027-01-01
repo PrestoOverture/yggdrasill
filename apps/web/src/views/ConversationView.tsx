@@ -74,7 +74,7 @@ import type { CoordinatorStartStore } from "../state/coordinator-trouble.js";
 import { isCoordinatorChanged } from "../state/coordinator-confirm.js";
 import type { DraftStore } from "../state/draft-store.js";
 import { readyLines } from "../state/waiting.js";
-import { isTopOfReadyLine } from "../state/merge-line.js";
+import { getReadyBarLineButtonTaskIds, isTopOfReadyLine } from "../state/merge-line.js";
 import {
   adjustScrollTopAfterPrepend,
   createConversationScrollState,
@@ -554,6 +554,10 @@ export function ConversationView({
   );
 
   const ready = useMemo(() => readyLines(workItems), [workItems, uiLocale]);
+  const readyBarLineButtonTaskIds = useMemo(
+    () => getReadyBarLineButtonTaskIds(ready, Boolean(cardCallbacks.onLandLine)),
+    [ready, cardCallbacks.onLandLine],
+  );
 
   const visibleLandConfirm = useMemo(() => {
     if (!pendingLandConfirm) return null;
@@ -834,6 +838,7 @@ export function ConversationView({
                     mergeBlockedByCommitEdit={Boolean(unsavedCommitTaskIds?.has(item.row.workItemId))}
                     unsavedCommitTaskIds={unsavedCommitTaskIds}
                     isTopOfLine={isTopOfReadyLine(item.row.workItemId, workItems)}
+                    hideLineMergeButton={readyBarLineButtonTaskIds.has(item.row.workItemId)}
                     landConfirmation={
                       landOrigin === "row" && visibleLandConfirm?.workItemId === item.row.workItemId
                         ? visibleLandConfirm.confirmation
