@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import type { Board, BoardView, TestIdentity } from "@ygg/protocol";
 import { inspectTestBinding, testTemplates } from "./body-hash.js";
 import { boardPath, loadBoard } from "./files.js";
@@ -16,6 +16,26 @@ const recipes = {
   go: 'gotestsum --junitfile "$YGG_JUNIT_PATH" -- ./... (requires gotestsum)',
 };
 
+/** The same reporters, each writing one package's report into the folder for several. */
+const packageRecipe = (recipe: string) => `(cd PACKAGE && mkdir -p "$YGG_JUNIT_DIR/PACKAGE" && ${
+  recipe.replace(/ \(requires .*\)$/, "").replace("$YGG_JUNIT_PATH", "$YGG_JUNIT_DIR/PACKAGE/report.xml")})`;
+
+function packageRunners(pkg: string) {
+  try {
+    const plan = JSON.parse(pkg);
+    const scripts = Object.values(plan.scripts ?? {}).filter(value => typeof value === "string").join("\n");
+    const deps = { ...plan.dependencies, ...plan.devDependencies };
+    return [
+      (/^bun@/.test(plan.packageManager) || /\bbun\s+test\b/.test(scripts)) && recipes.bun,
+      (deps.vitest || /\bvitest\b/.test(scripts)) && recipes.vitest,
+      (deps.jest || /\bjest\b/.test(scripts)) && recipes.jest,
+      /\bnode\s+--test\b/.test(scripts) && recipes.node,
+    ].filter(Boolean) as string[];
+  } catch {
+    return []; // Malformed JSON.
+  }
+}
+
 export async function runnerRecipes(root: string) {
   async function manifest(name: string) {
     try {
@@ -25,21 +45,26 @@ export async function runnerRecipes(root: string) {
     } catch { /* Missing or unsafe manifest. */ }
     return "";
   }
-  const [pkg, python, go] = await Promise.all(["package.json", "pyproject.toml", "go.mod"].map(manifest));
-  const suggestions: string[] = [];
-  if (pkg) {
-    try {
-      const plan = JSON.parse(pkg);
-      const scripts = Object.values(plan.scripts ?? {}).filter(value => typeof value === "string").join("\n");
-      const deps = { ...plan.dependencies, ...plan.devDependencies };
-      if (/^bun@/.test(plan.packageManager) || /\bbun\s+test\b/.test(scripts)) suggestions.push(recipes.bun);
-      if (deps.vitest || /\bvitest\b/.test(scripts)) suggestions.push(recipes.vitest);
-      if (deps.jest || /\bjest\b/.test(scripts)) suggestions.push(recipes.jest);
-      if (/\bnode\s+--test\b/.test(scripts)) suggestions.push(recipes.node);
-    } catch { /* Ignore malformed JSON. */ }
+  /** Folders that commonly hold a package of their own. */
+  async function folders(parent: string) {
+    const entries = await readdir(await boardPath(root, parent), { withFileTypes: true }).catch(() => []);
+    return entries.filter(entry => entry.isDirectory() && !entry.name.startsWith(".") && entry.name !== "node_modules")
+      .map(entry => parent === "." ? entry.name : `${parent}/${entry.name}`);
   }
+  const [pkg, python, go] = await Promise.all(["package.json", "pyproject.toml", "go.mod"].map(manifest));
+  const suggestions = packageRunners(pkg);
   if (/\bpytest\b/.test(python)) suggestions.push(recipes.pytest);
   if (/^module\s+/m.test(go)) suggestions.push(recipes.go);
+  const nested = (await Promise.all([".", "apps", "packages"].map(folders))).flat().slice(0, 50);
+  const packaged = (await Promise.all(nested.map(async folder => packageRunners(await manifest(`${folder}/package.json`)))))
+    .filter(runners => runners.length);
+  // A single nested package needs only testCwd. Its folder name is repository data, so it isn't quoted.
+  if (packaged.length > 1) {
+    suggestions.push(...[...new Set(packaged.flat())].map(recipe =>
+      `For each package, with PACKAGE as its folder from the repository root, keeping every exit code: ${packageRecipe(recipe)}`));
+  } else if (packaged.length && !suggestions.length) {
+    suggestions.push(...packaged[0]);
+  }
   return suggestions;
 }
 

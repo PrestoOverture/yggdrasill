@@ -1,4 +1,5 @@
 import { lstat, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { createReportFolder } from "../board/reports.js";
 import { tmpdir, userInfo } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { containerEndpoints, type ContainerEndpoints } from "../acceptance/docker-sockets.js";
@@ -345,6 +346,7 @@ async function launchBoundary(role: ManagedRole | "integration-check", cwd: stri
         ...await workerGitEnvironment(cwd, hooks),
         // The Board's test command writes its report here. A server run sets its own path.
         YGG_JUNIT_PATH: join(scratch, "junit.xml"),
+        YGG_JUNIT_DIR: await createReportFolder(join(scratch, "junit")),
       };
       if (adapter) {
         workerEnv.PATH = [join(adapter.directory, "node_modules", ".bin"), sourceEnv.PATH].filter(Boolean).join(delimiter);

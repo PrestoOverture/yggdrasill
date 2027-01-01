@@ -1,11 +1,14 @@
 import { expect, test } from "bun:test";
-import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { taskActivitySignalSchema, workItemDetailResponseSchema, type TaskActivitySignal } from "@ygg/protocol";
-import { git, gitFields, gitLine } from "../src/board/git.js";
+import { git, gitFields, gitLine, openRepository } from "../src/board/git.js";
+import { runBoardTests } from "../src/board/run.js";
+import { runnerRecipes } from "../src/board/upkeep.js";
 import { createCoordinatorSteps } from "../src/m8/coordinator-steps.js";
 import { openTaskWorktree } from "../src/m8/task-git.js";
-import { harness, sandboxTest, until, type Harness } from "./fixtures/coordinator-harness.js";
+import { failTurns, harness, sandboxTest, until, type Harness } from "./fixtures/coordinator-harness.js";
 import { isolateServerTemp } from "./fixtures/temp-root.js";
 
 isolateServerTemp();
@@ -50,7 +53,7 @@ sandboxTest("a silent worker's Task says what it finished last and how many file
     await writeFile(join(checkout, "two words.txt"), "two\n");
     await writeFile(join(checkout, "three.txt"), "three\n");
     await step({ sessionUpdate: "tool_call_update", toolCallId: "write", status: "completed" });
-    const silent = await until("the count", () => signals(h).findLast(signal => signal.changedFiles === 4));
+    const silent = await until("the count", () => signals(h).reverse().find(signal => signal.changedFiles === 4));
     expect(silent).toMatchObject({ activity: "thinking", lastStep: { kind: "edit" } });
     expect(Date.parse(silent.lastStep!.at)).toBeGreaterThan(Date.now() - 60_000);
     expect(gitFields(await git(checkout, "status", "--porcelain=v1", "-z", "--untracked-files=all"))).toHaveLength(4);
@@ -99,4 +102,108 @@ test("the coordinator's last step comes from the server's tools, or from a look 
   expect(JSON.stringify(steps.activity("s"))).not.toContain("secret");
   steps.start("s");
   expect(steps.activity("s")).not.toHaveProperty("lastStep");
+});
+
+const suite = (file: string, ...names: string[]) =>
+  `<testsuites><testsuite name="${file}" file="${file}">${names.map(name => `<testcase name="${name}"/>`).join("")}</testsuite></testsuites>`;
+
+test("reports of two packages count together, each bound to its own file, and a missing one keeps the others", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "ygg-reports-")));
+  try {
+    await gitLine(root, "init", "--quiet", "--template=", "--initial-branch=main");
+    for (const name of ["backend", "frontend"]) {
+      await mkdir(join(root, name, "test"), { recursive: true });
+      await writeFile(join(root, name, "test", "a.test.ts"), "");
+      await writeFile(join(root, `${name}.xml`), suite("test/a.test.ts", `${name} works`));
+    }
+    await writeFile(join(root, ".gitignore"), "*.xml\n");
+    await gitLine(root, "add", "-A");
+    await gitLine(root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+      "commit", "--quiet", "--no-gpg-sign", "-m", "Two packages");
+    const write = (name: string) => `mkdir -p "$YGG_JUNIT_DIR/${name}" && cp ${name}.xml "$YGG_JUNIT_DIR/${name}/report.xml"`;
+    const run = async (testCommand: string) => runBoardTests(await openRepository(root), {
+      version: 1, rev: 1, branches: [], features: [], relations: [], testCommand,
+    });
+    const both = await run(`${write("backend")} && ${write("frontend")}`);
+    expect(both).toMatchObject({ exitCode: 0 });
+    expect(both.results.map(({ file, name, status }) => [file, name, status])).toEqual([
+      ["backend/test/a.test.ts", "backend works", "passed"],
+      ["frontend/test/a.test.ts", "frontend works", "passed"],
+    ]);
+    const one = await run(`status=0; (exit 3) || status=$?; ${write("frontend")} || status=$?; exit $status`);
+    expect(one).toMatchObject({ exitCode: 3 });
+    expect(one.results.map(({ file }) => file)).toEqual(["frontend/test/a.test.ts"]);
+    // One report in the usual place still works, and a link in the folder isn't followed.
+    const single = await run(`cp backend.xml "$YGG_JUNIT_PATH"; ln -s "$PWD/frontend.xml" "$YGG_JUNIT_DIR/linked.xml"`);
+    expect(single.results.map(({ name }) => name)).toEqual(["backend works"]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("recipes for several packages name no folder of the repository", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "ygg-recipes-")));
+  try {
+    for (const name of ["secret-back", "secret-front"]) {
+      await mkdir(join(root, name));
+      await writeFile(join(root, name, "package.json"), JSON.stringify({ devDependencies: { vitest: "1" } }));
+    }
+    const recipes = await runnerRecipes(root);
+    expect(recipes).toHaveLength(1);
+    expect(recipes[0]).toContain('--outputFile="$YGG_JUNIT_DIR/PACKAGE/report.xml"');
+    expect(recipes[0]).not.toContain("secret");
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+/** A Task whose checks fail for a reason its worker can't repair, with the update about it not yet delivered. */
+async function failingChecks(h: Harness) {
+  await mkdir(join(h.project.path, ".yggdrasill"));
+  await writeFile(join(h.project.path, ".yggdrasill", "board.json"),
+    JSON.stringify({ version: 1, rev: 1, branches: [], features: [], relations: [], testCommand: "exit 1" }));
+  await gitLine(h.project.path, "add", "-A");
+  await gitLine(h.project.path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+    "commit", "--quiet", "--no-gpg-sign", "-m", "Board");
+  await h.select("small");
+  await h.send("Hello");
+  await h.status("idle");
+  await h.send(`M8 ${JSON.stringify([{ name: "create_task",
+    args: { title: "Task that can't be checked", brief: "add cart tests", profileId: "default:codex" } }])}`);
+  await h.status("idle");
+  return until("the interrupted Task", () => {
+    const item = h.store.m8.tasks.list(h.project.id)[0]?.item;
+    return item?.state === "interrupted" ? item : undefined;
+  });
+}
+const handled = (h: Harness) => Boolean(h.store.m8.tasks.list(h.project.id)[0].item.coordinatorHandles);
+
+sandboxTest("an interrupted Task is the coordinator's while its update waits or is worked on, then the person's", async () => {
+  const h = await harness();
+  try {
+    await h.listen();
+    const item = await failingChecks(h);
+    expect(item.coordinatorHandles).toBeTrue();
+    // No client saw the Task as the person's first.
+    const sent = h.received.flatMap(text => {
+      const frame = JSON.parse(text);
+      return frame.type === "m8_work_item" && frame.workItem.state === "interrupted" ? [frame.workItem.coordinatorHandles] : [];
+    });
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.every(Boolean)).toBeTrue();
+    await h.restart();
+    expect(handled(h)).toBeTrue();
+    // The coordinator takes the update and ends its turn without acting.
+    h.advance(60_000);
+    await until("the person's turn to act", () => !handled(h) || undefined);
+    expect(h.prompts().some(({ text }) => text.startsWith("Server Task update."))).toBeTrue();
+  } finally { await h.close(); }
+});
+
+sandboxTest("a coordinator that can't take the update leaves the Task to the person", async () => {
+  const h = await harness();
+  try {
+    await failingChecks(h);
+    expect(handled(h)).toBeTrue();
+    await failTurns(h);
+    h.advance(60_000);
+    await h.status("error");
+    await until("the person's turn to act", () => !handled(h) || undefined);
+  } finally { await h.close(); }
 });

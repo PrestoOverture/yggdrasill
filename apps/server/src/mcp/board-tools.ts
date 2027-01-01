@@ -1,4 +1,5 @@
 import { readFile, stat } from "node:fs/promises";
+import { severalReportsGuidance } from "../board/reports.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
@@ -320,7 +321,7 @@ async function applyBoardChange(projectPath: string, draft: Board, change: Board
 }
 
 function junitWarning(board: Board) {
-  return board.junitPath || /\$(?:YGG_JUNIT_PATH\b|\{YGG_JUNIT_PATH\})/.test(board.testCommand ?? "") ? {} : {
+  return board.junitPath || /\$(?:YGG_JUNIT_(?:PATH|DIR)\b|\{YGG_JUNIT_(?:PATH|DIR)\})/.test(board.testCommand ?? "") ? {} : {
     warning: "Configure a JUnit reporter writing to $YGG_JUNIT_PATH or set junitPath. Exit status alone supplies no Board evidence.",
   };
 }
@@ -528,7 +529,7 @@ export function registerBoardTools(
   }));
 
   server.registerTool("set_test_command", {
-    description: describe("Store the repository test command with a JUnit reporter writing to $YGG_JUNIT_PATH, optional repo-relative working directory (testCwd), optional repo-relative JUnit report path, and optional timeout in whole seconds (testTimeoutSec, 10–3600, default 900) without running it."),
+    description: describe(`Store the repository test command with a JUnit reporter writing to $YGG_JUNIT_PATH, optional repo-relative working directory (testCwd), optional repo-relative JUnit report path, and optional timeout in whole seconds (testTimeoutSec, 10–3600, default 900) without running it. ${severalReportsGuidance}`),
     inputSchema: z.strictObject({ ...boardWriteFields, ...setTestCommandFields }),
   }, async args => {
     try {
@@ -555,7 +556,7 @@ export function registerBoardTools(
   });
 
   server.registerTool("apply_board_changes", {
-    description: describe(`Apply feature, item, mapping, test command, binding, board metadata, branch, and relation changes atomically in one write and revision bump. A relation means "featureId relies on reliesOn". Use upsert_relation to write it. ${relationEvidenceRule}`),
+    description: describe(`Apply feature, item, mapping, test command, binding, board metadata, branch, and relation changes atomically in one write and revision bump. A relation means "featureId relies on reliesOn". Use upsert_relation to write it. ${relationEvidenceRule} For set_test_command: ${severalReportsGuidance}`),
     inputSchema: z.strictObject({ ...boardWriteFields, changes: z.array(boardChangeSchema).min(1) }),
   }, async args => {
     try {

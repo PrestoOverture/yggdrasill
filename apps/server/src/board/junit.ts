@@ -7,6 +7,7 @@ import { SaxesParser } from "saxes";
 import { testDeclaration } from "./body-hash.js";
 import { readTestSource, reportFile, within } from "./files.js";
 import { locateNodeCases, type UnlocatedCase } from "./node-results.js";
+import type { Report } from "./reports.js";
 
 export type ParseJUnitOptions = {
   testCwd?: string;
@@ -252,15 +253,32 @@ export function recordedResults(cases: readonly JUnitCase[]): Pick<BoardRun, "re
 }
 
 /** A suite can pass as a command while providing no evidence for any Board sample. */
-export async function validateReport(read: () => Promise<string | undefined>, root: string,
-  testCwd: string | undefined, bindings: TestIdentity[], language?: string) {
+export async function validateReport(read: () => Promise<string | Report[] | undefined>, root: string,
+  testCwd: string | undefined, bindings: TestIdentity[], language?: string): Promise<{
+    report?: { counts: WorkItemCheckCounts; cases: JUnitCase[] };
+    problem?: ReturnType<typeof reportProblem>;
+  }> {
   try {
-    const xml = await read();
-    if (xml === undefined) return { problem: reportProblem("missing", language) };
-    if (!xml.trim()) return { problem: reportProblem("empty", language) };
-    const { unlocated, ...report } = parseJUnitReport(xml, root, { testCwd, sampleFiles: bindings.map(test => test.file) });
+    const found = await read();
+    const reports = typeof found === "string" ? [{ xml: found, testCwd }] : found ?? [];
+    if (!reports.length) return { problem: reportProblem("missing", language) };
+    const written = reports.filter(({ xml }) => xml.trim());
+    if (!written.length) return { problem: reportProblem("empty", language) };
+    // A report that can't be read must not take the cases of the others with it.
+    let broken = false;
+    const report: { counts: WorkItemCheckCounts; cases: JUnitCase[] } = { counts: { passed: 0, failed: 0, skipped: 0 }, cases: [] };
+    for (const { xml, testCwd } of written) {
+      try {
+        const { unlocated, counts, cases } = parseJUnitReport(xml, root, { testCwd, sampleFiles: bindings.map(test => test.file) });
+        await locateNodeCases(root, testCwd, unlocated);
+        for (const status of ["passed", "failed", "skipped"] as const) report.counts[status] += counts[status];
+        for (const result of cases) report.cases.push(result);
+      } catch {
+        broken = true;
+      }
+    }
+    if (broken) return { ...(report.cases.length && { report }), problem: reportProblem("invalid", language) };
     if (!report.cases.length) return { report, problem: reportProblem("empty", language) };
-    await locateNodeCases(root, testCwd, unlocated);
     // Before the first test is linked, no result can match and there is nothing to repair.
     if (!bindings.length) return { report };
     const { results, unlocatedResults } = recordedResults(report.cases);
