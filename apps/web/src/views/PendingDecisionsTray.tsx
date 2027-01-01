@@ -153,7 +153,6 @@ export function PendingDecisionsTray({
   const [errorsByCardId, setErrorsByCardId] = useState<ReadonlyMap<string, string>>(new Map());
 
   const hasDecisions = tray.totalCount > 0 && tray.primary !== null;
-  const headingCount = tray.headingCount ?? tray.totalCount;
   if (!hasDecisions && !readyLines) {
     return null;
   }
@@ -233,7 +232,7 @@ export function PendingDecisionsTray({
     <section
       className="m8-decisions-tray"
       aria-label={hasDecisions
-        ? STRINGS.legibility.decisionsTray.heading(headingCount)
+        ? STRINGS.legibility.decisionsTray.heading(tray.totalCount)
         : STRINGS.waiting.readyLabel}
       data-disconnected={disconnected ? "true" : undefined}
       data-ready-only={hasDecisions ? undefined : "true"}
@@ -241,7 +240,7 @@ export function PendingDecisionsTray({
       {hasDecisions && <>
       <div className="m8-decisions-tray-bar">
         <span className="m8-decisions-tray-count">
-          {STRINGS.legibility.decisionsTray.heading(headingCount)}
+          {STRINGS.legibility.decisionsTray.heading(tray.totalCount)}
         </span>
         {tray.remainingCount > 0 && (
           <button

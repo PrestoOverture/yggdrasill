@@ -305,8 +305,6 @@ export type DecisionTrayItemViewModel = {
 
 export type DecisionsTrayViewModel = {
   totalCount: number;
-  /** Shared "Needs you" heading count (matches sidebar, icon rail, and live bar). */
-  headingCount?: number;
   primary: DecisionTrayItemViewModel | null;
   rest: readonly DecisionTrayItemViewModel[];
   remainingCount: number;
@@ -2428,11 +2426,9 @@ export function buildDecisionsTrayViewModel(params: {
   strings?: StringsCatalog;
 }): DecisionsTrayViewModel {
   const { pendingDecisions, workItems, strings = STRINGS } = params;
-  const needsYouCount = summarizeNeedsYou(workItems, pendingDecisions).count;
   if (pendingDecisions.length === 0) {
     return {
       totalCount: 0,
-      headingCount: needsYouCount,
       primary: null,
       rest: [],
       remainingCount: 0,
@@ -2459,7 +2455,6 @@ export function buildDecisionsTrayViewModel(params: {
   const [primary, ...rest] = items;
   return {
     totalCount: items.length,
-    headingCount: needsYouCount,
     primary: primary ?? null,
     rest,
     remainingCount: rest.length,
