@@ -2,7 +2,7 @@
 
 **Date:** 2027-01-01  
 **App build:** `822d56a` (`Merge: commit preview and message edit before Merge; share the Board from its menu`)  
-**Run folder:** `/Users/kwang/projects/ygg-accept-clean-history` (preserved after run)  
+**Run folder:** `~/projects/ygg-accept-clean-history` (preserved after run)  
 **Target repository:** Fresh clone of `https://github.com/typicode/json-server` at `e1c0e35` (`origin` removed immediately after clone; repo-local `user.name = "Lin Chen"`, `user.email = "lin@example.test"`)  
 **Server:** `127.0.0.1:4631`, clean environment (`env -i` with minimal `PATH`/`HOME`/`TMPDIR`/`LANG`), `YGG_NO_FOLDER_PICKER=1`, fresh data dir (`data/ygg.db`)  
 **Browser:** Headless Google Chrome (`159.0.8154.110`, `--headless=new`, `1440×960`, persistent profile in `browser-profile/`), real mouse clicks and keyboard input via Playwright CDP; no window opened on screen  
@@ -77,7 +77,7 @@ All 11 scenario steps passed their specified assertions, with **two notable prod
 ```
 - `git status -sb`: `## main` (clean).
 - `git for-each-ref refs/heads`: only `refs/heads/main`.
-- `git worktree list`: only `/Users/kwang/projects/ygg-accept-clean-history/json-server 8a5d921 [main]`.
+- `git worktree list`: only `~/projects/ygg-accept-clean-history/json-server 8a5d921 [main]`.
 - Exact candidate SHA `8a5d9213280f940c84e20b6aa986f16dc8884110` landed as a single-parent commit; no merge commit, no `Ygg-` text, no `.yggdrasill/board.json`.
 
 #### A.4 — Board after Merge: **PASS**
@@ -155,7 +155,7 @@ Both reached `Ready` concurrently in 60.2s: ![Two Tasks Ready](shots/06-c1-two-t
 === REFS/HEADS ===
 c98751ae5b9ac0b84ffe416fb1a14117e50fc055 commit	refs/heads/main
 === WORKTREES ===
-/Users/kwang/projects/ygg-accept-clean-history/json-server c98751a [main]
+~/projects/ygg-accept-clean-history/json-server c98751a [main]
 ```
 Zero `ygg/` branches in `refs/heads`, zero worker worktrees left behind.
 
@@ -263,7 +263,7 @@ Full linear history of all 8 commits created during the run (`git log --graph --
 
 - `git status -sb`: `## main`
 - `git for-each-ref refs/heads`: only `a18678be911be23de569770157e5842478c77cd5 commit refs/heads/main`
-- `git worktree list`: only `/Users/kwang/projects/ygg-accept-clean-history/json-server a18678b [main]`
+- `git worktree list`: only `~/projects/ygg-accept-clean-history/json-server a18678b [main]`
 - Private proof records stayed strictly under `refs/yggdrasill/{board,candidates,integrations,tasks}/*` and never reached `refs/heads`.
 
 ---
@@ -312,4 +312,4 @@ Full linear history of all 8 commits created during the run (`git log --graph --
 - Active Coordinator ACP process group (`PGID 46081`, started 12:42): PIDs `46081` (`npm exec @agentclientprotocol/claude-agent-acp@0.114.0`), `46108` (`claude-agent-acp`), `46110` (`claude`), `46122` (`npm exec claude2codex`)
 - Merged Task workers (`#1`–`#6`): **0** remaining (all closed cleanly on merge).
 
-**Shutdown result:** Sent `SIGTERM` to the server (`44898`) and Chrome (`44896`). Both exited cleanly, and the server's shutdown handler terminated both detached ACP process groups (`45372` and `46081`) and all child processes. Verified afterwards that ports `4631` and `9223` are free and zero processes from the run remain. The run folder `/Users/kwang/projects/ygg-accept-clean-history` was left in place as requested.
+**Shutdown result:** Sent `SIGTERM` to the server (`44898`) and Chrome (`44896`). Both exited cleanly, and the server's shutdown handler terminated both detached ACP process groups (`45372` and `46081`) and all child processes. Verified afterwards that ports `4631` and `9223` are free and zero processes from the run remain. The run folder `~/projects/ygg-accept-clean-history` was left in place as requested.

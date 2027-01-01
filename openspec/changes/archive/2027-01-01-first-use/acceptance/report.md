@@ -86,14 +86,14 @@
 - **`zh-CN` — PASS:** Dialog showed: *"此 Git 仓库还没有提交记录。要创建一条空的首个提交以打开该项目吗？"* and *"文件夹中的文件和已暂存的改动不会被修改或提交。"* with buttons `不创建` and `创建首个提交` ([08-zh-B5-no-commit-offer.png](shots/08-zh-B5-no-commit-offer.png)). Accepting created `Initial empty commit` on `main` and registered `git-init-only`.
 - **`en-US` — PASS:** Dialog showed: *"This Git repository has no commits yet. Create an empty first commit to open it?"* and *"Files and staged changes in this folder will not be changed or committed."* with buttons `Don't create` and `Create first commit` ([09-en-B5-no-commit-offer.png](shots/09-en-B5-no-commit-offer.png)). Accepting created `Initial empty commit` on `main` and registered `git-init-only`.
 
-#### B6. Refusals: subfolder of a repository, real home folder (`/Users/kwang`), nonexistent path
+#### B6. Refusals: subfolder of a repository, real home folder (`~`), nonexistent path
 - **`zh-CN` — PASS:** All three were refused inline with only `取消` / `添加项目` (no creation offer):
   - Subfolder (`parent-repo/nested-sub`): `该文件夹位于 Git 仓库内部，请选择仓库根目录。`
-  - Home (`/Users/kwang`): `不能选择主目录或其上级目录，请换一个文件夹。` ([10-zh-B6-home-refused.png](shots/10-zh-B6-home-refused.png)) — `diff` of `ls -A "$HOME"` before vs. after was empty, and `$HOME/.git` was not created.
+  - Home (`~`): `不能选择主目录或其上级目录，请换一个文件夹。` ([10-zh-B6-home-refused.png](shots/10-zh-B6-home-refused.png)) — `diff` of `ls -A "$HOME"` before vs. after was empty, and `$HOME/.git` was not created.
   - Nonexistent path: `请选择已存在的文件夹。`
 - **`en-US` — PASS:** All three were refused inline with only `Cancel` / `Add project` (no creation offer):
   - Subfolder (`parent-repo/nested-sub`): `This folder is inside a Git repository. Choose the repository root.`
-  - Home (`/Users/kwang`): `Choose a folder other than your home folder or its parents.` ([11-en-B6-home-refused.png](shots/11-en-B6-home-refused.png)) — `diff` of `ls -A "$HOME"` before vs. after was empty, and `$HOME/.git` was not created.
+  - Home (`~`): `Choose a folder other than your home folder or its parents.` ([11-en-B6-home-refused.png](shots/11-en-B6-home-refused.png)) — `diff` of `ls -A "$HOME"` before vs. after was empty, and `$HOME/.git` was not created.
   - Nonexistent path: `Choose an existing folder.`
 
 ---
