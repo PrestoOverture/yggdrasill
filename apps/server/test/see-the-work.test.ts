@@ -217,3 +217,24 @@ sandboxTest("a message that adds work can give its Task a new title", async () =
     await until("the new title", () => h.store.m8.tasks.get(h.project.id, item.id)!.item.title === "Comments and favourites" || undefined);
   } finally { await h.close(); }
 });
+
+sandboxTest("a candidate's confined check counts the reports of both packages", async () => {
+  const h = await harness();
+  try {
+    const report = (name: string) =>
+      `mkdir -p "$YGG_JUNIT_DIR/${name}" && printf '%s' '${suite("a.test.ts", `${name} works`)}' > "$YGG_JUNIT_DIR/${name}/report.xml"`;
+    await mkdir(join(h.project.path, ".yggdrasill"));
+    await writeFile(join(h.project.path, ".yggdrasill", "board.json"), JSON.stringify({ version: 1, rev: 1, branches: [], features: [],
+      relations: [], testCommand: `${report("backend")} && ${report("frontend")}` }));
+    await gitLine(h.project.path, "add", "-A");
+    await gitLine(h.project.path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+      "commit", "--quiet", "--no-gpg-sign", "-m", "Board");
+    await h.select("small");
+    await h.send("Hello");
+    await h.status("idle");
+    await h.send(`M8 ${JSON.stringify([{ name: "create_task",
+      args: { title: "Two packages", brief: "add cart tests", profileId: "default:codex" } }])}`);
+    const checks = await until("the check", () => h.store.m8.tasks.list(h.project.id)[0]?.item.checks);
+    expect(checks).toMatchObject({ outcome: "passed", counts: { passed: 2, failed: 0, skipped: 0 } });
+  } finally { await h.close(); }
+});
