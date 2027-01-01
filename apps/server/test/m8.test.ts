@@ -2583,7 +2583,7 @@ sandboxTest("Merge and rebase of an upper Task refuse every confirmation until t
   } finally { await h.close(); }
 }, 40_000);
 
-sandboxTest("a dependent is reviewed against just the checked Task below and stops on a changed parent across restart", async () => {
+sandboxTest("a dependent is reviewed against just the checked Task below and moves with a changed parent across restart", async () => {
   const h = await harness();
   try {
     const head = await h.configureChecks("test -f lower.txt");
@@ -2609,7 +2609,8 @@ sandboxTest("a dependent is reviewed against just the checked Task below and sto
     expect(await h.item(2)).toMatchObject({ state: "waiting", wait: { dependency: { code: "changed", taskNumber: 1 } } });
     const replacement = await h.ready(1, item => item.candidateSha !== lower.candidateSha);
     await h.restart();
-    expect(await h.item(2)).toMatchObject({ state: "waiting", buildsOn, tipSha: upper.tipSha });
+    const moved = await h.ready(2, item => item.candidateSha !== upper.candidateSha);
+    expect(moved.buildsOn).toEqual({ ...buildsOn, candidateSha: replacement.candidateSha });
     await h.land(replacement);
     await h.item(1, item => item.state === "landed");
     await h.api("POST", `${h.taskPath(upper)}/land`, 409, { candidateSha: upper.candidateSha });

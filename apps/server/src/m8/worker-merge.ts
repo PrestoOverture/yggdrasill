@@ -70,6 +70,18 @@ async function undoPartialMerge(path: string, item: WorkItem) {
   await git(path, ...gitOptions, "reset", "--hard", "HEAD");
 }
 
+/** Takes out a conflict merge the worker never received, because its target was replaced in the meantime. */
+export function abandonWorkerMerge(project: Project, item: WorkItem, repair: ConflictRepair): Promise<void> {
+  return mutateWorktrees(project.path, async () => {
+    if (!repair.started) return;
+    const { path } = await findTaskWorktree(project.path, item.id, item.branch);
+    await waitForWorkerGit(path, item);
+    await undoPartialMerge(path, item);
+    // A merge without changes leaves a clean status and still has to be closed.
+    if (await mergeHead(path)) await git(path, ...gitOptions, "reset", "--hard", "HEAD");
+  }, true);
+}
+
 export type WorkerMove = { baseSha: string; tipSha: string; unchanged: boolean };
 
 /** A clean transplant has one parent, the new base. Keep the old worker history off the new line.
@@ -89,7 +101,9 @@ export function moveWorker(project: Project, item: WorkItem, operation: WorkerMo
     let move: WorkerMove;
     if ("tree" in operation) {
       if (await worktreeStatus(path)) throw new WorkerCheckoutError("The Task worktree has uncommitted changes. Check it before restarting.");
-      const tipSha = await gitLine(path, ...gitOptions, "commit-tree", operation.tree, "-p", baseSha, "-m", workerSubject(item));
+      // A Task with no change of its own needs no commit of its own.
+      const tipSha = await gitLine(path, "rev-parse", `${baseSha}^{tree}`) === operation.tree ? baseSha
+        : await gitLine(path, ...gitOptions, "commit-tree", operation.tree, "-p", baseSha, "-m", workerSubject(item));
       move = { baseSha, tipSha, unchanged };
       await git(path, ...gitOptions, "update-ref", `refs/yggdrasill/worker-tips/${item.id}/${old}`, old);
       operation.save(move);
@@ -98,6 +112,8 @@ export function moveWorker(project: Project, item: WorkItem, operation: WorkerMo
       if (head === old) await undoPartialMerge(path, item);
     }
     if (head === old) {
+      // read-tree compares file times, which a status read doesn't refresh.
+      await git(path, ...gitOptions, "update-index", "-q", "--refresh");
       await git(path, ...gitOptions, "read-tree", "-u", "-m", old, move.tipSha);
       await git(path, ...gitOptions, "update-ref", `refs/heads/${item.branch}`, move.tipSha, old);
     }
