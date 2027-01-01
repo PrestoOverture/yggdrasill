@@ -303,6 +303,7 @@ sandboxTest("Yggdrasill's tools show their names, and agy's reads of their descr
     expect(Object.fromEntries(calls)).toEqual({
       "project-file": ["File", "read", "completed"], "other-description": ["File", "read", "completed"],
       "own-call": ["get_board", "other", "completed"], "other-call": ["MCP", "execute", "completed"],
+      "refused-call": ["get_board", "execute", "failed"],
     });
   } finally {
     await h.close();

@@ -12,7 +12,7 @@ import { acceptanceFailed } from "../src/acceptance/task-evidence.js";
 import { bodyHash, inspectTestBinding, testBodies } from "../src/board/body-hash.js";
 import { loadBoard } from "../src/board/files.js";
 import { gitLine, gitProcessLimit, openRepository, parsePorcelainDirtyFiles } from "../src/board/git.js";
-import { parseJUnit } from "../src/board/junit.js";
+import { boundTestMatcher, parseJUnit } from "../src/board/junit.js";
 import { matchPaths } from "../src/board/pathspecs.js";
 import { claimBoardVerify, runBoardTests } from "../src/board/run.js";
 import { boardStatePath, readBoardState, updateBoardState } from "../src/board/state.js";
@@ -913,6 +913,26 @@ test("marking seen records sample statuses and reports changes even at the same 
     expect((await api.seen(3, initial)).status).toBe(204);
     expect((await api.get()).sinceLastSeen?.sampleStatusChanges).toBeUndefined();
   });
+});
+
+test("a Vitest report's parameterized tests match their template, with the suites only in the case's name", async () => {
+  const file = "src/streak.test.ts";
+  const source = `import { describe, expect, it } from "vitest";
+describe("streak", () => {
+  it.each([["none", 0], ["one", 1]])("%s", () => { expect(1).toBe(1); });
+  describe("dates", () => { it("adds", () => { expect(1).toBe(1); }); });
+});
+`;
+  const results = parseJUnit(`<?xml version="1.0" encoding="UTF-8" ?>
+    <testsuites name="vitest tests" tests="3" failures="0" errors="0" time="0.1">
+      <testsuite name="${file}" timestamp="2027-01-01T00:00:00.000Z" hostname="local" tests="3" failures="0" errors="0" skipped="0" time="0.01">
+        <testcase classname="${file}" name="streak &gt; none" time="0.001"></testcase>
+        <testcase classname="${file}" name="streak &gt; one" time="0.001"></testcase>
+        <testcase classname="${file}" name="streak &gt; dates &gt; adds" time="0.001"></testcase>
+      </testsuite>
+    </testsuites>`, "/fixture");
+  const matches = await boundTestMatcher({ file, name: "streak > %s" }, async () => source);
+  expect(results.filter(result => matches!(result)).map(({ name }) => name)).toEqual(["streak > none", "streak > one"]);
 });
 
 test("JUnit parses nested suites, inherited and overriding file attributes, and classname fallback", () => {

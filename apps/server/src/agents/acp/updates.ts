@@ -140,6 +140,9 @@ export function createUpdateMapper(
         update = { ...update, title: own, kind: "other" };
       } else if (ownCalls.has(id)) {
         update = { ...update, title: undefined, kind: undefined };
+      } else if (!update.rawInput) {
+        // A call that agy refused itself, such as one to an earlier connection's server, names no server.
+        update = { ...update, title: update.title?.replace(/^MCP Tool (?=\S+$)/, "") };
       }
     }
     const prior = tools.get(id);

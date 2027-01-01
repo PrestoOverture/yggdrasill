@@ -561,6 +561,7 @@ const connection = new AgentApp()
       await read("other-description", join(descriptions, "other", "tool.json"), "completed");
       await mcpCall("own-call", server, "get_board");
       await mcpCall("other-call", "other", "get_board");
+      await call("refused-call", { kind: "execute", title: "MCP Tool get_board" }, "in_progress", "failed");
       return { stopReason: "end_turn" };
     }
     if (agy && prompt.text === "agy command") {

@@ -125,8 +125,10 @@ export function parseJUnitReport(xml: string, root: string, options: ParseJUnitO
       const fullName = title ? [...parents, title].join(" > ") : undefined;
       const duration = Number(attributes.time);
       current = { file, name: fullName, status: "passed" };
-      // Preserve the boundary when an expanded case contains the suite separator.
-      if (title?.includes(" > ")) current.caseName = title;
+      // Preserve the boundary when an expanded case contains the suite separator. Vitest names the file as the class
+      // and puts the suites into the case's name, so there the boundary isn't known.
+      const suitesInTitle = classFile && !attributes.file && !suiteFile && !parents.length;
+      if (title?.includes(" > ") && !suitesInTitle) current.caseName = title;
       if (node && !rawFile && title) unlocated.push({ result: current, path: [...parents, title] });
       if (Number.isFinite(duration) && duration >= 0) current.durationMs = duration * 1000;
     } else if (current && parent === "testcase" && (name === "failure" || name === "error")) {
