@@ -1534,6 +1534,15 @@ export const STRINGS_EN = {
     switch_mode: "Switch mode",
     other: "Tool",
   },
+  taskActivity: {
+    thinking: "Thinking",
+    read: "Reading files",
+    edit: "Editing files",
+    search: "Searching files",
+    execute: "Running a command",
+    fetch: "Fetching",
+    working: "Working",
+  },
   coordinatorTrouble: {
     notRunningTitle: "Coordinator isn't running",
     waiting: (count: number) => count === 1
@@ -3284,6 +3293,15 @@ export const STRINGS_ZH: StringsCatalog = {
     fetch: "获取",
     switch_mode: "切换模式",
     other: "工具",
+  },
+  taskActivity: {
+    thinking: "思考中",
+    read: "正在读文件",
+    edit: "正在改文件",
+    search: "正在搜索",
+    execute: "正在运行命令",
+    fetch: "正在获取",
+    working: "正在处理",
   },
   coordinatorTrouble: {
     notRunningTitle: "主 Agent 未运行",

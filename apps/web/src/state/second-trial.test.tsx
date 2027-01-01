@@ -4,16 +4,20 @@ import type {
   AgentSettings,
   ConversationCardEntry,
   ConversationEntry,
+  PendingDecisionEntry,
   Profile,
   ProfileCheckResult,
   ProjectConversation,
+  TaskActivity,
   WorkItem,
 } from "@ygg/protocol";
 import { createM8StubRuntime } from "../api/m8-stub.js";
+import { connectSocketController, type SocketLike, type WebServerMessage } from "../api/socket.js";
 import { getStrings, setUiLocale, type UiLocale } from "../i18n/strings.js";
 import { AgentSettingsPanel } from "../views/AgentSettingsPanel.js";
 import { BoardM8ReadyCard } from "../views/BoardM8Cards.js";
 import { EmptyBoardWaitingRail, L0AttentionRail, L1FeatureRail } from "../views/BoardView.js";
+import { WithoutFeatureSection } from "../views/BoardWithoutFeature.js";
 import { ConversationCardView, type CardActionCallbacks } from "../views/ConversationCardView.js";
 import { ConversationComposer } from "../views/ConversationComposer.js";
 import { ConversationTaskRow } from "../views/ConversationTaskRow.js";
@@ -42,7 +46,15 @@ import {
   recordProgrammaticScrollToBottom,
   reduceTranscriptScroll,
 } from "./conversation-scroll.js";
-import { deriveTaskRowViewModel } from "./m8-legibility.js";
+import { buildConversationTimeline, deriveTaskRowViewModel } from "./m8-legibility.js";
+import {
+  applyTaskActivitySignal,
+  clearAllTaskActivities,
+  EMPTY_TASK_ACTIVITIES,
+  formatTaskActivity,
+  getProjectTaskActivities,
+  isTaskWorkerRunning,
+} from "./task-activity.js";
 import type { AgentCatalogEntry } from "./catalog.js";
 
 afterEach(() => setUiLocale("en"));
@@ -812,4 +824,456 @@ describe("2.2 Worker pool before saving in Settings → Agents (SC7)", () => {
       expect(unsetHtml).not.toContain('data-first-worker-preview="true"');
     });
   }
+});
+
+describe("3.1 Activity of a running Task (SC7)", () => {
+  type BaseWorkItem = Extract<
+    WorkItem,
+    { state: "queued" | "working" | "failed" | "interrupted" | "cancelled" | "discarded" }
+  >;
+  type WorkingWorkItem = Omit<BaseWorkItem, "state"> & { state: "working" };
+
+  function makeWorkingWorkItem(overrides: Partial<WorkingWorkItem> = {}): WorkingWorkItem {
+    return {
+      id: "task-2",
+      projectId: "records",
+      number: 2,
+      title: "Improve the help text",
+      brief: "Improve the help text",
+      profileId: "default:claude",
+      model: "claude-sonnet-4-6",
+      state: "working",
+      createdAt: "2026-12-03T09:00:00.000Z",
+      updatedAt: "2026-12-03T09:05:00.000Z",
+      branch: "ygg/task-2",
+      targetBranch: "main",
+      featureIds: ["lookup"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      baseSha: SHA_1,
+      ...overrides,
+    };
+  }
+
+  test("parses m8_task_activity separately in socket.ts and ignores unknown kinds without error", () => {
+    let socket!: SocketLike;
+    const received: WebServerMessage[] = [];
+    const controller = connectSocketController(null, message => received.push(message), () => {}, {
+      baseHref: "http://127.0.0.1/",
+      createWebSocket: () =>
+        (socket = { onopen: null, onmessage: null, onclose: null, send() {}, close() {} }),
+    });
+
+    socket.onmessage!({
+      data: JSON.stringify({
+        type: "m8_task_activity",
+        projectId: "records",
+        workItemId: "task-2",
+        activity: "execute",
+      }),
+    });
+    socket.onmessage!({
+      data: JSON.stringify({
+        type: "m8_task_activity",
+        projectId: "records",
+        workItemId: "task-2",
+        activity: "teleport",
+      }),
+    });
+    socket.onmessage!({
+      data: JSON.stringify({
+        type: "m8_task_activity",
+        projectId: "records",
+        workItemId: "task-2",
+        activity: null,
+      }),
+    });
+    controller.stop();
+
+    expect(received).toEqual([
+      { type: "m8_task_activity", projectId: "records", workItemId: "task-2", activity: "execute" },
+      { type: "m8_task_activity", projectId: "records", workItemId: "task-2", activity: null },
+    ]);
+  });
+
+  test("formats every TaskActivity kind in EN and ZH and ignores unknown kinds", () => {
+    const enCases: ReadonlyArray<[TaskActivity, string]> = [
+      ["thinking", "Thinking"],
+      ["read", "Reading files"],
+      ["edit", "Editing files"],
+      ["delete", "Editing files"],
+      ["move", "Editing files"],
+      ["search", "Searching files"],
+      ["execute", "Running a command"],
+      ["fetch", "Fetching"],
+      ["switch_mode", "Working"],
+      ["other", "Working"],
+    ];
+    for (const [kind, expected] of enCases) {
+      expect(formatTaskActivity(kind, "en")).toBe(expected);
+    }
+
+    const zhCases: ReadonlyArray<[TaskActivity, string]> = [
+      ["thinking", "思考中"],
+      ["read", "正在读文件"],
+      ["edit", "正在改文件"],
+      ["delete", "正在改文件"],
+      ["move", "正在改文件"],
+      ["search", "正在搜索"],
+      ["execute", "正在运行命令"],
+      ["fetch", "正在获取"],
+      ["switch_mode", "正在处理"],
+      ["other", "正在处理"],
+    ];
+    for (const [kind, expected] of zhCases) {
+      expect(formatTaskActivity(kind, "zh")).toBe(expected);
+    }
+
+    expect(formatTaskActivity(null, "en")).toBeNull();
+    expect(formatTaskActivity("unknown_kind", "en")).toBeNull();
+    expect(formatTaskActivity("unknown_kind", "zh")).toBeNull();
+  });
+
+  test("isolates two projects, clears on null and m8_ready reconnect, and ignores unknown kinds", () => {
+    let activities = EMPTY_TASK_ACTIVITIES;
+    // Same workItemId in two different projects must not mix.
+    activities = applyTaskActivitySignal(activities, {
+      projectId: "proj-a",
+      workItemId: "task-1",
+      activity: "read",
+    });
+    activities = applyTaskActivitySignal(activities, {
+      projectId: "proj-b",
+      workItemId: "task-1",
+      activity: "execute",
+    });
+    expect(getProjectTaskActivities(activities, "proj-a")?.get("task-1")).toBe("read");
+    expect(getProjectTaskActivities(activities, "proj-b")?.get("task-1")).toBe("execute");
+
+    // Unknown activity kind leaves state untouched without throwing.
+    const beforeUnknown = activities;
+    activities = applyTaskActivitySignal(activities, {
+      projectId: "proj-a",
+      workItemId: "task-1",
+      activity: "not_a_real_kind",
+    });
+    expect(activities).toBe(beforeUnknown);
+
+    // null removes only that project's Task activity.
+    activities = applyTaskActivitySignal(activities, {
+      projectId: "proj-a",
+      workItemId: "task-1",
+      activity: null,
+    });
+    expect(getProjectTaskActivities(activities, "proj-a")).toBeUndefined();
+    expect(getProjectTaskActivities(activities, "proj-b")?.get("task-1")).toBe("execute");
+
+    // Reconnect (m8_ready) drops all activities across every project.
+    activities = clearAllTaskActivities();
+    expect(getProjectTaskActivities(activities, "proj-a")).toBeUndefined();
+    expect(getProjectTaskActivities(activities, "proj-b")).toBeUndefined();
+  });
+
+  for (const locale of ["en", "zh"] as const satisfies readonly UiLocale[]) {
+    test(`conversation Task row shows activity next to elapsed time, omits aria-live, and hides when waiting/checking/ended (${locale})`, () => {
+      setUiLocale(locale);
+      const strings = getStrings(locale);
+      const running = makeWorkingWorkItem();
+      const nowMs = Date.parse("2026-12-03T09:05:30.000Z");
+
+      // Running worker with activity shows it next to elapsed time without aria-live.
+      const rowWithActivity = deriveTaskRowViewModel({
+        workItemId: running.id,
+        taskNumber: running.number,
+        item: running,
+        lifecycleCards: [],
+        taskActivity: "execute",
+        nowMs,
+        strings,
+      });
+      expect(rowWithActivity.activity).toBe("execute");
+      expect(rowWithActivity.activityLabel).toBe(strings.taskActivity.execute);
+
+      const htmlWithActivity = markup(
+        <ConversationTaskRow
+          row={rowWithActivity}
+          workItem={running}
+          disconnected={false}
+          landBusy={false}
+          landConfirmation={null}
+          onOpenTask={() => {}}
+          onLandClick={() => {}}
+          onConfirmLand={() => {}}
+          onCancelLand={() => {}}
+        />,
+      );
+      expect(htmlWithActivity).toContain('data-has-activity="true"');
+      expect(htmlWithActivity).toContain('data-task-activity="execute"');
+      expect(htmlWithActivity).toContain(strings.taskActivity.execute);
+      expect(htmlWithActivity).toContain("m8-live-task-elapsed");
+      expect(htmlWithActivity).not.toContain("aria-live");
+      expect(htmlWithActivity).not.toContain('role="status"');
+
+      // Without an activity (older server, before first message, or after null/reconnect)
+      // the row renders exactly as before, with no activity slot.
+      const rowWithoutActivity = deriveTaskRowViewModel({
+        workItemId: running.id,
+        taskNumber: running.number,
+        item: running,
+        lifecycleCards: [],
+        taskActivity: null,
+        nowMs,
+        strings,
+      });
+      expect(rowWithoutActivity.activity).toBeNull();
+      expect(rowWithoutActivity.activityLabel).toBeNull();
+      const htmlWithoutActivity = markup(
+        <ConversationTaskRow
+          row={rowWithoutActivity}
+          workItem={running}
+          disconnected={false}
+          landBusy={false}
+          landConfirmation={null}
+          onOpenTask={() => {}}
+          onLandClick={() => {}}
+          onConfirmLand={() => {}}
+          onCancelLand={() => {}}
+        />,
+      );
+      expect(htmlWithoutActivity).not.toContain("data-has-activity");
+      expect(htmlWithoutActivity).not.toContain("data-task-activity");
+      expect(htmlWithoutActivity).not.toContain("m8-live-task-meta");
+
+      // Waiting Task (approval or question) does not show activity.
+      const waitingItem: WorkItem = {
+        ...running,
+        id: "task-wait",
+        state: "waiting",
+        wait: {
+          reason: "approval",
+          detail: "Permission required",
+          owner: { kind: "user" },
+          since: "2026-12-03T09:04:00.000Z",
+          nextCheckAt: "2026-12-03T09:09:00.000Z",
+        },
+      };
+      expect(
+        deriveTaskRowViewModel({
+          workItemId: waitingItem.id,
+          taskNumber: waitingItem.number,
+          item: waitingItem,
+          lifecycleCards: [],
+          taskActivity: "execute",
+          nowMs,
+          strings,
+        }).activityLabel,
+      ).toBeNull();
+
+      // Working Task with a pending approval/question card does not show activity.
+      const pendingApproval: PendingDecisionEntry = {
+        id: "card-app-1",
+        projectId: "records",
+        seq: 12,
+        createdAt: "2026-12-03T09:04:00.000Z",
+        kind: "card",
+        card: {
+          kind: "approval",
+          sessionId: "worker-2",
+          requestId: "req-1",
+          workItemId: running.id,
+          title: "bun test",
+          options: [{ optionId: "once", name: "Allow once", kind: "allow_once" }],
+          resolution: null,
+        },
+      };
+      expect(
+        deriveTaskRowViewModel({
+          workItemId: running.id,
+          taskNumber: running.number,
+          item: running,
+          lifecycleCards: [],
+          pendingDecisions: [pendingApproval],
+          taskActivity: "execute",
+          nowMs,
+          strings,
+        }).activityLabel,
+      ).toBeNull();
+
+      // Task being checked / integrated / accepted does not show activity.
+      for (const phase of ["integrating", "checking", "acceptance"] as const) {
+        const checking = makeWorkingWorkItem({ phase });
+        expect(isTaskWorkerRunning(checking)).toBe(false);
+        expect(
+          deriveTaskRowViewModel({
+            workItemId: checking.id,
+            taskNumber: checking.number,
+            item: checking,
+            lifecycleCards: [],
+            taskActivity: "execute",
+            nowMs,
+            strings,
+          }).activityLabel,
+        ).toBeNull();
+      }
+
+      // Unknown Task IDs and unknown kinds in the timeline map are ignored without error.
+      const createdEntry: ConversationEntry = {
+        id: "c-task-2",
+        projectId: "records",
+        seq: 1,
+        createdAt: running.createdAt,
+        kind: "card",
+        card: {
+          kind: "task_created",
+          workItemId: running.id,
+          taskNumber: running.number,
+          title: running.title,
+          overlappingWorkItemIds: [],
+        },
+      };
+      const timeline = buildConversationTimeline({
+        entries: [createdEntry],
+        workItems: [running],
+        taskActivities: new Map([
+          ["unknown-task-999", "edit" as TaskActivity],
+          [running.id, "read" as TaskActivity],
+        ]),
+        nowMs,
+        strings,
+      });
+      expect(timeline).toHaveLength(1);
+      expect(timeline[0]?.kind === "task_row" ? timeline[0].row.activityLabel : null).toBe(
+        strings.taskActivity.read,
+      );
+    });
+
+    test(`Board L0, L1, WithoutFeature, and EmptyBoard rails show activity, hide on null/reconnect/waiting, and ignore unknown tasks (${locale})`, async () => {
+      setUiLocale(locale);
+      const strings = getStrings(locale);
+      const stub = createM8StubRuntime();
+      const [sceneRes, itemsRes] = await Promise.all([
+        stub.api.getBoardScene("records"),
+        stub.m8.listWorkItems("records"),
+      ]);
+      expect(sceneRes.status).toBe("ok");
+      if (sceneRes.status !== "ok") return;
+
+      const workItemsById = new Map(itemsRes.workItems.map(wi => [wi.id, wi] as const));
+      const activities = new Map<string, TaskActivity>([
+        ["task-2", "edit"],
+        ["task-3", "execute"], // task-3 is waiting on approval -> must NOT show
+        ["unknown-task-404", "read"],
+      ]);
+
+      // L0 working task entry shows activity for task-2, ignores unknown task-404 and waiting task-3.
+      const l0Rail = buildL0RailViewModel(sceneRes.scene, undefined, workItemsById);
+      const l0Html = markup(
+        <L0AttentionRail
+          rail={l0Rail}
+          workItemsById={workItemsById}
+          taskActivities={activities}
+          onDispatchIntent={() => {}}
+        />,
+      );
+      expect(l0Html).toContain('data-task-activity="edit"');
+      expect(l0Html).toContain(strings.taskActivity.edit);
+      expect(l0Html).not.toContain('data-task-activity="execute"');
+      expect(l0Html).not.toContain('data-task-activity="read"');
+
+      // Clearing activities (null / reconnect) removes it cleanly.
+      const l0ClearedHtml = markup(
+        <L0AttentionRail
+          rail={l0Rail}
+          workItemsById={workItemsById}
+          taskActivities={getProjectTaskActivities(clearAllTaskActivities(), "records")}
+          onDispatchIntent={() => {}}
+        />,
+      );
+      expect(l0ClearedHtml).not.toContain("data-task-activity");
+
+      // L1 feature rail for "lookup" shows activity for task-2 under "Working now".
+      const l1Rail = buildL1RailViewModel(sceneRes.scene, "lookup", workItemsById)!;
+      const l1Html = markup(
+        <L1FeatureRail
+          rail={l1Rail}
+          mutationBusy={false}
+          workItemsById={workItemsById}
+          taskActivities={activities}
+          onDispatchIntent={() => {}}
+          onJumpToSession={() => {}}
+        />,
+      );
+      expect(l1Html).toContain('data-task-activity="edit"');
+      expect(l1Html).toContain(strings.taskActivity.edit);
+
+      // Checking phase hides activity on the Board too.
+      const checkingWorkItems = new Map(workItemsById);
+      const task2 = workItemsById.get("task-2")!;
+      if (task2.state === "working") {
+        checkingWorkItems.set("task-2", { ...task2, phase: "checking" });
+      }
+      const l1CheckingHtml = markup(
+        <L1FeatureRail
+          rail={l1Rail}
+          mutationBusy={false}
+          workItemsById={checkingWorkItems}
+          taskActivities={activities}
+          onDispatchIntent={() => {}}
+          onJumpToSession={() => {}}
+        />,
+      );
+      expect(l1CheckingHtml).not.toContain("data-task-activity");
+
+      // WithoutFeatureSection + EmptyBoardWaitingRail show activity for running loose Tasks.
+      const looseStub = createM8StubRuntime({ tasks: "loose" });
+      const [looseSceneRes, looseItemsRes] = await Promise.all([
+        looseStub.api.getBoardScene("records"),
+        looseStub.m8.listWorkItems("records"),
+      ]);
+      expect(looseSceneRes.status).toBe("ok");
+      if (looseSceneRes.status !== "ok") return;
+      const looseById = new Map(looseItemsRes.workItems.map(wi => [wi.id, wi] as const));
+      const looseActivities = new Map<string, TaskActivity>([["loose-1", "search"]]);
+      const looseHtml = markup(
+        <WithoutFeatureSection
+          tasks={looseSceneRes.scene.m8!.withoutFeature!}
+          workItemsById={looseById}
+          taskActivities={looseActivities}
+          disconnected={false}
+          locale={locale}
+          onDispatchM8={async () => ({ ok: false, error: "" })}
+        />,
+      );
+      expect(looseHtml).toContain('data-task-activity="search"');
+      expect(looseHtml).toContain(strings.taskActivity.search);
+
+      const emptyBoardHtml = markup(
+        <EmptyBoardWaitingRail
+          workItems={looseItemsRes.workItems}
+          taskActivities={looseActivities}
+          pendingDecisions={[]}
+        />,
+      );
+      expect(emptyBoardHtml).toContain('data-task-activity="search"');
+      expect(emptyBoardHtml).toContain(strings.taskActivity.search);
+    });
+  }
+
+  test("demo stub emits m8_task_activity right after m8_ready for the running Task", () => {
+    const stub = createM8StubRuntime();
+    const seen: WebServerMessage[] = [];
+    const disconnect = stub.connect(msg => seen.push(msg), () => {});
+    disconnect();
+
+    const readyIdx = seen.findIndex(m => m.type === "m8_ready");
+    const activityIdx = seen.findIndex(m => m.type === "m8_task_activity");
+    expect(readyIdx).toBeGreaterThanOrEqual(0);
+    expect(activityIdx).toBeGreaterThan(readyIdx);
+    expect(seen[activityIdx]).toEqual({
+      type: "m8_task_activity",
+      projectId: "records",
+      workItemId: "task-2",
+      activity: "thinking",
+    });
+  });
 });

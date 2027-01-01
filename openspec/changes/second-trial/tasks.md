@@ -22,8 +22,8 @@
 
 ## 3. Gemini: web on top of group 1
 
-- [ ] 3.1 Activity of a running Task in its row and on the Board, with demo states; tests for that part of Success Condition 7
-- [ ] 3.2 Run the full web checks; all green
+- [x] 3.1 Activity of a running Task in its row and on the Board, with demo states; tests for that part of Success Condition 7
+- [x] 3.2 Run the full web checks; all green
 
 ## 4. Claude: review and acceptance
 
