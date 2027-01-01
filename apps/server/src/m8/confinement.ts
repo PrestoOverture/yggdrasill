@@ -273,11 +273,23 @@ async function launchBoundary(role: ManagedRole | "integration-check", cwd: stri
         });
       }
     }
+    const agyRules: string[] = [];
+    if (options.agentId === "antigravity" && !integration) {
+      // Keep the installed binary and the CLI's own sign-in usable. Never load
+      // personal customizations, including via an alias or a coordinator shell.
+      const roots = await homePaths(homes, [".gemini", ".antigravity"]);
+      const settings = await homePaths(homes, [
+        ".gemini/config", ".gemini/GEMINI.md", ".gemini/antigravity-cli/settings.json",
+        ".gemini/antigravity/mcp_config.json", ".antigravity/config", ".antigravity/settings.json",
+      ]);
+      agyRules.push(`(deny file-write* ${pathRules(roots, "subpath")})`,
+        `(deny file-read-data ${pathRules(settings, "subpath")})`);
+    }
     const filesystemPolicy = policy(repositoryPaths, serverData, privateFiles, worker,
       integration ? scratch : undefined, workerPaths, coordinator ? scratch : undefined, denied);
     const processes = await registerSandbox(serverData);
     const launcher = (...rules: string[]) => ({ command: sandbox, stopSandbox: processes.stop, args: ["-p", [
-      filesystemPolicy, processes.rules, ...rules, ...(denied ? [containerNetworkPolicy(denied.containers)] : []),
+      filesystemPolicy, processes.rules, ...agyRules, ...rules, ...(denied ? [containerNetworkPolicy(denied.containers)] : []),
     ].join("\n")] });
     const launchEnv: typeof env & NodeJS.ProcessEnv = {
       ...env, ...workerEnv, ...(coordinator && coordinatorReadEnvironment),

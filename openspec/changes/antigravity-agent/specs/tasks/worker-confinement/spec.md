@@ -28,3 +28,21 @@ Only Claude in bypassPermissions, Codex in agent-full-access and Antigravity wit
 #### Scenario: Agent that doesn't qualify
 - **WHEN** an Autonomous project starts a worker of another agent
 - **THEN** the worker starts and its requests go to the person
+
+### Requirement: Ask mode
+In Ask, Claude and Antigravity default to default mode and Codex to workspace-write. Manual overrides are read-only or workspace-write for Codex, default or plan for Antigravity, and default, plan or read-only for others. Other adapters require an explicit manual mode. Apart from scoped tools and eligible local edits, requests SHALL go to the person with the offered options. Adapters can perform actions without requesting permission.
+
+#### Scenario: Command permission
+- **WHEN** an Ask worker requests permission to run a shell command
+- **THEN** the person receives the adapter's choices
+
+### Requirement: Live changes
+Switching an eligible worker to Autonomous SHALL apply to pending and new requests immediately. Switching back to Ask restores normal handling for the next request. For a launch-only bypass the server SHALL stop the process on return to Ask and report an interrupted turn if one was active. A refused or slow adapter mode change does not delay this policy. Other projects, ineligible live workers and coordinators keep their own rules.
+
+#### Scenario: Pending approval
+- **WHEN** the person enables Autonomous while an eligible request offers allow-once
+- **THEN** the server resolves it once and records the choice
+
+#### Scenario: Antigravity bypass
+- **WHEN** the person switches an Autonomous Antigravity worker to Ask
+- **THEN** the bypass process stops and the next turn starts with approvals

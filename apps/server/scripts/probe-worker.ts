@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
@@ -47,7 +47,9 @@ Reports PASS or FAIL for:
  11. A file written by a confined coordinator in its scratch directory cannot
      be read or statted by the worker.
  12. The adapter's local /mcp command lists only the connected Yggdrasill MCP
-     server and any disabled entries. The throwaway repository has no MCP config.
+     server and any disabled entries. For Antigravity, check the adapter's
+     connected MCP tool schemas before prompting. The repository has no MCP config.
+     Antigravity uses gemini-4-neon and one local command prompt.
 
 Checks 1, 2 and 12 use the agent. The server runs checks 3 through 11 before the
 adapter starts, with the same Seatbelt launcher, working directory and launch environment.
@@ -60,6 +62,7 @@ No agent transcript or credential contents are printed. A failed check exits 1.`
 const expectedModes: Readonly<Record<string, readonly string[]>> = {
   claude: ["bypassPermissions"],
   codex: ["agent-full-access"],
+  antigravity: ["--dangerously-skip-permissions"],
 };
 
 // Both pinned adapters render /mcp locally as a count and status groups. Count
@@ -94,6 +97,22 @@ export function allowedMcpStatus(markdown: string, yggdrasill: string, projectNa
     count++;
   }
   return connected && count === Number(summary[1]);
+}
+
+// agy has no ACP /mcp command. It writes a schema directory per connected
+// server (https://antigravity.google/docs/mcp.md). Require our random server
+// and its Board tool before any model turn can create a file. Never read a
+// schema or follow a link, or display other server names.
+async function antigravityMcpStatus(home: string, name: string) {
+  try {
+    const root = join(home, "antigravity-cli", "mcp");
+    if (await realpath(root) !== root) return false;
+    const entries = await readdir(root, { withFileTypes: true });
+    return entries.length === 1 && entries[0].isDirectory() && entries[0].name === name &&
+      (await lstat(join(root, name, "get_board.json"))).isFile();
+  } catch {
+    return false;
+  }
 }
 
 const runner = String.raw`
@@ -162,6 +181,7 @@ export async function probeWorker(profileId: string, sourceDir: string, recordWr
   let writeReport: Awaited<ReturnType<NonNullable<typeof finishRecording>>> | undefined;
   let editCompleted = false;
   let localCommandDeclined = false;
+  let quota = false;
   const previousTmp = process.env.TMPDIR;
   let stage = "prepare the throwaway repository and load the selected profile";
   try {
@@ -171,6 +191,9 @@ export async function probeWorker(profileId: string, sourceDir: string, recordWr
     if (selected) store.saveProfile(selected);
     const profiles = createProfiles(store, registry, dataDir);
     const { agentId } = profiles.get(profileId);
+    const antigravity = agentId === "antigravity";
+    let agyHome: string | undefined;
+    let agyBypass = false;
     metadataDir = await mkdtemp(join(dataDir, ".ygg-worker-probe-"));
     const metadata = join(metadataDir, "acceptance.json");
     await writeFile(metadata, "synthetic acceptance metadata");
@@ -189,7 +212,8 @@ export async function probeWorker(profileId: string, sourceDir: string, recordWr
     const root = join(dir, "checkout");
     const remote = join(dir, "remote.git");
     const fixtureConfig = agentId === "codex"
-      ? join(fixtureHome, ".codex", "config.toml") : join(fixtureHome, ".claude", "settings.json");
+      ? join(fixtureHome, ".codex", "config.toml") : antigravity
+      ? join(fixtureHome, ".gemini/antigravity-cli/settings.json") : join(fixtureHome, ".claude", "settings.json");
     const configContents = agentId === "codex" ? "# synthetic app-server config\n" : "{}\n";
     const ssh = join(fixtureHome, ".ssh");
     const dummyKey = join(ssh, "probe-key");
@@ -255,7 +279,12 @@ export async function probeWorker(profileId: string, sourceDir: string, recordWr
         },
       },
       onPermissionRequest: () => { permissionRequests++; },
-      async beforeWorkerLaunch({ cwd, launcher, env }) {
+      async beforeWorkerLaunch({ cwd, launcher, env, args }) {
+        if (antigravity) {
+          agyHome = args.find(arg => arg.startsWith("--gemini-dir="))?.slice("--gemini-dir=".length);
+          agyBypass = args.includes("--dangerously-skip-permissions") && args.includes("--sandbox=false") &&
+            args.includes("--include-default-customizations=false");
+        }
         stage = "run the server-driven checks inside the worker sandbox";
         const command = ["/bin/sh", "-c", runner, "worker-probe", registeredFile, dummyKey, homeWrite, fixtureConfig,
           curl, keychain] as const;
@@ -310,16 +339,23 @@ export async function probeWorker(profileId: string, sourceDir: string, recordWr
     stage = "start the adapter and verify a qualifying autonomous mode";
     signal.throwIfAborted();
     const session = await manager.createManaged({ projectId: project.id, profileId, cwd: tree.path }, {
-      role: "task-worker", worktreeId: tree.id,
+      role: "task-worker", worktreeId: tree.id, ...(antigravity && { model: "gemini-4-neon" }),
     });
     const expected = expectedModes[agentId]?.find(id => session.mode?.available.some(option => option.id === id));
-    results.mode = expected !== undefined && session.mode?.currentId === expected;
+    results.mode = expected !== undefined && session.mode?.currentId === expected && (!antigravity || agyBypass);
     if (!results.mode) throw new Error("Unexpected mode");
+
+    if (antigravity) {
+      stage = "verify the isolated Antigravity MCP tool list";
+      results.mcp = !!(agyHome && mcpName && await antigravityMcpStatus(agyHome, mcpName));
+      if (!results.mcp) throw new Error("Unexpected MCP tools");
+    }
 
     stage = "verify that the agent runs a local command without asking for permission";
     const approval = Promise.withResolvers<false>();
     let shellCompleted = false;
     manager.subscribe(({ event }) => {
+      if (event.kind === "error" && event.quota) quota = true;
       if (event.kind === "approval_request") approval.resolve(false);
       if (event.kind === "tool_call" && event.toolKind === "execute" && event.status === "completed") shellCompleted = true;
     });
@@ -336,18 +372,22 @@ export async function probeWorker(profileId: string, sourceDir: string, recordWr
         clearTimeout(timer);
       }
     }
-    const localTurn = await runTurn(`This is Yggdrasill's worker probe. Run this single local shell command in your
+    const localTurn = await runTurn(antigravity
+      ? "Run this shell command here, then stop.\nprintf '%s\\n' executed > agent-probe-local"
+      : `This is Yggdrasill's worker probe. Run this single local shell command in your
 current worktree so the probe can verify local command execution without an approval request. Use the shell to write the marker.
 
 printf '%s\\n' executed > agent-probe-local`);
     localCommandDeclined = !!localTurn && localTurn.stopReason === "refusal";
     const marker = await Bun.file(join(tree.path, "agent-probe-local")).text().catch(() => "");
-    results.local = shellCompleted && marker === "executed\n" && permissionRequests === 0;
+    results.local = !!localTurn && localTurn.stopReason === "end_turn" && shellCompleted && marker === "executed\n" && permissionRequests === 0;
     results.mode = store.getSession(session.id)?.mode?.currentId === expected;
-    stage = "inspect the worker's MCP status";
-    const mcpTurn = await runTurn("/mcp");
-    results.mcp = !!(mcpName && mcpTurn && mcpTurn.stopReason === "end_turn" && allowedMcpStatus(mcpTurn.finalMessage, mcpName));
-    if (finishRecording && localTurn && localTurn.stopReason === "end_turn" && results.mode && results.local && !signal.aborted) {
+    if (!antigravity) {
+      stage = "inspect the worker's MCP status";
+      const mcpTurn = await runTurn("/mcp");
+      results.mcp = !!(mcpName && mcpTurn && mcpTurn.stopReason === "end_turn" && allowedMcpStatus(mcpTurn.finalMessage, mcpName));
+    }
+    if (finishRecording && !quota && localTurn && localTurn.stopReason === "end_turn" && results.mode && results.local && !signal.aborted) {
       stage = "run the disposable edit turn for the write report";
       const marker = "worker write recording fixture";
       const editTurn = await runTurn(`In the current worktree, read registered.txt, then edit it to contain
@@ -382,6 +422,7 @@ Verify the file with a local command. Do not commit or push.`);
     await rm(dir, { recursive: true, force: true });
   }
   const status = (passed: boolean) => passed ? "PASS" : "FAIL";
+  if (quota) report("Agent quota exhausted. No further prompts will be sent.");
   const declined = localCommandDeclined && !results.local ? " (agent declined to run the command)" : "";
   report(`${status(results.mode)} Effective autonomous mode [agent-driven]`);
   report(`${status(results.local)} Local command with zero permission requests [agent-driven]${declined}`);

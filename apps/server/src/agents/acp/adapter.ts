@@ -5,6 +5,7 @@ import {
 } from "@agentclientprotocol/sdk/unstable";
 import type { AgentCapabilities, AgentEvent, PermissionRequest, SessionMode } from "@ygg/protocol";
 import { noBrowserEnv } from "../../no-browser.js";
+import { antigravityFailure, antigravityLogin } from "../antigravity.js";
 import { PROMPT_ERROR_PREFIX, repeatsFailure } from "../failure-text.js";
 import type { AgentConnection, McpToolIdentity, ShellPermission } from "../connection.js";
 import { claudePermissionTool } from "./mcp-permission.js";
@@ -191,6 +192,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
   watch: StartupWatch = defaultStartupWatch) {
   const sessionMetadata = agentId === "claude" && (projectSettingsOnly || profileCheck)
     ? { _meta: claudeWorkerMeta(profileCheck) } : {};
+  const antigravity = agentId === "antigravity";
   const grouped = process.platform !== "win32";
   const child = Bun.spawn([command, ...args], {
     detached: grouped,
@@ -343,6 +345,10 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
   const stderrAbort = new AbortController();
   const stderrRead = child.stderr.pipeThrough(observeOutput<BufferSource>()).pipeThrough(new TextDecoderStream()).pipeTo(new WritableStream({
     write(text) {
+      if (antigravity) {
+        if (isQuotaFailure(text)) stderr = "Antigravity quota exhausted";
+        return;
+      }
       const result = redactor.chunk(pendingStderr + text);
       pendingStderr = result.pending;
       stderr = (stderr + result.text).slice(-4096);
@@ -544,6 +550,8 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
           message = stderrTail() || message;
         }
       }
+      if (antigravity) return antigravityFailure(message, isQuotaFailure(message || stderr, error),
+        error instanceof RequestError && error.code === -32000, true);
       return redactor.redact(message || stderrTail()).trim().slice(-4096) || "Agent startup failed";
     },
     async promptFailure(error, lastAgentMessage = "") {
@@ -556,6 +564,11 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
         // Only an error with a text of its own can tell its text from half an answer.
         inReply: repeatsFailure(fromMessage, fromAcp),
       });
+      if (antigravity) {
+        const diagnostic = fromAcp || fromMessage || stderr;
+        return failure(antigravityFailure(diagnostic, isQuotaFailure(diagnostic, error),
+          error instanceof RequestError && error.code === -32000, false));
+      }
       if (fromAcp) return failure(fromAcp);
       if (fromMessage) return failure(fromMessage);
       let tail = redactor.redact(stderr + pendingStderr).trim();
@@ -574,7 +587,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
       if (init.protocolVersion !== PROTOCOL_VERSION) throw new Error("Unsupported ACP protocol version");
       hasAuthStatus = !!init.agentCapabilities?.auth?.status;
       hasSessionOptions = !!init.agentCapabilities?.sessionCapabilities?.options;
-      authDescriptions = (init.authMethods ?? []).flatMap(({ description }) =>
+      authDescriptions = antigravity ? [antigravityLogin] : (init.authMethods ?? []).flatMap(({ description }) =>
         description?.trim() ? [redactor.redact(description.trim())] : []);
       Object.assign(capabilities, {
         // ACP v1 has baseline permissions, cancel, and stdio MCP, with no usage negotiation.
@@ -586,6 +599,17 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
       });
     },
     async authStatus() {
+      // agy 1.5 gates session/new on sign-in, but doesn't implement auth/status.
+      // Reuse the isolated session for discovery and never call authenticate.
+      if (profileCheck && antigravity && !hasAuthStatus) {
+        try {
+          await adapter.newSession({ cwd, mcpServers: [] });
+          return "authenticated";
+        } catch (error) {
+          if (error instanceof RequestError && error.code === -32000) return "unauthenticated";
+          throw error;
+        }
+      }
       if (!hasAuthStatus) return "unknown";
       const status = await agent.request("auth/status", {}).catch(() => undefined);
       if (!status) return "unknown";
@@ -599,6 +623,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
       }
     },
     async discoverModels() {
+      if (antigravity && sessionId) return model;
       const options = hasSessionOptions
         ? await agent.request("session/options", { cwd, ...sessionMetadata }).catch(() => undefined) : undefined;
       const available = configSelect("model", options?.configOptions);
@@ -618,6 +643,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
         if (mapped) return;
         throw new Error("Adapter did not advertise a model option");
       }
+      if (antigravity && !model.available.some(option => option.id === value)) throw new Error("Unknown model");
       const response = await startupRequest("session/set_config_option", {
         sessionId: id, configId: model.configId, value,
       });
