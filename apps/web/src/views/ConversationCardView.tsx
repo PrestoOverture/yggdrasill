@@ -16,6 +16,7 @@ import { wasForceLanded } from "../state/m8-acceptance.js";
 import { MergeFallbackLine, WaitingMergeLine, type TakeBackMergeFn } from "./PendingMerge.js";
 import { formatTaskRebuildingDetail } from "../state/m8-tasks.js";
 import { canEditCommitMessage, resolveReadyCommitSubject } from "../state/commit-message.js";
+import { resolveReadyCardMergeNote } from "../state/merge-note.js";
 import { stripCheckOutput } from "../state/terminal-text.js";
 import { STRINGS } from "../i18n/strings.js";
 import { WaitingTime } from "./WaitingTime.js";
@@ -67,6 +68,7 @@ import {
   HostCheckRunningPill,
   HostCheckStatusPill,
   LandConfirmationBox,
+  MergeNote,
   MergeRebuildNotice,
   MergeRefusalNotice,
   ReviewVerdictLine,
@@ -225,6 +227,10 @@ export function ConversationCardView({
             : undefined) ??
           0)
       : 0;
+  const readyMergeNote =
+    card.kind === "task_ready"
+      ? resolveReadyCardMergeNote(card, liveWorkItem)
+      : null;
 
   const taskNumberById = (workItemId: string): number | string =>
     workItemsById.get(workItemId)?.number ?? workItemId;
@@ -569,6 +575,8 @@ export function ConversationCardView({
               onOpenEdit={() => callbacks.onOpenTask(card.workItemId, "land")}
             />
           )}
+
+          {!cardPendingMerge && <MergeNote note={readyMergeNote} compact />}
 
           <div className="m8-card-actions">
             {!cardPendingMerge && <button

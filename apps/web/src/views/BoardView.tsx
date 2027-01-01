@@ -156,6 +156,7 @@ import {
   type TakeBackMergeFn,
 } from "./PendingMerge.js";
 import { isCheckedAgain } from "../state/pending-merge.js";
+import { resolveBoardReadyMergeNote } from "../state/merge-note.js";
 import { buildCoordinatorTrouble, heldMessageIds, type CoordinatorStartStore } from "../state/coordinator-trouble.js";
 import { describeCoordinatorActivity } from "../state/m8-coordinator.js";
 import { derivePendingDecisionsFromEntries } from "../state/m8-store.js";
@@ -675,6 +676,7 @@ export function L0AttentionRail({
                         mergeRefusal={mergeRefusal}
                         mergeRebuild={mergeRebuild}
                         mergeFallback={liveItem ? liveItem.mergeFallback : ready.mergeFallback}
+                        mergeNote={resolveBoardReadyMergeNote(ready, liveItem)}
                         isLanding={liveItem?.state === "landing"}
                         commitSubject={resolveReadyCommitSubject(liveItem)}
                         canEditCommit={Boolean(liveItem && !disconnected && canEditCommitMessage(liveItem))}
@@ -1035,6 +1037,7 @@ export function L1FeatureRail({
                       mergeRefusal={mergeRefusal}
                       mergeRebuild={mergeRebuild}
                       mergeFallback={liveItem ? liveItem.mergeFallback : entry.ready.mergeFallback}
+                      mergeNote={resolveBoardReadyMergeNote(entry.ready, liveItem)}
                       isLanding={liveItem?.state === "landing"}
                       commitSubject={resolveReadyCommitSubject(liveItem)}
                       canEditCommit={Boolean(liveItem && !disconnected && canEditCommitMessage(liveItem))}
@@ -1957,6 +1960,7 @@ export function EmptyBoardWaitingRail({
                     mergeRefusal={mergeRefusal}
                     mergeRebuild={mergeRebuild}
                     mergeFallback={liveItem ? liveItem.mergeFallback : ready.mergeFallback}
+                    mergeNote={resolveBoardReadyMergeNote(ready, liveItem)}
                     isLanding={liveItem?.state === "landing"}
                     commitSubject={resolveReadyCommitSubject(liveItem)}
                     canEditCommit={Boolean(liveItem && !disconnected && canEditCommitMessage(liveItem))}

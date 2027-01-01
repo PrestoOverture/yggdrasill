@@ -22,11 +22,13 @@ import {
   type L1ComingUpViewModel,
 } from "../state/board-m8.js";
 import { decodeBasicHtmlEntities } from "../state/markdown.js";
+import { normalizeMergeNote } from "../state/merge-note.js";
 import type { ActiveMergeRebuild, ActiveMergeRefusal } from "../state/m8-tasks.js";
 import {
   CommitSubjectLine,
   DiffFlagChips,
   LandConfirmationBox,
+  MergeNote,
   MergeRebuildNotice,
   MergeRefusalNotice,
   UnsavedCommitEditNotice,
@@ -327,6 +329,7 @@ export function BoardM8ReadyCard({
   mergeRefusal = null,
   mergeRebuild = null,
   mergeFallback,
+  mergeNote = null,
   isLanding = false,
   commitSubject = null,
   canEditCommit = false,
@@ -336,6 +339,7 @@ export function BoardM8ReadyCard({
   onDispatchM8,
 }: {
   mergeFallback?: MergeFallback;
+  mergeNote?: string | null;
   item: BoardM8Ready;
   features: readonly BoardFeatureLinkViewModel[];
   featurePrefix?: string;
@@ -371,6 +375,7 @@ export function BoardM8ReadyCard({
       ? mergeRefusal
       : null;
   const visibleRebuild = !isMerging ? mergeRebuild : null;
+  const effectiveMergeNote = normalizeMergeNote(mergeNote ?? item.reviewVerdict?.mergeNote);
 
   async function runMerge(extraConfirm?: LandConfirmOptions) {
     if (disabledAll || mergeBlockedByCommitEdit) return;
@@ -543,6 +548,10 @@ export function BoardM8ReadyCard({
             (() => void onDispatchM8({ intent: item.openIntent }))
           }
         />
+      )}
+
+      {!visibleRebuild && (
+        <MergeNote note={effectiveMergeNote} locale={boardLocale} compact />
       )}
 
       <div className="board-m8-ready-actions">

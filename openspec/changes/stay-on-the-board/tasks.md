@@ -17,10 +17,10 @@
 
 ## 3. Gemini: before Merge
 
-- [ ] 3.1 Note before Merge in all four places (needs group 1); tests for the rest of Success Condition 7
+- [x] 3.1 Note before Merge in all four places (needs group 1); tests for the rest of Success Condition 7
 - [x] 3.2 Diff tab; tests for Success Condition 9
 - [x] 3.3 Agents that couldn't be checked start collapsed
-- [ ] 3.4 Run the full checks; all green
+- [x] 3.4 Run the full checks; all green
 
 ## 4. Claude: review and acceptance
 

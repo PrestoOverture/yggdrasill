@@ -1159,6 +1159,7 @@ export const STRINGS_EN = {
         not_reviewed: "Not reviewed",
       },
       reworkRounds: (count: number) => `${count} review ${count === 1 ? "round" : "rounds"}`,
+      mergeNoteLabel: "Before merging",
     },
   },
   settings: {
@@ -2767,6 +2768,7 @@ export const STRINGS_ZH: StringsCatalog = {
         not_reviewed: "未审查",
       },
       reworkRounds: (count: number) => `${count} 轮审查`,
+      mergeNoteLabel: "合并前注意",
     },
   },
   settings: {
