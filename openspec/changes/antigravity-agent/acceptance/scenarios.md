@@ -9,3 +9,6 @@ Headless Chrome, mouse and keyboard only, a live server on a clone of `main` wit
 5. Ready. Expected: checks ran, a review by the coordinator, an English or repository-style commit message. Merge. Expected: one commit by the repository's author.
 6. Give the coordinator Claude Code and the worker Antigravity, then the reverse, with one small Task each. Expected: both work.
 7. Look at the processes and at `~/.gemini`. Expected: no process from the run is left, and the person's settings there are unchanged.
+8. Settings → Agents: add an Antigravity account. Expected: not signed in, and it can't be chosen yet. Sign in, cancel, sign in again, enter a wrong code. Expected: a readable reason and a new try.
+9. The person signs in to the account of their choice. Expected: signed in, with its models; no address, link or code in the server's logs or database.
+10. Coordinator on the built-in entry, worker on the new account, one small Task. During it press Sign out. Expected: refused. After the Merge sign out. Expected: not signed in, the built-in entry still works, and `agy` on this computer is still signed in.
