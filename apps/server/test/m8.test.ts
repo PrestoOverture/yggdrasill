@@ -3234,7 +3234,8 @@ for (const restart of [false, true]) sandboxTest(`a move during conflict repair 
     const upper = await h.ready(2);
     await h.api("POST", `${h.taskPath(lower)}/message`, 202, { text: "edit:tracked.txt:lower" });
     await until("an open repair", () => h.store.replayEvents(0, upper.sessionId!).some(({ event }) =>
-      event.kind === "agent_message" && event.text.includes("Holding the resolved merge")) || undefined);
+      // Redaction can hold back the last letters of a streamed message while they could begin a secret.
+      event.kind === "agent_message" && event.text.includes("Holding the resolved")) || undefined);
     await h.api("POST", `${h.taskPath(lower)}/discard`, 200);
     const move = await h.callResults({ name: "move_task_to_branch", args: { workItemId: upper.id } });
     expect(move.outputs[0].isError).toBeFalsy();

@@ -7,7 +7,7 @@
 - [x] 1.3 Errors after the branch has moved; Success Condition 3
 - [x] 1.4 Wake for dependents that were already blocked; Success Condition 4
 - [x] 1.5 The update names every merged Task, whatever the Board's preparation does; a dangling link doesn't stop a coordinator; Success Condition 5
-- [ ] 1.6 Affected server suites and the typecheck; all green
+- [x] 1.6 Affected server suites and the typecheck; all green
 
 ## 2. Claude: review
 
