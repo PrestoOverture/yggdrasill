@@ -19,6 +19,7 @@ import { discardSnapshotWorktree, discardWorktree, mutateWorktrees, removeLanded
 import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
 import type { TaskRecord } from "../store/m8.js";
+import { verifiedCandidate } from "./candidate-record.js";
 import { isTestPath } from "./diff-flags.js";
 import {
   buildCandidate, changedPaths, checkCandidate, checkHostCandidate, IntegrationConflict, IntegrationConflictMarkers,
@@ -730,7 +731,9 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         projectState.write(id, tx => tx.task({ ...current(), integrationId: attempt }));
         const candidate = await buildCandidate(project, current().item, attempt, dataDir, signal);
         if (!allowed()) return;
-        projectState.write(id, tx => tx.task(update(current(), { ...candidate.evidence, detail: "Checking the integration candidate" })));
+        projectState.write(id, tx => tx.task(update({ ...current(), candidateRecordSha: candidate.recordSha }, {
+          ...candidate.evidence, detail: "Checking the integration candidate",
+        })));
         const checking = current();
         const sessionId = checking.item.sessionId;
         let results: JUnitCase[] | undefined;
@@ -821,7 +824,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     return checkoutUpdate ? mutateWorktrees(project.path, ({ root }) => settleCheckoutUpdate(root, checkoutUpdate), true) : "reversed";
   }
 
-  async function landedTip(project: Project, item: Landable) {
+  async function landedTip(project: Project, item: CheckoutUpdate) {
     const head = await targetTip(project, item).catch(() => undefined);
     return head && await candidateLanded(project, item, head) ? head : undefined;
   }
@@ -1319,7 +1322,16 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     if (!item.tipSha || !item.candidateSha) return;
     try {
       if (item.sessionId && sessions.connected(item.sessionId)) throw new WorktreeError(409, "The worker session is still open");
-      await removeLandedWorktree(project.path, item.id, item.tipSha, item.candidateSha);
+      await removeLandedWorktree(project.path, item.id, item.tipSha, async () => {
+        const landed = check(project.id, item.id);
+        if (landed.item.state !== "landed" || landed.item.candidateSha !== item.candidateSha ||
+            landed.item.tipSha !== item.tipSha || !await landedTip(project, landed.item)) {
+          throw new WorktreeError(409, "The landing could not be verified");
+        }
+        if (!await verifiedCandidate(project.path, landed.item, landed.integrationId, landed.candidateRecordSha)) {
+          throw new WorktreeError(409, "The candidate record is missing or does not match the worker and landing");
+        }
+      });
     } catch (error) {
       const reason = error instanceof WorktreeError ? error.message : "Git could not verify or remove it";
       console.warn(`Kept merged Task ${item.id} worker checkout or branch: ${reason}`);

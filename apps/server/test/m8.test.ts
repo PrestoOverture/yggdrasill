@@ -2509,7 +2509,7 @@ sandboxTest("checks the merged target with pinned cwd and timeout while the manu
     });
     expect(ready.checks).not.toHaveProperty("counts");
     expect(ready.diffStat).toMatch(/1 file changed, 1 insertion/);
-    expect(await gitLine(h.root, "show", "-s", "--format=%P", ready.candidateSha)).toBe(`${target} ${ready.tipSha}`);
+    expect(await gitLine(h.root, "show", "-s", "--format=%P", ready.candidateSha)).toBe(target);
     expect(await gitLine(h.root, "show", `${ready.candidateSha}:checks/marker`)).toBe("on-target");
     expect(getRunningBoardRun(repo)?.id).toBe(runId);
     expect(await Bun.file(join(repo.commonDir, "yggdrasill", "state.json")).exists()).toBeFalse();
@@ -2859,7 +2859,7 @@ sandboxTest("a bun.lock conflict regenerates from both manifests before frozen s
     expect(detail.cards.some(entry => entry.card.kind === "task_failed")).toBeFalse();
     expect(h.store.replayEvents(0, ready.sessionId!).filter(({ event }) => event.kind === "user_message")).toHaveLength(1);
     const sha = ready.candidateSha;
-    expect(await gitLine(h.root, "show", "-s", "--format=%P", sha)).toBe(`${target} ${ready.tipSha}`);
+    expect(await gitLine(h.root, "show", "-s", "--format=%P", sha)).toBe(target);
     expect(await gitLine(h.root, "show", "-s", "--format=%B", sha)).toContain("Regenerated lockfile");
     expect(await gitLine(h.root, "show", `${sha}:bun.lock`)).toBe("rebuilt");
     expect(await gitLine(h.root, "show", `${sha}:package.json`)).toBe(mergedManifest);

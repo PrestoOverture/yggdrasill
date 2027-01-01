@@ -6,13 +6,14 @@ import { lstat, mkdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { boardDir, boardPath, committedBoard, within } from "../board/files.js";
-import { boardFile, boardPosition, boardRef, optionalTip, snapshotTrailer } from "../board/ref.js";
+import { boardFile, boardPosition, boardRef, optionalTip } from "../board/ref.js";
 import { BoardError, git, gitFields, gitLine, openRepository, repositoryEnv } from "../board/git.js";
 import { validateReport, type JUnitCase } from "../board/junit.js";
 import { readChangedReport, reportStamp, runCommand } from "../board/run.js";
 import { ApiError } from "../http/errors.js";
 import { createIntegrationWorktree, discardSnapshotWorktree } from "../orchestration/worktrees.js";
-import { mergeSubject, mergeTrailers } from "./commit-messages.js";
+import { commitIdentity, reserveCandidate } from "./candidate-record.js";
+import { pathSubject } from "./commit-messages.js";
 import { confine, scratchEnvironment } from "./confinement.js";
 import { candidateDiffEvidence, isTestPath } from "./diff-flags.js";
 import { setupCache, type SetupCacheOptions } from "./setup-cache.js";
@@ -191,10 +192,10 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
     await git(path, ...gitOptions, "update-index", "--add", "--cacheinfo", `100644,${position.refBlob},${boardFile}`);
   }
   const tree = await gitLine(path, "write-tree");
-  const mergeHead = await gitLine(path, "rev-parse", "--verify", "MERGE_HEAD").catch(() => undefined);
-  const candidateSha = await gitLine(path, ...gitOptions, "commit-tree", tree, "-p", targetSha,
-    ...(mergeHead ? ["-p", tipSha] : []), "-m", mergeSubject(item),
-    ...(regeneration ? ["-m", regeneration] : []), "-m", mergeTrailers(item, attempt, ...(sha ? [snapshotTrailer(sha)] : [])));
+  const identity = await commitIdentity(project.path);
+  const subject = pathSubject(await changedPaths(path, targetSha, tree));
+  const { candidateSha, recordSha } = await reserveCandidate(project.path,
+    { task: item.id, attempt, tree, targetSha, tipSha, boardRefSha }, subject, identity);
   if (regeneration) {
     // Discard all installer side effects, including ignored files, before normal setup and checks.
     await discardSnapshotWorktree(project.path, `integration-${attempt}`);
@@ -206,8 +207,7 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
     gitLine(path, "diff", "--shortstat", "--no-ext-diff", "--no-textconv", targetSha, candidateSha, "--"),
     candidateDiffEvidence(path, targetSha, candidateSha, { boardIsEntryPoint: !position?.refBlob }),
   ]);
-  await git(path, ...gitOptions, "update-ref", `refs/yggdrasill/candidates/${item.id}/${candidateSha}`, candidateSha);
-  return { path, tree, check, withoutConflict: !regeneration,
+  return { path, tree, check, recordSha, withoutConflict: !regeneration,
     evidence: { baseSha, tipSha, targetSha, boardRefSha, boardRev: board?.rev, candidateSha,
       diffStat: [stat.trim(), regeneration].filter(Boolean).join("\n"), diffFlags,
       changedTestFiles: changedTestFiles.sort().slice(0, MAX_CHANGED_TEST_FILES) } };

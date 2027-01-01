@@ -85,6 +85,7 @@ export type TaskRecord = {
   pendingFinish?: { report: string };
   integrationReport?: string;
   integrationId?: string;
+  candidateRecordSha?: string;
   integrationAttempt?: number;
   integrationBlocked?: boolean;
   hostCheckId?: string;
