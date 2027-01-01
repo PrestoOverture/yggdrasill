@@ -340,11 +340,11 @@ The `Unmapped` entry of the More menu SHALL be named as a number of files. Choos
 - **THEN** the rail names that file and every feature keeps its full prominence
 
 ### Requirement: Unverified passes of a branch
-A branch's status line SHALL give the number of its samples that passed without proof whenever there are any, also when none of its samples is verified.
+A branch's status line SHALL give the number of its samples that passed, proven or not, and name proven ones on their own when there are any. That a pass has no independent proof is told where a feature or a sample is opened.
 
 #### Scenario: Nothing verified
 - **WHEN** a branch has three passing samples and none is verified
-- **THEN** its line says that three are unverified
+- **THEN** its line says that three passed
 
 ### Requirement: Tree in a narrow window
 When the map area is too narrow for three readable columns, the Tree SHALL become one column: each branch followed by its features in place order, with names on up to two lines, the same marks, selection, filters and keyboard use, and no sideways scrolling. Features are moved through the Move dialog there. Wider map areas keep the three columns.
@@ -423,3 +423,10 @@ A running Task on the Board SHALL say what its worker does now. A Ready card SHA
 #### Scenario: Ready card
 - **WHEN** a Task is Ready on the Board
 - **THEN** its card shows the commit subject and Merge still takes one click
+
+### Requirement: Menu over the map
+A click on the map while the More menu is open SHALL close the menu and do what it would have done without it.
+
+#### Scenario: Node under the open menu's side
+- **WHEN** the menu is open and the person clicks a visible feature
+- **THEN** the menu closes and the feature opens

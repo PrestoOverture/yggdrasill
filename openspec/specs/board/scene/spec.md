@@ -112,11 +112,11 @@ A branch SHALL give its full name, available summary and the same status line as
 - **THEN** the branch entry gives the reason
 
 ### Requirement: Branch counts
-The live branch line SHALL give the total feature count, nonzero failed, stale and untested counts in that order, and, if any feature is verified, verified and nonzero unverified pass counts. Older standalone views without command information keep legacy pass labels and sample totals.
+The live branch line SHALL give the total feature count, nonzero failed, stale and untested counts in that order, then the number of samples that passed, proven or not, and the number of proven samples if there are any. Older standalone views without command information keep legacy pass labels and sample totals.
 
 #### Scenario: Mixed feature
 - **WHEN** one feature has a verified sample and an untested sample
-- **THEN** that feature contributes to Untested and does not add a verified pass
+- **THEN** that feature contributes to Untested, and the line counts one passed and one verified sample
 
 ### Requirement: Overview
 The overview SHALL supply HEAD, the latest run if any, running state, coverage gap and feature counts for failures, stale results, untested features, passes by verification, changes and activity. It offers Draft, Mark seen and Run tests with availability.
@@ -208,3 +208,17 @@ The Board of a repository without commits SHALL load as a project that has no Bo
 #### Scenario: New repository
 - **WHEN** the person opens the Board of a project whose branch has no commit
 - **THEN** the server answers that there is no Board yet
+
+### Requirement: Passes without proof in the overview
+The overview and a branch line SHALL count samples that passed without independent proof as passed, not as unverified. That the proof is missing stays in the feature's and the sample's own detail, and proven samples are counted on their own.
+
+#### Scenario: No hidden acceptance
+- **WHEN** sixteen samples of a branch pass and none has independent proof
+- **THEN** the line says that sixteen passed
+
+### Requirement: Deferred features in the overview
+Features that were put off SHALL be counted as deferred in the overview and not as untested, so that its counts add up to the features on the map.
+
+#### Scenario: One of nine put off
+- **WHEN** eight features are merged and one is deferred
+- **THEN** the overview names eight and one, and nothing is called untested

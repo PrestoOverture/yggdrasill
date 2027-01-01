@@ -225,3 +225,10 @@ Settings SHALL list each Antigravity account as its own entry with its name and 
 #### Scenario: Sign out while working
 - **WHEN** the person signs out of an account that a Task is using
 - **THEN** the entry says that it is in use, and the account stays signed in
+
+### Requirement: Escape without focus
+Escape SHALL close Settings under the same rules wherever the focus is.
+
+#### Scenario: Opened by mistake
+- **WHEN** the person opens Settings from the header and presses Escape without touching anything in it
+- **THEN** Settings closes

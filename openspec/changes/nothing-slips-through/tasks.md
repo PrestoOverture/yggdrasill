@@ -11,4 +11,4 @@
 
 ## 2. Claude: review
 
-- [ ] 2.1 Review, rerun the checks, merge, full checks on `main`
+- [x] 2.1 Review, rerun the checks, merge, full checks on `main`

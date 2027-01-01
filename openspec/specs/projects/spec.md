@@ -138,3 +138,14 @@ The empty first commit that the server creates with the person's consent SHALL c
 #### Scenario: Configured name
 - **WHEN** the person has a Git name and email and consents to a first commit
 - **THEN** the commit names them as author and committer
+
+### Requirement: Folder that doesn't exist yet
+When the path names a folder that doesn't exist in a folder that does, the server SHALL say so, and create it with a repository only after the person confirmed. It creates one level and nothing when the path exists as something else.
+
+#### Scenario: New project by path
+- **WHEN** the person enters a new name inside an existing folder and confirms
+- **THEN** the folder and its repository are created and the project opens
+
+#### Scenario: Parent missing
+- **WHEN** the folder above doesn't exist either
+- **THEN** nothing is created and the message names the missing folder

@@ -95,7 +95,7 @@ The sidebar SHALL list registered projects and let the person switch between the
 - **THEN** Project B opens in its own saved view, and returning to Project A restores Board view
 
 ### Requirement: Sidebar Task groups
-The sidebar SHALL group the selected project's Tasks into Needs you (approvals, questions, failed, interrupted, and blocked dependencies), Working (merging, reviewing and working), Up next (queued Tasks and those that wait for another Task), and Ready, plus collapsed Done (merged, cancelled) and Discarded sections. Empty groups aren't shown. Clicking any Task SHALL open its Task panel and highlight the row.
+The sidebar SHALL group the selected project's Tasks into Needs you (approvals, questions, and failed, interrupted or blocked Tasks the coordinator isn't handling), Working (also those the coordinator handles), Up next (queued or waiting for another Task) and Ready, plus collapsed Done (merged) and Closed (cancelled, discarded). Empty groups aren't shown. A running Task shows what it does. Clicking any Task SHALL open its panel and highlight the row.
 
 #### Scenario: Clicking a Task in the sidebar
 - **WHEN** the person clicks a Task row in the sidebar
@@ -104,6 +104,14 @@ The sidebar SHALL group the selected project's Tasks into Needs you (approvals, 
 #### Scenario: Chain of Tasks
 - **WHEN** one Task is Ready and two wait for it to merge
 - **THEN** the two are under Up next and nothing is counted as working
+
+#### Scenario: Two cancelled, none merged
+- **WHEN** the coordinator cancelled two Tasks and nothing has merged
+- **THEN** no group says that anything is done
+
+#### Scenario: Coordinator repairs
+- **WHEN** a Task's checks couldn't run and the coordinator handles it
+- **THEN** it stays under Working, says so, and offers no Continue
 
 ### Requirement: Icon rail Task shortcuts
 In icon rail mode, clicking the Needs you, Working, or Ready icon SHALL open the first Task in that group, or open the sidebar drawer if that group is empty.
@@ -247,3 +255,17 @@ While the coordinator is starting or working, the header pill SHALL say so in wo
 #### Scenario: Thinking
 - **WHEN** the coordinator works on a message and the person is on the Board
 - **THEN** the pill reads that it is thinking
+
+### Requirement: Adding a folder that doesn't exist yet
+When the entered path doesn't exist but its parent folder does, the dialog SHALL offer to create the folder and its repository instead of only refusing it.
+
+#### Scenario: New folder
+- **WHEN** the person enters a new path inside an existing folder and confirms the offer
+- **THEN** the project opens without a step outside the app
+
+### Requirement: Requests of the coordinator in the sidebar
+Open questions and approvals of the coordinator itself SHALL have an entry under Needs you that leads to them, so that each count there equals what is listed.
+
+#### Scenario: One Task and one question
+- **WHEN** a Task has failed and the coordinator asks a question
+- **THEN** Needs you counts two and lists two entries
