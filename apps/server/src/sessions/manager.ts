@@ -72,7 +72,7 @@ export interface SessionManager {
   setMode(sessionId: string, modeId: string): Promise<void>;
   applyWorkerAutonomy(projectId: string, autonomy: WorkerAutonomy): void;
   resolveApproval(sessionId: string, request: ResolveApprovalRequest): Promise<void>;
-  resume(sessionId: string): Promise<SessionInfo>;
+  resume(sessionId: string, workerCheckout?: string): Promise<SessionInfo>;
   close(sessionId: string): Promise<void>;
   list(projectId?: string): SessionInfo[];
   listPendingApprovals(): InboxItem[];
@@ -885,7 +885,7 @@ export function createSessionManager({
     return start(session, config, false, requireMcp, managed?.startupSignal);
   }
 
-  async function resume(id: string): Promise<SessionInfo> {
+  async function resume(id: string, workerCheckout?: string): Promise<SessionInfo> {
     const session = get(id);
     const existing = live.get(id);
     if (session.status === "starting" || session.status === "closed" ||
@@ -893,7 +893,9 @@ export function createSessionManager({
       throw new ApiError(409, "Session cannot be resumed in its current state");
     }
     if (existing?.ownSignIn) requireAccount(session.profileId);
-    if (existing && session.status === "idle" && existing.launchAutonomy === workerAutonomyFor(session)) return session;
+    // The running worker's write permissions still name its launch path, even if Git moved the checkout.
+    if (existing && session.status === "idle" && existing.launchAutonomy === workerAutonomyFor(session) &&
+        (workerCheckout === undefined || workerCheckout === session.cwd)) return session;
 
     const config = launch(session.profileId, session.model);
     if (session.role === "coordinator") throw new ApiError(409, "Select the coordinator in the project conversation");

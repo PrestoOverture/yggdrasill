@@ -573,8 +573,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
             projectState.write(id, tx => tx.task(update(current(), { sessionId: created.id })));
           },
         });
-      } else if (!sessions.connected(session.id) || session.status === "error") {
-        session = await sessions.resume(session.id);
+      } else if (!sessions.connected(session.id) || session.status === "error" || session.status === "idle") {
+        session = await sessions.resume(session.id, tree.path);
       }
       if (!allowed()) return;
       const sessionId = session.id;
