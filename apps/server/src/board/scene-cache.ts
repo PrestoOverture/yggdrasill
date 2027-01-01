@@ -10,8 +10,8 @@ import { readBoardActivity } from "./activity.js";
 import { boardFile, boardPath, isMissing, loadBoard, reportFile } from "./files.js";
 import { bodyHash } from "./body-hash.js";
 import { boundTestMatcher, boundTestResult } from "./junit.js";
-import { git, gitFields, gitLine, isBoardMetadataPath, readCommittedSource, type Repository } from "./git.js";
-import { boardSync, currentBoardRef } from "./ref.js";
+import { git, gitFields, isBoardMetadataPath, readCommittedSource, type Repository } from "./git.js";
+import { boardHead, boardSync, currentBoardRef } from "./ref.js";
 import { matchFeaturesByPaths } from "./pathspecs.js";
 import { getRunningBoardRun, getRunningBoardVerify } from "./run.js";
 import { boardStatePath, readBoardState } from "./state.js";
@@ -62,7 +62,7 @@ async function readOptional(path: string) {
 /** Cheap inputs of the base scene: no tree walks, diffs or pathspec matching. Live worktree content is not here. */
 async function baseKey(repo: Repository, store: Store, projectId: string) {
   const [head, ref, state] = await Promise.all([
-    gitLine(repo.root, "rev-parse", "--verify", "HEAD"),
+    boardHead(repo.root),
     currentBoardRef(repo.root),
     boardStatePath(repo).then(readOptional),
   ]);

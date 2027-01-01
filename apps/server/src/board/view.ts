@@ -6,9 +6,10 @@ import {
 import { acceptanceLandHistory, withAcceptanceSamples } from "../acceptance/board-evidence.js";
 import { bodyHash } from "./body-hash.js";
 import { readTestSource, reportFile } from "./files.js";
-import { createGitReader, gitFields, gitLine, isBoardMetadataPath, isCommitId } from "./git.js";
+import { createGitReader, gitFields, isBoardMetadataPath, isCommitId } from "./git.js";
 import { boundTestMatcher, boundTestResult } from "./junit.js";
 import { matchFeatureFiles, matchFeaturesByPaths } from "./pathspecs.js";
+import { boardHead } from "./ref.js";
 import { viewBoardRelations } from "./relations.js";
 import { boardVerificationReader, matchesBinding, type BoardVerificationRecord } from "./verification.js";
 
@@ -121,7 +122,7 @@ export async function createBoardView(
   verifications: readonly BoardVerificationRecord[] = [],
   runningVerify?: RunningBoardVerify,
 ): Promise<BoardView> {
-  const head = await gitLine(root, "rev-parse", "--verify", "HEAD");
+  const head = await boardHead(root);
   const readGit = createGitReader(root);
   const sources = new Map<string, Promise<string | undefined>>();
   function readSource(file: string) {

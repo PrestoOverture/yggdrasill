@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
-  arrangeGraphPlaces, boardSceneSchema, boardTestRunResponseSchema, boardViewSchema, serverMessageSchema, sessionInfoSchema,
+  arrangeGraphPlaces, boardSceneSchema, boardTestRunResponseSchema, boardViewSchema, draftBoardErrorSchema, draftBoardResponseSchema,
+  eventEnvelopeSchema, serverMessageSchema, sessionInfoSchema,
   type Board, type ServerMessage,
 } from "@ygg/protocol";
 import { loadBoard } from "../src/board/files.js";
@@ -41,6 +42,8 @@ async function harness() {
   const root = join(dir, "repo");
   const promptFile = join(dir, "prompt.txt");
   const configFile = join(dir, "mcp.json");
+  const trace = join(dir, "trace");
+  const reset = Math.floor(Date.now() / 1000) + 3600;
   await mkdir(join(root, ".yggdrasill"), { recursive: true });
   await writeFile(join(root, ".yggdrasill/board.json"), JSON.stringify(board));
   for (const area of ["a", "b"]) {
@@ -49,11 +52,14 @@ async function harness() {
   }
   await writeFile(join(dir, "agents.json"), JSON.stringify([
     { id: "fake", args: [fixture] },
+    { id: "codex", args: [fixture, "--models"] },
+    { id: "limited", args: [fixture, "--models", "--quota"] },
     { id: "stdio", args: [fixture, "--stdio-mcp"] },
     { id: "no-mcp", args: [fixture, "--no-mcp"] },
   ].map(agent => ({
     ...agent, name: agent.id, command: process.execPath,
-    env: { FAKE_PROMPT_FILE: promptFile, FAKE_MCP_CONFIG_FILE: configFile },
+    env: { FAKE_PROMPT_FILE: promptFile, FAKE_MCP_CONFIG_FILE: configFile,
+      FAKE_MODE_TRACE: trace, FAKE_REFUSED_MODEL: "wrong-model", FAKE_RESETS_AT: String(reset) },
   }))));
   await gitLine(root, "init", "--quiet", "--template=", "--initial-branch=main");
   await gitLine(root, "config", "user.name", "Board fixture");
@@ -80,7 +86,7 @@ async function harness() {
   const boardAPI = (method: string, suffix = "", body?: object, headers?: Record<string, string>) =>
     api(method, `/projects/${project.id}/board${suffix}`, body, headers);
   return {
-    api, boardAPI, commit, configFile, head, project, promptFile, root, store,
+    api, boardAPI, commit, configFile, head, project, promptFile, root, store, trace, reset,
     async view() {
       const response = await boardAPI("GET");
       expect(response.status).toBe(200);
@@ -273,11 +279,76 @@ test("board activity includes untracked and committed changes in an unmerged run
   }
 });
 
+test("draft requires a coordinator, applies its project model and identifies failed startup in History", async () => {
+  const h = await harness();
+  try {
+    const missing = await h.boardAPI("POST", "/draft", {});
+    expect(missing.status).toBe(409);
+    expect(await missing.json()).toEqual({ code: "coordinator_required", error: "Select a coordinator in agent settings first" });
+    expect((await h.boardAPI("POST", "/draft", { profileId: "" })).status).toBe(400);
+    expect(h.store.listSessions()).toEqual([]);
+
+    const profileId = "default:codex";
+    const select = async (model: string) => {
+      const response = await h.api("PUT", `/projects/${h.project.id}/conversation/coordinator`, { profileId, model });
+      expect(response.status).toBe(200);
+    };
+    await select("large");
+    h.store.m8.saveAgentSettings({ orchestration: { coordinator: { profileId: "default:fake" } } });
+    const response = await h.boardAPI("POST", "/draft", {});
+    expect(response.status).toBe(201);
+    const draft = draftBoardResponseSchema.parse(await response.json());
+    expect(draft).toMatchObject({ profileId, agentId: "codex", model: "large" });
+    expect(h.store.getSession(draft.sessionId)).toMatchObject({ title: "Draft board", profileId, model: "large" });
+    await until(() => h.store.replayEvents(0, draft.sessionId).some(({ event }) => event.kind === "turn_end"));
+    expect(await readFile(h.trace, "utf8")).toContain(JSON.stringify({ method: "model", mode: "large" }));
+    expect(h.store.m8.project(h.project.id).conversation.coordinator?.sessionId).toBeNull();
+
+    const legacy = await h.boardAPI("POST", "/draft", { profileId: "default:fake" });
+    expect(legacy.status).toBe(201);
+    expect(await legacy.json()).toEqual({
+      sessionId: expect.any(String), profileId: "default:fake", agentId: "fake",
+    });
+
+    await select("wrong-model");
+    const refused = await h.boardAPI("POST", "/draft", {});
+    expect(refused.status).toBe(409);
+    const failure = draftBoardErrorSchema.parse(await refused.json());
+    expect(failure).toMatchObject({ profileId, agentId: "codex", model: "wrong-model" });
+    expect(failure.error).toContain("requested model");
+    expect(failure.sessionId).toBeTruthy();
+    expect(h.store.getSession(failure.sessionId!)?.status).toBe("error");
+    expect(h.store.replayEvents(0, failure.sessionId).at(-1)?.event)
+      .toMatchObject({ kind: "status", status: "error", detail: failure.error });
+  } finally { await h.close(); }
+});
+
+test("a draft using the app default reports a later usage limit and reset through session events", async () => {
+  const h = await harness();
+  try {
+    h.store.m8.saveAgentSettings({ orchestration: { coordinator: { profileId: "default:limited", model: "small" } } });
+    const response = await h.boardAPI("POST", "/draft", {});
+    expect(response.status).toBe(201);
+    const draft = draftBoardResponseSchema.parse(await response.json());
+    expect(draft).toMatchObject({ profileId: "default:limited", agentId: "limited", model: "small" });
+    await until(() => h.store.getSession(draft.sessionId)?.status === "error");
+    const events = await h.api("GET", `/sessions/${draft.sessionId}/events`);
+    const history = eventEnvelopeSchema.array().parse(await events.json());
+    expect(history.find(({ event }) => event.kind === "error")?.event).toMatchObject({
+      message: expect.stringContaining("usage limit"),
+      quota: { model: "small", code: "choose_another_model", resetsAt: new Date(h.reset * 1000).toISOString() },
+    });
+  } finally { await h.close(); }
+});
+
 test("draft launches a titled session and sends the draft prompt only with MCP support", async () => {
   const h = await harness();
   try {
     const unsupported = await h.boardAPI("POST", "/draft", { profileId: "default:no-mcp" });
     expect(unsupported.status).toBe(409);
+    expect(await unsupported.json()).toEqual({
+      error: "Draft agent requires HTTP or stdio MCP support", profileId: "default:no-mcp", agentId: "no-mcp",
+    });
     expect(h.store.listSessions()).toEqual([]);
     expect(await Bun.file(h.promptFile).exists()).toBe(false);
 
