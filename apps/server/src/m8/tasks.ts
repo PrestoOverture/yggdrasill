@@ -332,7 +332,18 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       blocker: { ...cardFields(below.item), state: below.state } };
   }
 
-  /** Those above an ended Task keep their work and wait. One update covers the whole line. */
+  /** Tasks that have not started and wait for one of these, directly or through another such Task. */
+  function waitingOn(projectId: string, below: TaskRecord[]) {
+    const ids = new Set(below.map(record => record.item.id));
+    // Dependencies always point to earlier Tasks.
+    return records(projectId).filter(({ item }) => {
+      if (item.baseSha || terminalStates.has(item.state) || !item.dependsOn.some(id => ids.has(id))) return false;
+      ids.add(item.id);
+      return true;
+    });
+  }
+
+  /** Those above an ended Task keep their work. One update covers the whole line. A turn that runs there finishes first. */
   function strandAbove(tx: ProjectStateWrite, item: WorkItem) {
     const above = builtAbove(records(item.projectId), item);
     // A line that already waits for the coordinator has been reported.
@@ -341,7 +352,14 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     if (!news) return;
     const numbers = (list: TaskRecord[]) => list.map(record => `#${record.item.number}`).join(", ");
     const direct = above.filter(record => record.item.buildsOn?.workItemId === item.id);
-    wake(tx, direct[0], `Task #${item.number} below ${ended(item.state)}. Tasks built on it (${numbers(above)}) keep their work and wait. ` +
+    const running = above.filter(record => record.activeDelivery);
+    const unstarted = waitingOn(item.projectId, above);
+    const waits = [...above.filter(record => !record.activeDelivery), ...unstarted];
+    const state = !running.length ? `Tasks built on it (${numbers(above)}) keep their work and wait. ` +
+      (unstarted.length ? `Not started, and waiting for them: ${numbers(unstarted)}. ` : "") :
+      `Tasks built on it keep their work. Still running to the end of its turn: ${numbers(running)}. ` +
+      (waits.length ? `Waiting: ${numbers(waits)}. ` : "");
+    wake(tx, direct[0], `Task #${item.number} below ${ended(item.state)}. ${state}` +
       `For ${numbers(direct)}, either move its own work to the branch with move_task_to_branch, or give it up with cancel_task. ` +
       "Tasks further up follow the ones below them.");
   }
