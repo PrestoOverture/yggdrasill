@@ -58,6 +58,9 @@ import {
   buildL1WaitingForYou,
   dedupeWorkingTasks,
   localizeBoardDisabledReason,
+  resolveAlsoTouchedForTask,
+  sortMergedTasksNewestFirst,
+  type AlsoTouchedViewModel,
   type BoardFeatureMarkersViewModel,
   type L0AttentionEntry,
   type L0ReadyGroupViewModel,
@@ -526,6 +529,14 @@ export type L1SampleCountItem = {
   visual: StatusVisual;
 };
 
+export type L1WorkingTaskViewModel = BoardM8Working & {
+  alsoTouched: AlsoTouchedViewModel | null;
+};
+
+export type L1MergedTaskViewModel = BoardM8Merged & {
+  alsoTouched: AlsoTouchedViewModel | null;
+};
+
 export type L1RailViewModel = {
   level: "L1";
   boardLocale: UiLocale;
@@ -552,8 +563,9 @@ export type L1RailViewModel = {
     sampleStatusChanges: readonly L1SampleStatusChangeViewModel[];
   } | null;
   workingNow: readonly { sessionId: string; title: string }[];
-  workingTasks: readonly BoardM8Working[];
-  mergedTasks: readonly BoardM8Merged[];
+  workingTasks: readonly L1WorkingTaskViewModel[];
+  mergedTasks: readonly L1MergedTaskViewModel[];
+  touchedTasks: readonly L1MergedTaskViewModel[];
   waitingForYou: L1WaitingForYouViewModel | null;
   comingUp: L1ComingUpViewModel | null;
   relations: BoardScene["rail"]["features"][number]["relations"];
@@ -2074,7 +2086,7 @@ export function buildL1RailViewModel(
       });
     }
   }
-  const workingTasks = dedupeWorkingTasks([
+  const workingTasks: L1WorkingTaskViewModel[] = dedupeWorkingTasks([
     ...(scene.m8?.working?.filter(
       entry => entry.featureId === featureId && isWorkingRefRunning(entry, workItemsById),
     ) ?? []),
@@ -2082,6 +2094,10 @@ export function buildL1RailViewModel(
   ]).map(entry => ({
     ...entry,
     task: { ...entry.task, label: strings.boardEvidence.taskRef(entry.task.number) },
+    alsoTouched: resolveAlsoTouchedForTask(scene, entry.task.workItemId, {
+      excludeFeatureId: featureId,
+      locale: uiLocale,
+    }),
   }));
   const seenSessions = new Set<string>();
   const workingNow =
@@ -2095,7 +2111,7 @@ export function buildL1RailViewModel(
           })
         : [];
   const seenMergedIds = new Set<string>();
-  const mergedTasks = (scene.m8?.merged?.filter(entry => entry.featureId === featureId) ?? [])
+  const mergedTasksUnsorted = (scene.m8?.merged?.filter(entry => entry.featureId === featureId) ?? [])
     .filter(entry => {
       if (seenMergedIds.has(entry.task.workItemId)) return false;
       seenMergedIds.add(entry.task.workItemId);
@@ -2104,7 +2120,49 @@ export function buildL1RailViewModel(
     .map(entry => ({
       ...entry,
       task: { ...entry.task, label: strings.boardEvidence.taskRef(entry.task.number) },
+      alsoTouched: resolveAlsoTouchedForTask(scene, entry.task.workItemId, {
+        excludeFeatureId: featureId,
+        locale: uiLocale,
+      }),
     }));
+  const mergedTaskOrder = new Map(
+    sortMergedTasksNewestFirst(mergedTasksUnsorted.map(entry => entry.task)).map((task, idx) => [
+      task.workItemId,
+      idx,
+    ]),
+  );
+  const mergedTasks: L1MergedTaskViewModel[] = [...mergedTasksUnsorted].sort(
+    (a, b) =>
+      (mergedTaskOrder.get(a.task.workItemId) ?? 0) -
+      (mergedTaskOrder.get(b.task.workItemId) ?? 0),
+  );
+
+  const seenTouchedIds = new Set<string>(seenMergedIds);
+  const touchedTasksUnsorted = (scene.m8?.touched?.filter(entry => entry.featureId === featureId) ?? [])
+    .filter(entry => {
+      if (seenTouchedIds.has(entry.task.workItemId)) return false;
+      seenTouchedIds.add(entry.task.workItemId);
+      return true;
+    })
+    .map(entry => ({
+      ...entry,
+      task: { ...entry.task, label: strings.boardEvidence.taskRef(entry.task.number) },
+      alsoTouched: resolveAlsoTouchedForTask(scene, entry.task.workItemId, {
+        excludeFeatureId: featureId,
+        locale: uiLocale,
+      }),
+    }));
+  const touchedTaskOrder = new Map(
+    sortMergedTasksNewestFirst(touchedTasksUnsorted.map(entry => entry.task)).map((task, idx) => [
+      task.workItemId,
+      idx,
+    ]),
+  );
+  const touchedTasks: L1MergedTaskViewModel[] = [...touchedTasksUnsorted].sort(
+    (a, b) =>
+      (touchedTaskOrder.get(a.task.workItemId) ?? 0) -
+      (touchedTaskOrder.get(b.task.workItemId) ?? 0),
+  );
 
   return {
     level: "L1",
@@ -2129,6 +2187,7 @@ export function buildL1RailViewModel(
     workingNow,
     workingTasks,
     mergedTasks,
+    touchedTasks,
     waitingForYou: buildL1WaitingForYou(scene, feature, uiLocale),
     comingUp: buildL1ComingUp(scene, feature, uiLocale),
     relations: {
