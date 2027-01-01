@@ -1647,6 +1647,31 @@ test("manifest recipes are suggestions only and unchanged or Board-only merges s
   });
 });
 
+test("upkeep names the tests a Merge added that no sample uses, and no test that was there before", async () => {
+  await withRepository(async ({ root }) => {
+    await write(root, "old.test.ts", 'describe("cart", () => { test("adds", () => {}); test.each([1])("keeps %i", () => {}); });\n');
+    await write(root, "py_test.py", "def test_kept():\n    pass\n");
+    await write(root, ".yggdrasill/board.json", JSON.stringify({ version: 1, rev: 1, features: [{ id: "cart", title: "Cart",
+      paths: [], behaviours: [], samples: [{ id: "bound", layer: "intent", text: "bound", test: { file: "new.test.ts", name: "used" } }] }] }));
+    const target = await commit(root, "Before");
+    await write(root, "old.test.ts", 'describe("cart", () => { test("adds", () => {}); test("removes", () => {}); test.each([1, 2])("keeps %i", () => {}); });\n');
+    await write(root, "py_test.py", "def test_kept():\n    pass\ndef test_added():\n    pass\n");
+    await write(root, "new.test.ts", 'test("used", () => {}); test("fresh SECRET", () => {});\n');
+    const landed = await commit(root, "After");
+    const results = [["old.test.ts", "cart > adds"], ["old.test.ts", "cart > removes"], ["old.test.ts", "cart > keeps 2"],
+      ["py_test.py", "test_kept"], ["py_test.py", "test_added"], ["new.test.ts", "used"], ["new.test.ts", "fresh SECRET"],
+      ["elsewhere.test.ts", "unchanged file"]].map(([file, name]) => ({ file, name }));
+    const upkeep = await boardUpkeep(root, 4, target, landed, results, text => text.replaceAll("SECRET", "••••"), ["cart"]);
+    expect(upkeep?.merges).toEqual([{ taskNumber: 4, candidateSha: landed, featureIds: ["cart"], newTests: [
+      { file: "old.test.ts", name: "cart > removes" }, { file: "py_test.py", name: "test_added" },
+      { file: "new.test.ts", name: "fresh ••••" },
+    ] }]);
+    // Without anything new there is nothing to ask for.
+    expect((await boardUpkeep(root, 5, target, landed, results.slice(0, 1), text => text, ["cart"]))?.merges)
+      .toEqual([{ taskNumber: 5, candidateSha: landed }]);
+  });
+});
+
 test("binding a formerly unmatched result clears the live warning and keeps the run record", async () => {
   await withRepository(async ({ root, board }) => {
     await commit(root, "Tests");

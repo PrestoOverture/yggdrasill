@@ -8,6 +8,9 @@ import { createRequestHandler } from "../src/http/handler.js";
 import { createSnapshotWorktree, createWorktree, finishWorkerWorktree } from "../src/orchestration/worktrees.js";
 import { openStore, type Store } from "../src/store/index.js";
 import { createWebSocketHub } from "../src/ws/hub.js";
+import { checkoutPath, isolateCheckouts } from "./fixtures/temp-root.js";
+
+isolateCheckouts();
 
 const origin = "http://127.0.0.1:4317";
 const token = "test-token";
@@ -186,8 +189,7 @@ test("a worktree starts at project HEAD, merges into the current branch with two
   const { root, file, commit, base, close, api } = await repository();
   try {
     const worktree = await createWorktree(root, "worker");
-    const common = await gitLine(root, "rev-parse", "--path-format=absolute", "--git-common-dir");
-    expect(worktree).toEqual({ id: "worker", path: join(common, "yggdrasill/worktrees/worker"), branch: "ygg/worker" });
+    expect(worktree).toEqual({ id: "worker", path: checkoutPath(root, "worker"), branch: "ygg/worker" });
     expect(await gitLine(worktree.path, "rev-parse", "HEAD")).toBe(base);
     expect(await gitLine(worktree.path, "branch", "--show-current")).toBe("ygg/worker");
     const change = await commit(worktree.path, "worker change\n");

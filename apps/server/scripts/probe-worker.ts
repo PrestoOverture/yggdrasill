@@ -188,8 +188,11 @@ export async function probeWorker(profileId: string, sourceDir: string, recordWr
   let localCommandDeclined = false;
   let quota = false;
   const previousTmp = process.env.TMPDIR;
+  const previousCheckouts = process.env.YGG_WORKTREE_DIR;
   let stage = "prepare the throwaway repository and load the selected profile";
   try {
+    // The probe's checkout goes with its throwaway folder, not among the person's.
+    process.env.YGG_WORKTREE_DIR = join(dir, "worktrees");
     const dataDir = await realpath(sourceDir);
     const registry = loadAgentRegistry(dataDir);
     const selected = loadSelectedProfile(dataDir, profileId);
@@ -424,6 +427,8 @@ Verify the file with a local command. Do not commit or push.`);
       if (previousTmp === undefined) delete process.env.TMPDIR;
       else process.env.TMPDIR = previousTmp;
     }
+    if (previousCheckouts === undefined) delete process.env.YGG_WORKTREE_DIR;
+    else process.env.YGG_WORKTREE_DIR = previousCheckouts;
     store.close();
     if (socketServer) await new Promise<void>(resolve => socketServer!.close(() => resolve()));
     if (metadataDir) await rm(metadataDir, { recursive: true, force: true });

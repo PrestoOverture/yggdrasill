@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  acceptanceFreezeOutputSchema, BOARD_SCENE_BASE_SEQ_HEADER, boardM8SignalSchema, boardSceneM8RefreshResponseSchema, projectWaitingSignalSchema, type BoardM8Signal, type ProjectWaitingSignal,
+  acceptanceFreezeOutputSchema, BOARD_SCENE_BASE_SEQ_HEADER, boardM8SignalSchema, boardSceneM8RefreshResponseSchema, projectWaitingSignalSchema, taskActivitySignalSchema, type BoardM8Signal, type ProjectWaitingSignal,
   type BoardScene, DEFAULT_CONVERSATION_PAGE_SIZE, acceptanceFailedConfirmationRequiredSchema, acceptanceStatusOutputSchema, apiErrorSchema, boardSampleSceneSchema,
   boardSceneSchema, boardVerifyResponseSchema, boardViewSchema, checksUnavailableConfirmationRequiredSchema, conversationMessageEntrySchema,
   eventEnvelopeSchema, m8InvalidRequestBodySchema,
@@ -27,6 +27,7 @@ import { updateBoard } from "../src/board/write.js";
 import { startServer } from "../src/index.js";
 import { confine, confineProfileCheck } from "../src/m8/confinement.js";
 import { createProjectState } from "../src/m8/project-state.js";
+import { loadBoard } from "../src/board/files.js";
 import { isQuietCoordinatorRead } from "../src/m8/coordinator-reads.js";
 import { candidateDiffEvidence, candidateDiffFlags } from "../src/m8/diff-flags.js";
 import { falsificationRecord, summarizeFalsification } from "../src/m8/falsification.js";
@@ -37,7 +38,7 @@ import { createTaskWorktree } from "../src/orchestration/worktrees.js";
 import { openStore } from "../src/store/index.js";
 import { node, nodeTestCommand } from "./fixtures/node-project.js";
 import { testAgentEnvironment } from "./fixtures/server-env.js";
-import { isolateServerTemp } from "./fixtures/temp-root.js";
+import { checkoutPath, isolateServerTemp } from "./fixtures/temp-root.js";
 import { FakePackageEngine, keepGreen, newRed } from "./fixtures/fake-package-engine.js";
 
 isolateServerTemp();
@@ -160,6 +161,8 @@ async function harness(options: {
   reviewMode?: "approval" | "scripted" | "idle" | "stall" | "exit" | "error";
   containerEngine?: ContainerEngine;
   npxWorker?: boolean;
+  /** The coordinator binds the new tests of a merged Task to samples named after them. */
+  bindNewTests?: boolean;
 } = {}) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-m8-")));
   const root = join(dir, "project");
@@ -239,6 +242,7 @@ printf '%s\n' "$write_status" "$CODEX_CONFIG" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
     env: {
       FAKE_M8_CHECKOUT: root,
       ...(agent.id === coordinatorId && { FAKE_COORDINATOR_BRIEFING_GATE: briefingGate }),
+      ...(agent.id === coordinatorId && options.bindNewTests && { FAKE_BIND_NEW_TESTS: "1" }),
       ...(options.npxWorker && agent.id === workerId && { FAKE_M8_DATA_DIR: dataDir }),
       ...(agent.id === coordinatorId && options.rgFixture && { PATH: [readBin, testAgentEnvironment.PATH].filter(Boolean).join(":") }),
       ...(agent.id === coordinatorId && options.reviewMode && { FAKE_M8_REVIEW_MODE: options.reviewMode }),
@@ -402,7 +406,12 @@ printf '%s\n' "$write_status" "$CODEX_CONFIG" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
     const socket = new WebSocket(url);
     const frames: (M8ServerMessage | BoardM8Signal | ProjectWaitingSignal)[] = [];
     sockets.add(socket);
-    socket.addEventListener("message", ({ data }) => frames.push(m8ServerMessageSchema.or(boardM8SignalSchema).or(projectWaitingSignalSchema).parse(JSON.parse(data))));
+    socket.addEventListener("message", ({ data }) => {
+      const frame = m8ServerMessageSchema.or(boardM8SignalSchema).or(projectWaitingSignalSchema).or(taskActivitySignalSchema)
+        .parse(JSON.parse(data));
+      // Task activity has its own tests.
+      if (frame.type !== "m8_task_activity") frames.push(frame);
+    });
     socket.addEventListener("open", () => socket.send(JSON.stringify({ type: "hello", afterSeq: 0, m8 })));
     return frames;
   }
@@ -1139,6 +1148,12 @@ test("quiet line reads reject tools shadowed earlier in PATH", async () => {
       expect(await check(command, "/usr/bin:/bin")).toBeTrue();
       expect(await check(command, `${bin}:/usr/bin:/bin`)).toBeFalse();
     }
+    // A worker's checkout lies outside the project, and nothing in it runs without an answer either.
+    const checkout = join(process.env.YGG_WORKTREE_DIR!, "project-1234", "task");
+    await mkdir(checkout, { recursive: true });
+    await symlink("/usr/bin/git", join(checkout, "git"));
+    expect(await check("git log", "/usr/bin:/bin")).toBeTrue();
+    expect(await check("git log", `${checkout}:/usr/bin:/bin`)).toBeFalse();
   } finally { await rm(dir, { force: true, recursive: true }); }
 });
 
@@ -2520,7 +2535,7 @@ sandboxTest("checks the merged target with pinned cwd and timeout while the manu
     expect(getRunningBoardRun(repo)?.id).toBe(runId);
     expect(await Bun.file(join(repo.commonDir, "yggdrasill", "state.json")).exists()).toBeFalse();
     const integrationId = h.store.m8.tasks.get(h.project.id, worker.id)!.integrationId!;
-    const integration = join(repo.commonDir, "yggdrasill", "worktrees", `integration-${integrationId}`);
+    const integration = checkoutPath(h.root, `integration-${integrationId}`);
     expect(await gitLine(integration, "rev-parse", "HEAD")).toBe(ready.candidateSha);
     const workerPath = h.store.getSession(worker.sessionId!)!.cwd;
     expect(workerPath).not.toBe(integration);
@@ -2664,7 +2679,7 @@ sandboxTest("setup failure pauses unless the candidate changed dependencies and 
       const card = await h.card("task_failed", card => card.kind === "task_failed" && card.workItemId === item.id);
       expect(card.card).toMatchObject({ detail: expect.stringContaining("Dependency setup with bun") });
       const attempt = h.store.m8.tasks.get(h.project.id, item.id)!.integrationId!;
-      expect(await Bun.file(join(h.root, ".git", "yggdrasill", "worktrees", `integration-${attempt}`, "test-ran")).exists()).toBeFalse();
+      expect(await Bun.file(join(checkoutPath(h.root, `integration-${attempt}`), "test-ran")).exists()).toBeFalse();
     }
   } finally {
     restorePath();
@@ -3066,10 +3081,10 @@ sandboxTest("worker-added conflict markers stop integration before checks while 
     expect(paused).not.toHaveProperty("candidateSha");
     expect(paused).not.toHaveProperty("checks");
     expect((await h.detail(paused)).messages.some(message => message.delivery === "delivered")).toBeTrue();
-    const worktrees = await readdir(join(h.root, ".git", "yggdrasill", "worktrees"));
+    const worktrees = await readdir(dirname(checkoutPath(h.root, "any")));
     const integrationTrees = worktrees.filter(name => name.startsWith("integration-"));
     expect(integrationTrees).toEqual([`integration-${h.store.m8.tasks.get(h.project.id, ready.id)!.integrationId!}`]);
-    expect(await Bun.file(join(h.root, ".git", "yggdrasill", "worktrees", integrationTrees[0], "test-ran")).exists()).toBeTrue();
+    expect(await Bun.file(join(checkoutPath(h.root, integrationTrees[0]), "test-ran")).exists()).toBeTrue();
     expect((await h.outcomes()).filter(row => row.workItemId === broken.id)).toMatchObject([
       { event: "failed", caughtBy: "conflict_markers", attempt: 1 },
       { event: "failed", caughtBy: "conflict_markers", attempt: 2 },
@@ -3539,7 +3554,7 @@ sandboxTest("a deliberate host check uses the pinned check in a fresh checkout a
     await until("host checkout marker", async () => await Bun.file(started).exists() || undefined);
     const [cwd, sha, gitDir] = (await readFile(started, "utf8")).trim().split("\n");
     const integration = h.store.m8.tasks.get(h.project.id, ready.id)!.integrationId!;
-    const integrationPath = join(h.root, ".git", "yggdrasill", "worktrees", `integration-${integration}`);
+    const integrationPath = checkoutPath(h.root, `integration-${integration}`);
     expect(cwd).not.toBe(join(h.root, "checks"));
     expect(cwd).not.toBe(join(integrationPath, "checks"));
     expect(gitDir).toBe(join(cwd, "..", ".git"));
@@ -3784,7 +3799,7 @@ sandboxTest("landing marks other ready Tasks base behind and retest preserves th
     expect(await gitLine(h.root, "rev-parse", beta.branch)).toBe(beta.tipSha);
     expect(await gitLine(h.root, "show", `${retested.candidateSha}:alpha.txt`)).toBe("worker file: alpha.txt");
     const attempt = h.store.m8.tasks.get(h.project.id, beta.id)!.integrationId!;
-    const integration = join(h.root, ".git", "yggdrasill", "worktrees", `integration-${attempt}`);
+    const integration = checkoutPath(h.root, `integration-${attempt}`);
     await h.api("POST", `${h.taskPath(beta)}/discard`, 200);
     expect(await Bun.file(join(integration, ".git")).exists()).toBeFalse();
     expect(await gitLine(h.root, "rev-parse", `refs/yggdrasill/tasks/${beta.id}`)).toBe(beta.tipSha);
@@ -3887,7 +3902,7 @@ sandboxTest("legacy worktree discard cannot remove an in-flight integration chec
     await h.create({ title: "Protected candidate", brief: "quick" });
     const task = await h.item(1, item => item.state === "working" && Boolean(item.candidateSha));
     const id = `integration-${h.store.m8.tasks.get(h.project.id, task.id)!.integrationId}`;
-    const gitFile = join(h.root, ".git", "yggdrasill", "worktrees", id, ".git");
+    const gitFile = join(checkoutPath(h.root, id), ".git");
     expect(await Bun.file(gitFile).exists()).toBeTrue();
     await h.api("POST", `/worktrees/${id}/discard`, 409);
     expect(await Bun.file(gitFile).exists()).toBeTrue();
@@ -3987,7 +4002,7 @@ sandboxTest("restart rebuilds interrupted integration and Land attempts, and rec
     await writeFile(release, "");
     const checkedAfterRestart = await h.ready(1);
     expect(checkedAfterRestart.candidateSha).not.toBe(checking.candidateSha);
-    expect(await Bun.file(join(h.root, ".git", "yggdrasill", "worktrees", `integration-${attempt}`, ".git")).exists()).toBeFalse();
+    expect(await Bun.file(join(checkoutPath(h.root, `integration-${attempt}`), ".git")).exists()).toBeFalse();
     const record = h.store.m8.tasks.get(h.project.id, checking.id)!;
     h.store.m8.tasks.set(h.project.id, checking.id, { ...record, item: workItemSchema.parse({
       ...checkedAfterRestart, state: "working", candidateSha: undefined, targetSha: undefined, checks: undefined,
@@ -5328,7 +5343,7 @@ sandboxTest("M9 cancellation stops a control and restart resumes it for the appr
     expect(workItemSchema.parse(await h.api("POST", `${h.taskPath(checking)}/cancel`, 200)).state).toBe("cancelled");
     const first = h.store.m8.tasks.get(h.project.id, checking.id)!;
     const repo = await openRepository(h.root);
-    const control = (id: string) => join(repo.commonDir, "yggdrasill", "worktrees", `integration-${id}-control`);
+    const control = (id: string) => checkoutPath(h.root, `integration-${id}-control`);
     expect(await access(control(first.integrationId!)).then(() => true, () => false)).toBeFalse();
     expect((await h.detail(checking)).cards.some(entry => entry.card.kind === "task_ready")).toBeFalse();
 
@@ -5437,7 +5452,7 @@ sandboxTest("M10 checks, exact coordinator approval, and then opted-in revert co
     const reviewing = await h.item(1, item => item.state === "reviewing");
     const record = h.store.m8.tasks.get(h.project.id, reviewing.id)!;
     const repo = await openRepository(h.root);
-    const control = join(repo.commonDir, "yggdrasill", "worktrees", `integration-${record.integrationId}-control`);
+    const control = checkoutPath(h.root, `integration-${record.integrationId}-control`);
     expect(reviewing.checks?.outcome).toBe("passed");
     expect(reviewing.falsification).toBeUndefined();
     expect(await access(control).then(() => true, () => false)).toBeFalse();
@@ -7801,6 +7816,44 @@ sandboxTest("two merges persist one upkeep wake with public test identities, pat
   } finally { await h.close(); }
 }, testTimeout);
 
+sandboxTest("a Task's new tests are bound after its Merge without the person, once, and one that fits nothing is left", async () => {
+  const h = await harness({ bindNewTests: true });
+  try {
+    await mergedFixture(h, [{ samples: [mergedSample("adds an item", "intent", false)] }], mergedReport(
+      `if test -f cart.test.ts; then printf '%s' '<testcase file="cart.test.ts" name="adds an item"/>' ` +
+      `'<testcase file="cart.test.ts" name="formats a helper"/>'; fi`));
+    await h.create({ title: "Cart", brief: "add cart tests", featureIds: ["one"] });
+    await h.land(await h.ready(1));
+    await h.item(1, item => item.state === "landed");
+    const upkeeps = () => h.store.listSessions(h.project.id).filter(session => session.role === "coordinator").flatMap(session =>
+      h.store.replayEvents(0, session.id).flatMap(({ event }) =>
+        event.kind === "user_message" && event.text.includes("Post-merge Board upkeep") ? [event.text] : []));
+    h.advance(2100);
+    const bound = await until("the binding", async () => (await loadBoard(h.root)).features[0].samples.find(sample => sample.test));
+    expect(bound).toMatchObject({ id: "adds an item", test: { file: "cart.test.ts", name: "adds an item" } });
+    const view = boardViewSchema.parse(await h.api("GET", `${h.base}/board`, 200));
+    expect(view.features[0].samples).toMatchObject([{ id: "adds an item", status: "passed_unfalsified" }]);
+    // The report's other case was there before the Merge, so only the helper's test is left of what the Task added.
+    expect(view.unboundTests).toContainEqual({ file: "cart.test.ts", name: "formats a helper" });
+    const [prompt] = upkeeps();
+    expect(prompt).toContain("send the person no message about this");
+    expect(prompt).toContain('"featureIds":["one"],"newTests":[{"file":"cart.test.ts","name":"adds an item"},' +
+      '{"file":"cart.test.ts","name":"formats a helper"}]');
+
+    await until("the upkeep turn", () => !h.store.m8.turns.list(h.project.id).some(turn => turn.upkeep &&
+      (turn.state === "queued" || turn.state === "running")) || undefined);
+    // Neither a restart nor the scheduler brings the same Merge's update again.
+    await h.restart();
+    await h.send("And now?");
+    await until("the new session's briefing", () =>
+      h.store.m8.turns.list(h.project.id).filter(turn => turn.kind === "briefing" && turn.state === "complete").length === 2 || undefined);
+    h.advance(2100);
+    await h.send("Still there?");
+    await h.reply("Coordinator received");
+    expect(upkeeps()).toHaveLength(1);
+  } finally { await h.close(); }
+}, testTimeout);
+
 const mergedFile = "public.ts";
 const mergedSample = (id: string, layer: "intent" | "verdict" | "inference" | "fact" | "hypothesis", bound = true, bodyHash?: string) =>
   ({ id, layer, text: id, ...(bound && { test: { file: mergedFile, name: id, bodyHash } }) });
@@ -8113,6 +8166,8 @@ sandboxTest("restart finds sandbox orphans of a dead server and skips the live s
     const former = Bun.spawn([process.execPath, "-e", `
       import { confine } from ${JSON.stringify(join(import.meta.dir, "../src/m8/confinement.ts"))};
       const [root, checkout, data] = ${JSON.stringify([h.root, tree.path, h.dataDir])};
+      // A child doesn't get what this process added to its environment.
+      process.env.YGG_WORKTREE_DIR = ${JSON.stringify(process.env.YGG_WORKTREE_DIR)};
       for (const role of ["task-worker", "coordinator", "integration-check"]) {
         const cwd = role === "coordinator" ? root : checkout;
         const boundary = await confine(role, cwd, root, data, crypto.randomUUID());

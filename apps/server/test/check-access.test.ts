@@ -11,6 +11,9 @@ import { createIntegrationWorktree, createTaskWorktree } from "../src/orchestrat
 import { probeAccess, type AccessResults, type AccessTargets } from "./fixtures/access-probe.js";
 import { probeProcess, probeTools } from "./fixtures/process-probe.js";
 import type { ConfinedCheck } from "./fixtures/confined-check.js";
+import { isolateCheckouts } from "./fixtures/temp-root.js";
+
+isolateCheckouts();
 
 const skipReason = process.env.YGG_CONFINED === "1" ? "sandbox-exec cannot be nested under YGG_CONFINED=1" :
   process.platform !== "darwin" ? "requires macOS sandbox-exec" : undefined;
@@ -481,4 +484,123 @@ confinedTest("an unreadable .npmrc in the home directory does not stop a public 
   } finally {
     registry.stop(true);
   }
+});
+
+/** What a shell in this sandbox can change, by name. `ok` means the command succeeded. */
+async function changes(boundary: { command: string; args: string[]; env: NodeJS.ProcessEnv }, cwd: string,
+  commands: Record<string, string>) {
+  return Object.fromEntries(await Promise.all(Object.entries(commands).map(async ([name, command]) => {
+    const child = Bun.spawn([boundary.command, ...boundary.args, "/bin/sh", "-c", command],
+      { cwd, env: { PATH: process.env.PATH, HOME: process.env.HOME, ...boundary.env }, stdout: "ignore", stderr: "pipe" });
+    const [status, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+    return [name, status === 0 ? "ok" : /not permitted/i.test(stderr) ? "denied" : stderr];
+  })));
+}
+const append = (path: string) => `printf x >> ${shellQuote(path)}`;
+
+confinedTest("a checkout outside the project is closed to other agents, and an agent writes and reads only its own", async h => {
+  // Two projects, each with a checkout in the present place and one from an earlier version.
+  const foreignRoot = join(h.dir, "other");
+  await mkdir(foreignRoot);
+  await git(foreignRoot, "init", "--quiet", "--template=", "-b", "main");
+  await h.write(join(foreignRoot, "tracked.txt"), "other project\n");
+  await git(foreignRoot, "add", "--all");
+  await git(foreignRoot, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false",
+    "commit", "--quiet", "-m", "fixture");
+  const legacy = async (root: string, id: string) => {
+    const path = join(root, ".git/yggdrasill/worktrees", id);
+    await git(root, "worktree", "add", "--quiet", "-b", `ygg/${id}`, path);
+    return path;
+  };
+  const [own, sibling, foreign, integration] = await Promise.all([
+    createTaskWorktree(h.root, "own", h.head), createTaskWorktree(h.root, "sibling", h.head),
+    createTaskWorktree(foreignRoot, "foreign", await gitLine(foreignRoot, "rev-parse", "HEAD")),
+    createIntegrationWorktree(h.root, "check", h.head),
+  ]).then(trees => trees.map(tree => tree.path));
+  const before = await legacy(h.root, "before");
+  const otherBefore = await legacy(h.root, "other-before");
+  const foreignBefore = await legacy(foreignRoot, "foreign-before");
+  const folder = dirname(own);
+  const checkouts = dirname(folder);
+  for (const path of [own, sibling, foreign, integration]) {
+    // The default place has the same shape: no .git folder on the way and not inside the project.
+    expect(path.split("/")).not.toContain(".git");
+    expect(path.startsWith(h.root + "/")).toBeFalse();
+    expect(dirname(dirname(path))).toBe(checkouts);
+  }
+
+  await h.write(join(h.data, "notes"), "private");
+  const options = { accountHome: h.home, env: { HOME: h.home } };
+  const boundary = async (role: "task-worker" | "integration-check" | "coordinator", cwd: string) => {
+    const made = await confine(role, cwd, h.root, h.data, randomUUID(), options);
+    return made;
+  };
+  const roles = {
+    worker: { boundary: await boundary("task-worker", own), cwd: own },
+    check: { boundary: await boundary("integration-check", integration), cwd: integration },
+    earlierWorker: { boundary: await boundary("task-worker", before), cwd: before },
+  };
+  const coordinator = await boundary("coordinator", h.root);
+  try {
+    // Made after the sandboxes started, as a Task dispatched later is.
+    const later = (await createTaskWorktree(h.root, "later", h.head)).path;
+    const foreignLater = (await createTaskWorktree(foreignRoot, "foreign-later",
+      await gitLine(foreignRoot, "rev-parse", "HEAD"))).path;
+    const others = { sibling, foreign, later, foreignLater, otherBefore, foreignBefore, registered: h.root };
+    for (const [role, { boundary, cwd }] of Object.entries(roles)) {
+      const writes = await changes(boundary, cwd, {
+        own: append(join(cwd, "tracked.txt")),
+        ...Object.fromEntries(Object.entries(others).map(([name, path]) => [name, append(join(path, "tracked.txt"))])),
+        commonConfig: append(join(h.root, ".git/config")),
+        folder: append(join(folder, "added")),
+        checkouts: append(join(checkouts, "added")),
+        data: append(join(h.data, "notes")),
+        moveFolder: `mv ${shellQuote(dirname(cwd))} ${shellQuote(join(h.dir, `moved-${role}`))}`,
+        moveCheckouts: `mv ${shellQuote(checkouts)} ${shellQuote(join(h.dir, `moved-all-${role}`))}`,
+      });
+      expect(writes, role).toEqual({ ...all(writes, "denied"), own: "ok" });
+
+      const reads = await changes(boundary, cwd, {
+        own: `cat ${shellQuote(join(cwd, "tracked.txt"))}`,
+        registered: `cat ${shellQuote(join(h.root, "tracked.txt"))}`,
+        // Tools search the folders above a checkout.
+        above: `ls ${shellQuote(dirname(cwd))} ${shellQuote(checkouts)}`,
+        git: "git status --porcelain && git log -1 --format=%s",
+      });
+      expect(reads, role).toEqual(all(reads, "ok"));
+      const hidden = await changes(boundary, cwd, {
+        data: `cat ${shellQuote(join(h.data, "notes"))}`,
+        ...Object.fromEntries([sibling, foreign, later, foreignLater, otherBefore].filter(path => path !== cwd)
+          .map(path => [path, `cat ${shellQuote(join(path, "tracked.txt"))}`])),
+        listing: `ls ${shellQuote(sibling)}`,
+      });
+      expect(hidden, role).toEqual(all(hidden, "denied"));
+    }
+    const writes = await changes(coordinator, h.root, {
+      own: append(join(own, "tracked.txt")), foreign: append(join(foreign, "tracked.txt")),
+      later: append(join(later, "tracked.txt")), foreignLater: append(join(foreignLater, "tracked.txt")),
+      before: append(join(before, "tracked.txt")), registered: append(join(h.root, "tracked.txt")),
+      checkouts: append(join(checkouts, "added")),
+      moveCheckouts: `mv ${shellQuote(checkouts)} ${shellQuote(join(h.dir, "moved-coordinator"))}`,
+      data: append(join(h.data, "notes")),
+    });
+    expect(writes).toEqual(all(writes, "denied"));
+  } finally {
+    for (const { boundary } of Object.values(roles)) await boundary.dispose();
+    await coordinator.dispose();
+  }
+});
+
+confinedTest("a Claude worker still doesn't read the instructions of the registered checkout above it", async h => {
+  await h.write(join(h.root, "CLAUDE.md"), "Only in the registered checkout\n");
+  const own = (await createTaskWorktree(h.root, "claude", h.head)).path;
+  await h.write(join(own, "CLAUDE.md"), "The checkout's own\n");
+  const boundary = await confine("task-worker", own, h.root, h.data, randomUUID(),
+    { agentId: "claude", accountHome: h.home, env: { HOME: h.home } });
+  try {
+    expect(await changes(boundary, own, {
+      own: "cat CLAUDE.md",
+      registered: `cat ${shellQuote(join(h.root, "CLAUDE.md"))}`,
+    })).toEqual({ own: "ok", registered: "denied" });
+  } finally { await boundary.dispose(); }
 });

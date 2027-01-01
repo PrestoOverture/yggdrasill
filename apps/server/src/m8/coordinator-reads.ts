@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import type { ShellPermission } from "../agents/connection.js";
 import { within } from "../board/files.js";
 import { gitFields, withGitProcess } from "../board/git.js";
+import { checkoutsRoot } from "../orchestration/checkout-place.js";
 
 export const coordinatorReadEnvironment = {
   GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1", GIT_PAGER: "", RIPGREP_CONFIG_PATH: "",
@@ -170,7 +171,8 @@ export async function isQuietCoordinatorRead(shell: ShellPermission, root: strin
     const executable = Bun.which(name, { PATH: env.PATH, cwd: root });
     if (!executable) return false;
     const exe = await realpath(executable);
-    if ([root, repoCommon].some(path => within(path, executable) || within(path, exe))) return false;
+    // Nothing from the project or a worker's checkout runs without the person's answer.
+    if ([root, repoCommon, await checkoutsRoot()].some(path => within(path, executable) || within(path, exe))) return false;
     if (name === "rg") {
       const paths = rgPaths(operands);
       return paths !== undefined && (await Promise.all(paths.map(path => localPath(root, path, false)))).every(Boolean);

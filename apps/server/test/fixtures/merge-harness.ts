@@ -13,6 +13,7 @@ import { createTaskWorktree } from "../../src/orchestration/worktrees.js";
 import { openStore } from "../../src/store/index.js";
 import type { TaskRecord } from "../../src/store/m8.js";
 import { testAgentEnvironment } from "./server-env.js";
+import { checkoutPath } from "./temp-root.js";
 
 const serverFixture = fileURLToPath(new URL("./publish-server.ts", import.meta.url));
 const agentFixture = fileURLToPath(new URL("./fake-acp-agent.ts", import.meta.url));
@@ -102,11 +103,20 @@ async function harness(files: Record<string, string>) {
     return id;
   }
 
+  /** A Task checkout where versions before the present one made it, inside the Git directory. */
+  async function earlierCheckout(id: string, baseSha: string) {
+    const path = join(root, ".git", "yggdrasill", "worktrees", id);
+    await git("worktree", "add", "--quiet", "-b", `ygg/${id}`, path, baseSha);
+    await git("config", "--local", `branch.ygg/${id}.ygg-base`, baseSha);
+    return path;
+  }
+
   /** A Task the coordinator has approved. The first start builds its candidate without any agent. */
-  async function finished(title: string, changes: Record<string, string | null>, record: Partial<TaskRecord> = {}) {
+  async function finished(title: string, changes: Record<string, string | null>, record: Partial<TaskRecord> = {},
+    earlier = false) {
     const id = randomUUID();
     const baseSha = await git("rev-parse", "HEAD");
-    const worker = await createTaskWorktree(root, id, baseSha);
+    const worker = earlier ? { path: await earlierCheckout(id, baseSha) } : await createTaskWorktree(root, id, baseSha);
     await put(worker.path, changes);
     await gitLine(worker.path, "add", "-A");
     await gitLine(worker.path, ...person, "commit", "--quiet", "--no-gpg-sign", "-m", title);
@@ -128,7 +138,7 @@ async function harness(files: Record<string, string>) {
     }
     const child = Bun.spawn([process.execPath, serverFixture, dataDir], {
       env: { ...testAgentEnvironment, PATH: path, TMPDIR: process.env.TMPDIR, HOME: home, YGG_NO_FOLDER_PICKER: "1",
-        YGG_WORKER_ADAPTER_DIR: process.env.YGG_WORKER_ADAPTER_DIR },
+        YGG_WORKER_ADAPTER_DIR: process.env.YGG_WORKER_ADAPTER_DIR, YGG_WORKTREE_DIR: process.env.YGG_WORKTREE_DIR },
       stdin: "ignore", stdout: "pipe", stderr: "ignore",
     });
     running.add(child);
@@ -211,10 +221,10 @@ async function harness(files: Record<string, string>) {
   }
 
   return {
-    dir, root, git, commit, finished, start, board,
+    dir, root, git, commit, finished, earlierCheckout, start, board,
     put: (files: Record<string, string | null>) => put(root, files),
     queued: (title: string, brief: string, item: Partial<WorkItem> = {}) => save(title, { ...item, brief } as Partial<WorkItem>),
-    worktree: (id: string) => join(root, ".git", "yggdrasill", "worktrees", id),
+    worktree: (id: string) => checkoutPath(root, id),
     /** The worker runs this script for each turn. The prompt is in $PROMPT. */
     worker: (script: string) => writeFile(workerScript, `set -eu
 await() { i=0; while ! test -f "$TEST_DIR/$1" && test $i -lt 600; do i=$((i+1)); sleep 0.03; done; }

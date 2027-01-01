@@ -13,7 +13,7 @@ import { autonomousWorkerEligible } from "../agents/registry.js";
 import { BoardError } from "../board/git.js";
 import { ApiError } from "../http/errors.js";
 import { commitGuidance } from "../m8/commit-messages.js";
-import { alignFirst, blockingDecision, dispatchGuidance, mergeNoteGuidance } from "../m8/alignment.js";
+import { alignFirst, blockingDecision, dispatchGuidance, mergeNoteGuidance, personWords } from "../m8/alignment.js";
 import { inspectOutputLimit, inspectTimeoutMs, type InspectResult } from "../m8/inspect.js";
 import { instructionText } from "../m8/person-instructions.js";
 import type { M8Engine } from "../m8/index.js";
@@ -130,7 +130,7 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine, profiles?: 
       }, () => result(() => ({ profiles: coordinatorProfiles(profiles, tools.workerPool()) })));
     }
     server.registerTool("create_task", {
-      description: `${alignFirst} ${dispatchGuidance} Before dispatch, persist all agreed features including later phases with upsert_feature scope.state planned, and configure JUnit with set_test_command. Create a Task with its own worker and worktree. Give it a short, distinctive outcome title in the person's language (about 3–7 English words or 8–16 Chinese characters). Call list_profiles for allowed pairs. Pass model when a profileId has multiple choices. Pass featureIds: the Board feature IDs (from get_board) this Task will change, so the Board shows its decisions and upcoming work on those features. Omit it only when no Board feature matches. Unknown IDs are rejected. Optionally attach a frozen acceptancePackageId for the Task's dispatch base. In a turn the person did not start, a further Task can return a question card. The person must then confirm before it is created.`,
+      description: `${alignFirst} ${dispatchGuidance} Before dispatch, persist all agreed features including later phases with upsert_feature scope.state planned, and configure JUnit with set_test_command. Create a Task with its own worker and worktree. Give it a short, distinctive outcome title in the person's language (about 3–7 English words or 8–16 Chinese characters). Call list_profiles for allowed pairs. Pass model when a profileId has multiple choices. Pass featureIds: the Board feature IDs (from get_board) this Task will change, so the Board shows its decisions and upcoming work on those features. Omit it only when no Board feature matches. Unknown IDs are rejected. Optionally attach a frozen acceptancePackageId for the Task's dispatch base. In a turn the person did not start, a further Task can return a question card. The person must then confirm before it is created. ${personWords}`,
       inputSchema: createWorkItemRequestSchema,
     }, request => result(() => tools.create(request)));
     server.registerTool("message_task", {

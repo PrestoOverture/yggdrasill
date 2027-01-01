@@ -31,6 +31,7 @@ None.
 ### Modified Capabilities
 
 - `tasks/lifecycle`: where checkouts live, activity of a running Task
+- `tasks/worker-confinement`: other checkouts, now that they aren't inside the Git directory
 - `coordinator`: binding tests after a Merge, wording
 - `projects`: identity of the first commit (done with this proposal)
 - `web/conversation`: scrolling, activity, commit subject

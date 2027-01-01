@@ -6,6 +6,7 @@ import { antigravityRoot } from "../agents/antigravity-folders.js";
 import { within } from "../board/files.js";
 import { openRepository } from "../board/git.js";
 import { ApiError } from "../http/errors.js";
+import { checkoutsRoot, isCheckoutPlace, legacyCheckouts } from "../orchestration/checkout-place.js";
 import { listWorktrees } from "../orchestration/worktrees.js";
 import { coordinatorReadEnvironment } from "./coordinator-reads.js";
 import { registerSandbox } from "./sandbox-processes.js";
@@ -44,7 +45,9 @@ type WorkerOptions = {
 };
 type WorkerPaths = Awaited<ReturnType<typeof workerState>> & { scratch: string; writeDenied: string[] };
 // Workers and checks both run code that nobody has reviewed, so one list covers both.
-type UnreviewedDenies = { readDenied: string[]; privatePaths: string[]; containers: ContainerEndpoints };
+type UnreviewedDenies = { readDenied: string[]; privatePaths: string[]; containers: ContainerEndpoints; checkouts: string[] };
+/** The folders that hold checkouts, and the repository this agent works for. */
+type Checkouts = { folders: string[]; repository?: { root: string; commonDir: string } };
 
 function privateScratchPaths(serverData: string) {
   // Cover scratch left at Claude's default locations by an older coordinator.
@@ -77,7 +80,7 @@ export function homePaths(homes: string[], paths: string[]) {
 }
 
 async function unreviewedDenies(serverData: string, repositoryPaths: string[], homes: string[],
-  env: NodeJS.ProcessEnv, cwd: string): Promise<UnreviewedDenies> {
+  env: NodeJS.ProcessEnv, cwd: string): Promise<Omit<UnreviewedDenies, "checkouts">> {
   const [readDenied, privatePaths, containers] = await Promise.all([
     homePaths(homes, homeReadDenied), privateDataPaths(serverData), containerEndpoints(homes, [process.env, env], cwd),
   ]);
@@ -110,7 +113,7 @@ function containerNetworkPolicy({ sockets, directories, ports }: ContainerEndpoi
 function policy(repositoryPaths: string[], dataDir: string, privateFiles: string[], worktree?: string,
   checkScratch?: string, worker?: WorkerPaths, coordinatorScratch?: string, denied?: UnreviewedDenies): string {
   const scratch = checkScratch ?? worker?.scratch;
-  // A managed worktree lives inside the common Git directory. Reapply denies
+  // A managed worktree lies in a folder that is closed as a whole. Reapply denies
   // below the exception, including any other checkout nested inside it.
   const reserved = [
     dataDir, ...privateFiles, ...(worker?.writeDenied ?? []),
@@ -156,6 +159,11 @@ function policy(repositoryPaths: string[], dataDir: string, privateFiles: string
     ...(coordinatorScratch ? [`(allow file-write* ${pathRules([coordinatorScratch], "subpath")})`] : []),
     `(deny file-write-unlink ${pathRules(parents, "literal")})`,
     `(deny file-read-data ${pathRules(privateFiles, "literal")})`,
+    // Unreviewed code reads no checkout but its own. It can list the folders above it, as tools that search upwards do.
+    ...(denied && worktree ? [
+      `(deny file-read-data ${pathRules(denied.checkouts, "subpath")})`,
+      `(allow file-read-data ${pathRules([...denied.checkouts, dirname(worktree)], "literal")} ${pathRules([worktree], "subpath")})`,
+    ] : []),
     ...(worker ? [`(deny file-write* ${regexRules(worker.protectedPatterns)})`] : []),
     ...(denied ? [
       `(deny file-read* ${pathRules([dataDir, ...denied.privatePaths], "subpath")} ${pathRules([...privateFiles, ...denied.containers.sockets], "literal")})`,
@@ -241,13 +249,20 @@ export async function confine(role: ManagedRole | "integration-check", cwd: stri
   const repo = await openRepository(projectPath);
   const serverData = await realpath(dataDir);
   const checkoutPaths = await Promise.all((await listWorktrees(repo)).map(({ path }) => canonicalPath(path)));
+  const checkouts = await checkoutsRoot();
+  if (within(serverData, checkouts) || within(checkouts, serverData) || within(checkouts, repo.root)) {
+    throw new ApiError(409, "The checkout folder (YGG_WORKTREE_DIR) must be separate from the server data and the repository");
+  }
   const worker = role !== "coordinator" ? await realpath(cwd) : undefined;
   if (worker && (worker !== cwd || worker === repo.root || !checkoutPaths.includes(worker) ||
-      dirname(worker) !== join(repo.commonDir, "yggdrasill", "worktrees"))) {
+      !isCheckoutPlace(checkouts, repo.commonDir, worker))) {
     throw new ApiError(409, "Task filesystem confinement requires a managed worktree");
   }
-  const repositoryPaths = [repo.root, repo.commonDir, ...checkoutPaths.filter(path => path !== worker)];
-  return { ...await launchBoundary(role, cwd, serverData, repositoryPaths, sessionId, options), commonDir: repo.commonDir };
+  // The whole folder too: it covers the checkouts of other projects and those made after this launch.
+  const repositoryPaths = [repo.root, repo.commonDir, checkouts, ...checkoutPaths.filter(path => path !== worker)];
+  const boundary = await launchBoundary(role, cwd, serverData, repositoryPaths,
+    { folders: [checkouts, legacyCheckouts(repo.commonDir)], repository: repo }, sessionId, options);
+  return { ...boundary, commonDir: repo.commonDir };
 }
 
 // The check has no checkout. Allocate its cwd here so this path can never grant
@@ -258,7 +273,8 @@ export async function confineProfileCheck(dataDir: string, sessionId: string, op
   const cwd = await mkdtemp(join(await realpath(tmpdir()), "ygg-check-"));
   const remove = () => rm(cwd, { recursive: true, force: true });
   try {
-    const boundary = await launchBoundary("task-worker", cwd, serverData, [serverData], sessionId, options);
+    const boundary = await launchBoundary("task-worker", cwd, serverData, [serverData],
+      { folders: [await checkoutsRoot()] }, sessionId, options);
     // Gemini --acp refreshes the selected Google login before initialize. Even
     // with NO_BROWSER it can prompt for a manual code on the protocol stream.
     if (options.agentId === "gemini") boundary.env.GEMINI_CLI_HOME = boundary.env.TMPDIR;
@@ -270,7 +286,7 @@ export async function confineProfileCheck(dataDir: string, sessionId: string, op
 }
 
 async function launchBoundary(role: ManagedRole | "integration-check", cwd: string, serverData: string,
-  repositoryPaths: string[], sessionId: string, options: WorkerOptions) {
+  repositoryPaths: string[], { folders, repository }: Checkouts, sessionId: string, options: WorkerOptions) {
   const worker = role === "coordinator" ? undefined : cwd;
   const privateFiles = await privateServerPaths(serverData);
   const coordinator = role === "coordinator";
@@ -295,11 +311,14 @@ async function launchBoundary(role: ManagedRole | "integration-check", cwd: stri
     const sourceEnv = options.env ?? process.env;
     const homes = [accountHome, ...(options.fixtureHome ? [options.fixtureHome] : []),
       ...(sourceEnv.HOME ? [resolve(cwd, sourceEnv.HOME)] : [])];
-    const denied = coordinator ? undefined : await unreviewedDenies(serverData, repositoryPaths, homes, sourceEnv, cwd);
+    const denied = coordinator ? undefined :
+      { ...await unreviewedDenies(serverData, repositoryPaths, homes, sourceEnv, cwd), checkouts: folders };
     let workerPaths: WorkerPaths | undefined;
     let workerEnv: NodeJS.ProcessEnv | undefined;
     if (denied && role === "task-worker") {
-      const state = await workerState(options.agentId, cwd, accountHome, sourceEnv, options.fixtureHome);
+      // A new checkout lies outside the project, so name what was above the earlier ones.
+      const state = await workerState(options.agentId, cwd, accountHome, sourceEnv, options.fixtureHome,
+        repository && [repository.root, legacyCheckouts(repository.commonDir)]);
       denied.readDenied.push(...await withCanonicalPaths(state.claudeUserSettings));
       workerPaths = {
         ...state, scratch,

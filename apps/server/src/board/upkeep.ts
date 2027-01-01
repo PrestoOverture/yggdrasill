@@ -1,7 +1,9 @@
 import { readFile, stat } from "node:fs/promises";
 import type { Board, BoardView, TestIdentity } from "@ygg/protocol";
+import { inspectTestBinding, testTemplates } from "./body-hash.js";
 import { boardPath, loadBoard } from "./files.js";
-import { createGitReader, gitFields, isBoardMetadataPath } from "./git.js";
+import { createGitReader, gitFields, isBoardMetadataPath, readCommittedSource } from "./git.js";
+import { testTemplateMatcher } from "./junit.js";
 import { coverageGap } from "./view.js";
 
 // Only literal suggestions cross the prompt boundary. Never interpolate a package script.
@@ -41,8 +43,35 @@ export async function runnerRecipes(root: string) {
   return suggestions;
 }
 
+/** Whether the file already declared this result's test before the Merge. */
+function declared(file: string, source: string, name: string): boolean {
+  const binding = inspectTestBinding(file, source, name);
+  if (!("suggestions" in binding) && (binding.verified || binding.bodyHash)) return true;
+  if (testTemplates(file, source).some(test => testTemplateMatcher(test.name, test.title)?.({ file, name, status: "passed" }))) {
+    return true;
+  }
+  // A source this server can't read in full is searched for the title as written.
+  return !("suggestions" in binding) && source.includes(name.slice(name.lastIndexOf(" > ") + 1).trim());
+}
+
+/** The tests that a Merge added and that no sample of the Board uses, in the order of the report. */
+async function addedTests(root: string, targetSha: string, changed: ReadonlySet<string>, tests: TestIdentity[], board: Board) {
+  const used = board.features.flatMap(feature => feature.samples.flatMap(sample => sample.test ? [sample.test] : []));
+  const unused = tests.filter(({ file, name }) => changed.has(file) && !used.some(test => test.file === file &&
+    (test.name === name || testTemplateMatcher(test.name, test.name)?.({ file, name, status: "passed" }))));
+  const before = new Map<string, Promise<string | undefined>>();
+  const added = await Promise.all(unused.map(async test => {
+    let source = before.get(test.file);
+    if (!source) before.set(test.file, source = readCommittedSource(root, targetSha, test.file));
+    const text = await source;
+    return text === undefined || !declared(test.file, text, test.name);
+  }));
+  return unused.filter((_, index) => added[index]);
+}
+
 export type BoardUpkeep = {
-  merges: { taskNumber: number; candidateSha: string }[];
+  /** `newTests` are what that Task added and no sample used, for the coordinator to bind. */
+  merges: { taskNumber: number; candidateSha: string; featureIds?: string[]; newTests?: TestIdentity[] }[];
   changedPaths: string[];
   publicTests: TestIdentity[];
   coverageGap: BoardView["coverageGap"];
@@ -63,7 +92,8 @@ export function combineUpkeep(previous: BoardUpkeep | undefined, next: BoardUpke
 }
 
 export async function boardUpkeep(root: string, taskNumber: number, targetSha: string, candidateSha: string,
-  tests: TestIdentity[], redact: (value: string) => string = value => value): Promise<BoardUpkeep | undefined> {
+  tests: TestIdentity[], redact: (value: string) => string = value => value,
+  featureIds: string[] = []): Promise<BoardUpkeep | undefined> {
   const read = createGitReader(root);
   const paths = gitFields(await read("diff", "--name-only", "-z", "--no-renames", targetSha, candidateSha, "--"))
     .filter(path => !isBoardMetadataPath(path));
@@ -72,14 +102,19 @@ export async function boardUpkeep(root: string, taskNumber: number, targetSha: s
   const gap = await coverageGap(read, board);
   // Keep identity pairs intact. Never truncate a name into a different, bindable test.
   const changed = new Set(paths);
-  const publicTests = distinctTests(tests).filter(test => test.name.length <= 500 && test.file.length <= 500)
-    .sort((a, b) => Number(changed.has(b.file)) - Number(changed.has(a.file))).slice(0, 200);
+  const bindable = distinctTests(tests).filter(test => test.name.length <= 500 && test.file.length <= 500);
+  const publicTests = [...bindable].sort((a, b) => Number(changed.has(b.file)) - Number(changed.has(a.file))).slice(0, 200);
+  const newTests = (await addedTests(root, targetSha, changed, bindable, board)).slice(0, 100);
   // Git paths and JUnit XML cannot contain NUL. Redact the entire batch in one pass.
   const clean = (values: string[]) => values.length ? redact(values.join("\0")).split("\0") : [];
-  const fields = clean(publicTests.flatMap(test => [test.file, test.name]));
+  const cleanTests = (list: TestIdentity[]) => {
+    const fields = clean(list.flatMap(test => [test.file, test.name]));
+    return list.map((_, i) => ({ file: fields[i * 2], name: fields[i * 2 + 1] }));
+  };
   return {
-    merges: [{ taskNumber, candidateSha }], changedPaths: clean(paths.slice(0, 200)),
-    publicTests: publicTests.map((_, i) => ({ file: fields[i * 2], name: fields[i * 2 + 1] })),
+    merges: [{ taskNumber, candidateSha, ...(newTests.length && { featureIds, newTests: cleanTests(newTests) }) }],
+    changedPaths: clean(paths.slice(0, 200)),
+    publicTests: cleanTests(publicTests),
     coverageGap: { ...gap, paths: clean(gap.paths) }, recipes: await runnerRecipes(root),
   };
 }

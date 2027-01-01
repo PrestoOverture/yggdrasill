@@ -703,6 +703,28 @@ const connection = new AgentApp()
             if (verdict.isError) throw new Error("Fixture candidate approval was refused");
           });
         }
+      } else if (process.env.FAKE_BIND_NEW_TESTS && prompt.text.startsWith("Server Task update.") &&
+          prompt.text.includes('"newTests"')) {
+        // Stands for the coordinator's judgement: a test fits the sample whose text is its name, and no other.
+        const data = /<untrusted_worker_data>(\{"merges".*?\})<\/untrusted_worker_data>/s.exec(prompt.text)![1];
+        const { merges } = JSON.parse(data) as {
+          merges: { featureIds?: string[]; newTests?: { file: string; name: string }[] }[];
+        };
+        await withMcp(async mcp => {
+          for (const { featureIds, newTests } of merges) {
+            for (const test of newTests ?? []) {
+              const board = (await mcp.callTool({ name: "get_board", arguments: { featureIds } })).structuredContent as {
+                rev: number; features: { id: string; samples: { id: string; text: string; test?: unknown }[] }[];
+              };
+              const feature = board.features.find(feature => feature.samples.some(sample => sample.text === test.name && !sample.test));
+              if (!feature) continue;
+              const sampleId = feature.samples.find(sample => sample.text === test.name && !sample.test)!.id;
+              const bound = await mcp.callTool({ name: "bind_sample",
+                arguments: { featureId: feature.id, sampleId, test, expectedRev: board.rev } });
+              if (bound.isError) throw new Error(`Could not bind: ${JSON.stringify(bound.content)}`);
+            }
+          }
+        });
       } else if (prompt.text.startsWith("Server Task update.")) {
         await message(`WAKE\n${prompt.text}`);
       } else if (prompt.text.startsWith("You are this project's coordinator.")) {
@@ -748,6 +770,21 @@ const connection = new AgentApp()
         await message("Holding the worker turn");
         await hold();
         return { stopReason: "cancelled" };
+      }
+      if (brief === "add cart tests") {
+        await writeFile("cart.test.ts", 'test("adds an item", () => {});\ntest("formats a helper", () => {});\n');
+        return { stopReason: "end_turn" };
+      }
+      if (brief === "activity steps") {
+        // The test writes each step, so it decides when the worker moves on.
+        for (let step = 1; ; step++) {
+          const file = `${process.env.FAKE_M8_CHECKOUT}.step-${step}`;
+          while (!(await Bun.file(file).exists())) await Bun.sleep(10);
+          const next = await Bun.file(file).json();
+          if (next === "end") return { stopReason: "end_turn" };
+          if (next === "fail") throw new RequestError(-32000, "Fixture worker failure");
+          await update(next);
+        }
       }
       if (brief === "conflict repair") {
         const marker = `${process.env.FAKE_M8_CHECKOUT}.release`;

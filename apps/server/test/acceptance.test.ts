@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { chmod, mkdir, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { acceptancePackageContract } from "../src/acceptance/contract.js";
 import { defaultContainerPath, DockerCli, DockerContainerEngine, imagePath } from "../src/acceptance/docker.js";
 import {
@@ -12,6 +12,8 @@ import {
 import { createAcceptancePackages, type PackageWake } from "../src/acceptance/packages.js";
 import { openStore } from "../src/store/index.js";
 import { git, gitLine } from "../src/board/git.js";
+import { createTaskWorktree } from "../src/orchestration/worktrees.js";
+import { isolateCheckouts } from "./fixtures/temp-root.js";
 
 const keep = { test: "old behaviour", kind: "keep", outcome: "pass" } as const;
 const missing = { test: "new behaviour", kind: "new", outcome: "fail" } as const;
@@ -49,6 +51,24 @@ async function fixture(run: string) {
 }
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
+
+isolateCheckouts();
+
+test("a worker's checkout, which lies outside the project, can't be mounted into an acceptance run", async () => {
+  const f = await fixture("# never runs\n");
+  try {
+    const { path } = await createTaskWorktree(f.repo, "task", f.spec.commit);
+    // The checkout itself, the folder of all checkouts and a folder that holds it.
+    for (const hostPath of [path, process.env.YGG_WORKTREE_DIR!, dirname(process.env.YGG_WORKTREE_DIR!)]) {
+      const engine = new FakeContainerEngine(f);
+      const reply = await runAcceptance(engine, {
+        ...f.spec, settings: { ...f.spec.settings, cacheMounts: [{ hostPath, containerPath: "/cache" }] },
+      });
+      expect(reply, hostPath).toMatchObject({ outcome: "infra_error", tests: [] });
+      expect(engine.steps, hostPath).toEqual([]);
+    }
+  } finally { await f.dispose(); }
+});
 
 class FakeContainerEngine implements ContainerEngine {
   async probe() { return "ready" as const; }
