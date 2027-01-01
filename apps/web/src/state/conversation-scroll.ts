@@ -1,0 +1,162 @@
+/**
+ * Pure scroll-follow state machine for the conversation transcript.
+ *
+ * Why a state machine instead of `stickToBottom = dist < 48` inside `onScroll`:
+ * Setting `el.scrollTop = el.scrollHeight` queues an asynchronous `scroll` event.
+ * While a reply streams in or bottom bars (Ready tray, live bar, approval cards)
+ * appear and grow, `scrollHeight` increases or `clientHeight` shrinks *before*
+ * that queued `scroll` event fires. A naive `onScroll` sees `dist >= 48` and
+ * unsticks the transcript even though the person never scrolled up.
+ */
+
+export const CONVERSATION_BOTTOM_THRESHOLD_PX = 48;
+export const CONVERSATION_SCROLL_UP_UNSTICK_PX = 16;
+
+export type ScrollMetrics = {
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+};
+
+export type ConversationScrollState = {
+  stickToBottom: boolean;
+  lastScrollTop: number;
+};
+
+export function createConversationScrollState(): ConversationScrollState {
+  return {
+    stickToBottom: true,
+    lastScrollTop: 0,
+  };
+}
+
+export function maxScrollTop(metrics: Pick<ScrollMetrics, "scrollHeight" | "clientHeight">): number {
+  return Math.max(0, metrics.scrollHeight - metrics.clientHeight);
+}
+
+export function distanceFromBottom(metrics: ScrollMetrics): number {
+  return Math.max(0, maxScrollTop(metrics) - metrics.scrollTop);
+}
+
+export function isNearBottom(
+  metrics: ScrollMetrics,
+  thresholdPx: number = CONVERSATION_BOTTOM_THRESHOLD_PX,
+): boolean {
+  return distanceFromBottom(metrics) < thresholdPx;
+}
+
+/**
+ * Records that we programmatically scrolled to the bottom and read back the
+ * browser-clamped `scrollTop`.
+ */
+export function recordProgrammaticScrollToBottom(
+  metricsAfterScroll: ScrollMetrics,
+): ConversationScrollState {
+  return {
+    stickToBottom: true,
+    lastScrollTop: metricsAfterScroll.scrollTop,
+  };
+}
+
+/**
+ * Sending a message always brings the newest message back into view.
+ */
+export function pinScrollOnSend(state: ConversationScrollState): ConversationScrollState {
+  return {
+    ...state,
+    stickToBottom: true,
+  };
+}
+
+/**
+ * Handles a `scroll` event from the transcript container.
+ *
+ * - Scrolling back within `thresholdPx` of the end re-sticks to the bottom.
+ * - While stuck to the bottom, only an actual upward movement (`scrollTop < lastScrollTop - 1`)
+ *   that leaves the viewport at least `unstickPx` above the bottom unsticks it.
+ *   An async `scroll` event whose `scrollTop` did not move up (because `scrollHeight` grew
+ *   or bottom bars shrank `clientHeight` before the event fired) keeps `stickToBottom: true`.
+ */
+export function reduceTranscriptScroll(
+  state: ConversationScrollState,
+  metrics: ScrollMetrics,
+  options?: {
+    restickThresholdPx?: number;
+    unstickThresholdPx?: number;
+  },
+): ConversationScrollState {
+  const restickThreshold = options?.restickThresholdPx ?? CONVERSATION_BOTTOM_THRESHOLD_PX;
+  const unstickThreshold = options?.unstickThresholdPx ?? CONVERSATION_SCROLL_UP_UNSTICK_PX;
+  const dist = distanceFromBottom(metrics);
+
+  if (dist < restickThreshold) {
+    // Even within the restick band, an explicit upward scroll past `unstickThreshold`
+    // unsticks immediately so the transcript never fights the person during streaming.
+    if (
+      state.stickToBottom &&
+      metrics.scrollTop < state.lastScrollTop - 1 &&
+      dist >= unstickThreshold
+    ) {
+      return {
+        stickToBottom: false,
+        lastScrollTop: metrics.scrollTop,
+      };
+    }
+    return {
+      stickToBottom: true,
+      lastScrollTop: metrics.scrollTop,
+    };
+  }
+
+  if (!state.stickToBottom) {
+    return {
+      stickToBottom: false,
+      lastScrollTop: metrics.scrollTop,
+    };
+  }
+
+  const scrolledUp = metrics.scrollTop < state.lastScrollTop - 1;
+  if (scrolledUp) {
+    return {
+      stickToBottom: false,
+      lastScrollTop: metrics.scrollTop,
+    };
+  }
+
+  // `scrollTop` did not move upward; the bottom moved away because content grew
+  // or bottom bars shrank `clientHeight`. Stay stuck to the bottom.
+  return {
+    stickToBottom: true,
+    lastScrollTop: metrics.scrollTop,
+  };
+}
+
+/**
+ * Returns true when an entries update only prepended older messages (Load earlier)
+ * without adding any newer entry at the end.
+ */
+export function isEarlierPagePrepended(
+  prev: { firstSeq: number | null; lastSeq: number | null },
+  next: { firstSeq: number | null; lastSeq: number | null },
+): boolean {
+  return (
+    prev.firstSeq !== null &&
+    next.firstSeq !== null &&
+    next.firstSeq < prev.firstSeq &&
+    prev.lastSeq !== null &&
+    next.lastSeq === prev.lastSeq
+  );
+}
+
+/**
+ * Computes the `scrollTop` adjustment that keeps the currently read message stationary
+ * after prepending older messages above it.
+ */
+export function adjustScrollTopAfterPrepend(
+  prevScrollTop: number,
+  prevScrollHeight: number,
+  nextScrollHeight: number,
+): number {
+  const delta = nextScrollHeight - prevScrollHeight;
+  return delta > 0 ? prevScrollTop + delta : prevScrollTop;
+}

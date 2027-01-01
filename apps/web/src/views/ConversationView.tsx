@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   AgentChoice,
   BoardScene,
@@ -72,6 +72,15 @@ import type { CoordinatorStartStore } from "../state/coordinator-trouble.js";
 import { isCoordinatorChanged } from "../state/coordinator-confirm.js";
 import type { DraftStore } from "../state/draft-store.js";
 import { readyLines } from "../state/waiting.js";
+import {
+  adjustScrollTopAfterPrepend,
+  createConversationScrollState,
+  isEarlierPagePrepended,
+  pinScrollOnSend,
+  recordProgrammaticScrollToBottom,
+  reduceTranscriptScroll,
+  type ConversationScrollState,
+} from "../state/conversation-scroll.js";
 import { ReadyTaskLines } from "./ReadyTaskLines.js";
 import { ConfirmChangedCoordinator, useCoordinatorConfirm } from "./ConfirmChangedCoordinator.js";
 import {
@@ -336,8 +345,33 @@ export function ConversationView({
   const [landErrorTaskId, setLandErrorTaskId] = useState<string | null>(null);
 
   const streamRef = useRef<HTMLDivElement | null>(null);
+  const itemsRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const stickToBottomRef = useRef(true);
+  const scrollStateRef = useRef<ConversationScrollState>(createConversationScrollState());
+  const prevEntriesBoundsRef = useRef<{
+    projectId: string | null;
+    firstSeq: number | null;
+    lastSeq: number | null;
+    scrollHeight: number;
+    scrollTop: number;
+  }>({
+    projectId: null,
+    firstSeq: null,
+    lastSeq: null,
+    scrollHeight: 0,
+    scrollTop: 0,
+  });
+
+  const scrollToBottom = useCallback(() => {
+    const el = streamRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    scrollStateRef.current = recordProgrammaticScrollToBottom({
+      scrollTop: el.scrollTop,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    });
+  }, []);
 
   const disconnected = isConnectionDisconnected(connectionStatus, isDemoMode);
   const projectId = conversation?.projectId ?? null;
@@ -357,6 +391,17 @@ export function ConversationView({
     setStopError(null);
     stoppedTurnIdRef.current = null;
   }, [projectId, coordinatorKey]);
+
+  useEffect(() => {
+    scrollStateRef.current = createConversationScrollState();
+    prevEntriesBoundsRef.current = {
+      projectId,
+      firstSeq: null,
+      lastSeq: null,
+      scrollHeight: 0,
+      scrollTop: 0,
+    };
+  }, [projectId]);
 
   const openAgentSettings = onOpenAgentSettings ?? (() => {});
 
@@ -514,22 +559,73 @@ export function ConversationView({
     return resolved ? { workItemId: pendingLandConfirm.workItemId, confirmation: resolved } : null;
   }, [pendingLandConfirm, workItemsById]);
 
-  useEffect(() => {
-    const el = streamRef.current;
-    if (!el || !stickToBottomRef.current) return;
-    el.scrollTop = el.scrollHeight;
-  }, [entries]);
+  const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+  const firstEntrySeq = entries.length > 0 ? entries[0]!.seq : null;
+  const lastEntrySeq = entries.length > 0 ? entries[entries.length - 1]!.seq : null;
+  const hasTimelineItems = timeline.length > 0;
 
-  // Notes that appear above the composer take their room from the transcript, such as after Stop.
+  useIsomorphicLayoutEffect(() => {
+    const el = streamRef.current;
+    if (!el) return;
+    const prev = prevEntriesBoundsRef.current;
+    const sameProject = prev.projectId === projectId;
+    if (
+      sameProject &&
+      isEarlierPagePrepended(prev, { firstSeq: firstEntrySeq, lastSeq: lastEntrySeq })
+    ) {
+      el.scrollTop = adjustScrollTopAfterPrepend(prev.scrollTop, prev.scrollHeight, el.scrollHeight);
+      scrollStateRef.current = {
+        stickToBottom: false,
+        lastScrollTop: el.scrollTop,
+      };
+    } else if (scrollStateRef.current.stickToBottom) {
+      scrollToBottom();
+    }
+    prevEntriesBoundsRef.current = {
+      projectId,
+      firstSeq: firstEntrySeq,
+      lastSeq: lastEntrySeq,
+      scrollHeight: el.scrollHeight,
+      scrollTop: el.scrollTop,
+    };
+  }, [
+    projectId,
+    firstEntrySeq,
+    lastEntrySeq,
+    entries,
+    workItems,
+    pendingDecisions,
+    visibleLandConfirm,
+    landError,
+    stopNotice,
+    stopError,
+    ready.length,
+    decisionsTray.totalCount,
+    liveBar.visible,
+    scrollToBottom,
+  ]);
+
+  // Keep the newest message above growing bottom bars (Ready bar, decisions tray, live bar)
+  // and follow content growth while replies stream in, without moving when scrolled up.
   useEffect(() => {
     const el = streamRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
-      if (stickToBottomRef.current) el.scrollTop = el.scrollHeight;
+      if (scrollStateRef.current.stickToBottom) {
+        scrollToBottom();
+      }
+      prevEntriesBoundsRef.current = {
+        ...prevEntriesBoundsRef.current,
+        scrollHeight: el.scrollHeight,
+        scrollTop: el.scrollTop,
+      };
     });
     observer.observe(el);
+    if (itemsRef.current) {
+      observer.observe(itemsRef.current);
+    }
     return () => observer.disconnect();
-  }, []);
+  }, [hasTimelineItems, scrollToBottom]);
 
   function jumpToCard(cardId: string) {
     if (onShowApproval) {
@@ -649,7 +745,16 @@ export function ConversationView({
         onScroll={() => {
           const el = streamRef.current;
           if (!el) return;
-          stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+          scrollStateRef.current = reduceTranscriptScroll(scrollStateRef.current, {
+            scrollTop: el.scrollTop,
+            scrollHeight: el.scrollHeight,
+            clientHeight: el.clientHeight,
+          });
+          prevEntriesBoundsRef.current = {
+            ...prevEntriesBoundsRef.current,
+            scrollHeight: el.scrollHeight,
+            scrollTop: el.scrollTop,
+          };
         }}
       >
         {(nextBeforeSeq !== null || historyError) && (
@@ -691,7 +796,7 @@ export function ConversationView({
             </div>
           )
         ) : (
-          <div className="m8-transcript-items">
+          <div ref={itemsRef} className="m8-transcript-items">
             {landError && landOrigin === "row" && (
               <div className="inline-error m8-composer-error" role="alert">
                 {landError}
@@ -984,6 +1089,8 @@ export function ConversationView({
         onBeforeSend={() => {
           setStopNotice(null);
           setStopError(null);
+          scrollStateRef.current = pinScrollOnSend(scrollStateRef.current);
+          scrollToBottom();
         }}
         beforeComposer={
           <>

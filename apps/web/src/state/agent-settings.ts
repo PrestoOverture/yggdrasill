@@ -166,6 +166,105 @@ export type AppAgentSaveResult =
 const PRESUMED_COORDINATOR_AGENTS = new Set(["claude", "codex"]);
 
 const AUTONOMOUS_ELIGIBLE_FALLBACK_AGENTS = new Set(["claude", "codex"]);
+const MANUAL_WORKER_MODES = new Set(["default", "plan", "read-only"]);
+
+export type ImplicitFirstWorkerPreview = {
+  profileId: string;
+  agentName: string;
+  modelName: string;
+  modelId: string | null;
+  label: string;
+};
+
+/**
+ * Mirrors the server's `canWork` rule (`manualWorkerMode(agentId, defaultMode) !== undefined`):
+ * Claude Code and Codex can always start as a worker; other adapters need a manual mode.
+ */
+export function canProfileWorkAsFirstWorker(
+  profile: Pick<Profile | PublicProfile, "agentId" | "defaultMode"> | null | undefined,
+): boolean {
+  if (!profile) return false;
+  if (profile.agentId === "claude" || profile.agentId === "codex") return true;
+  return Boolean(profile.defaultMode && MANUAL_WORKER_MODES.has(profile.defaultMode));
+}
+
+/**
+ * Returns the first worker that saving will automatically add when the person picks
+ * their first coordinator and leaves the worker pool untouched-empty, or `null`
+ * whenever saving will keep the pool empty ("Coordinator only").
+ */
+export function resolveImplicitFirstWorkerPreview(params: {
+  scope: AgentsSettingsScope;
+  draft: OrchestrationDraft;
+  savedAppSettings?: AgentSettings | null;
+  projectSettings?: Pick<ProjectSettings, "agents" | "coordinatorProfileId"> | null;
+  conversation?: Pick<ProjectConversation, "coordinator"> | null;
+  entriesByProfileId: ReadonlyMap<string, AgentProfileEntry>;
+  cachedModelNames?: ModelNameCache | null;
+  locale?: UiLocale;
+}): ImplicitFirstWorkerPreview | null {
+  const {
+    scope,
+    draft,
+    savedAppSettings,
+    projectSettings,
+    conversation,
+    entriesByProfileId,
+    cachedModelNames,
+    locale,
+  } = params;
+
+  if (draft.workers.length > 0 || draft.workersTouched) return null;
+
+  const coord = normalizeAgentChoice({
+    profileId: draft.coordinatorProfileId,
+    model: draft.coordinatorModel,
+  });
+  if (!coord) return null;
+
+  if (scope === "app") {
+    if (savedAppSettings?.orchestration?.coordinator) return null;
+    if (savedAppSettings?.orchestration?.workers !== undefined) return null;
+  } else {
+    if (resolveEffectiveCoordinatorChoice(projectSettings, conversation)) return null;
+    if (projectSettings?.agents?.orchestration?.workers !== undefined) return null;
+    if (savedAppSettings?.orchestration?.workers !== undefined) return null;
+  }
+
+  const entry = entriesByProfileId.get(coord.profileId);
+  if (!entry || !entry.workerEligible || !canProfileWorkAsFirstWorker(entry.profile)) {
+    return null;
+  }
+
+  const s = getStrings(locale);
+  const agentName = entry.displayName;
+  const profileCache = cachedModelNames?.[coord.profileId] ?? null;
+
+  let modelName: string;
+  let modelId: string | null = null;
+  if (coord.model) {
+    const resolved = resolveModelDisplayName(coord.model, entry.check, profileCache);
+    modelName = resolved?.name ?? coord.model;
+    modelId = resolved?.id ?? coord.model;
+  } else {
+    const defaultOpt = deriveModelComboboxOptions({
+      check: entry.check,
+      profile: entry.profile,
+      locale,
+    })[0];
+    modelName = defaultOpt?.mutedHint
+      ? s.agents.agentDefaultModelWithProfile(defaultOpt.mutedHint)
+      : s.agents.agentDefaultModel;
+  }
+
+  return {
+    profileId: coord.profileId,
+    agentName,
+    modelName,
+    modelId,
+    label: `${agentName} · ${modelName}`,
+  };
+}
 
 /**
  * Returns whether an agent supports autonomous worker mode.

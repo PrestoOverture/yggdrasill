@@ -7,7 +7,9 @@ import {
   resolveWorkerTooltipPlacement,
   type WorkerTooltipPlacement,
 } from "../state/worker-mark.js";
+import { canEditCommitMessage, resolveReadyCommitSubject } from "../state/commit-message.js";
 import {
+  CommitSubjectLine,
   LandConfirmationBox,
   MergeRebuildNotice,
   MergeRefusalNotice,
@@ -190,6 +192,18 @@ export function ConversationTaskRow({
     landBusy && row.canMerge
       ? STRINGS.legibility.states.merging
       : row.statusLabel;
+  const commitSubject =
+    (row.canMerge || row.isMerging) && !row.pendingMerge
+      ? resolveReadyCommitSubject(workItem)
+      : null;
+  const canEditCommit = Boolean(
+    row.canMerge &&
+      !landBusy &&
+      !row.isMerging &&
+      !disconnected &&
+      workItem &&
+      canEditCommitMessage(workItem),
+  );
   const timeRef = useRef<HTMLSpanElement | null>(null);
   const [timeTooltipPlacement, setTimeTooltipPlacement] =
     useState<WorkerTooltipPlacement>("above");
@@ -342,6 +356,20 @@ export function ConversationTaskRow({
           </div>
         )}
       </div>
+
+      {commitSubject && (
+        <div
+          className="m8-live-task-commit"
+          onClick={event => event.stopPropagation()}
+        >
+          <CommitSubjectLine
+            subject={commitSubject}
+            canEdit={canEditCommit}
+            compact
+            onEdit={() => onOpenTask(row.workItemId, "land")}
+          />
+        </div>
+      )}
 
       {frozenBindingRev !== undefined && (row.canMerge || row.isMerging) && (
         <div className="m8-live-task-binding">

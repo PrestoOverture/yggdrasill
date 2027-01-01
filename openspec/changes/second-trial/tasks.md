@@ -10,9 +10,9 @@
 
 ## 2. Gemini: web without protocol changes
 
-- [ ] 2.1 Scrolling and the bars at the bottom; tests for Success Condition 6
-- [ ] 2.2 Commit subject next to every Merge button, the coordinator's reply on the Board, the worker pool before saving; tests for those parts of Success Condition 7
-- [ ] 2.3 Run the full web checks; all green
+- [x] 2.1 Scrolling and the bars at the bottom; tests for Success Condition 6
+- [x] 2.2 Commit subject next to every Merge button, the coordinator's reply on the Board, the worker pool before saving; tests for those parts of Success Condition 7
+- [x] 2.3 Run the full web checks; all green
 
 ## 3. Gemini: web on top of group 1
 

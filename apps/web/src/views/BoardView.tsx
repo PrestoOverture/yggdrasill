@@ -38,6 +38,7 @@ import {
   type BoardDraftViewModel,
 } from "../state/board-draft.js";
 import { toggleBoardFilter, type BoardFilterKey } from "../state/board-filters.js";
+import { canEditCommitMessage, resolveReadyCommitSubject } from "../state/commit-message.js";
 import { formatLocalizedDateTime } from "../state/m8-legibility.js";
 import { getActiveMergeRebuild, getActiveMergeRefusal } from "../state/m8-tasks.js";
 import {
@@ -236,6 +237,7 @@ type BoardViewProps = {
   isDemoMode?: boolean;
   onSendMessage?: SendConversationMessageFn;
   onRemoveAnchor?: (anchor: { featureId: string; sampleId?: string }) => void;
+  onOpenConversation?: () => void;
 };
 
 type SceneLoadState =
@@ -674,6 +676,8 @@ export function L0AttentionRail({
                         mergeRebuild={mergeRebuild}
                         mergeFallback={liveItem ? liveItem.mergeFallback : ready.mergeFallback}
                         isLanding={liveItem?.state === "landing"}
+                        commitSubject={resolveReadyCommitSubject(liveItem)}
+                        canEditCommit={Boolean(liveItem && !disconnected && canEditCommitMessage(liveItem))}
                         mergeBlockedByCommitEdit={Boolean(unsavedCommitTaskIds?.has(ready.workItemId))}
                         onOpenCommitEdit={onOpenTask ? () => onOpenTask(ready.workItemId, "land") : undefined}
                         onDispatchIntent={onDispatchIntent}
@@ -1032,6 +1036,8 @@ export function L1FeatureRail({
                       mergeRebuild={mergeRebuild}
                       mergeFallback={liveItem ? liveItem.mergeFallback : entry.ready.mergeFallback}
                       isLanding={liveItem?.state === "landing"}
+                      commitSubject={resolveReadyCommitSubject(liveItem)}
+                      canEditCommit={Boolean(liveItem && !disconnected && canEditCommitMessage(liveItem))}
                       mergeBlockedByCommitEdit={Boolean(unsavedCommitTaskIds?.has(entry.ready.workItemId))}
                       onOpenCommitEdit={onOpenTask ? () => onOpenTask(entry.ready.workItemId, "land") : undefined}
                       onDispatchIntent={onDispatchIntent}
@@ -1952,6 +1958,8 @@ export function EmptyBoardWaitingRail({
                     mergeRebuild={mergeRebuild}
                     mergeFallback={liveItem ? liveItem.mergeFallback : ready.mergeFallback}
                     isLanding={liveItem?.state === "landing"}
+                    commitSubject={resolveReadyCommitSubject(liveItem)}
+                    canEditCommit={Boolean(liveItem && !disconnected && canEditCommitMessage(liveItem))}
                     mergeBlockedByCommitEdit={Boolean(unsavedCommitTaskIds?.has(ready.workItemId))}
                     onOpenCommitEdit={onOpenTask ? () => onOpenTask(ready.workItemId, "land") : undefined}
                     onDispatchIntent={noopIntent}
@@ -2047,6 +2055,7 @@ export function BoardView({
   isDemoMode = false,
   onSendMessage,
   onRemoveAnchor,
+  onOpenConversation,
 }: BoardViewProps) {
   const [sceneState, setSceneState] = useState<SceneLoadState>(() => {
     if (project?.id && cachedBoardState?.kind === "ready") {
@@ -2110,6 +2119,7 @@ export function BoardView({
   const [rovingNode, setRovingNode] = useState<TreeNodeId>({ kind: "trunk" });
   const [treeHasFocus, setTreeHasFocus] = useState(false);
   const [hoveredNode, setHoveredNode] = useState<TreeNodeId | null>(null);
+  const [boardReplyAfterSeq, setBoardReplyAfterSeq] = useState<number | null>(null);
 
   const tooltipId = useId();
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -2119,6 +2129,10 @@ export function BoardView({
   const projectIdRef = useRef<string | null>(projectId);
   projectIdRef.current = projectId;
   const sampleFetchTokenRef = useRef(0);
+
+  useEffect(() => {
+    setBoardReplyAfterSeq(null);
+  }, [projectId]);
 
   const scene = sceneState.kind === "ready" ? sceneState.scene : null;
   const activeSampleScene = sampleState.kind === "ready" ? sampleState.sample : null;
@@ -3083,6 +3097,9 @@ export function BoardView({
       draftStore={draftStore}
       draftProjectId={project.id}
       focusNonce={composerFocusNonce}
+      onOpenConversation={onOpenConversation}
+      boardReplyAfterSeq={boardReplyAfterSeq}
+      onBoardReplyAfterSeqChange={setBoardReplyAfterSeq}
     />
   ) : null;
 
