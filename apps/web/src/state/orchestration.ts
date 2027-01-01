@@ -7,6 +7,7 @@ import {
   type Run,
   type SessionInfo,
 } from "@ygg/protocol";
+import { STRINGS } from "../i18n/strings.js";
 import { foldSessionEvent } from "./events.js";
 import type { SessionViewModel } from "./viewModels.js";
 import type { WorkspaceState } from "./workspace.js";
@@ -132,15 +133,19 @@ export type RunStatusBadgeMeta = {
   tone: "active" | "neutral" | "danger" | "muted";
 };
 
-const RUN_STATUS_BADGE_MAP: Record<Run["status"], RunStatusBadgeMeta> = {
-  running: { status: "running", label: "Running", tone: "active" },
-  done: { status: "done", label: "Done", tone: "neutral" },
-  error: { status: "error", label: "Error", tone: "danger" },
-  cancelled: { status: "cancelled", label: "Cancelled", tone: "muted" },
+const RUN_STATUS_TONE_MAP: Record<Run["status"], RunStatusBadgeMeta["tone"]> = {
+  running: "active",
+  done: "neutral",
+  error: "danger",
+  cancelled: "muted",
 };
 
 export function getRunStatusBadge(status: Run["status"]): RunStatusBadgeMeta {
-  return RUN_STATUS_BADGE_MAP[status];
+  return {
+    status,
+    label: STRINGS.settings.historyRunStatusBadges[status],
+    tone: RUN_STATUS_TONE_MAP[status],
+  };
 }
 
 export function getTopologyLabel(topology: Topology): string {

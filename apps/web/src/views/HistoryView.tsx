@@ -6,7 +6,10 @@ import { formatBoardTimestamp } from "../state/board.js";
 import { getRunStatusBadge, getTopologyLabel } from "../state/orchestration.js";
 import {
   formatHistoryBriefingPreview,
+  formatHistorySessionTitle,
+  formatHistoryStatusDetail,
   getHistoryEventPresentation,
+  getStatusBadge,
   isHistoryBriefingEvent,
   isHistoryTimelineNearNewest,
   partitionHistorySessions,
@@ -85,7 +88,9 @@ function SessionHistorySplit({
               }`}
               onClick={() => setSelectedSessionId(vm.session.id)}
             >
-              <div className="m8-history-item-title">{vm.title}</div>
+              <div className="m8-history-item-title">
+                {formatHistorySessionTitle(vm.session.title)}
+              </div>
               <div className="m8-history-item-meta">
                 {managedRole && (
                   <span className="meta-pill" data-managed-role={managedRole}>
@@ -95,7 +100,9 @@ function SessionHistorySplit({
                   </span>
                 )}
                 <span className="meta-pill">{vm.agentName}</span>
-                <span className="meta-pill">{vm.statusBadge.label}</span>
+                <span className="meta-pill">
+                  {getStatusBadge(vm.status, vm.statusDetail).label}
+                </span>
                 <span>{formatBoardTimestamp(vm.session.createdAt)}</span>
               </div>
             </button>
@@ -106,8 +113,10 @@ function SessionHistorySplit({
       {selectedEntry && (
         <div className="m8-history-detail" ref={detailRef}>
           <div className="m8-history-detail-head">
-            <strong>{selectedEntry.vm.title}</strong>
-            <span className="meta-pill">{selectedEntry.vm.statusBadge.label}</span>
+            <strong>{formatHistorySessionTitle(selectedEntry.vm.session.title)}</strong>
+            <span className="meta-pill">
+              {getStatusBadge(selectedEntry.vm.status, selectedEntry.vm.statusDetail).label}
+            </span>
           </div>
           <div
             className="m8-history-timeline"
@@ -161,6 +170,11 @@ function SessionHistorySplit({
                     )}
                     {"title" in item && item.title && (
                       <span className="m8-history-event-text">{stripControlCodes(item.title)}</span>
+                    )}
+                    {"detail" in item && item.detail.trim() && (
+                      <span className="m8-history-event-text">
+                        {stripControlCodes(formatHistoryStatusDetail(item.detail))}
+                      </span>
                     )}
                     {"message" in item && (
                       <div className="m8-history-event-text">

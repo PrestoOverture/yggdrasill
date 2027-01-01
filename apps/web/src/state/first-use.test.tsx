@@ -40,13 +40,19 @@ import { groupWorkItemsForSidebar } from "./m8-tasks.js";
 import {
   deriveSessionViewModel,
   formatHistoryBriefingPreview,
+  formatHistorySessionTitle,
+  formatHistoryStatusDetail,
   getHistoryEventPresentation,
+  getStatusBadge,
   isHistoryBriefingEvent,
   isHistoryTimelineNearNewest,
   resolveSelectedHistorySessionId,
   scrollHistoryTimelineToNewest,
 } from "./viewModels.js";
+import { getRunStatusBadge } from "./orchestration.js";
+import { initialWorkspace, reduceWorkspace } from "./workspace.js";
 import { AddProjectDialogView, GitInitOfferDialog } from "../views/AddProjectDialog.js";
+import { SignInScreen } from "../views/AuthScreen.js";
 import { BoardNotFoundState, DraftSessionStatusInline } from "../views/BoardView.js";
 import { HistoryView } from "../views/HistoryView.js";
 import { LanguageSwitcher } from "../views/LanguageSwitcher.js";
@@ -1127,5 +1133,235 @@ describe("first-use 3.2: dialog-free Board drafting and failure reasons", () => 
       status: "error",
       httpStatus: 503,
     });
+  });
+});
+
+function collectStrings(value: unknown, path = ""): Array<{ path: string; text: string }> {
+  if (typeof value === "string") return [{ path, text: value }];
+  if (typeof value === "function") return [];
+  if (Array.isArray(value)) {
+    return value.flatMap((item, index) => collectStrings(item, `${path}[${index}]`));
+  }
+  if (value && typeof value === "object") {
+    return Object.entries(value).flatMap(([key, entry]) =>
+      collectStrings(entry, path ? `${path}.${key}` : key),
+    );
+  }
+  return [];
+}
+
+describe("first-use 5.1–5.4: failed draft layout, History status text, no internal labels, Chinese History", () => {
+  it("5.1: stacks the failed draft error copy at full width above wrapping action buttons", () => {
+    const css = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
+    expect(css).toMatch(
+      /\.board-draft-status\.is-error\s*\{[^}]*flex-direction:\s*column;[^}]*align-items:\s*stretch;/su,
+    );
+    expect(css).toMatch(
+      /\.board-draft-error-copy\s*\{[^}]*width:\s*100%;[^}]*flex:\s*none;/su,
+    );
+    expect(css).toMatch(
+      /\.board-draft-status\.is-error\s+\.board-draft-status-actions\s*\{[^}]*width:\s*100%;/su,
+    );
+    expect(css).toMatch(
+      /\.board-draft-agent\s*\{[^}]*max-width:\s*100%;[^}]*overflow-wrap:\s*anywhere;/su,
+    );
+  });
+
+  it("5.2: History shows the text of every status event with detail, including after a reload replay", () => {
+    const draftSession: SessionInfo = {
+      id: "sess-draft-model-err",
+      projectId: "proj-1",
+      profileId: "default:claude",
+      agentId: "claude",
+      model: "nonexistent-model-xyz-999",
+      title: "Draft board",
+      cwd: "/repo",
+      status: "error",
+      createdAt: "2027-01-01T11:47:00.000Z",
+    };
+    const modelErrorDetail =
+      "Could not apply and verify the requested model. Check the profile and model selection.";
+    const customDetail = "Process exited with code 1";
+
+    // Simulate reload: snapshot + replayed persisted status events via reduceWorkspace.
+    let ws = initialWorkspace;
+    ws = reduceWorkspace(ws, {
+      type: "snapshot",
+      sessions: [draftSession],
+      projects: [],
+    });
+    ws = reduceWorkspace(ws, {
+      type: "event",
+      envelope: {
+        seq: 1,
+        sessionId: draftSession.id,
+        ts: "2027-01-01T11:47:01.000Z",
+        event: { kind: "status", status: "error", detail: modelErrorDetail },
+      },
+    });
+    ws = reduceWorkspace(ws, {
+      type: "event",
+      envelope: {
+        seq: 2,
+        sessionId: draftSession.id,
+        ts: "2027-01-01T11:47:02.000Z",
+        event: { kind: "status", status: "idle", detail: customDetail },
+      },
+    });
+
+    const replayedEvents = ws.timelines.get(draftSession.id) ?? [];
+    const vm = deriveSessionViewModel(draftSession, replayedEvents, {
+      agentNames: new Map([["claude", "Claude Code"]]),
+    });
+
+    setUiLocale("en");
+    const enHtml = renderToStaticMarkup(
+      <HistoryView
+        sessions={[vm]}
+        runs={[]}
+        timelines={ws.timelines}
+        initialSessionId={draftSession.id}
+      />,
+    );
+    expect(enHtml).toContain('data-history-event-kind="status_notice"');
+    expect(enHtml).toContain(modelErrorDetail);
+    expect(enHtml).toContain(customDetail);
+    expect(formatHistoryStatusDetail("quota", STRINGS_EN)).toBe("Quota exhausted");
+
+    setUiLocale("zh");
+    const zhHtml = renderToStaticMarkup(
+      <HistoryView
+        sessions={[vm]}
+        runs={[]}
+        timelines={ws.timelines}
+        initialSessionId={draftSession.id}
+      />,
+    );
+    expect(zhHtml).toContain(STRINGS_ZH.serverMessages.modelRejected);
+    expect(zhHtml).toContain(customDetail);
+    expect(formatHistoryStatusDetail("quota", STRINGS_ZH)).toBe("额度已用尽");
+  });
+
+  it("5.3: removes internal names M8, M1–M7, and ?demo=m8 from all person-visible strings in both languages", () => {
+    for (const [locale, catalog] of [
+      ["en", STRINGS_EN],
+      ["zh", STRINGS_ZH],
+    ] as const) {
+      for (const { path, text } of collectStrings(catalog)) {
+        expect(/\bM[0-9]\b|M1[–-]M7|\?demo=m8/u.test(text), `${locale}.${path} leaked internal name: ${text}`).toBe(
+          false,
+        );
+      }
+    }
+
+    for (const locale of ["en", "zh"] as const) {
+      setUiLocale(locale);
+      const authHtml = renderToStaticMarkup(<SignInScreen onOpenDemo={() => {}} />);
+      expect(authHtml).not.toContain("M8");
+      expect(authHtml).not.toContain("?demo=m8");
+      expect(authHtml).toContain(STRINGS.shell.openDemoPreview);
+
+      const historyHtml = renderToStaticMarkup(
+        <HistoryView sessions={[]} runs={[]} timelines={new Map()} />,
+      );
+      expect(historyHtml).not.toContain("M1–M7");
+      expect(historyHtml).not.toContain("M8");
+      expect(historyHtml).toContain(STRINGS.settings.historyNotice);
+    }
+
+    expect(STRINGS_EN.settings.historyNotice).toContain("Board drafts");
+    expect(STRINGS_ZH.settings.historyNotice).toContain("看板起草");
+  });
+
+  it("5.4: renders History status badges, event labels, run badges, and Draft board title in Chinese", () => {
+    const draftSession: SessionInfo = {
+      id: "sess-draft-zh",
+      projectId: "proj-1",
+      profileId: "default:claude",
+      agentId: "claude",
+      title: "Draft board",
+      cwd: "/repo",
+      status: "error",
+      createdAt: "2027-01-01T11:47:00.000Z",
+    };
+    const events: AgentEvent[] = [
+      { kind: "status", status: "error", detail: "Could not apply and verify the requested model. Check the profile and model selection." },
+      { kind: "tool_call", toolCallId: "t-1", title: "get_board", status: "completed" },
+      { kind: "agent_message", messageId: "m-1", text: "Checked repo.", final: true },
+      { kind: "turn_end", stopReason: "end_turn" },
+    ];
+    // Derive in English first, then switch to Chinese to verify HistoryView renders live locale.
+    setUiLocale("en");
+    const vm = deriveSessionViewModel(draftSession, events, {
+      agentNames: new Map([["claude", "Claude Code"]]),
+    });
+
+    setUiLocale("zh");
+    expect(formatHistorySessionTitle("Draft board")).toBe("起草看板");
+    expect(formatHistorySessionTitle("Project coordinator")).toBe("项目主 Agent");
+    expect(formatHistorySessionTitle("   ")).toBe("未命名会话");
+    expect(formatHistorySessionTitle("Custom title")).toBe("Custom title");
+
+    expect(getStatusBadge("starting").label).toBe("正在启动");
+    expect(getStatusBadge("idle").label).toBe("空闲");
+    expect(getStatusBadge("running").label).toBe("运行中");
+    expect(getStatusBadge("awaiting_approval").label).toBe("等待审批");
+    expect(getStatusBadge("error").label).toBe("错误");
+    expect(getStatusBadge("error", "quota").label).toBe("额度已用尽");
+    expect(getStatusBadge("closed").label).toBe("已关闭");
+    expect(getStatusBadge("interrupted").label).toBe("已中断");
+
+    expect(getRunStatusBadge("running").label).toBe("运行中");
+    expect(getRunStatusBadge("done").label).toBe("已完成");
+    expect(getRunStatusBadge("error").label).toBe("错误");
+    expect(getRunStatusBadge("cancelled").label).toBe("已取消");
+
+    const html = renderToStaticMarkup(
+      <HistoryView
+        sessions={[vm]}
+        runs={[]}
+        timelines={new Map([[draftSession.id, events]])}
+        initialSessionId={draftSession.id}
+      />,
+    );
+
+    expect(html).toContain(">起草看板<");
+    expect(html).not.toContain(">Draft board<");
+    expect(html).toContain(">错误<");
+    expect(html).not.toContain(">Error<");
+    expect(html).toContain(">状态提示<");
+    expect(html).not.toContain(">status notice<");
+    expect(html).toContain(">工具调用<");
+    expect(html).not.toContain(">tool call<");
+    expect(html).toContain(">Agent 消息<");
+    expect(html).not.toContain(">agent message<");
+    expect(html).toContain(">回合结束<");
+    expect(html).not.toContain(">turn end<");
+
+    // All newly added Chinese History strings stay free of 说.
+    const newZhHistoryTexts = [
+      STRINGS_ZH.shell.openDemoPreview,
+      STRINGS_ZH.shell.m8BackendUnavailableTitle,
+      STRINGS_ZH.shell.m8BackendUnavailableBody,
+      STRINGS_ZH.settings.historyNotice,
+      STRINGS_ZH.settings.legacySessionsTitle,
+      STRINGS_ZH.settings.noLegacySessions,
+      STRINGS_ZH.settings.historyEventAgentMessage,
+      STRINGS_ZH.settings.historyEventAgentThought,
+      STRINGS_ZH.settings.historyEventToolCall,
+      STRINGS_ZH.settings.historyEventApproval,
+      STRINGS_ZH.settings.historyEventTurnEnd,
+      STRINGS_ZH.settings.historyEventStatusNotice,
+      STRINGS_ZH.settings.historyEventPlan,
+      STRINGS_ZH.settings.historyEventSubagent,
+      STRINGS_ZH.settings.historyEventError,
+      STRINGS_ZH.settings.historySessionTitleCoordinator,
+      STRINGS_ZH.settings.historySessionTitleUntitled,
+      ...Object.values(STRINGS_ZH.settings.historyStatusBadges),
+      ...Object.values(STRINGS_ZH.settings.historyRunStatusBadges),
+    ];
+    for (const text of newZhHistoryTexts) {
+      expect(text.includes("说"), `Unexpected 说 in: ${text}`).toBe(false);
+    }
   });
 });
