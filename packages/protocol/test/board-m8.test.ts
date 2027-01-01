@@ -37,6 +37,61 @@ const rects = (scene: BoardScene) => ({
 const feature = (scene: BoardScene, id: string) => scene.map.features.find(({ featureId }) => featureId === id)!;
 const detail = (scene: BoardScene, id: string) => scene.rail.features.find(({ featureId }) => featureId === id)!;
 
+test("a Task that names features works on and builds only those, and the rest is also touched", async () => {
+  const facts = await view();
+  const ready = (await snapshot()).workItems.find(item => item.state === "ready")!;
+  const worker = (await snapshot()).workItems.find(item => item.state === "working")!;
+  const [move, save, draft] = facts.features.map(feature => feature.id);
+  const first = workItemSchema.parse({ ...worker, id: "first", number: 1, featureIds: [move, save] });
+  const second = workItemSchema.parse({ ...worker, id: "second", number: 2, featureIds: [draft], state: "waiting",
+    wait: { reason: "dependency", detail: "waits", owner: { kind: "server" }, since: worker.updatedAt, nextCheckAt: worker.updatedAt },
+    dependsOn: ["first"] });
+  const scene = (items: unknown[], tasks: [string, BoardM8TaskContext][]) => {
+    const full = compileBoardScene(facts, { m8: { revision: 1, cards: [], includeWorkStatus: true,
+      workItems: items.map(item => workItemSchema.parse(item)), tasks: new Map(tasks) } });
+    expect(boardSceneSchema.parse(full)).toEqual(full);
+    return full.m8!;
+  };
+
+  const running = scene([first, second], [["first", { executing: true, observedFeatureIds: [draft, move] }]]);
+  expect(running.working?.map(ref => ref.featureId)).toEqual([move, save]);
+  expect(running.filterFeatureIds?.working).toEqual([move, save]);
+  expect(running.filterFeatureIds?.planned).toContain(draft);
+  expect(running.alsoTouched).toEqual([{ workItemId: "first", featureIds: [draft] }]);
+
+  const failed = scene([{ ...first, state: "failed" }], [["first", { observedFeatureIds: [draft] }]]);
+  expect(failed.filterFeatureIds?.problems).not.toContain(draft);
+  expect(failed.alsoTouched).toEqual([{ workItemId: "first", featureIds: [draft] }]);
+
+  const landed = (id: string, number: number, featureIds: string[], landedAt: string) => ({ ...ready, id, number, featureIds,
+    state: "landed", landedAt });
+  const built = { touchedFeatureIds: [move, save], mergedFeatureIds: [move, save] };
+  const merged = scene([
+    landed("comments", 1, [save], "2026-12-30T10:00:00.000Z"), landed("unnamed", 2, [], "2026-12-30T09:00:00.000Z"),
+  ], [["comments", built], ["unnamed", built]]);
+  expect(merged.mergedTasks?.map(task => [task.number, task.mergedAt])).toEqual([
+    [1, "2026-12-30T10:00:00.000Z"], [2, "2026-12-30T09:00:00.000Z"],
+  ]);
+  expect(merged.merged?.map(ref => [ref.featureId, ref.task.number])).toEqual([[save, 1], [move, 2], [save, 2]]);
+  expect(merged.touched?.map(ref => [ref.featureId, ref.task.number, ref.task.mergedAt])).toEqual([
+    [move, 1, "2026-12-30T10:00:00.000Z"],
+  ]);
+  expect(merged.alsoTouched).toEqual([{ workItemId: "comments", featureIds: [move] }]);
+});
+
+test("a running Task that only names deferred features stays listed", async () => {
+  const facts = await view();
+  const worker = (await snapshot()).workItems.find(item => item.state === "working")!;
+  const [move, save] = facts.features;
+  save.scope = { state: "deferred" };
+  const item = workItemSchema.parse({ ...worker, featureIds: [save.id] });
+  const { m8 } = compileBoardScene(facts, { m8: { revision: 1, cards: [], includeWorkStatus: true, workItems: [item],
+    tasks: new Map([[item.id, { observedFeatureIds: [move.id] }]]) } });
+  expect(m8?.working).toEqual([]);
+  expect(m8?.withoutFeature?.map(task => task.workItemId)).toEqual([item.id]);
+  expect(m8?.alsoTouched).toEqual([{ workItemId: item.id, featureIds: [move.id] }]);
+});
+
 test("M8 golden is byte-identical and schema-valid", async () => {
   const scene = compileBoardScene(await view(), { m8: await snapshot() });
   expect(JSON.stringify(scene, null, 2) + "\n").toBe(await fixtureFile("m8", "scene").text());
@@ -48,7 +103,7 @@ test("work status links executing and paused Tasks to scope, and landed Tasks on
   const snap = await snapshot();
   const ready = snap.workItems.find(item => item.state === "ready")!;
   const worker = snap.workItems.find(item => item.state === "working")!;
-  const landed = { ...ready, state: "landed", landedAt: ready.updatedAt };
+  const landed = { ...ready, featureIds: [], state: "landed", landedAt: ready.updatedAt };
   const tasks = new Map(snap.tasks);
   tasks.set(worker.id, { executing: true, observedFeatureIds: ["move", "save", "save", "gone"] });
   tasks.set("review", { executing: false });
@@ -73,7 +128,6 @@ test("work status links executing and paused Tasks to scope, and landed Tasks on
   expect(compileBoardSceneM8(compileBoardScene(facts), m8)).toEqual(section);
   expect(section.working).toMatchObject([
     { featureId: "move", task: { workItemId: worker.id }, declared: true, observed: true, executing: true },
-    { featureId: "save", task: { workItemId: worker.id }, declared: false, observed: true, executing: true },
     { featureId: "draft", task: { workItemId: "review" }, declared: true, observed: false, executing: false },
     { featureId: "draft", task: { workItemId: "landing" }, declared: true, observed: false, executing: true },
     { featureId: "move", task: { workItemId: "stalled" }, executing: false },
@@ -81,7 +135,10 @@ test("work status links executing and paused Tasks to scope, and landed Tasks on
   expect(section.merged).toMatchObject([{
     featureId: "move", task: { workItemId: "landed", number: 12, title: ready.title, openIntent: { code: "open_task" } },
   }]);
-  expect(section.filterCounts).toEqual({ working: 3, planned: 2, merged: 1, problems: 3, verified: 0 });
+  // The worker names "move", so "save" is only something it also touched.
+  expect(section.alsoTouched).toContainEqual({ workItemId: worker.id, featureIds: ["save"] });
+  expect(section.filterFeatureIds?.working).toEqual(["move", "draft"]);
+  expect(section.filterCounts).toEqual({ working: 2, planned: 2, merged: 1, problems: 3, verified: 0 });
 });
 
 test("filter counts include overlapping evidence and outstanding overrides, excluding stale and unfalsified", async () => {
@@ -426,6 +483,7 @@ test("a landed stub is Touched, partial wins over tests, complete needs the righ
   const ready = (await snapshot()).workItems.find(item => item.state === "ready")!;
   const landed = workItemSchema.parse({ ...ready, state: "landed", landedAt: ready.updatedAt });
   const [stub, partial, complete, test, deferred] = facts.features;
+  landed.featureIds = facts.features.map(feature => feature.id);
   partial.scope = { state: "partial" };
   complete.scope = { state: "complete", candidateSha: ready.candidateSha };
   deferred.scope = { state: "deferred" };
