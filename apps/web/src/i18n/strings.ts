@@ -157,6 +157,11 @@ export const STRINGS_EN = {
       rearrange: "Re-arrange",
       askAgent: "Ask an agent",
     },
+    composer: {
+      placeholder: "Message coordinator… (#n for a Task)",
+      sentToCoordinator: "Sent to coordinator",
+      sentToTask: (taskNumber: number) => `Sent to #${taskNumber}`,
+    },
     counts: {
       failed: "Failed",
       stale: "Stale",
@@ -1694,6 +1699,11 @@ export const STRINGS_ZH: StringsCatalog = {
       draftBoard: "起草看板",
       rearrange: "重新排列",
       askAgent: "询问 Agent",
+    },
+    composer: {
+      placeholder: "向主 Agent 发消息…（#n 发给任务）",
+      sentToCoordinator: "已发给主 Agent",
+      sentToTask: (taskNumber: number) => `已发给 #${taskNumber}`,
     },
     counts: {
       failed: "失败",

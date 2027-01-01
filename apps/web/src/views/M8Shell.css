@@ -4856,3 +4856,65 @@
     min-height: 0;
   }
 }
+
+/* Board composer: calm single line until focused or carrying a draft/anchors */
+.board-view.is-no-board .board-empty {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.board-composer-dock {
+  flex-shrink: 0;
+  padding: 6px 12px;
+  gap: 5px;
+  max-height: 45%;
+  overflow-y: auto;
+}
+
+.board-composer-dock .m8-composer-box,
+.board-composer-dock .m8-composer-anchors,
+.board-composer-dock .m8-coordinator-required-banner,
+.board-composer-dock .m8-yes-nudge,
+.board-composer-dock .m8-closed-task-offer,
+.board-composer-dock .m8-composer-error,
+.board-composer-dock .m8-dest-chip,
+.board-composer-dock .board-composer-status {
+  width: min(860px, 100%);
+  margin: 0 auto;
+}
+
+.board-composer-dock[data-expanded="false"] .m8-composer-box {
+  align-items: center;
+}
+
+.board-composer-dock[data-expanded="false"] .prompt-input {
+  min-height: 30px;
+  height: 30px;
+  max-height: 30px;
+  padding: 4px 8px;
+  resize: none;
+  overflow: hidden;
+  line-height: 1.4;
+}
+
+.board-composer-dock[data-expanded="true"] .prompt-input {
+  min-height: 46px;
+  max-height: 96px;
+  resize: vertical;
+}
+
+.board-composer-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+@media (max-width: 520px) {
+  .board-composer-dock {
+    padding: 6px 8px;
+  }
+}

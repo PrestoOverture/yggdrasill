@@ -739,7 +739,11 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       "empty-repo",
       projectSettingsSchema.parse({
         projectId: "empty-repo",
-        coordinatorProfileId: boardOptions.draft ? "default:codex" : null,
+        coordinatorProfileId: boardOptions.draft
+          ? "default:codex"
+          : boardOptions.empty
+            ? "default:claude"
+            : null,
         ...(boardOptions.draft
           ? {
               agents: {
@@ -749,7 +753,16 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
                 },
               },
             }
-          : {}),
+          : boardOptions.empty
+            ? {
+                agents: {
+                  orchestration: {
+                    coordinator: { profileId: "default:claude", model: "claude-opus-4-6" },
+                    workers: [{ profileId: "default:codex", model: "gpt-5.4" }],
+                  },
+                },
+              }
+            : {}),
         instructions: "",
         decisions: "",
         maxConcurrentTasks: 2,
@@ -757,6 +770,32 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       }),
     ],
   ]);
+
+  const emptyCoordinator: ProjectCoordinator | null = boardOptions.empty
+    ? boardOptions.empty === "working"
+      ? {
+          profileId: "default:claude",
+          model: "claude-opus-4-6",
+          sessionId: "coordinator-empty",
+          status: "running",
+          activeTurnId: "turn-empty-1",
+          activity: { kind: "thinking" },
+        }
+      : boardOptions.empty === "error"
+        ? {
+            profileId: "default:claude",
+            model: "claude-opus-4-6",
+            sessionId: null,
+            status: "error",
+            detail: DEMO_REFUSED_MODEL,
+          }
+        : {
+            profileId: "default:claude",
+            model: "claude-opus-4-6",
+            sessionId: "coordinator-empty",
+            status: "idle",
+          }
+    : null;
 
   const conversationsByProject = new Map<string, ProjectConversation>([
     [
@@ -784,7 +823,8 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       "empty-repo",
       projectConversationSchema.parse({
         projectId: "empty-repo",
-        coordinator: null,
+        coordinator: emptyCoordinator,
+        ...(boardOptions.empty === "error" ? { waitingMessageIds: ["empty-msg-1"] } : {}),
       }),
     ],
   ]);
@@ -3703,9 +3743,55 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
     seq: index + 1,
   }));
 
+  const emptyEntries: ConversationEntry[] =
+    boardOptions.empty === "question"
+      ? [
+          {
+            id: "empty-msg-1",
+            projectId: "empty-repo",
+            seq: 1,
+            createdAt: "2026-12-03T09:05:00.000Z",
+            kind: "message",
+            message: {
+              role: "user",
+              text: "Build a read-later app with link saving, read toggle, and search.",
+              anchors: [],
+            },
+          },
+          {
+            id: "empty-card-question",
+            projectId: "empty-repo",
+            seq: 2,
+            createdAt: "2026-12-03T09:06:00.000Z",
+            kind: "card",
+            card: {
+              kind: "question",
+              sessionId: "coordinator-empty",
+              text: "Plan: Node + SQLite single-page app with link saving, read filter, and search. Start with this?",
+              resolution: null,
+            },
+          },
+        ]
+      : boardOptions.empty === "working" || boardOptions.empty === "error"
+        ? [
+            {
+              id: "empty-msg-1",
+              projectId: "empty-repo",
+              seq: 1,
+              createdAt: "2026-12-03T09:05:00.000Z",
+              kind: "message",
+              message: {
+                role: "user",
+                text: "Build a read-later app with link saving, read toggle, and search.",
+                anchors: [],
+              },
+            },
+          ]
+        : [];
+
   const entriesByProject = new Map<string, ConversationEntry[]>([
     ["records", normalizedSeedEntries],
-    ["empty-repo", []],
+    ["empty-repo", emptyEntries],
   ]);
 
   const taskMessagesByTaskId = new Map<string, WorkItemMessage[]>([

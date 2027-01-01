@@ -166,8 +166,13 @@ import { ConcernIcon, ConcernMarker, SampleDotGlyph, SampleTooltipContent, Statu
 import type { TaskPanelTab } from "./ConversationCardView.js";
 import { BoardTreeList } from "./BoardTreeList.js";
 import { BranchNode, FeatureNode } from "./BoardTreeNodes.js";
+import { ConversationComposer } from "./ConversationComposer.js";
 import { useUiLocale } from "./LanguageSwitcher.js";
 import { MoveFeatureDialog } from "./MoveFeatureDialog.js";
+import type { DraftStore } from "../state/draft-store.js";
+import type { ComposerAnchorChip } from "../state/m8-anchors.js";
+import type { SendConversationMessageFn } from "../state/m8-cards.js";
+import type { ConnectionStatus } from "../state/reconnect.js";
 
 export { FeatureNode };
 
@@ -214,6 +219,13 @@ type BoardViewProps = {
   coordinatorStarts?: CoordinatorStartStore;
   conversation?: ProjectConversation | null;
   onOpenAgentSettings?: () => void;
+  draftStore?: DraftStore;
+  composerAnchors?: readonly ComposerAnchorChip[];
+  composerFocusNonce?: number;
+  connectionStatus?: ConnectionStatus;
+  isDemoMode?: boolean;
+  onSendMessage?: SendConversationMessageFn;
+  onRemoveAnchor?: (anchor: { featureId: string; sampleId?: string }) => void;
 };
 
 type SceneLoadState =
@@ -1807,6 +1819,13 @@ export function BoardView({
   coordinatorStarts,
   conversation,
   onOpenAgentSettings,
+  draftStore,
+  composerAnchors = [],
+  composerFocusNonce = 0,
+  connectionStatus = "Connected",
+  isDemoMode = false,
+  onSendMessage,
+  onRemoveAnchor,
 }: BoardViewProps) {
   const [sceneState, setSceneState] = useState<SceneLoadState>({ kind: "idle" });
   const [sampleState, setSampleState] = useState<SampleLoadState>({ kind: "idle" });
@@ -2773,46 +2792,78 @@ export function BoardView({
     );
   }
 
+  const boardComposer = onSendMessage && project ? (
+    <ConversationComposer
+      key={`board-composer:${project.id}`}
+      variant="board"
+      conversation={conversation ?? null}
+      effectiveCoordinator={effectiveCoordinator}
+      entries={conversationEntries}
+      pendingDecisions={pendingDecisions}
+      workItems={workItems ?? []}
+      composerAnchors={composerAnchors}
+      connectionStatus={connectionStatus}
+      isDemoMode={isDemoMode}
+      onOpenAgentSettings={onOpenAgentSettings}
+      coordinatorStarts={coordinatorStarts}
+      onSendMessage={onSendMessage}
+      onRemoveAnchor={onRemoveAnchor ?? (() => {})}
+      onJumpToApprovalCard={onShowApproval}
+      draftStore={draftStore}
+      draftProjectId={project.id}
+      focusNonce={composerFocusNonce}
+    />
+  ) : null;
+
   if (sceneState.kind === "loading" || sceneState.kind === "idle") {
     return (
-      <section className="board-empty" aria-label={STRINGS.shell.modes.board}>
-        <div className="board-empty-card">
-          <h2>{STRINGS.board.empty.loadingTitle}</h2>
-          <p>{STRINGS.board.empty.loadingBody(project.name)}</p>
+      <section className="board-view is-no-board" aria-label={STRINGS.shell.modes.board}>
+        <div className="board-empty">
+          <div className="board-empty-card">
+            <h2>{STRINGS.board.empty.loadingTitle}</h2>
+            <p>{STRINGS.board.empty.loadingBody(project.name)}</p>
+          </div>
         </div>
+        {boardComposer}
       </section>
     );
   }
 
   if (sceneState.kind === "not_found") {
     return (
-      <BoardNotFoundState
-        project={project}
-        draft={draftVm}
-        draftBusy={isDraftStarting}
-        onDraftBoard={() => void handleStartDraft()}
-        onOpenAgentSettings={onOpenAgentSettings}
-        onJumpToSession={onJumpToSession}
-        onDismissDraft={handleDismissDraftBanner}
-        onRefresh={() => void fetchScene(project.id, true)}
-      />
+      <section className="board-view is-no-board" aria-label={`Board for ${project.name}`}>
+        <BoardNotFoundState
+          project={project}
+          draft={draftVm}
+          draftBusy={isDraftStarting}
+          onDraftBoard={() => void handleStartDraft()}
+          onOpenAgentSettings={onOpenAgentSettings}
+          onJumpToSession={onJumpToSession}
+          onDismissDraft={handleDismissDraftBanner}
+          onRefresh={() => void fetchScene(project.id, true)}
+        />
+        {boardComposer}
+      </section>
     );
   }
 
   if (sceneState.kind === "error" || !scene || !headerVm || !hudVm || !l0RailVm || !trunkNodeVm) {
     return (
-      <section className="board-empty" aria-label={STRINGS.shell.modes.board}>
-        <div className="board-empty-card">
-          <h2>{STRINGS.board.empty.loadErrorTitle}</h2>
-          <p>{sceneState.kind === "error" ? sceneState.message : STRINGS.board.empty.unknownError}</p>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => void fetchScene(project.id, true)}
-          >
-            {STRINGS.shell.retry}
-          </button>
+      <section className="board-view is-no-board" aria-label={STRINGS.shell.modes.board}>
+        <div className="board-empty">
+          <div className="board-empty-card">
+            <h2>{STRINGS.board.empty.loadErrorTitle}</h2>
+            <p>{sceneState.kind === "error" ? sceneState.message : STRINGS.board.empty.unknownError}</p>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => void fetchScene(project.id, true)}
+            >
+              {STRINGS.shell.retry}
+            </button>
+          </div>
         </div>
+        {boardComposer}
       </section>
     );
   }
@@ -3770,6 +3821,8 @@ export function BoardView({
           </TaskConfirmationsContext.Provider>
         </aside>
       </div>
+
+      {boardComposer}
 
       {moveDialogTarget && moveFeature?.moveIntent && (
         <MoveFeatureDialog

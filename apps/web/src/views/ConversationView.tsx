@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   AgentChoice,
   BoardScene,
@@ -9,7 +9,6 @@ import type {
   Profile,
   PublicProfile,
   ProjectConversation,
-  SendConversationMessageRequest,
   StopCoordinatorTurnResponse,
   WorkItem,
   WorkItemDetailResponse,
@@ -25,20 +24,11 @@ import {
   type ComposerAnchorChip,
 } from "../state/m8-anchors.js";
 import {
-  applyComposerSubmitResult,
-  deriveComposerDestinationChip,
-  executeComposerSubmit,
   executeStopCoordinatorTurn,
   getLatestLandedSeqByWorkItem,
   getReassignOptions,
-  keepEditingClosedTaskOffer,
   resolveReassignSelection,
-  setComposerRouteOverride,
   toReassignRouteTarget,
-  updateComposerDraft,
-  type ClosedTaskFallbackOffer,
-  type ComposerDestinationChip,
-  type ComposerDraftState,
   type ReassignRouteTarget,
   type SendConversationMessageFn,
 } from "../state/m8-cards.js";
@@ -61,10 +51,7 @@ import {
 import { reviewLimitText } from "../state/review-limit.js";
 import { useUiLocale } from "./LanguageSwitcher.js";
 import { derivePendingDecisionsFromEntries } from "../state/m8-store.js";
-import {
-  describeCoordinatorInactiveState,
-  type CoordinatorAgentInfo,
-} from "../state/m8-coordinator.js";
+import type { CoordinatorAgentInfo } from "../state/m8-coordinator.js";
 import {
   isConnectionDisconnected,
   type ConnectionStatus,
@@ -87,160 +74,14 @@ import type { DraftStore } from "../state/draft-store.js";
 import { readyLines } from "../state/waiting.js";
 import { ReadyTaskLines } from "./ReadyTaskLines.js";
 import { ConfirmChangedCoordinator, useCoordinatorConfirm } from "./ConfirmChangedCoordinator.js";
+import {
+  ClosedTaskOfferBanner,
+  ComposerDestinationChipBar,
+  ComposerErrorBanner,
+  ConversationComposer,
+} from "./ConversationComposer.js";
 
-export function ClosedTaskOfferBanner({
-  offer,
-  sending,
-  onSendToCoordinator,
-  onKeepEditing,
-}: {
-  offer: ClosedTaskFallbackOffer;
-  sending: boolean;
-  onSendToCoordinator: () => void;
-  onKeepEditing: () => void;
-}) {
-  return (
-    <div
-      className="m8-closed-task-offer"
-      role="alert"
-      data-closed-task-number={offer.taskNumber}
-      data-offer-source={offer.source}
-      {...(offer.taskState ? { "data-closed-task-state": offer.taskState } : {})}
-    >
-      <div className="m8-closed-task-offer-copy">
-        <strong>{STRINGS.conversation.closedTaskOfferTitle(offer.taskNumber, offer.taskTitle)}</strong>
-        <p>
-          {offer.reason} {STRINGS.conversation.closedTaskOfferHint}
-        </p>
-      </div>
-      <div className="m8-closed-task-offer-actions">
-        <button
-          type="button"
-          className="btn btn-sm btn-primary"
-          disabled={sending}
-          onClick={onSendToCoordinator}
-        >
-          {sending ? STRINGS.conversation.sending : STRINGS.conversation.sendToCoordinatorInstead}
-        </button>
-        <button
-          type="button"
-          className="btn btn-sm btn-subtle"
-          disabled={sending}
-          onClick={onKeepEditing}
-        >
-          {STRINGS.conversation.keepEditing}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-export function ComposerErrorBanner({
-  message,
-  canRetry,
-  sending,
-  onRetry,
-  onDismiss,
-}: {
-  message: string;
-  canRetry: boolean;
-  sending: boolean;
-  onRetry?: () => void;
-  onDismiss: () => void;
-}) {
-  return (
-    <div className="inline-error m8-composer-error" role="alert">
-      <span className="m8-composer-error-text">{message}</span>
-      <div className="m8-composer-error-actions">
-        {canRetry && onRetry && (
-          <button
-            type="button"
-            className="btn btn-sm btn-subtle"
-            disabled={sending}
-            onClick={onRetry}
-          >
-            {STRINGS.conversation.retrySend}
-          </button>
-        )}
-        <button
-          type="button"
-          className="btn-icon"
-          onClick={onDismiss}
-          aria-label="Dismiss error"
-        >
-          ×
-        </button>
-      </div>
-    </div>
-  );
-}
-
-export function ComposerDestinationChipBar({
-  chip,
-  disabled = false,
-  onSendToCoordinator,
-  onRouteToTask,
-}: {
-  chip: ComposerDestinationChip;
-  disabled?: boolean;
-  onSendToCoordinator: () => void;
-  onRouteToTask: () => void;
-}) {
-  if (chip.mode === "coordinator") {
-    return (
-      <div
-        className="m8-dest-chip is-coordinator"
-        role="status"
-        data-dest-chip="true"
-        data-dest-mode="coordinator"
-        data-dest-task-number={chip.taskNumber}
-      >
-        <span className="m8-dest-chip-label">{chip.label}</span>
-        <button
-          type="button"
-          className="btn btn-xs btn-subtle m8-dest-chip-toggle"
-          data-action="route-to-task"
-          disabled={disabled}
-          onClick={onRouteToTask}
-        >
-          {STRINGS.conversation.destinationRouteToTask(chip.taskNumber)}
-        </button>
-      </div>
-    );
-  }
-
-  return (
-    <div
-      className={`m8-dest-chip ${chip.warnsReadyReset ? "is-warning" : ""} ${
-        !chip.exists ? "is-missing" : ""
-      }`}
-      role="status"
-      data-dest-chip="true"
-      data-dest-mode="task"
-      data-dest-task-number={chip.taskNumber}
-      data-dest-exists={chip.exists ? "true" : "false"}
-      data-dest-warns-reset={chip.warnsReadyReset ? "true" : undefined}
-    >
-      <div className="m8-dest-chip-main">
-        <span className="m8-dest-chip-label">{chip.label}</span>
-        {chip.warning && (
-          <span className="m8-dest-chip-warning" data-dest-warning="true">
-            {chip.warning}
-          </span>
-        )}
-      </div>
-      <button
-        type="button"
-        className="btn btn-xs btn-subtle m8-dest-chip-toggle"
-        data-action="send-to-coordinator"
-        disabled={disabled}
-        onClick={onSendToCoordinator}
-      >
-        {STRINGS.conversation.destinationToCoordinator}
-      </button>
-    </div>
-  );
-}
+export { ClosedTaskOfferBanner, ComposerDestinationChipBar, ComposerErrorBanner };
 
 function RoutedChipInline({
   chip,
@@ -397,18 +238,6 @@ function StoppedNote() {
   return <div className="m8-msg-stopped" data-message-stopped="true">{STRINGS.conversation.stoppedMessage}</div>;
 }
 
-const subscribeNothing = () => () => {};
-
-const INITIAL_COMPOSER_STATE: ComposerDraftState = {
-  draft: "",
-  routeOverride: null,
-  sendError: null,
-  sendErrorCanRetry: false,
-  coordinatorRequired: false,
-  pendingYesNudge: null,
-  pendingClosedTaskOffer: null,
-};
-
 type ConversationViewProps = {
   conversation: ProjectConversation | null;
   effectiveCoordinator?: AgentChoice | null;
@@ -490,35 +319,6 @@ export function ConversationView({
   draftProjectId,
   now = Date.now,
 }: ConversationViewProps) {
-  const kept = draftStore && draftProjectId ? { store: draftStore, projectId: draftProjectId } : null;
-  const [composer, setComposer] = useState<ComposerDraftState>(() => {
-    const draft = kept?.store.get(kept.projectId);
-    return {
-      ...INITIAL_COMPOSER_STATE,
-      draft: draft?.text || initialDraft,
-      routeOverride: draft?.routeOverride ?? initialRouteOverride,
-      coordinatorRequired: initialCoordinatorRequired,
-    };
-  });
-  // A send that outlived a project switch: its outcome shows up here.
-  const sendingKept = useSyncExternalStore(
-    draftStore?.subscribe ?? subscribeNothing,
-    () => Boolean(kept?.store.isSending(kept.projectId)),
-    () => false,
-  );
-  const keptText = useSyncExternalStore(
-    draftStore?.subscribe ?? subscribeNothing,
-    () => (kept ? kept.store.get(kept.projectId).text : null),
-    () => null,
-  );
-  useEffect(() => {
-    if (keptText !== null) setComposer(prev => (prev.draft === keptText ? prev : { ...prev, draft: keptText }));
-  }, [keptText]);
-  // A message that arrived while the page was reloading must not come back.
-  useEffect(() => {
-    kept?.store.reconcile(kept.projectId, entries);
-  }, [draftStore, draftProjectId, entries]);
-  const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [stopNotice, setStopNotice] = useState<string | null>(null);
   const [stopError, setStopError] = useState<string | null>(null);
@@ -549,15 +349,6 @@ export function ConversationView({
     : "";
 
   useEffect(() => {
-    setComposer(prev => ({
-      ...prev,
-      sendError: null,
-      sendErrorCanRetry: false,
-      coordinatorRequired: false,
-      pendingYesNudge: null,
-      pendingClosedTaskOffer: null,
-      changedRefusal: undefined,
-    }));
     setPendingLandConfirm(null);
     setLandError(null);
     setStopNotice(null);
@@ -565,9 +356,6 @@ export function ConversationView({
     stoppedTurnIdRef.current = null;
   }, [projectId, coordinatorKey]);
 
-  const needsCoordinator = !hasCoordinator || Boolean(composer.coordinatorRequired);
-  const composerConfirm = useCoordinatorConfirm("composer");
-  const confirmingSend = composerConfirm?.confirming ?? false;
   const openAgentSettings = onOpenAgentSettings ?? (() => {});
 
   const workItemsById = useMemo(
@@ -700,16 +488,6 @@ export function ConversationView({
     }
   }, [liveBar.activeTurnId]);
 
-  const destinationChip = useMemo(
-    () =>
-      deriveComposerDestinationChip({
-        draft: composer.draft,
-        workItems,
-        routeOverride: composer.routeOverride ?? null,
-      }),
-    [composer.draft, composer.routeOverride, workItems, uiLocale],
-  );
-
   const decisionsTray = useMemo(
     () =>
       buildDecisionsTrayViewModel({
@@ -720,15 +498,6 @@ export function ConversationView({
   );
 
   const ready = useMemo(() => readyLines(workItems), [workItems, uiLocale]);
-
-  const guardEntries = useMemo(() => {
-    if (pendingDecisions.length === 0) return entries;
-    const byId = new Map(entries.map(entry => [entry.id, entry] as const));
-    for (const dec of pendingDecisions) {
-      if (!byId.has(dec.id)) byId.set(dec.id, dec);
-    }
-    return [...byId.values()].sort((a, b) => a.seq - b.seq);
-  }, [entries, pendingDecisions]);
 
   const visibleLandConfirm = useMemo(() => {
     if (!pendingLandConfirm) return null;
@@ -846,90 +615,6 @@ export function ConversationView({
     }
   }
 
-  async function submitText(
-    text: string,
-    opts: { bypassYesGuard?: boolean; route?: SendConversationMessageRequest["route"] } = {},
-  ) {
-    if (!text || sending || sendingKept || needsCoordinator) return;
-    composerConfirm?.clear();
-    setSending(true);
-    setStopNotice(null);
-    setStopError(null);
-    setComposer(prev => ({ ...prev, sendError: null }));
-    try {
-      const result = await executeComposerSubmit({
-        text,
-        entries: guardEntries,
-        workItems,
-        anchors: composerAnchors,
-        bypassYesGuard: opts.bypassYesGuard,
-        route: opts.route,
-        connectionStatus,
-        onSendMessage: kept
-          ? async (sentText, anchors, options) => {
-              kept.store.beginSend(kept.projectId, sentText, anchors, entries.reduce((seq, e) => Math.max(seq, e.seq), 0));
-              let arrived = false;
-              try {
-                await onSendMessage(sentText, anchors, options);
-                arrived = true;
-              } finally {
-                kept.store.endSend(kept.projectId, arrived);
-              }
-            }
-          : onSendMessage,
-      });
-      setComposer(prev => {
-        const next = applyComposerSubmitResult(prev, result);
-        // What was typed while the message was on its way stays.
-        return result.status === "sent" && kept ? { ...next, draft: kept.store.get(kept.projectId).text } : next;
-      });
-      if (result.status === "coordinator_changed") textareaRef.current?.focus();
-      if (result.status === "point_to_approval") {
-        const firstId = result.pendingApprovalCardIds[0];
-        if (firstId) jumpToCard(firstId);
-      }
-    } finally {
-      setSending(false);
-    }
-  }
-
-  async function handleSubmit(bypassYesGuard = false) {
-    const trimmed = composer.draft.trim();
-    if (!trimmed || sending || sendingKept || confirmingSend || needsCoordinator) return;
-    const route = composer.routeOverride === "coordinator" ? "coordinator" : undefined;
-    await submitText(trimmed, { bypassYesGuard, route });
-  }
-
-  /** Sends what the composer holds now, the way the refused message was sent. */
-  async function handleSendConfirmed() {
-    const refused = composer.changedRefusal;
-    const text = composer.draft.trim();
-    if (!refused) return;
-    const unchanged = text === refused.text;
-    await submitText(text, {
-      route: composer.routeOverride === "coordinator" ? "coordinator" : unchanged ? refused.route : undefined,
-      bypassYesGuard: unchanged && refused.bypassYesGuard,
-    });
-  }
-
-  async function handleSendToCoordinatorInstead() {
-    const offer = composer.pendingClosedTaskOffer;
-    if (!offer || sending) return;
-    await submitText(offer.text, { route: "coordinator" });
-  }
-
-  function handleKeepEditing() {
-    setComposer(keepEditingClosedTaskOffer);
-    textareaRef.current?.focus();
-  }
-
-  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-      event.preventDefault();
-      void handleSubmit(false);
-    }
-  }
-
   const syncErrorBanner = syncError ? (
     <div className="inline-error m8-sync-error-banner" role="alert">
       <span>{syncError}</span>
@@ -940,11 +625,6 @@ export function ConversationView({
       )}
     </div>
   ) : null;
-
-  const activeCoordinator = conversation?.coordinator ?? null;
-  const coordinatorInactive = disconnected
-    ? null
-    : describeCoordinatorInactiveState(activeCoordinator);
 
   return (
     <div
@@ -1272,245 +952,74 @@ export function ConversationView({
         )}
       </div>
 
-      <footer className="m8-composer-dock">
-        <PendingDecisionsTray
-          tray={decisionsTray}
-          disconnected={disconnected}
-          showAll={decisionsTrayShowAll}
-          onShowAllChange={onDecisionsTrayShowAllChange}
-          onOpenTask={workItemId => cardCallbacks.onOpenTask(workItemId, "thread")}
-          onResolveApproval={cardCallbacks.onResolveApproval}
-          onAnswerQuestion={cardCallbacks.onAnswerQuestion}
-          readyLines={ready.length > 0 ? (
-            <ReadyTaskLines
-              items={ready}
-              entries={entries}
+      <ConversationComposer
+        variant="conversation"
+        conversation={conversation}
+        effectiveCoordinator={effectiveCoordinator}
+        entries={entries}
+        pendingDecisions={pendingDecisions}
+        workItems={workItems}
+        composerAnchors={composerAnchors}
+        connectionStatus={connectionStatus}
+        isDemoMode={isDemoMode}
+        initialCoordinatorRequired={initialCoordinatorRequired}
+        initialDraft={initialDraft}
+        initialRouteOverride={initialRouteOverride}
+        onOpenAgentSettings={openAgentSettings}
+        coordinatorStarts={coordinatorStarts}
+        onSendMessage={onSendMessage}
+        onRemoveAnchor={onRemoveAnchor}
+        onJumpToApprovalCard={jumpToCard}
+        draftStore={draftStore}
+        draftProjectId={draftProjectId}
+        textareaRef={textareaRef}
+        onBeforeSend={() => {
+          setStopNotice(null);
+          setStopError(null);
+        }}
+        beforeComposer={
+          <>
+            <PendingDecisionsTray
+              tray={decisionsTray}
               disconnected={disconnected}
-              landBusyTaskId={landBusyTaskId}
-              confirmation={landOrigin === "tray" ? visibleLandConfirm : null}
-              error={landOrigin === "tray" && landError && landErrorTaskId
-                ? { workItemId: landErrorTaskId, message: landError }
-                : null}
-              onOpenTask={id => cardCallbacks.onOpenTask(id, "thread")}
-              onLandClick={wi => void handleLandRowClick(wi, "tray")}
-              onConfirmLand={(confirm, wi) => void handleConfirmRowLand(confirm, wi)}
-              onCancelLand={() => setPendingLandConfirm(null)}
-              onTakeBack={cardCallbacks.onTakeBackMerge}
-            />
-          ) : null}
-        />
-
-        <ConversationLiveBar
-          liveBar={liveBar}
-          stopping={stopping}
-          stopNotice={stopNotice}
-          stopError={stopError}
-          onStop={onStopCoordinatorTurn ? turnId => void handleStopCoordinator(turnId) : undefined}
-          onDismissStopNotice={() => {
-            setStopNotice(null);
-            setStopError(null);
-          }}
-        />
-        {composer.pendingClosedTaskOffer && (
-          <ClosedTaskOfferBanner
-            offer={composer.pendingClosedTaskOffer}
-            sending={sending || confirmingSend}
-            onSendToCoordinator={() => void handleSendToCoordinatorInstead()}
-            onKeepEditing={handleKeepEditing}
-          />
-        )}
-
-        {(() => {
-          const activeNudgeCardId = resolveActivePendingApprovalPointerId(
-            composer.pendingYesNudge?.pendingApprovalCardIds,
-            pendingDecisions,
-          );
-          if (!composer.pendingYesNudge || !activeNudgeCardId) return null;
-          return (
-            <div className="m8-yes-nudge" role="alert">
-              <div className="m8-yes-nudge-copy">
-                <strong>{STRINGS.conversation.yesNudgeTitle}</strong>
-                <p>{STRINGS.conversation.yesNudgeBody}</p>
-              </div>
-              <div className="m8-yes-nudge-actions">
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary"
-                  onClick={() => jumpToCard(activeNudgeCardId)}
-                >
-                  {STRINGS.conversation.jumpToApprovalCard}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-subtle"
-                  onClick={() => void handleSubmit(true)}
-                >
-                  {STRINGS.conversation.sendAsTextAnyway}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-subtle"
-                  onClick={() => setComposer(prev => ({ ...prev, pendingYesNudge: null }))}
-                >
-                  {STRINGS.conversation.dismissNudge}
-                </button>
-              </div>
-            </div>
-          );
-        })()}
-
-        {composer.changedRefusal && !needsCoordinator && (
-          <ConfirmChangedCoordinator
-            requestKey="composer"
-            className="m8-composer-error inline-error"
-            repeat={handleSendConfirmed}
-            onConfirmClick={() => textareaRef.current?.focus()}
-            onOpenAgentSettings={openAgentSettings}
-          />
-        )}
-
-        {composer.sendError && (
-          <ComposerErrorBanner
-            message={composer.sendError}
-            canRetry={Boolean(composer.sendErrorCanRetry && composer.draft.trim())}
-            sending={sending}
-            onRetry={() => void handleSubmit(false)}
-            onDismiss={() =>
-              setComposer(prev => ({ ...prev, sendError: null, sendErrorCanRetry: false }))
-            }
-          />
-        )}
-
-        {composerAnchors.length > 0 && (
-          <div className="m8-composer-anchors" aria-label="Attached Board anchors">
-            {composerAnchors.map(chip => (
-              <span
-                key={`${chip.featureId}:${chip.sampleId ?? ""}`}
-                className="m8-anchor-chip"
-                data-feature-id={chip.featureId}
-                data-sample-id={chip.sampleId}
-                data-board-rev={chip.boardRev}
-              >
-                <span>{chip.label}</span>
-                <span className="m8-anchor-rev">
-                  {STRINGS.conversation.anchorRevPrefix} {chip.boardRev}
-                </span>
-                <button
-                  type="button"
-                  className="m8-anchor-remove"
-                  aria-label={`${STRINGS.conversation.anchorRemoveLabel}: ${chip.label}`}
-                  onClick={() =>
-                    onRemoveAnchor({
-                      featureId: chip.featureId,
-                      ...(chip.sampleId !== undefined ? { sampleId: chip.sampleId } : {}),
-                    })
-                  }
-                >
-                  ×
-                </button>
-              </span>
-            ))}
-          </div>
-        )}
-
-        {(composer.coordinatorRequired || (!hasCoordinator && entries.length > 0)) && (
-          <div
-            className="m8-coordinator-required-banner"
-            role="alert"
-            data-coordinator-required="true"
-          >
-            <span>{STRINGS.agents.noCoordinatorSentence}</span>
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              onClick={openAgentSettings}
-            >
-              {STRINGS.agents.openAgentSettings}
-            </button>
-          </div>
-        )}
-
-        {!needsCoordinator && (
-          <CoordinatorNotice
-            conversation={conversation}
-            placement="note"
-            disconnected={disconnected}
-            store={coordinatorStarts}
-            onOpenAgentSettings={openAgentSettings}
-            focusTarget=".m8-composer-box textarea"
-          >
-            {coordinatorInactive && (
-              <div
-                className="m8-coordinator-inactive-note"
-                role="status"
-                data-coordinator-status={coordinatorInactive.status}
-              >
-                <span
-                  className="m8-tone-dot"
-                  data-tone={coordinatorInactive.tone}
-                  aria-hidden="true"
+              showAll={decisionsTrayShowAll}
+              onShowAllChange={onDecisionsTrayShowAllChange}
+              onOpenTask={workItemId => cardCallbacks.onOpenTask(workItemId, "thread")}
+              onResolveApproval={cardCallbacks.onResolveApproval}
+              onAnswerQuestion={cardCallbacks.onAnswerQuestion}
+              readyLines={ready.length > 0 ? (
+                <ReadyTaskLines
+                  items={ready}
+                  entries={entries}
+                  disconnected={disconnected}
+                  landBusyTaskId={landBusyTaskId}
+                  confirmation={landOrigin === "tray" ? visibleLandConfirm : null}
+                  error={landOrigin === "tray" && landError && landErrorTaskId
+                    ? { workItemId: landErrorTaskId, message: landError }
+                    : null}
+                  onOpenTask={id => cardCallbacks.onOpenTask(id, "thread")}
+                  onLandClick={wi => void handleLandRowClick(wi, "tray")}
+                  onConfirmLand={(confirm, wi) => void handleConfirmRowLand(confirm, wi)}
+                  onCancelLand={() => setPendingLandConfirm(null)}
+                  onTakeBack={cardCallbacks.onTakeBackMerge}
                 />
-                <span>{coordinatorInactive.conversationNotice}</span>
-              </div>
-            )}
-          </CoordinatorNotice>
-        )}
+              ) : null}
+            />
 
-        {destinationChip && !needsCoordinator && (
-          <ComposerDestinationChipBar
-            chip={destinationChip}
-            disabled={sending}
-            onSendToCoordinator={() => {
-              kept?.store.setText(kept.projectId, composer.draft, "coordinator");
-              setComposer(prev => setComposerRouteOverride(prev, "coordinator"));
-              textareaRef.current?.focus();
-            }}
-            onRouteToTask={() => {
-              kept?.store.setText(kept.projectId, composer.draft, null);
-              setComposer(prev => setComposerRouteOverride(prev, null));
-              textareaRef.current?.focus();
-            }}
-          />
-        )}
-
-        <div className={`prompt-box m8-composer-box ${needsCoordinator ? "is-disabled" : ""}`}>
-          <textarea
-            ref={textareaRef}
-            className="prompt-input"
-            rows={2}
-            value={composer.draft}
-            disabled={needsCoordinator}
-            title={needsCoordinator ? STRINGS.agents.composerDisabledReason : undefined}
-            onChange={event => {
-              const nextDraft = event.target.value;
-              const next = updateComposerDraft(composer, nextDraft);
-              kept?.store.setText(kept.projectId, next.draft, next.routeOverride);
-              setComposer(prev => updateComposerDraft(prev, nextDraft));
-            }}
-            onKeyDown={handleKeyDown}
-            placeholder={
-              needsCoordinator
-                ? STRINGS.agents.composerDisabledReason
-                : STRINGS.conversation.composerPlaceholder
-            }
-            aria-label={
-              needsCoordinator
-                ? STRINGS.agents.composerDisabledReason
-                : STRINGS.conversation.composerPlaceholder
-            }
-          />
-          <div className="prompt-actions">
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              disabled={needsCoordinator || sending || sendingKept || confirmingSend || !composer.draft.trim()}
-              onClick={() => void handleSubmit(false)}
-            >
-              {sending || sendingKept ? STRINGS.conversation.sending : STRINGS.conversation.send}
-            </button>
-          </div>
-        </div>
-      </footer>
+            <ConversationLiveBar
+              liveBar={liveBar}
+              stopping={stopping}
+              stopNotice={stopNotice}
+              stopError={stopError}
+              onStop={onStopCoordinatorTurn ? turnId => void handleStopCoordinator(turnId) : undefined}
+              onDismissStopNotice={() => {
+                setStopNotice(null);
+                setStopError(null);
+              }}
+            />
+          </>
+        }
+      />
     </div>
   );
 }

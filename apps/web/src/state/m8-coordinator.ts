@@ -1,8 +1,64 @@
 import type { AgentQuotaError, Profile, ProjectCoordinator, PublicProfile } from "@ygg/protocol";
 import { STRINGS, getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
 import { changedProfileSentence } from "./coordinator-trouble.js";
-import { formatTaskTimestamp } from "./m8-legibility.js";
+import { formatTaskTimestamp, formatToolKindLabel } from "./m8-legibility.js";
 import { deriveProfileChoices, type AgentCatalogEntry, type ProfileChoice } from "./catalog.js";
+
+export type CoordinatorActivityBadge = {
+  status: "starting" | "running" | "awaiting_approval";
+  tone: "active" | "warning";
+  label: string;
+  animated: boolean;
+};
+
+/**
+ * Describes live coordinator work (starting, thinking, tool use, awaiting approval)
+ * in the active UI locale for both the header pill and the Board.
+ * Returns null when idle, inactive, errored, or disconnected.
+ */
+export function describeCoordinatorActivity(
+  coordinator: Pick<ProjectCoordinator, "status" | "activity"> | null | undefined,
+  disconnected = false,
+  locale: UiLocale = getUiLocale(),
+): CoordinatorActivityBadge | null {
+  if (disconnected || !coordinator) return null;
+  const strings = getStrings(locale);
+  if (coordinator.status === "starting") {
+    return {
+      status: "starting",
+      tone: "active",
+      label: strings.coordinatorActivity.starting,
+      animated: true,
+    };
+  }
+  if (coordinator.status === "running") {
+    if (coordinator.activity?.kind === "tool") {
+      const toolLabel =
+        formatToolKindLabel(coordinator.activity.toolKind, strings) ?? strings.toolKinds.other;
+      return {
+        status: "running",
+        tone: "active",
+        label: strings.coordinatorActivity.usingTool(toolLabel),
+        animated: true,
+      };
+    }
+    return {
+      status: "running",
+      tone: "active",
+      label: strings.coordinatorActivity.thinking,
+      animated: true,
+    };
+  }
+  if (coordinator.status === "awaiting_approval") {
+    return {
+      status: "awaiting_approval",
+      tone: "warning",
+      label: strings.coordinatorActivity.awaitingApproval,
+      animated: false,
+    };
+  }
+  return null;
+}
 
 export type CoordinatorInactiveNotice = {
   status: "closed" | "interrupted";

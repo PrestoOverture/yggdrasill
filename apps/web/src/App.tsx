@@ -305,6 +305,7 @@ export function App({
     nonce: number;
   } | null>(null);
   const boardNavNonceRef = useRef(0);
+  const [boardComposerFocusNonce, setBoardComposerFocusNonce] = useState(0);
   const [decisionsTrayShowAll, setDecisionsTrayShowAll] = useState(false);
   const [pendingApprovalJump, setPendingApprovalJump] = useState<{
     cardId: string;
@@ -1445,7 +1446,7 @@ export function App({
         addComposerAnchor(draftStore.get(selectedProjectId).anchors, anchor),
       );
     }
-    setPreferences(prev => setProjectMode(prev, selectedProjectId, "chat"));
+    setBoardComposerFocusNonce(nonce => nonce + 1);
   }
 
   function handleJumpToSessionFromBoard(sessionId: string) {
@@ -1953,6 +1954,19 @@ export function App({
                 coordinatorStarts={coordinatorStarts}
                 conversation={activeM8State?.conversation}
                 onOpenAgentSettings={() => openAgentSettings("project")}
+                draftStore={draftStore}
+                composerAnchors={activeAnchors}
+                composerFocusNonce={boardComposerFocusNonce}
+                connectionStatus={connectionStatus}
+                isDemoMode={demoEnabled}
+                onSendMessage={handleSendConversationMessage}
+                onRemoveAnchor={target => {
+                  if (!selectedProjectId) return;
+                  draftStore.setAnchors(
+                    selectedProjectId,
+                    removeComposerAnchor(draftStore.get(selectedProjectId).anchors, target),
+                  );
+                }}
                 onSceneLoaded={scene => {
                   if (!selectedProjectId) return;
                   setBoardScenesByProject(prev =>
