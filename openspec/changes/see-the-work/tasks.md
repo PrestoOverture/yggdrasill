@@ -8,7 +8,7 @@
 - [x] 1.4 A folder for several reports (`$YGG_JUNIT_DIR`) in checks and Board runs, the tools' texts and the recipes for runners in several packages; Success Condition 4
 - [x] 1.5 Merged Tasks of a feature; passes and deferred features in the overview; Success Condition 5
 - [x] 1.6 The coordinator's words; a new title with `message_task`
-- [ ] 1.7 Creating a folder that doesn't exist yet
+- [x] 1.7 Creating a folder that doesn't exist yet
 - [ ] 1.8 Affected server suites and the typecheck; all green
 
 ## 2. Gemini: web (after group 1 and group 5 of `unattended-chains`)

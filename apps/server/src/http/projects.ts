@@ -1,6 +1,6 @@
-import { lstat, realpath, stat } from "node:fs/promises";
+import { lstat, mkdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { addProjectRequestSchema, type ProjectGitRequired } from "@ygg/protocol";
 import { isMissing, within } from "../board/files.js";
 import { gitLine, openRepository, type Repository } from "../board/git.js";
@@ -66,25 +66,51 @@ async function prepareRepository(root: string, consent: boolean): Promise<Reposi
   return repo;
 }
 
+/** Creates one folder level with a repository. A path that exists as anything else stays as it is. */
+async function createRepository(root: string) {
+  await mkdir(root);
+  return prepareRepository(root, true);
+}
+
+function shared(root: string, prepare: () => Promise<Repository>) {
+  // A double click, including through a symlink, shares one initialization.
+  const pending = initializing.get(root) ?? prepare().finally(() => initializing.delete(root));
+  initializing.set(root, pending);
+  return pending;
+}
+
+/** The path a missing folder would get, when only its last level is missing. */
+async function missingFolder(path: string) {
+  const name = basename(path);
+  if (name === "." || name === ".." || await entry(path).catch(() => null) !== undefined) return;
+  const parent = await realpath(dirname(path)).catch(() => undefined);
+  if (parent && await stat(parent).then(info => info.isDirectory(), () => false)) return join(parent, name);
+  throw new ApiError(400, `The folder “${dirname(path)}” doesn't exist. Create it first, or choose another place.`);
+}
+
 export async function postProject(request: Request, store: Store, home = homedir()): Promise<Response> {
   const body = addProjectRequestSchema.safeParse(await request.json().catch(() => undefined));
   if (!body.success || !isAbsolute(body.data.path)) {
     return Response.json({ error: "Choose an absolute folder path." }, { status: 400 });
   }
-  const root = await realpath(body.data.path).catch(() => undefined);
-  if (!root || !await stat(root).then(info => info.isDirectory(), () => false)) {
-    return Response.json({ error: "Choose an existing folder." }, { status: 400 });
-  }
   let repo: Repository;
   try {
-    if (within(root, await realpath(home))) throw new ApiError(400, "Choose a folder other than your home folder or its parents.");
-    if (body.data.initializeGit) {
-      // A double click, including through a symlink, shares one initialization.
-      const pending = initializing.get(root) ?? prepareRepository(root, true).finally(() => initializing.delete(root));
-      initializing.set(root, pending);
-      repo = await pending;
+    let root = await realpath(body.data.path).catch(() => undefined);
+    const create = !root && await missingFolder(body.data.path);
+    if (create) {
+      await checkLocation(create);
+      if (!body.data.createFolder && !initializing.has(create)) offer("folder_missing", "This folder doesn't exist yet.");
+      repo = await shared(create, () => createRepository(create));
     } else {
-      repo = await prepareRepository(root, false);
+      if (!root || !await stat(root).then(info => info.isDirectory(), () => false)) {
+        throw new ApiError(400, "Choose an existing folder.");
+      }
+      const folder = root;
+      if (within(folder, await realpath(home))) throw new ApiError(400, "Choose a folder other than your home folder or its parents.");
+      // The first of two clicks can have made the folder and still be making its repository.
+      repo = body.data.initializeGit || initializing.has(folder)
+        ? await shared(folder, () => prepareRepository(folder, true))
+        : await prepareRepository(folder, false);
     }
   } catch (error) {
     if (error instanceof ApiError) return error.toResponse();

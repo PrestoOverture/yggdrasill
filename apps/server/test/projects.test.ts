@@ -17,8 +17,8 @@ async function fixture() {
   return {
     root, dir, home, store,
     git: (...args: string[]) => gitLine(root, ...args),
-    post: (path: string, initializeGit?: unknown) => postProject(new Request("http://localhost/api/projects", {
-      method: "POST", body: JSON.stringify({ path, initializeGit }),
+    post: (path: string, initializeGit?: unknown, createFolder?: boolean) => postProject(new Request("http://localhost/api/projects", {
+      method: "POST", body: JSON.stringify({ path, initializeGit, createFolder }),
     }), store, home),
     async close() {
       store.close();
@@ -98,7 +98,7 @@ test("home, ancestors, missing folders and nested paths never offer or perform s
     const link = join(dir, "child-link");
     await symlink(child, link);
     await git("init", "--quiet", "--template=");
-    for (const path of [home, alias, join(dir, "users"), dir, join(home, "missing"), child, link, join(root, ".git")]) {
+    for (const path of [home, alias, join(dir, "users"), dir, join(root, "child", "no", "deeper"), child, link, join(root, ".git")]) {
       for (const consent of [undefined, true]) {
         const response = await post(path, consent);
         expect(response.status).toBe(400);
@@ -150,5 +150,35 @@ test("a previously registered checkout without commits returns the usual missing
       expect(await response.json()).toEqual({ error: "Board not found" });
     }
     expect(await git("for-each-ref")).toBe("");
+  } finally { await close(); }
+});
+
+test("a folder that doesn't exist yet is created with a repository only after consent, one level", async () => {
+  const { home, store, post, close } = await fixture();
+  try {
+    const path = join(home, "new project");
+    for (const consent of [undefined, true]) {
+      const refused = await post(path, consent);
+      expect(refused.status).toBe(400);
+      expect(projectGitRequiredSchema.parse(await refused.json()).code).toBe("folder_missing");
+    }
+    expect(await readdir(home)).toEqual(["project with spaces"]);
+
+    const deeper = await post(join(home, "nowhere", "new"), undefined, true);
+    expect(deeper.status).toBe(400);
+    expect((await deeper.json() as { error: string }).error).toContain(join(home, "nowhere"));
+    await writeFile(join(home, "file"), "");
+    await symlink(join(home, "gone"), join(home, "broken"));
+    for (const taken of [join(home, "file"), join(home, "broken"), join(home, "nowhere", "..")]) {
+      expect((await post(taken, undefined, true)).status).toBe(400);
+    }
+    expect((await readdir(home)).sort()).toEqual(["broken", "file", "project with spaces"]);
+
+    const requests = await Promise.all([post(path, undefined, true), post(`${path}/`, undefined, true)]);
+    expect(requests.map(response => response.status).sort()).toEqual([200, 201]);
+    expect(projectSchema.parse(await requests[0].json()).path).toBe(path);
+    expect(await gitLine(path, "rev-list", "--count", "HEAD")).toBe("1");
+    expect(await readdir(path)).toEqual([".git"]);
+    expect(store.listProjects()).toHaveLength(1);
   } finally { await close(); }
 });

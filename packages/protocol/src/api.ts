@@ -11,9 +11,12 @@ export const apiErrorSchema = z.object({ error: z.string() });
 export const addProjectRequestSchema = projectSchema.pick({ path: true }).extend({
   /** Only after the person accepts the offer to create the repository or first commit. */
   initializeGit: z.boolean().optional(),
+  /** Only after the person accepts the offer to create the missing folder. It gets a repository and a first commit. */
+  createFolder: z.boolean().optional(),
 });
 export const projectGitRequiredSchema = apiErrorSchema.extend({
-  code: z.enum(["not_git_repository", "no_commits"]),
+  /** `folder_missing`: the folder above exists, so the server can create this one with `createFolder`. */
+  code: z.enum(["not_git_repository", "no_commits", "folder_missing"]),
 });
 export type ProjectGitRequired = z.infer<typeof projectGitRequiredSchema>;
 export const pickDirectoryResponseSchema = z.discriminatedUnion("status", [
