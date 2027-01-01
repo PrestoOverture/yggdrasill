@@ -8,6 +8,7 @@ export * from "./board-m8.js";
 export * from "./board-scene.js";
 export * from "./events.js";
 export * from "./orchestration.js";
+export * from "./profile-sign-in.js";
 export * from "./profiles.js";
 export * from "./projects.js";
 export * from "./sessions.js";
