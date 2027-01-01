@@ -819,7 +819,11 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
             pendingAcceptance: undefined, acceptanceResult: undefined, acceptanceRebuild: undefined,
             integrationRepairSent, started: true, activeDelivery: queued[0]?.id ?? taskId, unfinished: undefined,
             integrationBlocked: undefined, approval: undefined, workerCommitMessage: undefined,
-          }, { ...clearCandidate, mergeLineResult: undefined, state: "working", lastActivityAt: date(), detail: undefined }));
+          }, {
+            ...clearCandidate, mergeLineResult: undefined, state: "working", lastActivityAt: date(), detail: undefined,
+            // Only the first turn sets it. A Task saved before this field existed has already started, and gets none.
+            ...(!latest.started && { workStartedAt: date() }),
+          }));
           if (latest.integrationBlocked) refreshDependents(tx, latest.item);
           for (const message of queued) tx.delivery({ ...message, delivery: "delivered" });
         }).publish;
