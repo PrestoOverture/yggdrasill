@@ -2,7 +2,7 @@
 
 Headless Chrome, mouse and keyboard only, Chinese interface. 1 to 7 in the demo, 8 to 13 on a live server on a clone of `main`, with a new project, coordinator and worker on the account "Work".
 
-1. Look at a Task that works, in the conversation, at the top of its panel and on the Board. Expected: the same last finished step with its time, and the number of changed files, in all three.
+1. Look at a Task that works, in the conversation and on the Board, then open its panel. Expected: the number of changed files in both; after a while of thinking also the last finished step and how long ago. The panel opens at the newest step, with the brief folded.
 2. Open the Diff tab of a Task that still works. Expected: the changes so far, marked as unfinished. When it is Ready, the final diff replaces them without a reload.
 3. A Task was interrupted and the coordinator handles it. Expected: the row, the sidebar and the Board say so; it isn't counted under "Needs you". When the coordinator leaves it, it is.
 4. Sidebar with Tasks that work, are Ready, wait and have ended; fold and unfold the groups, reload. Expected: what needs the person comes first; the folding is kept.
