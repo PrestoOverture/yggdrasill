@@ -73,7 +73,7 @@ export function createMcpService(options: {
       // A fresh server name prevents collisions with servers configured in the agent's own settings.
       const name = managed ? `yggdrasill_${randomBytes(12).toString("hex")}` : "yggdrasill";
       return {
-        token,
+        token, name,
         serversFor({ mcpHttp, mcpStdio }: AgentCapabilities): McpServerSpec[] {
           if (!mcpHttp && !mcpStdio) return [];
           const url = new URL(`/mcp/${token}`, options.origin()).href;

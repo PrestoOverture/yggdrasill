@@ -2,10 +2,10 @@
 
 ## 1. Codex: server
 
-- [ ] 1.1 Find `agy` in its install folder; tests for Success Condition 1
-- [ ] 1.2 Start options and modes for each role, without the person's own settings; tests for Success Conditions 3 and 4
-- [ ] 1.3 The probe for Antigravity and its run with the real `agy`; the result with reasons in `design.md` (Success Condition 2)
-- [ ] 1.4 Sign-in, quota and model texts; tests for Success Condition 5
+- [x] 1.1 Find `agy` in its install folder; tests for Success Condition 1
+- [x] 1.2 Start options and modes for each role, without the person's own settings; tests for Success Conditions 3 and 4
+- [x] 1.3 The probe for Antigravity and its run with the real `agy`; the result with reasons in `design.md` (Success Condition 2)
+- [x] 1.4 Sign-in, quota and model texts; tests for Success Condition 5
 - [ ] 1.5 Run the server and protocol checks; all green
 
 ## 2. Claude: review and acceptance

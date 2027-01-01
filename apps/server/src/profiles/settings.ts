@@ -52,7 +52,7 @@ export function createAgentPolicy(profiles: Profiles, registry: AgentRegistry, c
   }
 
   return {
-    /** Whether a Task worker can start with this profile. Other adapters than Claude and Codex need a manual mode in it. */
+    /** Whether a Task worker can start with this profile. */
     canWork({ profileId }: AgentChoice) {
       const { agentId, defaultMode } = profiles.get(profileId);
       return manualWorkerMode(agentId, defaultMode) !== undefined;

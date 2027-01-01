@@ -1,11 +1,13 @@
 import { createHmac, randomUUID } from "node:crypto";
-import { realpath, stat } from "node:fs/promises";
-import { isAbsolute } from "node:path";
+import { mkdtemp, realpath, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
 import {
   COORDINATOR_CONFIGURATION_CHANGED, DEFAULT_WORKER_AUTONOMY, type AgentEvent, type CreateSessionRequest, type EventEnvelope, type PermissionRequest,
   type ResolveApprovalRequest, type SessionInfo, type SessionStatus, type WorkerAutonomy,
 } from "@ygg/protocol";
 import { isProviderVariable, looksLikeCredential, looksLikeProviderSetting, type ProviderParts } from "../agents/provider-environment.js";
+import { antigravityLaunch, antigravityLogin, antigravityUnknownModel } from "../agents/antigravity.js";
 import { isQuotaFailure, quotaReset, spawnAcp } from "../agents/acp/adapter.js";
 import { createRedactor } from "../agents/acp/updates.js";
 import { PROMPT_ERROR_PREFIX, readableFailure } from "../agents/failure-text.js";
@@ -147,7 +149,7 @@ export function createSessionManager({
   checkTimeoutMs?: number;
   // The manual probe runs a separate child with the exact worker launch boundary.
   beforeWorkerLaunch?: (launch: {
-    cwd: string; launcher: { command: string; args: string[] }; env: NodeJS.ProcessEnv;
+    cwd: string; launcher: { command: string; args: string[] }; env: NodeJS.ProcessEnv; args: string[];
   }) => Promise<void>;
   onPermissionRequest?: (sessionId: string) => void;
   launchToken?: string;
@@ -361,6 +363,8 @@ export function createSessionManager({
     let published = !requireMcp;
     let exitDetail: string | undefined;
     let boundary: Awaited<ReturnType<typeof confine>> | undefined;
+    const antigravity = session.agentId === "antigravity";
+    let dispose: LiveSession["dispose"];
     let agentSessionId = session.agentSessionId;
     // MCP sessions are unpublished until initialization succeeds, so close(id)
     // alone cannot interrupt a stalled handshake.
@@ -378,11 +382,19 @@ export function createSessionManager({
       });
       if (role === "coordinator" && !boundary) throw new ApiError(409, "Coordinator filesystem confinement is unavailable");
       if (role === "task-worker" && !boundary) throw new ApiError(409, "Task worker filesystem confinement is unavailable");
+      dispose = boundary?.dispose;
       const adapter = boundary?.adapter ?? config;
       const env = { ...config.effectiveEnv, ...boundary?.env };
+      let args = adapter.args;
+      let transient = false;
+      if (antigravity) {
+        const scratch = boundary?.env.TMPDIR ?? await mkdtemp(join(tmpdir(), "ygg-agy-"));
+        if (!boundary) dispose = () => rm(scratch, { recursive: true, force: true });
+        ({ args, transient } = await antigravityLaunch(args, env, scratch, autonomous, role ? mcpAccess?.name : undefined));
+      }
       if (role === "task-worker" && boundary && beforeWorkerLaunch) {
         const launcher = { command: boundary.command, args: boundary.args };
-        await beforeWorkerLaunch({ cwd: session.cwd, launcher, env });
+        await beforeWorkerLaunch({ cwd: session.cwd, launcher, env, args });
       }
       if (stopping) throw new ApiError(409, "Server is stopping");
       startupSignal?.throwIfAborted();
@@ -392,11 +404,11 @@ export function createSessionManager({
         privateAcceptance: role === "coordinator",
         projectSettingsOnly: role === "task-worker",
         command: boundary?.command ?? config.command,
-        args: boundary ? [...boundary.args, adapter.command, ...adapter.args] : adapter.args,
+        args: boundary ? [...boundary.args, adapter.command, ...args] : args,
       });
       const owned: LiveSession = {
         connection, model: connection.redact(config.selectedModel ?? "agent default"), managedRole: role, secretValues, mcpAccess, approvals: new Map(),
-        dispose: boundary?.dispose, launchAutonomy: workerAutonomy,
+        dispose, launchAutonomy: workerAutonomy,
       };
       runtime = owned;
       live.set(id, owned);
@@ -485,7 +497,7 @@ export function createSessionManager({
         throw new ApiError(409, "Lead agent requires HTTP or stdio MCP support");
       }
       let restored = false;
-      if (restoring && agentSessionId && connection.capabilities.loadSession && connection.loadSession) {
+      if (restoring && !transient && agentSessionId && connection.capabilities.loadSession && connection.loadSession) {
         await connection.loadSession(agentSessionId, session.cwd, mcpServers);
         restored = true;
       } else {
@@ -494,7 +506,12 @@ export function createSessionManager({
       if (config.selectedModel !== undefined) {
         try {
           await connection.applyModel(agentSessionId, config.selectedModel, config.mapped);
-        } catch {
+        } catch (error) {
+          if (antigravity) {
+            const message = connection.startupFailure(error);
+            if (isQuotaFailure(message) || message === antigravityLogin) throw error;
+            if (message === antigravityUnknownModel) throw new ApiError(409, message);
+          }
           throw new ApiError(409, "Could not apply and verify the requested model. Check the profile and model selection.");
         }
       }
@@ -509,7 +526,7 @@ export function createSessionManager({
           requiredMode = manualWorkerMode(session.agentId, config.defaultMode);
           if (!requiredMode) throw new ApiError(409, "Choose an explicit manual profile mode for this Task worker");
         } else {
-          requiredMode = config.defaultMode ?? roleMode(session.agentId, role);
+          requiredMode = antigravity ? "default" : config.defaultMode ?? roleMode(session.agentId, role);
           if (!requiredMode) throw new ApiError(409, "Choose an explicit profile mode for this managed agent");
         }
         const required = connection.redact(requiredMode);
@@ -594,6 +611,19 @@ export function createSessionManager({
             }
             afterApproval(id, owned);
           }
+          // The agy bypass flag cannot be revoked over ACP. Retire that
+          // process immediately, even mid-turn, before returning to Ask.
+          if (antigravity && autonomous && autonomy === "ask") {
+            live.delete(id);
+            clearTimeout(owned.backgroundTimer);
+            mcpAccess?.revoke();
+            const detail = "Antigravity stopped when switched to Ask. Continue to start it with approvals.";
+            const active = !!owned.turn;
+            finishTurn(id, owned, "error", detail);
+            transition(get(id), active ? "error" : "idle", detail);
+            void closeRuntime(owned).catch(() => {});
+            return;
+          }
           void syncMode();
         };
       }
@@ -617,7 +647,7 @@ export function createSessionManager({
             "error", quota ? "quota" : failure.message);
         }
         if (runtime) await closeRuntime(runtime).catch(() => {});
-        else await boundary?.dispose();
+        else await dispose?.();
       }
       if (published && !stopping && get(id).status === "closed") throw new ApiError(409, "Session was closed");
       throw failure;

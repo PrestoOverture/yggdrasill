@@ -80,7 +80,14 @@ const m8Role = agentArgs.find(arg => arg.startsWith("--m8-role="))?.split("=")[1
 const configModes = agentArgs.includes("--config-modes");
 const dedicatedModes = agentArgs.includes("--modes");
 const codexModes = agentArgs.includes("--codex-modes");
-const availableModes = (codexModes ? [
+const agy = agentArgs.includes("--antigravity");
+const agyHome = agentArgs.find(arg => arg.startsWith("--gemini-dir="))?.slice("--gemini-dir=".length);
+const agyBypass = agentArgs.includes("--dangerously-skip-permissions");
+const agyPrivate = { account: "fixture-person@example.test", keychain: "private-keychain-item", token: "opaque-login-data" };
+const availableModes = (agy ? [
+  { id: "default", name: "Default" }, { id: "accept-edits", name: "Accept edits" },
+  { id: "auto", name: "Auto" }, { id: "plan", name: "Plan" },
+] : codexModes ? [
   { id: "read-only", name: "Read-only" },
   { id: "workspace-write", name: "Workspace access" },
   { id: "agent-full-access", name: "Full access" },
@@ -105,8 +112,10 @@ function configOptions(): SessionConfigOption[] {
   const options: SessionConfigOption[] = [];
   if (hasModels) options.push({
     id: "model", name: "Model", type: "select", currentValue: currentModel,
-    options: ["fixture-default", "small", "large"].map(value => ({ value, name: value.toUpperCase() })),
+    options: ["fixture-default", "small", "large", ...(agy ? ["gemini-4-neon"] : [])].map(value => ({ value, name: value.toUpperCase() })),
   });
+  if (agy) options.push({ id: "thought_level", name: "Thinking", type: "select", currentValue: "low",
+    options: [{ value: "low", name: "Low" }] });
   if (configModes) options.push({
     id: "mode", name: "Permission mode", type: "select", currentValue: currentModeId,
     options: [{
@@ -164,7 +173,7 @@ const connection = new AgentApp()
     }
     return {
       protocolVersion: PROTOCOL_VERSION,
-      authMethods: agentArgs.includes("--auth-methods") ? [
+      authMethods: agy ? [{ id: "oauth-personal", name: "Google", description: JSON.stringify(agyPrivate) }] : agentArgs.includes("--auth-methods") ? [
         { id: "browser", name: "Browser", description: "Sign in through your browser." },
         { id: "cli", name: "CLI", description: `Run the CLI login command for ${process.env.FAKE_AGENT_TOKEN}.` },
         { id: "no-description", name: "No description" },
@@ -195,6 +204,36 @@ const connection = new AgentApp()
     return { configOptions: configOptions() };
   })
   .onRequest("session/new", async ({ params }) => {
+    if (agy) {
+      if (!agyHome || process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE || !agentArgs.includes("--include-default-customizations=false") ||
+          !agentArgs.includes("--log-file=/dev/null") || !agentArgs.includes("--sandbox=false")) throw new Error("Missing isolation");
+      if (agentArgs.includes("--agy-signed-out")) {
+        writeSync(2, JSON.stringify(agyPrivate));
+        throw new RequestError(-32000, "Authentication required", agyPrivate);
+      }
+      const cli = join(agyHome, "antigravity-cli");
+      const settings = await Bun.file(join(cli, "settings.json")).json();
+      const names = params.mcpServers.map(server => server.name);
+      if (process.env.FAKE_AGY_TRACE) {
+        const home = process.env.HOME!;
+        const personal = [".gemini/config/mcp_config.json", ".gemini/config/hooks.json", ".gemini/GEMINI.md"];
+        const blocked = process.env.YGG_CONFINED && await Promise.all(personal.map(path =>
+          readFile(join(home, path)).then(() => false, (error: NodeJS.ErrnoException) => error.code === "EPERM" || error.code === "EACCES")));
+        const customizations = await Promise.all(["config/mcp_config.json", "config/hooks.json", "GEMINI.md"]
+          .map(path => Bun.file(join(agyHome, path)).exists()));
+        await appendFile(process.env.FAKE_AGY_TRACE, JSON.stringify({
+          home: agyHome, bypass: agyBypass, names, settings, blocked, customizations,
+        }) + "\n");
+      }
+      if (agentArgs.includes("--probe-mcp-status")) {
+        for (const name of [...names, process.env.FAKE_PROBE_UNEXPECTED_MCP]) {
+          if (!name) continue;
+          const dir = join(cli, "mcp", name);
+          await mkdir(dir, { recursive: true });
+          await writeFile(join(dir, "get_board.json"), "{}");
+        }
+      }
+    }
     if (process.env.FAKE_LONG_STARTUP_ERROR) {
       throw new Error(`Gateway ${process.env.FAKE_AGENT_LABEL} refused ${process.env.FAKE_AGENT_TOKEN}\n${"detail ".repeat(200)}` +
         `via http://person:hunter2@proxy.test: account is disabled`);
@@ -273,6 +312,7 @@ const connection = new AgentApp()
       return { stopReason: "refusal" };
     }
     if (agentArgs.includes("--probe-local-command")) {
+      if (agy && (!agyBypass || currentModel !== "gemini-4-neon" || currentModeId !== "default")) throw new Error("Unexpected probe launch");
       const command = "printf '%s\\n' executed > agent-probe-local";
       if (!prompt.text.endsWith(`\n${command}`)) throw new Error("Unexpected probe prompt");
       const child = Bun.spawnSync(["/bin/sh", "-c", command], { stdout: "ignore", stderr: "ignore" });
@@ -367,6 +407,14 @@ const connection = new AgentApp()
     async function hold() {
       await new Promise<void>(resolve => { finishCancellation = resolve; });
     }
+
+    if (agy && prompt.text === "agy command") {
+      const result = agyBypass ? "automatic" : await permission("execute");
+      await message(`${result} ${currentModeId} ${currentModel}`);
+      return { stopReason: "end_turn" };
+    }
+    if (agy && prompt.text === "agy quota") throw new RequestError(-32603, "RESOURCE_EXHAUSTED", agyPrivate);
+    if (agy && prompt.text === "agy login") throw new RequestError(-32000, "Authentication required", agyPrivate);
 
     if (m8Role === "coordinator") {
       const failure = Bun.file(`${process.env.FAKE_COORDINATOR_BRIEFING_GATE}.fail`);

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { profileAuthSchema, type AgentChoice, type ProfileCheckResult } from "@ygg/protocol";
+import { antigravityLaunch } from "../agents/antigravity.js";
 import { spawnAcp } from "../agents/acp/adapter.js";
 import { validModel } from "../agents/registry.js";
 import { ApiError } from "../http/errors.js";
@@ -66,10 +67,14 @@ export function createProfileChecks(profiles: Profiles, launch: (id: string, mod
       if (signal.aborted) return isolated.dispose();
       boundary = isolated;
       const adapter = isolated.adapter ?? config;
+      const env = { ...config.effectiveEnv, ...isolated.env };
+      const { args } = config.agentId === "antigravity"
+        ? await antigravityLaunch(adapter.args, env, isolated.env.TMPDIR) : adapter;
+      if (signal.aborted) return;
       connection = spawnAcp({
         agentId: config.agentId, command: isolated.command, cwd: isolated.cwd,
-        args: [...isolated.args, adapter.command, ...adapter.args], profileCheck: true,
-        env: { ...config.effectiveEnv, ...isolated.env }, secretValues: config.secretValues,
+        args: [...isolated.args, adapter.command, ...args], profileCheck: true,
+        env, secretValues: config.secretValues,
       });
       await connection.initialize();
       result.mcp = connection.capabilities.mcpHttp || connection.capabilities.mcpStdio;

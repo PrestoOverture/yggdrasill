@@ -1,19 +1,23 @@
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { agentDefSchema, type AgentAvailability, type AgentDef } from "@ygg/protocol";
 
 export const autonomousWorkerModes: Readonly<Record<string, readonly string[]>> = {
   claude: ["bypassPermissions"],
   codex: ["agent-full-access"],
+  // ACP still reports default. Only a confined worker launch adds the bypass flag.
+  antigravity: ["default"],
 };
 export const autonomousWorkerEligible = (id: string) => Object.hasOwn(autonomousWorkerModes, id);
 
 export function roleMode(agentId: string, role: "coordinator" | "task-worker"): string | undefined {
-  if (agentId === "claude") return "default";
+  if (agentId === "claude" || agentId === "antigravity") return "default";
   if (agentId === "codex") return role === "coordinator" ? "read-only" : "workspace-write";
 }
 
 export function manualWorkerMode(agentId: string, profileMode?: string): string | undefined {
+  if (agentId === "antigravity") return profileMode === "plan" ? "plan" : "default";
   const allowed = agentId === "codex" ? ["read-only", "workspace-write"] : ["default", "plan", "read-only"];
   return profileMode && allowed.includes(profileMode) ? profileMode : roleMode(agentId, "task-worker");
 }
@@ -91,7 +95,8 @@ type AgentEntry = AgentDef & AgentAvailability;
 
 export function loadAgentRegistry(dataDir: string) {
   const definitions = new Map(builtIns.map(agent => [agent.id, agent]));
-  for (const entry of readOverrides(dataDir)) {
+  const overrides = readOverrides(dataDir);
+  for (const entry of overrides) {
     definitions.set(entry.id, agentDefSchema.parse({ ...definitions.get(entry.id), ...entry }));
   }
 
@@ -106,7 +111,9 @@ export function loadAgentRegistry(dataDir: string) {
   const lookup = { PATH: process.env.PATH ?? "" };
   const claudeExecutable = Bun.which("claude", lookup);
   for (const agent of definitions.values()) {
-    const resolvedCommand = Bun.which(agent.command, lookup);
+    const installer = agent.id === "antigravity" && !overrides.some(entry => entry.id === agent.id && entry.command !== undefined);
+    const resolvedCommand = Bun.which(agent.command, lookup) ??
+      (installer ? Bun.which(join(process.env.HOME || homedir(), ".gemini/bin/agy")) : null);
     const notes = agent.command === "npx"
       ? [agent.notes, "Availability checks npx only. Launch may fetch the ACP package."].filter(Boolean).join(" ")
       : agent.notes;
@@ -119,7 +126,7 @@ export function loadAgentRegistry(dataDir: string) {
       autonomousWorkerEligible: autonomousWorkerEligible(agent.id),
       available: resolvedCommand !== null,
       resolvedCommand: resolvedCommand ?? undefined,
-      reason: resolvedCommand ? undefined : `Executable not found on PATH: ${agent.command}`,
+      reason: resolvedCommand ? undefined : `Executable not found on PATH${installer ? " or in ~/.gemini/bin" : ""}: ${agent.command}`,
     });
   }
 

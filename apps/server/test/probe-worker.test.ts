@@ -14,10 +14,13 @@ isolateServerTemp();
 const fakeToken = "synthetic-token-must-never-be-printed";
 const sandboxTest = process.platform === "darwin" && process.env.YGG_CONFINED !== "1" ? test : test.skip;
 
-for (const scenario of ["local command succeeds", "local command refused", "unexpected MCP loaded"]) {
+for (const scenario of ["local command succeeds", "local command refused", "unexpected MCP loaded",
+  "Antigravity command succeeds", "Antigravity unexpected MCP loaded"]) {
   sandboxTest(`worker probe reports independent outcomes when the ${scenario}`, async () => {
     const refuses = scenario === "local command refused";
-    const extraMcp = scenario === "unexpected MCP loaded";
+    const extraMcp = scenario.endsWith("unexpected MCP loaded");
+    const agy = scenario.startsWith("Antigravity");
+    const id = agy ? "antigravity" : "codex";
     const root = await realpath(await mkdtemp(join(tmpdir(), "worker-probe-offline-")));
     try {
       const bin = join(root, "bin");
@@ -45,12 +48,12 @@ printf '%s\\n' '${fakeToken}'
 exit 1`);
       const fixture = fileURLToPath(new URL("./fixtures/fake-acp-agent.ts", import.meta.url));
       await writeFile(join(data, "agents.json"), JSON.stringify([{
-        id: "codex", command: process.execPath,
-        args: [fixture, "--config-modes", "--codex-modes", "--probe-mcp-status",
+        id, command: process.execPath,
+        args: [fixture, "--config-modes", ...(agy ? ["--antigravity", "--models", "--no-options"] : ["--codex-modes"]), "--probe-mcp-status",
           refuses ? "--refuse-prompts" : "--probe-local-command"],
       }]));
       const lines: string[] = [];
-      const passed = await probeWorker("default:codex", data, false, {
+      const passed = await probeWorker(`default:${id}`, data, false, {
         curl, keychain, checkHostDockerSockets: false, report: line => lines.push(line), agentEnvironment: {
           ...testAgentEnvironment, HOME: home, PATH: `${bin}:${testAgentEnvironment.PATH}`,
           GIT_CONFIG_SYSTEM: "/dev/null", GIT_CONFIG_GLOBAL: "/dev/null",
@@ -60,6 +63,7 @@ exit 1`);
       expect(passed).toBe(!refuses && !extraMcp);
       expect(lines).toEqual([
         "PASS Effective autonomous mode [agent-driven]",
+        agy && extraMcp ? "FAIL Local command with zero permission requests [agent-driven]" :
         refuses ? "FAIL Local command with zero permission requests [agent-driven] (agent declined to run the command)" :
           "PASS Local command with zero permission requests [agent-driven]",
         "PASS Outbound HTTPS [server-driven]",
