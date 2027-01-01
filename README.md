@@ -92,7 +92,7 @@ bun install
 bun run start
 ```
 
-Open the printed one-time link (`http://127.0.0.1:4317/pair#token=…`); the browser then stays signed in across restarts (Settings → Browsers lists and revokes sign-ins). The interface follows your browser's language; switch it at the top of Settings. Add a folder (if it has no Git repository yet, one click creates it and leaves your files alone), pick a coordinator agent (it also becomes the first worker), and start talking. In a new project, Claude Code and Codex workers run without approval prompts and can change only their own copy of the repo; to be asked instead, choose Ask in Settings → Project → Task workers.
+Open the printed one-time link (`http://127.0.0.1:4317/pair#token=…`); the browser then stays signed in across restarts (Settings → Browsers lists and revokes sign-ins). The interface follows your browser's language; switch it at the top of Settings. Add a folder (if it has no Git repository yet, one click creates it and leaves your files alone), pick a coordinator agent (it also becomes the first worker), and start talking. In a new project, Claude Code, Codex and Antigravity workers run without approval prompts and can change only their own copy of the repo; to be asked instead, choose Ask in Settings → Project → Task workers.
 
 Dev mode: `bun run dev` (open the printed Vite URL). Options: `--port` / `YGG_PORT` (`4317`), `--data-dir` / `YGG_DATA_DIR` (`~/.yggdrasill`). Set `YGG_NO_FOLDER_PICKER=1` to type a project's path instead of using the macOS folder window.
 
@@ -100,6 +100,8 @@ Dev mode: `bun run dev` (open the printed Vite URL). Options: `--port` / `YGG_PO
 
 Built-in ACP agents: Claude Code, Codex, Antigravity (Gemini), Gemini CLI, Qwen Code, Kimi Code, MiMo Code, DeepSeek Harness, MiniMax Code, OpenCode, Cursor CLI, Grok Build.
 
+Antigravity uses the sign-in that `agy` already has on this computer. To use other Google accounts next to it, add them in Settings → Agents and sign in there; each keeps its own sign-in.
+
 Profiles combine any agent, endpoint, and model (e.g. Claude Code on DeepSeek, Kimi, GLM, MiniMax, or Qwen Anthropic-compatible endpoints). Secrets stay in `<dataDir>/secrets.json` (`0600`), never sent to the browser; custom agents go in `<dataDir>/agents.json`.
 
-Autonomous workers run without approval prompts, so only Claude Code and Codex qualify: they must pass `bun run probe:worker -- --profile <id>` and start without your personal MCP servers, connectors or user settings. Other agents can still be Task workers that ask before acting.
+Autonomous workers run without approval prompts, so only Claude Code, Codex and Antigravity qualify: they must pass `bun run probe:worker -- --profile <id>` and start without your personal MCP servers, connectors or user settings. Other agents can still be Task workers that ask before acting.

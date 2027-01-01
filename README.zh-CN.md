@@ -92,7 +92,7 @@ bun install
 bun run start
 ```
 
-打开终端打印的一次性链接（`http://127.0.0.1:4317/pair#token=…`），之后即使重启服务端，浏览器也会保持登录（设置 → 浏览器 可查看和撤销）。界面跟随浏览器语言，也可以在设置顶部切换。添加一个文件夹（还没有 Git 仓库的话，点一下就能创建，不会动你的文件），选一个主 Agent（它同时会成为第一个 worker）就能开始对话。新项目里，Claude Code 和 Codex 的 worker 不弹审批，也只能改自己那份仓库副本；想逐条审批，就在 设置 → 项目 → 任务 Worker 里选“询问”。
+打开终端打印的一次性链接（`http://127.0.0.1:4317/pair#token=…`），之后即使重启服务端，浏览器也会保持登录（设置 → 浏览器 可查看和撤销）。界面跟随浏览器语言，也可以在设置顶部切换。添加一个文件夹（还没有 Git 仓库的话，点一下就能创建，不会动你的文件），选一个主 Agent（它同时会成为第一个 worker）就能开始对话。新项目里，Claude Code、Codex 和 Antigravity 的 worker 不弹审批，也只能改自己那份仓库副本；想逐条审批，就在 设置 → 项目 → 任务 Worker 里选“询问”。
 
 开发模式：`bun run dev`（打开打印的 Vite 地址）。选项：`--port` / `YGG_PORT`（`4317`），`--data-dir` / `YGG_DATA_DIR`（`~/.yggdrasill`）。设置 `YGG_NO_FOLDER_PICKER=1` 后，添加项目时直接输入路径，不再弹出 macOS 选文件夹窗口。
 
@@ -100,6 +100,8 @@ bun run start
 
 内置 ACP 支持：Claude Code、Codex、Antigravity（Gemini）、Gemini CLI、Qwen Code、Kimi Code、MiMo Code、DeepSeek Harness、MiniMax Code、OpenCode、Cursor CLI、Grok Build。
 
+Antigravity 默认用这台电脑上 `agy` 已有的登录。想同时用别的 Google 账号，在 设置 → Agent 里添加并登录即可，各账号的登录互不影响。
+
 在 Profiles 里可以把任意 agent、接口地址和模型组合（如 Claude Code 接入 DeepSeek、Kimi、GLM、MiniMax 或 Qwen 的 Anthropic 兼容接口）。Secret 字段存在 `<dataDir>/secrets.json`（`0600`），不会发给浏览器；自定义 agent 写 `<dataDir>/agents.json`。
 
-自主 worker 不弹审批，所以只有 Claude Code 和 Codex 可以当：需通过 `bun run probe:worker -- --profile <id>` 验证，启动时不加载你个人的 MCP、connectors 和用户设置。其他 agent 仍可当 Task worker，但每步操作前会先问你。
+自主 worker 不弹审批，所以只有 Claude Code、Codex 和 Antigravity 可以当：需通过 `bun run probe:worker -- --profile <id>` 验证，启动时不加载你个人的 MCP、connectors 和用户设置。其他 agent 仍可当 Task worker，但每步操作前会先问你。

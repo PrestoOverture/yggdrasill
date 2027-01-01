@@ -43,4 +43,4 @@
 - [ ] 4.1 Review each group, rerun the checks and the probe
 - [x] 4.1b Fix by Claude: an Antigravity coordinator asked before each of Yggdrasill's own tools, 21 times in one run (finding 1); now none, tried with the real `agy`
 - [ ] 4.2 Live run with `acceptance/scenarios.md`; record it in `acceptance/`. The person does the Google sign-in
-- [ ] 4.3 README in both languages
+- [x] 4.3 README in both languages
