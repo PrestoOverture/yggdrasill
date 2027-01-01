@@ -9,9 +9,9 @@
 
 ## 2. Gemini: web
 
-- [ ] 2.1 Commit preview and message edit in the Merge tab, with demo states; tests for Success Condition 8
-- [ ] 2.2 Badge only for a shared Board, and sharing from a menu, with demo states; tests for Success Condition 9
-- [ ] 2.3 Run the full checks; all green
+- [x] 2.1 Commit preview and message edit in the Merge tab, with demo states; tests for Success Condition 8
+- [x] 2.2 Badge only for a shared Board, and sharing from a menu, with demo states; tests for Success Condition 9
+- [x] 2.3 Run the full checks; all green
 
 ## 3. Claude: review and acceptance
 

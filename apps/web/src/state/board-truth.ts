@@ -173,7 +173,7 @@ export function branchSubtitleLines(centreDistancePx: number | undefined): numbe
 // ---- Publication ----
 
 export type BoardPublication =
-  | { state: "pending"; branch: string; commit: BoardSyncIntent | null }
+  | { state: "pending"; branch: string; pendingRevs?: number; commit: BoardSyncIntent | null }
   | {
       state: "diverged";
       branch: string;
@@ -188,12 +188,32 @@ export type BoardPublication =
       reconcileKey: string;
     };
 
+export type BoardShareAction = {
+  branch: string;
+  commit: BoardSyncIntent | null;
+};
+
+export function buildBoardShareAction(scene: BoardScene): BoardShareAction | null {
+  const sync = scene.hud.boardSync;
+  if (!sync || sync.branchHasBoard !== false || sync.state !== "pending") return null;
+  const commit = scene.hud.boardSyncIntents?.find(entry => entry.code === "commit_board") ?? null;
+  return { branch: sync.branch, commit };
+}
+
 export function buildBoardPublication(scene: BoardScene, locale: UiLocale = getUiLocale()): BoardPublication | null {
   const sync = scene.hud.boardSync;
   if (!sync || sync.state === "in_sync") return null;
   const intent = (code: BoardSyncIntent["code"]) =>
     scene.hud.boardSyncIntents?.find(entry => entry.code === code) ?? null;
-  if (sync.state === "pending") return { state: "pending", branch: sync.branch, commit: intent("commit_board") };
+  if (sync.state === "pending") {
+    if (sync.branchHasBoard === false) return null;
+    return {
+      state: "pending",
+      branch: sync.branch,
+      ...(sync.pendingRevs !== undefined && { pendingRevs: sync.pendingRevs }),
+      commit: intent("commit_board"),
+    };
+  }
   const boardRev = sync.refRev ?? null, branchRev = sync.branchRev ?? null;
   const boardCommit = sync.refSha?.slice(0, 7) || null;
   const branchCommit = scene.hud.head.slice(0, 7) || null;

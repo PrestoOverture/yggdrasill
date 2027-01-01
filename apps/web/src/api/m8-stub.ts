@@ -19,6 +19,7 @@ import {
   stopCoordinatorTurnResponseSchema,
   updateAgentSettingsRequestSchema,
   updateProjectSettingsRequestSchema,
+  updateWorkItemCommitMessageRequestSchema,
   workItemCandidateSchema,
   workItemMessageSchema,
   type AcceptanceConcern,
@@ -866,6 +867,26 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       tipSha: SHA_B,
       targetSha: SHA_C,
       candidateSha: SHA_D,
+      ...(boardOptions.commit === "legacy"
+        ? {}
+        : {
+            commit: {
+              subject: "fix: match exact record IDs in lookup",
+              body: "Preserve exact match ordering before falling back to prefix scans.",
+              author:
+                boardOptions.commit === "fallback" || boardOptions.commit === "both"
+                  ? { name: "Yggdrasill", email: "ygg@localhost" }
+                  : { name: "Lin Chen", email: "lin@records.dev" },
+              committer:
+                boardOptions.commit === "fallback" || boardOptions.commit === "both"
+                  ? { name: "Yggdrasill", email: "ygg@localhost" }
+                  : { name: "Lin Chen", email: "lin@records.dev" },
+              identityFallback:
+                boardOptions.commit === "fallback" || boardOptions.commit === "both",
+              signingRequested:
+                boardOptions.commit === "signing" || boardOptions.commit === "both",
+            },
+          }),
       diffStat: " src/records.ts | 11 +++++++++--\n test/records.test.ts | 8 ++++++++\n 2 files changed, 17 insertions(+), 2 deletions(-)",
       checks: {
         outcome: "passed",
@@ -1253,6 +1274,13 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       tipSha: SHA_B,
       targetSha: SHA_C,
       candidateSha: SHA_4,
+      commit: {
+        subject: "feat: add keyboard navigation for record lookup",
+        author: { name: "Lin Chen", email: "lin@records.dev" },
+        committer: { name: "Lin Chen", email: "lin@records.dev" },
+        identityFallback: false,
+        signingRequested: false,
+      },
       diffStat:
         " src/records.ts | 5 +++++\n test/records.test.ts | 5 +++++\n 2 files changed, 10 insertions(+)",
       diffFlags: {
@@ -1356,6 +1384,14 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       tipSha: SHA_B,
       targetSha: SHA_C,
       candidateSha: SHA_6,
+      commit: {
+        subject: "fix: validate canonical repo paths with realpath",
+        body: "Reject symlinks that escape the repository root before reading files.",
+        author: { name: "Yggdrasill", email: "ygg@localhost" },
+        committer: { name: "Yggdrasill", email: "ygg@localhost" },
+        identityFallback: true,
+        signingRequested: true,
+      },
       diffStat:
         " src/edit.ts | 12 ++++++++++++\n test/edit.test.ts | 9 +++++++++\n 2 files changed, 21 insertions(+)",
       diffFlags: {
@@ -5332,12 +5368,31 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
           (entry.card.workItemId === taskId ||
             (entry.card.kind === "task_routed" && entry.card.previousWorkItemId === taskId)),
       );
+      const legacy =
+        workItem.candidateSha && !workItem.commit
+          ? {
+              legacyCommits: [
+                {
+                  sha: workItem.tipSha ?? SHA_1,
+                  subject: "wip: initial implementation",
+                  author: { name: "Yggdrasill", email: "ygg@localhost" },
+                },
+                {
+                  sha: workItem.candidateSha,
+                  subject: `Merge Task #${workItem.number}: ${workItem.title}`,
+                  author: { name: "Yggdrasill", email: "ygg@localhost" },
+                },
+              ],
+              legacyBoardChanged: true,
+            }
+          : {};
       return {
         revision: projectRevisions.get(projectId) ?? 0,
         workItem,
         messages: [...(taskMessagesByTaskId.get(taskId) ?? [])],
         cards,
         diff: diffsByTaskId.get(taskId) ?? null,
+        ...legacy,
       };
     },
 
@@ -5951,6 +6006,181 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       };
       appendEntry(projectId, landedCard, rev);
       return { status: "accepted", workItem: landed };
+    },
+
+    async updateWorkItemCommitMessage(projectId, taskId, payload) {
+      const items = getProjectWorkItems(projectId);
+      const task = items.find(item => item.id === taskId);
+      if (!task) {
+        return { status: "refused", code: "not_found", message: `Task ${taskId} not found` };
+      }
+
+      const parsed = updateWorkItemCommitMessageRequestSchema.safeParse(payload);
+      if (!parsed.success) {
+        return {
+          status: "refused",
+          code: "invalid_request",
+          message: "Invalid request body",
+          issues: parsed.error.issues.map(issue => ({
+            path: issue.path.join("."),
+            message: issue.message,
+          })),
+        };
+      }
+
+      if (
+        boardOptions.commit === "refuse-changed" &&
+        task.id === "task-1" &&
+        task.candidateSha === SHA_D
+      ) {
+        const nextSha = SHA_28;
+        const rev = nextRev(projectId);
+        const now = nextDemoTimestamp(projectId);
+        const refreshed = workItemSchema.parse({
+          ...task,
+          candidateSha: nextSha,
+          checks: task.checks ? { ...task.checks, candidateSha: nextSha } : undefined,
+          hostCheck: undefined,
+          landRefusal: undefined,
+          updatedAt: now,
+        });
+        updateWorkItem(refreshed, rev);
+        return {
+          status: "refused",
+          code: "candidate_changed",
+          message: "The Task candidate changed",
+          candidateSha: nextSha,
+        };
+      }
+
+      if (task.candidateSha !== parsed.data.candidateSha) {
+        return {
+          status: "refused",
+          code: "candidate_changed",
+          message: "The Task candidate changed",
+          candidateSha: task.candidateSha ?? null,
+        };
+      }
+
+      if (task.state !== "ready") {
+        return {
+          status: "refused",
+          code: "task_not_ready",
+          message: "The Task is not ready",
+        };
+      }
+
+      if (task.hostCheckRunning) {
+        return {
+          status: "refused",
+          code: "host_check_running",
+          message:
+            "A host check is already running for this Task. This request left it running. Wait for the result, then try again.",
+        };
+      }
+
+      if (boardOptions.commit === "refuse-queued") {
+        return {
+          status: "refused",
+          code: "queued_follow_up",
+          message: "The Task has a queued follow-up",
+        };
+      }
+
+      if (
+        boardOptions.commit === "refuse-private" ||
+        /\bsk-[a-z0-9]{8,}\b/i.test(`${parsed.data.subject}\n${parsed.data.body ?? ""}`)
+      ) {
+        return {
+          status: "refused",
+          code: "private_commit_message",
+          message: "Remove private data and internal identifiers from the message",
+        };
+      }
+
+      const rev = nextRev(projectId);
+      const now = nextDemoTimestamp(projectId);
+      const previousCommit = task.commit ?? {
+        subject: parsed.data.subject,
+        author: { name: "Lin Chen", email: "lin@records.dev" },
+        committer: { name: "Lin Chen", email: "lin@records.dev" },
+        identityFallback: false,
+        signingRequested: false,
+      };
+      const nextCommit = {
+        ...previousCommit,
+        subject: parsed.data.subject,
+        ...(parsed.data.body !== undefined ? { body: parsed.data.body } : { body: undefined }),
+      };
+      if (nextCommit.body === undefined) delete nextCommit.body;
+
+      const {
+        candidateSha: _c,
+        targetSha: _t,
+        diffStat: _ds,
+        diffFlags: _df,
+        checks: _chk,
+        hostCheck: _hc,
+        hostCheckRunning: _hcr,
+        falsification: _f,
+        landRefusal: _lr,
+        pendingMerge: _pm,
+        mergeFallback: _mf,
+        baseBehindBy: _bb,
+        readyAt: _ra,
+        ...rebuildingBase
+      } = task;
+
+      const rebuilding = workItemSchema.parse({
+        ...rebuildingBase,
+        commit: undefined,
+        state: "working",
+        phase: "checking",
+        detail: "Rebuilding and checking on the current target",
+        updatedAt: now,
+        lastActivityAt: now,
+      });
+      updateWorkItem(rebuilding, rev);
+
+      const nextSha = `${(++nextIdCounter).toString(16).padStart(8, "0")}${"a".repeat(32)}`;
+      const finishRecheck = () => {
+        const latest = getProjectWorkItems(projectId).find(item => item.id === taskId);
+        if (!latest || latest.state !== "working") return;
+        const doneRev = nextRev(projectId);
+        const doneAt = nextDemoTimestamp(projectId);
+        const ready = workItemSchema.parse({
+          ...task,
+          state: "ready",
+          phase: undefined,
+          detail: undefined,
+          landRefusal: undefined,
+          pendingMerge: undefined,
+          mergeFallback: undefined,
+          hostCheck: undefined,
+          hostCheckRunning: undefined,
+          candidateSha: nextSha,
+          commit: nextCommit,
+          checks: {
+            outcome: "passed",
+            candidateSha: nextSha,
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 900,
+            exitCode: 0,
+            finishedAt: doneAt,
+          },
+          readyAt: doneAt,
+          updatedAt: doneAt,
+          lastActivityAt: doneAt,
+        });
+        updateWorkItem(ready, doneRev);
+      };
+
+      if (typeof window !== "undefined") {
+        window.setTimeout(finishRecheck, 450);
+      }
+
+      return { status: "accepted", workItem: rebuilding };
     },
   };
 

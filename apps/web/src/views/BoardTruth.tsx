@@ -8,6 +8,7 @@ import {
   onScreenShift,
   type BoardFact,
   type BoardPublication,
+  type BoardShareAction,
   type BoardSyncActionState,
   type CheckHealthView,
   type CoordinatorRequestStore,
@@ -183,21 +184,30 @@ export function BoardPublicationBadge({
   );
 
   if (publication.state === "pending") {
-    const { commit } = publication;
+    const { commit, pendingRevs } = publication;
+    const hint =
+      pendingRevs && pendingRevs > 0
+        ? text.pendingCountHint(publication.branch, pendingRevs)
+        : text.pendingHint(publication.branch);
     return (
       <div className="board-sync" data-board-sync="pending">
         <button
           type="button"
           className="board-sync-badge"
           data-board-badge="commit"
-          title={text.pendingHint(publication.branch)}
+          title={hint}
           disabled={!commit?.enabled}
           aria-disabled={action.busy || undefined}
           aria-busy={action.busy || undefined}
           onClick={() => commit && onDispatch(commit)}
         >
           <span className="board-sync-dot" aria-hidden="true" />
-          {action.busy ? text.committing : text.commitTo(publication.branch)}
+          <span>{action.busy ? text.committing : text.commitTo(publication.branch)}</span>
+          {!action.busy && pendingRevs !== undefined && pendingRevs > 0 && (
+            <span className="board-sync-count" data-board-pending-revs={pendingRevs}>
+              {pendingRevs}
+            </span>
+          )}
         </button>
         {refusal}
       </div>
@@ -258,6 +268,95 @@ export function BoardPublicationBadge({
           </>
         )}
       </HeaderPopover>
+    </div>
+  );
+}
+
+export function BoardShareMenu({
+  share, action, onDispatch, locale, initialOpen = false,
+}: {
+  share: BoardShareAction;
+  action: BoardSyncActionState;
+  onDispatch: (intent: BoardSyncIntent) => void;
+  locale: UiLocale;
+  initialOpen?: boolean;
+}) {
+  const text = getStrings(locale).boardTruth;
+  const [open, setOpen] = useState(initialOpen);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useKeepOnScreen();
+
+  const close = () => {
+    if (wrapRef.current?.contains(document.activeElement)) triggerRef.current?.focus();
+    setOpen(false);
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: MouseEvent) => {
+      if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      close();
+    };
+    window.addEventListener("mousedown", outside);
+    window.addEventListener("keydown", escape, true);
+    return () => {
+      window.removeEventListener("mousedown", outside);
+      window.removeEventListener("keydown", escape, true);
+    };
+  }, [open]);
+
+  return (
+    <div className="board-menu-wrap" ref={wrapRef} data-board-sync="local">
+      <button
+        ref={triggerRef}
+        type="button"
+        className="btn btn-sm btn-subtle board-actions-menu-trigger"
+        data-board-menu="trigger"
+        aria-label={text.boardMenu}
+        title={text.boardMenu}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen(value => !value)}
+      >
+        ⋯
+      </button>
+      {open && (
+        <div
+          className="board-popover board-menu-panel"
+          ref={panelRef}
+          role="menu"
+          data-board-menu="panel"
+          aria-label={text.boardMenu}
+        >
+          <div className="board-menu-status" data-board-local-only="true">
+            <strong>{text.localOnlyTitle}</strong>
+            <p className="board-menu-note">{text.localOnlyNote}</p>
+          </div>
+          <button
+            type="button"
+            role="menuitem"
+            className="board-popover-choice"
+            data-board-action="share"
+            disabled={!share.commit?.enabled}
+            aria-disabled={action.busy || undefined}
+            aria-busy={action.busy || undefined}
+            onClick={() => share.commit && !action.busy && onDispatch(share.commit)}
+          >
+            <strong>{action.busy ? text.sharingBoard : text.shareBoard}</strong>
+            <span>{text.shareBoardHint(share.branch)}</span>
+          </button>
+          {action.error && (
+            <span className="board-sync-error" role="alert" data-board-share-error="true">
+              {text.refused(action.error)}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }

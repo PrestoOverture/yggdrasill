@@ -4,6 +4,10 @@
  *
  *   sync=pending | blocked | diverged | moved   unpublished edits; a refused commit; two versions;
  *                                               two versions that change while the choices are open
+ *   sync=local | local-blocked                  local-only Board (no Board file on branch): no badge,
+ *                                               share from Board menu (or refused on local changes)
+ *   commit=fallback | signing | both | legacy | refuse-queued | refuse-private | refuse-changed
+ *                                               Merge tab commit preview and edit refusal states
  *   checks=missing | report | runner            checks not set up; no test report; the run timed out
  *   checks=unlocated                            a failed result whose name is in two test files
  *   coordinator=none | offline                  no coordinator; a request that fails to send
@@ -87,7 +91,8 @@ export type DemoCoordinatorTrouble =
   | "changed" | "changed-wake" | "changed-busy" | "changed-empty" | "quota-reset" | "error-reply";
 
 export type DemoBoardOptions = {
-  sync?: "pending" | "blocked" | "diverged" | "moved";
+  sync?: "pending" | "blocked" | "diverged" | "moved" | "local" | "local-blocked";
+  commit?: "fallback" | "signing" | "both" | "legacy" | "refuse-queued" | "refuse-private" | "refuse-changed";
   checks?: "missing" | "report" | "unlocated" | "runner";
   coordinator?: "none" | "offline" | DemoCoordinatorTrouble;
   decisions?: "none" | "confirm";
@@ -104,7 +109,8 @@ export type DemoBoardOptions = {
 };
 
 const CHOICES = {
-  sync: ["pending", "blocked", "diverged", "moved"],
+  sync: ["pending", "blocked", "diverged", "moved", "local", "local-blocked"],
+  commit: ["fallback", "signing", "both", "legacy", "refuse-queued", "refuse-private", "refuse-changed"],
   checks: ["missing", "report", "unlocated", "runner"],
   coordinator: ["none", "offline", "error", "error-empty", "quota", "quota-empty", "waiting", "waiting-slow", "changed", "changed-wake", "changed-busy", "changed-empty", "quota-reset", "error-reply"],
   decisions: ["none", "confirm"],
@@ -134,10 +140,16 @@ export const DEMO_FROZEN_BINDING_REV = 4;
 const BRANCH = "main";
 const sha = (digit: string) => digit.repeat(40);
 
-const pending = (boardRev: number): BoardSync => ({
-  state: "pending", branch: BRANCH, refSha: sha("a"), pendingRevs: 1, refRev: boardRev, branchRev: boardRev - 1,
+const pending = (boardRev: number, branchHasBoard = true): BoardSync => ({
+  state: "pending",
+  branch: BRANCH,
+  branchHasBoard,
+  refSha: sha("a"),
+  pendingRevs: 1,
+  refRev: boardRev,
+  ...(branchHasBoard ? { branchRev: boardRev - 1 } : {}),
 });
-const inSync: BoardSync = { state: "in_sync", branch: BRANCH };
+const inSync: BoardSync = { state: "in_sync", branch: BRANCH, branchHasBoard: true };
 
 /** Adds the states every demo shows, then the ones asked for in the URL. */
 export function applyDemoBoard(view: BoardView, options: DemoBoardOptions): void {
@@ -156,9 +168,10 @@ export function applyDemoBoard(view: BoardView, options: DemoBoardOptions): void
   }
   view.unboundTests = [...lookup, ...csv, ...loose];
 
-  if (options.sync === "pending" || options.sync === "blocked") view.boardSync = pending(view.boardRev);
+  if (options.sync === "pending" || options.sync === "blocked") view.boardSync = pending(view.boardRev, true);
+  if (options.sync === "local" || options.sync === "local-blocked") view.boardSync = pending(view.boardRev, false);
   if (options.sync === "diverged" || options.sync === "moved") {
-    view.boardSync = { ...pending(view.boardRev), state: "diverged", branchRev: view.boardRev + 1 };
+    view.boardSync = { ...pending(view.boardRev, true), state: "diverged", branchRev: view.boardRev + 1 };
   }
   // Nothing in these states works on a feature.
   if (options.tasks === "loose" || options.merged === "clone") {
@@ -215,7 +228,7 @@ export function createDemoBoardSync(options: DemoBoardOptions) {
   let moved = false;
   return (view: BoardView | undefined, intent: BoardSyncIntent): BoardSyncActionResult => {
     if (!view?.boardSync) return changed();
-    if (options.sync === "blocked" && intent.code === "commit_board") {
+    if ((options.sync === "blocked" || options.sync === "local-blocked") && intent.code === "commit_board") {
       return {
         status: "refused",
         message: formatBoardSyncRefusal("", { kind: "local_changes", paths: [".yggdrasill/board.json"], hasTracked: true }),
@@ -227,12 +240,14 @@ export function createDemoBoardSync(options: DemoBoardOptions) {
       view.boardSync = { ...view.boardSync, refSha: sha("b"), refRev: view.boardRev, branchRev: view.boardRev + 1 };
       return changed();
     }
-    view.boardSync = boardSyncSchema.parse(intent.code === "keep_board" ? pending(view.boardRev) : inSync);
+    view.boardSync = boardSyncSchema.parse(intent.code === "keep_board" ? pending(view.boardRev, true) : inSync);
     return { status: "ok" };
   };
 }
 
 /** A Board edit in the demo leaves something to commit, as it does with a real server. */
 export function markDemoBoardEdited(view: BoardView): void {
-  if (view.boardSync?.state !== "diverged") view.boardSync = pending(view.boardRev);
+  if (view.boardSync?.state !== "diverged") {
+    view.boardSync = pending(view.boardRev, view.boardSync?.branchHasBoard !== false);
+  }
 }

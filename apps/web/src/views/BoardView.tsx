@@ -112,6 +112,7 @@ import type { BoardSignal } from "../state/workspace.js";
 import type { BoardViewMode } from "../state/preferences.js";
 import {
   buildBoardPublication,
+  buildBoardShareAction,
   branchSubtitleLines,
   buildCheckHealthView,
   buildUnboundTestsView,
@@ -129,6 +130,7 @@ import { BoardGraph } from "./BoardGraph.js";
 import {
   BoardHealthBadge,
   BoardPublicationBadge,
+  BoardShareMenu,
   CheckHealthNotice,
   DecisionSummary,
   FrozenBindingNote,
@@ -2359,7 +2361,7 @@ export function BoardView({
     if (syncAction.busy || !focusAfterSyncRef.current) return;
     focusAfterSyncRef.current = false;
     focusIfLost(boardViewRef.current, [
-      '[data-board-badge="commit"]', '[data-board-badge="diverged"]', "[data-board-filter]",
+      '[data-board-badge="commit"]', '[data-board-badge="diverged"]', '[data-board-menu="trigger"]', "[data-board-filter]",
     ]);
   }, [syncAction]);
   const panelOpen = Boolean(rightPanelOverride);
@@ -3198,6 +3200,7 @@ export function BoardView({
   };
   const reviewLimit = reviewLimitText(conversation?.coordinator, { locale: uiLocale });
   const publication = buildBoardPublication(scene, uiLocale);
+  const boardShare = buildBoardShareAction(scene);
   const checkHealth = buildCheckHealthView(scene, uiLocale);
   const toggleFilter = (key: BoardFilterKey) => setActiveFilter(prev => toggleBoardFilter(prev, key));
   const l0Truth: L0Truth = {
@@ -3337,6 +3340,17 @@ export function BoardView({
                   </button>
                 );
               })}
+              {boardShare && (
+                <BoardShareMenu
+                  share={boardShare}
+                  action={syncAction}
+                  onDispatch={intent => {
+                    focusAfterSyncRef.current = true;
+                    void boardSyncController.dispatch(project.id, intent);
+                  }}
+                  locale={uiLocale}
+                />
+              )}
             </div>
           </div>
         </div>

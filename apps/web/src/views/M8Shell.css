@@ -1611,6 +1611,7 @@
 .m8-host-check-running-card,
 .m8-host-check-passed-card,
 .m8-land-summary-card,
+.m8-commit-preview-card,
 .m8-task-msg {
   padding: 8px 10px;
   border-radius: var(--radius-sm);
@@ -1621,6 +1622,218 @@
   gap: 6px;
   min-width: 0;
   max-width: 100%;
+}
+
+.m8-commit-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.m8-commit-preview-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.m8-commit-count-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.m8-commit-target-note {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.m8-commit-message-view {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  min-width: 0;
+}
+
+.m8-commit-subject {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.m8-commit-body {
+  margin: 0;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.m8-commit-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.m8-commit-author,
+.m8-commit-committer {
+  font-size: 12px;
+  color: var(--text);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.m8-commit-notice {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.m8-commit-notice.is-warning {
+  border-color: var(--warning);
+  background: var(--warning-bg);
+  color: var(--text);
+}
+
+.m8-commit-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.m8-commit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.m8-commit-field-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.m8-commit-subject-input,
+.m8-commit-body-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.m8-commit-body-input {
+  resize: vertical;
+  min-height: 68px;
+}
+
+.m8-commit-subject-input[aria-invalid="true"],
+.m8-commit-body-input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.m8-commit-field-error {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--danger);
+}
+
+.m8-commit-form-error {
+  margin: 0;
+  font-size: 12px;
+}
+
+.m8-commit-recheck-note {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.m8-commit-editor-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.m8-commit-merge-blocked {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--warning);
+  background: var(--warning-bg);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.m8-commit-legacy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.m8-commit-legacy-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.m8-commit-legacy-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  padding: 5px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 12px;
+}
+
+.m8-commit-legacy-subject {
+  font-weight: 500;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  flex: 1 1 auto;
+}
+
+.m8-commit-legacy-author {
+  font-size: 11px;
+  color: var(--text-muted);
 }
 
 .m8-checks-card[data-outcome="partial"],

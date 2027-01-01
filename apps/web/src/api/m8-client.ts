@@ -28,6 +28,7 @@ import {
   stopCoordinatorTurnResponseSchema,
   unreviewedConfirmationRequiredSchema,
   updateProjectSettingsRequestSchema,
+  updateWorkItemCommitMessageRefusedSchema,
   workItemCandidateChangedSchema,
   workItemDetailResponseSchema,
   workItemListResponseSchema,
@@ -55,6 +56,7 @@ import {
   type StopCoordinatorTurnRequest,
   type StopCoordinatorTurnResponse,
   type UpdateProjectSettingsRequest,
+  type UpdateWorkItemCommitMessageRequest,
   type WorkItem,
   type WorkItemCandidateChanged,
   type WorkItemDetailResponse,
@@ -89,6 +91,26 @@ export type LandWorkItemResult =
   | { status: "accepted"; workItem: WorkItem }
   | { status: "confirmation_required"; confirmation: LandConfirmationRequired }
   | { status: "candidate_changed"; error: WorkItemCandidateChanged };
+
+export type UpdateCommitMessageRefusalCode =
+  | "candidate_changed"
+  | "task_not_ready"
+  | "queued_follow_up"
+  | "host_check_running"
+  | "private_commit_message"
+  | "not_found"
+  | "invalid_request"
+  | "other";
+
+export type UpdateCommitMessageResult =
+  | { status: "accepted"; workItem: WorkItem }
+  | {
+      status: "refused";
+      code: UpdateCommitMessageRefusalCode;
+      message: string;
+      candidateSha?: string | null;
+      issues?: readonly { path: string; message: string }[];
+    };
 
 export interface M8Client {
   getConversation(
@@ -153,6 +175,11 @@ export interface M8Client {
     taskId: string,
     payload: LandWorkItemRequest,
   ): Promise<LandWorkItemResult>;
+  updateWorkItemCommitMessage(
+    projectId: string,
+    taskId: string,
+    payload: UpdateWorkItemCommitMessageRequest,
+  ): Promise<UpdateCommitMessageResult>;
   /** Refused with 409 and `merge_started` or `no_pending_merge`. */
   takeBackMerge(projectId: string, taskId: string): Promise<WorkItem>;
 }
@@ -487,6 +514,70 @@ export function createHttpM8Client(token: string | null, options: HttpM8ClientOp
           formatErrorPayload(response.status, raw),
           extractErrorCode(raw),
         );
+      }
+      return { status: "accepted", workItem: workItemSchema.parse(raw) };
+    },
+
+    async updateWorkItemCommitMessage(projectId, taskId, payload) {
+      const response = await request(
+        `${projectBase(projectId)}/tasks/${encodeURIComponent(taskId)}/commit-message`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            candidateSha: payload.candidateSha,
+            subject: payload.subject,
+            ...(payload.body !== undefined ? { body: payload.body } : {}),
+          }),
+        },
+      );
+      const raw = await parseJsonBody(response);
+      if (response.status === 400) {
+        const invalid = m8InvalidRequestBodySchema.safeParse(raw);
+        if (invalid.success) {
+          return {
+            status: "refused",
+            code: "invalid_request",
+            message: invalid.data.error,
+            issues: invalid.data.issues,
+          };
+        }
+        return {
+          status: "refused",
+          code: "invalid_request",
+          message: formatErrorPayload(400, raw),
+        };
+      }
+      if (response.status === 404) {
+        return {
+          status: "refused",
+          code: "not_found",
+          message: formatErrorPayload(404, raw),
+        };
+      }
+      if (response.status === 409) {
+        const refused = updateWorkItemCommitMessageRefusedSchema.safeParse(raw);
+        if (refused.success) {
+          if (refused.data.code === "candidate_changed") {
+            return {
+              status: "refused",
+              code: "candidate_changed",
+              message: refused.data.error,
+              candidateSha: refused.data.candidateSha,
+            };
+          }
+          return {
+            status: "refused",
+            code: refused.data.code,
+            message: refused.data.error,
+          };
+        }
+      }
+      if (!response.ok) {
+        return {
+          status: "refused",
+          code: "other",
+          message: formatErrorPayload(response.status, raw),
+        };
       }
       return { status: "accepted", workItem: workItemSchema.parse(raw) };
     },
