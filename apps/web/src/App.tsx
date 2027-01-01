@@ -108,8 +108,11 @@ import {
 import { tabTitle, totalWaiting } from "./state/waiting.js";
 import { WaitingClockContext } from "./views/WaitingTime.js";
 import {
+  BOARD_FOCUS_FALLBACKS,
   computeShellLayout,
+  CONVERSATION_FOCUS_FALLBACKS,
   resolveDrawerTabWrapIndex,
+  RIGHT_PANEL_ESCAPE_BLOCKING_SELECTOR,
   shouldCloseRightPanelOnEscape,
   updateTaskMessageDraft,
 } from "./state/m8-layout.js";
@@ -143,6 +146,7 @@ import {
   applyTaskActivitySignal,
   clearAllTaskActivities,
   computeDiffTabRefetchDelayMs,
+  createTaskActivityCoalescer,
   EMPTY_TASK_ACTIVITIES,
   getProjectTaskActivities,
   getTaskDiffRefreshFingerprint,
@@ -517,7 +521,8 @@ export function App({
   rightPanelRef.current = rightPanel;
   const rightPanelOpenerRef = useRef<HTMLElement | null>(null);
   const rightPanelContainerRef = useRef<HTMLElement | null>(null);
-  const wasStandaloneRightPanelOpenRef = useRef(false);
+  const wasRightPanelOpenRef = useRef(false);
+  const closedRightPanelByEscapeRef = useRef(false);
   const lastRequestedTaskKeyRef = useRef<string | null>(null);
   const syncSeqRef = useRef(0);
   const activeSyncIdByProjectRef = useRef<Map<string, number>>(new Map());
@@ -700,6 +705,10 @@ export function App({
   }, [api, refreshCatalog]);
 
   useEffect(() => {
+    const activityCoalescer = createTaskActivityCoalescer({
+      onCommit: signal => setTaskActivities(prev => applyTaskActivitySignal(prev, signal)),
+    });
+
     const handleMessage = (message: WebServerMessage) => {
       if (message.type === "board_m8") {
         if (shouldRefreshBoardForM8Update(message, selectedProjectIdRef.current)) {
@@ -710,6 +719,7 @@ export function App({
 
       if (isM8ServerUpdate(message)) {
         if (message.type === "m8_ready") {
+          activityCoalescer.clearAll();
           setTaskActivities(clearAllTaskActivities());
           const activeId = selectedProjectIdRef.current;
           if (activeId) {
@@ -761,7 +771,7 @@ export function App({
       }
 
       if (message.type === "m8_task_activity") {
-        setTaskActivities(prev => applyTaskActivitySignal(prev, message));
+        activityCoalescer.push(message);
         return;
       }
 
@@ -785,14 +795,23 @@ export function App({
 
     if (stubRuntime) {
       socketControllerRef.current = null;
-      return stubRuntime.connect(handleMessage, status => setConnectionStatus(status));
+      const disconnect = stubRuntime.connect(handleMessage, status => setConnectionStatus(status));
+      return () => {
+        activityCoalescer.dispose();
+        disconnect();
+      };
     }
-    if (!isAuthenticated) return;
+    if (!isAuthenticated) {
+      return () => {
+        activityCoalescer.dispose();
+      };
+    }
     const controller = connectSocketController(effectiveBearerToken, handleMessage, status =>
       setConnectionStatus(status),
     );
     socketControllerRef.current = controller;
     return () => {
+      activityCoalescer.dispose();
       if (socketControllerRef.current === controller) {
         socketControllerRef.current = null;
       }
@@ -1918,8 +1937,8 @@ export function App({
   ]);
 
   useEffect(() => {
-    const wasOpen = wasStandaloneRightPanelOpenRef.current;
-    wasStandaloneRightPanelOpenRef.current = isStandaloneRightPanelOpen;
+    const wasOpen = wasRightPanelOpenRef.current;
+    wasRightPanelOpenRef.current = hasOpenRightPanelItem;
 
     if (isRightPanelDrawer && !modalOpen && !sidebarDrawerOpen) {
       const panelEl = rightPanelContainerRef.current;
@@ -1929,23 +1948,44 @@ export function App({
       return;
     }
 
-    if (wasOpen && !isStandaloneRightPanelOpen) {
+    if (wasOpen && !hasOpenRightPanelItem) {
+      const closedByEscape = closedRightPanelByEscapeRef.current;
+      closedRightPanelByEscapeRef.current = false;
       const opener = rightPanelOpenerRef.current;
       rightPanelOpenerRef.current = null;
-      if (mode === "chat" && opener && opener.isConnected) {
-        opener.focus({ preventScroll: true });
+      if (mode === "chat") {
+        const openerInConversation = Boolean(
+          opener && opener.isConnected && opener.closest(".m8-conversation"),
+        );
+        if (closedByEscape) {
+          if (openerInConversation && opener) {
+            opener.focus({ preventScroll: true });
+          } else {
+            for (const selector of CONVERSATION_FOCUS_FALLBACKS) {
+              const target = document.querySelector<HTMLElement>(selector);
+              if (target) {
+                target.focus({ preventScroll: true });
+                break;
+              }
+            }
+          }
+        } else if (opener && opener.isConnected) {
+          opener.focus({ preventScroll: true });
+        } else {
+          restoreFocus(null, CONVERSATION_FOCUS_FALLBACKS);
+        }
+      } else if (closedByEscape) {
+        restoreFocus(opener, BOARD_FOCUS_FALLBACKS);
       }
     }
-  }, [isRightPanelDrawer, isStandaloneRightPanelOpen, modalOpen, mode, sidebarDrawerOpen]);
+  }, [hasOpenRightPanelItem, isRightPanelDrawer, modalOpen, mode, sidebarDrawerOpen]);
 
   useEffect(() => {
-    if (!isRightPanelDrawer || typeof window === "undefined") return;
+    if (!hasOpenRightPanelItem || typeof window === "undefined") return;
 
-    function hasOverlayAboveDrawer(): boolean {
+    function hasOverlayAbovePanel(): boolean {
       const panelEl = rightPanelContainerRef.current;
-      const overlays = document.querySelectorAll(
-        '[role="dialog"][aria-modal="true"], [role="menu"], [role="listbox"], dialog[open]',
-      );
+      const overlays = document.querySelectorAll(RIGHT_PANEL_ESCAPE_BLOCKING_SELECTOR);
       for (const el of overlays) {
         if (el !== panelEl) return true;
       }
@@ -1954,25 +1994,29 @@ export function App({
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
+        const target = event.target as HTMLElement | null;
         if (
           shouldCloseRightPanelOnEscape({
-            rightPanelIsDrawer: true,
+            rightPanelIsDrawer: isRightPanelDrawer,
+            rightPanelOpen: true,
             eventKey: event.key,
             eventDefaultPrevented: event.defaultPrevented,
             eventIsComposing: event.isComposing,
             modalOpen,
             sidebarDrawerOpen,
-            hasOpenOverlayAbove: hasOverlayAboveDrawer(),
+            hasOpenOverlayAbove: hasOverlayAbovePanel(),
+            targetTagName: target?.tagName ?? null,
           })
         ) {
           event.preventDefault();
+          closedRightPanelByEscapeRef.current = true;
           handleCloseRightPanel();
         }
         return;
       }
 
-      if (event.key === "Tab") {
-        if (modalOpen || sidebarDrawerOpen || hasOverlayAboveDrawer()) return;
+      if (event.key === "Tab" && isRightPanelDrawer) {
+        if (modalOpen || sidebarDrawerOpen || hasOverlayAbovePanel()) return;
         const panelEl = rightPanelContainerRef.current;
         if (!panelEl) return;
         const candidates = Array.from(
@@ -2002,7 +2046,7 @@ export function App({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [handleCloseRightPanel, isRightPanelDrawer, modalOpen, sidebarDrawerOpen]);
+  }, [handleCloseRightPanel, hasOpenRightPanelItem, isRightPanelDrawer, modalOpen, sidebarDrawerOpen]);
 
   const waitingTotal = isAuthenticated ? totalWaiting(workspace.projects) : null;
   useEffect(() => {

@@ -10,8 +10,12 @@ import {
 import { isCoordinatorChanged } from "../state/coordinator-confirm.js";
 import { questionCardText } from "../state/task-confirmation.js";
 import { localizeDraftServerMessage } from "../state/board-draft.js";
-import { ApprovalDecisionPanel, QuestionAnswerForm, type AnswerOutcome } from "./M8DecisionControls.js";
-import { MarkdownText } from "./MarkdownText.js";
+import {
+  ApprovalDecisionPanel,
+  QuestionAnswerForm,
+  ScrollableQuestionText,
+  type AnswerOutcome,
+} from "./M8DecisionControls.js";
 import { WaitingTime } from "./WaitingTime.js";
 
 function DecisionTrayCard({
@@ -91,13 +95,11 @@ function DecisionTrayCard({
         />
       ) : (
         <div className="m8-tray-question-body">
-          <div id={headingId} className="m8-tray-question-text m8-question-text">
-            <MarkdownText
-              text={questionCardText(entry.card)}
-              showCopy={false}
-              className="md-question"
-            />
-          </div>
+          <ScrollableQuestionText
+            id={headingId}
+            text={questionCardText(entry.card)}
+            className="m8-tray-question-text m8-question-text"
+          />
           <QuestionAnswerForm
             requestKey={entry.id}
             taskConfirmation={Boolean(entry.card.taskConfirmation)}

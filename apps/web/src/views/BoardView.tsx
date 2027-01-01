@@ -3385,10 +3385,19 @@ export function BoardView({
     ],
   );
 
-  // Esc = zoom_out via scene intent
+  // Esc = zoom_out via scene intent (after any open docked Task panel closes first)
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape" || modalOpen || moveDialogTarget) return;
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        modalOpen ||
+        moveDialogTarget ||
+        Boolean(rightPanelOverride)
+      ) {
+        return;
+      }
       const target = event.target as HTMLElement | null;
       if (
         target &&
@@ -3423,6 +3432,7 @@ export function BoardView({
     modalOpen,
     moveDialogTarget,
     nav.level,
+    rightPanelOverride,
   ]);
 
   function handleDismissDraftBanner() {

@@ -104,25 +104,75 @@ export function computeShellLayout(
 }
 
 /**
- * Decides whether a keydown Escape event should close the narrow-window right-panel drawer.
- * Escape closes only the topmost overlay: dialogs, menus, and the sidebar drawer close first,
- * and wide-screen side-by-side panels are never closed by Escape.
+ * CSS selector matching modal dialogs, menus, listboxes, native open dialogs, and inline
+ * confirmations that must consume Escape before the Task panel closes.
+ */
+export const RIGHT_PANEL_ESCAPE_BLOCKING_SELECTOR = [
+  '[role="dialog"][aria-modal="true"]',
+  '[role="alertdialog"]',
+  '[role="menu"]',
+  '[role="listbox"]',
+  "dialog[open]",
+  "[data-confirm-kind]",
+  '[data-always-confirm="true"]',
+  '[data-merge-line-list="true"]',
+  '[data-discard-confirm="true"]',
+].join(", ");
+
+/**
+ * Decides whether a keydown Escape event should close the open right Task panel
+ * (whether rendered as a narrow-window drawer or docked side-by-side / widened in
+ * Conversation or Board view).
+ * Escape closes only the topmost layer: dialogs, menus, inline confirmations, and the
+ * sidebar drawer take Escape first, and IME composition or native `<select>` popups are ignored.
  */
 export function shouldCloseRightPanelOnEscape(params: {
   rightPanelIsDrawer: boolean;
+  rightPanelOpen?: boolean;
   eventKey: string;
   eventDefaultPrevented: boolean;
   eventIsComposing?: boolean;
   modalOpen: boolean;
   sidebarDrawerOpen?: boolean;
   hasOpenOverlayAbove?: boolean;
+  hasOpenConfirmation?: boolean;
+  targetTagName?: string | null;
 }): boolean {
-  if (!params.rightPanelIsDrawer) return false;
+  const isOpen = params.rightPanelOpen ?? params.rightPanelIsDrawer;
+  if (!isOpen) return false;
   if (params.eventKey !== "Escape") return false;
   if (params.eventDefaultPrevented || params.eventIsComposing) return false;
-  if (params.modalOpen || params.sidebarDrawerOpen || params.hasOpenOverlayAbove) return false;
+  if (
+    params.modalOpen ||
+    params.sidebarDrawerOpen ||
+    params.hasOpenOverlayAbove ||
+    params.hasOpenConfirmation
+  ) {
+    return false;
+  }
+  if (params.targetTagName?.toUpperCase() === "SELECT") return false;
   return true;
 }
+
+/**
+ * Fallback selectors used to place focus into the conversation after Escape closes a
+ * docked Task panel (when the opener was outside the conversation or is no longer connected).
+ */
+export const CONVERSATION_FOCUS_FALLBACKS: readonly string[] = [
+  ".m8-conversation .m8-composer-box textarea:not(:disabled)",
+  ".m8-conversation .m8-transcript",
+  ".m8-conversation button:not(:disabled)",
+];
+
+/**
+ * Fallback selectors used to restore focus onto the Board after Escape closes a docked
+ * Task panel when the opener is no longer connected.
+ */
+export const BOARD_FOCUS_FALLBACKS: readonly string[] = [
+  ".board-rail-pane",
+  ".board-canvas",
+  ".board-composer-dock textarea:not(:disabled)",
+];
 
 /**
  * Computes which focusable index inside a drawer should receive focus on Tab / Shift+Tab,

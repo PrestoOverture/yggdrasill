@@ -130,6 +130,58 @@ export const DEMO_MERGE_NOTE = {
   zh: "合并前请先备份 records.db；下次启动会自动升级索引文件。",
 } as const;
 
+export const DEMO_LONG_QUESTION_ID = "question-long-plan-1";
+
+export function buildDemoLongQuestionProposal(locale: UiLocale = getUiLocale()): string {
+  if (locale === "zh") {
+    const lines: string[] = [
+      "请确认下面这份分阶段改动计划后再开始派发执行 Agent：",
+      "",
+      "### 一、目标与范围",
+      "1. 保留现有本地存储格式，不改动已有用户记录的读取路径。",
+      "2. 将增量索引拆成独立模块，方便单测覆盖与回滚。",
+      "3. 所有改动先在独立工作区完成验证，就绪后再由你确认合并。",
+      "",
+      "### 二、分步改动清单",
+    ];
+    for (let i = 1; i <= 48; i += 1) {
+      lines.push(
+        `${i}. 步骤 ${i}：检查模块 ${i} 的输入边界、补充单元测试并核对异常分支的处理结果。`,
+      );
+    }
+    lines.push(
+      "",
+      "### 三、验收与风险提示",
+      "- 如需跳过其中某些步骤或调整优先级，直接在下方回复即可。",
+      "- 确认后将由主 Agent 按顺序派发执行 Agent，未通过检查的改动可以随时丢弃。",
+    );
+    return lines.join("\n");
+  }
+
+  const lines: string[] = [
+    "Please review this 60-line phased implementation plan before dispatching workers:",
+    "",
+    "### 1. Goals and Scope",
+    "1. Preserve the existing local record storage layout and read paths.",
+    "2. Isolate the incremental index module so tests can run independently.",
+    "3. Keep every change isolated in a Task worktree until you review and Merge.",
+    "",
+    "### 2. Step-by-Step Changes",
+  ];
+  for (let i = 1; i <= 48; i += 1) {
+    lines.push(
+      `${i}. Step ${i}: audit module ${i} boundaries, add unit coverage, and verify error handling.`,
+    );
+  }
+  lines.push(
+    "",
+    "### 3. Verification and Rollback",
+    "- Reply below if you want to skip or reorder any of these steps.",
+    "- Once confirmed, the coordinator will dispatch Tasks in order; any unneeded Task can be discarded.",
+  );
+  return lines.join("\n");
+}
+
 const DEMO_CHAIN_NOTES = {
   c2: {
     en: "Parser module only; no schema migration yet.",
@@ -198,7 +250,19 @@ function localizeDemoWorkItem(item: WorkItem): WorkItem {
 }
 
 function localizeDemoEntry(entry: ConversationEntry): ConversationEntry {
-  if (entry.kind !== "card" || entry.card.kind !== "task_ready") return entry;
+  if (entry.kind !== "card") return entry;
+  if (entry.card.kind === "question" && entry.id === DEMO_LONG_QUESTION_ID) {
+    const localizedText = buildDemoLongQuestionProposal(getUiLocale());
+    if (entry.card.text === localizedText) return entry;
+    return {
+      ...entry,
+      card: {
+        ...entry.card,
+        text: localizedText,
+      },
+    };
+  }
+  if (entry.card.kind !== "task_ready") return entry;
   const verdict = entry.card.candidate.reviewVerdict;
   if (!verdict?.mergeNote) return entry;
   const note = localizeNoteText(verdict.mergeNote);
@@ -5222,6 +5286,27 @@ function buildRichDemoDiff(): string {
       }));
     }
   }
+  if (boardOptions.decisions === "long-question") {
+    const items = workItemsByProject.get("records") ?? [];
+    workItemsByProject.set("records", items.filter(item => item.state !== "ready"));
+    const entries = (entriesByProject.get("records") ?? []).filter(entry => entry.kind !== "card" ||
+      (entry.card.kind !== "approval" && entry.card.kind !== "question") || entry.card.resolution !== null);
+    entriesByProject.set("records", entries);
+    const seq = (entries.at(-1)?.seq ?? 0) + 1;
+    entries.push(conversationEntrySchema.parse({
+      id: DEMO_LONG_QUESTION_ID,
+      projectId: "records",
+      seq,
+      createdAt: new Date(demoNow - 2 * 60_000).toISOString(),
+      kind: "card",
+      card: {
+        kind: "question",
+        sessionId: "coordinator-1",
+        text: buildDemoLongQuestionProposal(getUiLocale()),
+        resolution: null,
+      },
+    }));
+  }
   if (boardOptions.setup === "new") delete appAgentSettings.orchestration.workers;
 
   if (boardOptions.chain) {
@@ -8714,7 +8799,16 @@ function buildRichDemoDiff(): string {
     // and resuming coordinator-handled #10 on its own.
     const activityTimers: ReturnType<typeof setTimeout>[] = [];
     const demoRecordsItems = workItemsByProject.get("records") ?? [];
-    if (boardOptions.see === "work") {
+    if (boardOptions.tasks === "recent-step") {
+      onMessage({
+        type: "m8_task_activity",
+        projectId: "records",
+        workItemId: "task-2",
+        activity: "thinking",
+        changedFiles: 4,
+        lastStep: { kind: "edit", at: new Date(demoNow - 5_000).toISOString() },
+      });
+    } else if (boardOptions.see === "work") {
       const silentAtIso = new Date(demoNow - 40_000).toISOString();
       onMessage({
         type: "m8_task_activity",

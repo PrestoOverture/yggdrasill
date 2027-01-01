@@ -18,6 +18,16 @@ export type ScrollMetrics = {
   clientHeight: number;
 };
 
+export type ResizeMetrics = ScrollMetrics & {
+  clientWidth: number;
+};
+
+export type ViewportDimensions = {
+  clientWidth: number;
+  clientHeight: number;
+  scrollHeight: number;
+};
+
 export type ConversationScrollState = {
   stickToBottom: boolean;
   lastScrollTop: number;
@@ -152,6 +162,47 @@ export function reduceTranscriptFocusScroll(
     ...state,
     lastScrollTop: metrics.scrollTop,
   };
+}
+
+/**
+ * Reconciles scroll-follow state when the transcript's container or content resizes
+ * (e.g. Task panel opened/widened, window resized, or bottom bar grew/shrank).
+ *
+ * - If the person had already scrolled up (`stickToBottom: false`), stays unstuck so
+ *   opening/widening the panel or a bar height change never pulls them away from what
+ *   they are reading.
+ * - If the person was at the end (`stickToBottom: true`) and the transcript viewport's
+ *   width or height changed, stays stuck even if reflow or browser clamping nudged
+ *   `scrollTop`, so the newest message stays fully in view above the bar.
+ * - When only `scrollHeight` changed at steady viewport dimensions, still reconciles via
+ *   `reduceTranscriptScroll` in case keyboard/focus scrolling moved the viewport.
+ */
+export function reduceTranscriptResize(
+  state: ConversationScrollState,
+  prevDimensions: ViewportDimensions,
+  metrics: ResizeMetrics,
+  options?: {
+    restickThresholdPx?: number;
+    unstickThresholdPx?: number;
+  },
+): ConversationScrollState {
+  if (!state.stickToBottom) {
+    return {
+      stickToBottom: false,
+      lastScrollTop: metrics.scrollTop,
+    };
+  }
+  const widthChanged =
+    prevDimensions.clientWidth > 0 && prevDimensions.clientWidth !== metrics.clientWidth;
+  const heightChanged =
+    prevDimensions.clientHeight > 0 && prevDimensions.clientHeight !== metrics.clientHeight;
+  if (widthChanged || heightChanged || prevDimensions.scrollHeight <= 0) {
+    return {
+      stickToBottom: true,
+      lastScrollTop: metrics.scrollTop,
+    };
+  }
+  return reduceTranscriptScroll(state, metrics, options);
 }
 
 /**

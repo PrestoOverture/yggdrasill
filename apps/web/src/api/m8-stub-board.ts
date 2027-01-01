@@ -44,6 +44,9 @@
  *                                               that no Task names
  *   decisions=confirm                           only two confirmations of another Task wait
  *                                               (fewer-approvals); works without `view=board` too
+ *   decisions=long-question                     a single pending coordinator question with a 60-line
+ *                                               proposal (keep-up-with-the-person 2.1); works with
+ *                                               and without `view=board`
  *   setup=new                                   no worker list was ever saved in the App defaults:
  *                                               saving the first coordinator of "New Project (Empty)"
  *                                               also adds it as a worker
@@ -59,6 +62,8 @@
  *   tasks=loose                                 two Tasks without a feature run and nothing waits
  *   tasks=six                                   one working Task on all six features (overview rail
  *                                               dedup + feature-unit filter pills)
+ *   tasks=recent-step                           Task #2 finished an edit 5 seconds ago and thinks
+ *                                               (keep-up-with-the-person 2.3a)
  *
  * A remembered Merge (merge-in-one-click); Merge on Task #19 also leads there without the URL:
  *
@@ -117,12 +122,12 @@ export type DemoBoardOptions = {
   commit?: "fallback" | "signing" | "both" | "legacy" | "refuse-queued" | "refuse-private" | "refuse-changed";
   checks?: "missing" | "report" | "unlocated" | "runner";
   coordinator?: "none" | "offline" | DemoCoordinatorTrouble;
-  decisions?: "none" | "confirm";
+  decisions?: "none" | "confirm" | "long-question";
   setup?: "new";
   verified?: "none" | "off";
   merged?: "clone";
   waiting?: "projects" | "arrive";
-  tasks?: "loose" | "six";
+  tasks?: "loose" | "six" | "recent-step";
   merge?: "waiting" | "taken-back";
   agents?: "unchecked";
   add?: "empty" | "no-commits" | "missing" | "manual";
@@ -138,12 +143,12 @@ const CHOICES = {
   commit: ["fallback", "signing", "both", "legacy", "refuse-queued", "refuse-private", "refuse-changed"],
   checks: ["missing", "report", "unlocated", "runner"],
   coordinator: ["none", "offline", "error", "error-empty", "quota", "quota-empty", "waiting", "waiting-slow", "changed", "changed-wake", "changed-busy", "changed-empty", "quota-reset", "error-reply"],
-  decisions: ["none", "confirm"],
+  decisions: ["none", "confirm", "long-question"],
   setup: ["new"],
   verified: ["none", "off"],
   merged: ["clone"],
   waiting: ["projects", "arrive"],
-  tasks: ["loose", "six"],
+  tasks: ["loose", "six", "recent-step"],
   merge: ["waiting", "taken-back"],
   agents: ["unchecked"],
   add: ["empty", "no-commits", "missing", "manual"],

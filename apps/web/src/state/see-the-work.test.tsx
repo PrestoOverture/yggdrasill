@@ -172,7 +172,7 @@ afterEach(() => {
 
 describe("see-the-work: running Task row activity, changed files, and last step", () => {
   it.each(["en", "zh"] as UiLocale[])(
-    "formats thinking + changed files + elapsed, adding last step once silent >= 20s (%s)",
+    "formats thinking + changed files + elapsed, showing last step immediately without a 20s delay (%s)",
     locale => {
       setUiLocale(locale);
       const strings = getStrings(locale);
@@ -186,7 +186,7 @@ describe("see-the-work: running Task row activity, changed files, and last step"
         updatedAt: "2026-12-03T09:02:00.000Z",
       });
 
-      // Silent 10s (< 20s threshold): shows thinking + changed files + elapsed, no last step yet.
+      // 10s after edit: shows thinking + changed files + last step immediately.
       const recentSnapshot: TaskActivitySnapshot = {
         activity: "thinking",
         changedFiles: 12,
@@ -200,7 +200,9 @@ describe("see-the-work: running Task row activity, changed files, and last step"
       expect(recentParts?.changedFilesLabel).toBe(
         locale === "zh" ? "已改 12 个文件" : "12 files changed",
       );
-      expect(recentParts?.lastStepLabel).toBeNull();
+      expect(recentParts?.lastStepLabel).toBe(
+        locale === "zh" ? "上一步：改文件，10 秒前" : "Last step: edited files, 10s ago",
+      );
 
       // Silent 40s (>= 20s threshold): adds last step with elapsed time.
       const silentSnapshot: TaskActivitySnapshot = {

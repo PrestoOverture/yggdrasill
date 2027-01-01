@@ -8,8 +8,11 @@ import {
 import { getStrings, STRINGS, type StringsCatalog, type UiLocale } from "../i18n/strings.js";
 import { isCheckedAgain } from "./pending-merge.js";
 
-/** Silent threshold before showing what the worker finished last in a Task row. */
-export const TASK_LAST_STEP_SILENT_MS = 20_000;
+/** Silent threshold (ms) before showing what the worker finished last in a Task row (0 = immediate). */
+export const TASK_LAST_STEP_SILENT_MS = 0;
+
+/** Minimum interval (ms) between rapid live task-activity commits so fast steps do not flicker the row. */
+export const TASK_ACTIVITY_COALESCE_MS = 350;
 
 export type TaskActivitySnapshot = {
   activity: TaskActivity;
@@ -288,8 +291,8 @@ export function formatTaskChangedFiles(
 }
 
 /**
- * Formats a worker's last finished step once nothing has been reported for 20s or more
- * ("上一步：改文件，40 秒前" / "Last step: edited files, 40s ago").
+ * Formats a worker's last finished step ("上一步：改文件，5 秒前" / "Last step: edited files, 5s ago").
+ * Shown immediately from the first finished step on (default `silentThresholdMs = 0`).
  */
 export function formatTaskLastStep(
   lastStep: TaskStep | undefined,
@@ -300,11 +303,112 @@ export function formatTaskLastStep(
   if (!lastStep) return null;
   const atMs = Date.parse(lastStep.at);
   if (!Number.isFinite(atMs) || !Number.isFinite(nowMs)) return null;
-  if (nowMs - atMs < silentThresholdMs) return null;
+  if (silentThresholdMs > 0 && nowMs - atMs < silentThresholdMs) return null;
   const stepLabel = formatTaskStepKind(lastStep.kind, localeOrStrings);
   const ago = formatStepAgo(lastStep.at, nowMs, localeOrStrings);
   if (!stepLabel || !ago) return null;
   return resolveStrings(localeOrStrings).taskActivity.lastStep(stepLabel, ago);
+}
+
+export type TaskActivitySignalInput = Pick<
+  TaskActivitySignal,
+  "projectId" | "workItemId" | "lastStep" | "changedFiles"
+> & {
+  activity: TaskActivity | string | null;
+};
+
+export type TaskActivityCoalescer = {
+  push: (signal: TaskActivitySignalInput) => void;
+  clearAll: () => void;
+  dispose: () => void;
+};
+
+/**
+ * Coalesces rapid `m8_task_activity` bursts per Task so fast tool steps do not flicker
+ * the Task row while still committing the first step and clearing (`activity: null`) at once.
+ */
+export function createTaskActivityCoalescer<TTimer = ReturnType<typeof setTimeout>>(options: {
+  onCommit: (signal: TaskActivitySignalInput) => void;
+  minIntervalMs?: number;
+  now?: () => number;
+  setTimer?: (fn: () => void, delayMs: number) => TTimer;
+  clearTimer?: (handle: TTimer) => void;
+}): TaskActivityCoalescer {
+  const {
+    onCommit,
+    minIntervalMs = TASK_ACTIVITY_COALESCE_MS,
+    now = Date.now,
+    setTimer = (fn, delayMs) => setTimeout(fn, delayMs) as unknown as TTimer,
+    clearTimer = handle => clearTimeout(handle as unknown as ReturnType<typeof setTimeout>),
+  } = options;
+
+  const lastCommitMsByKey = new Map<string, number>();
+  const pendingByKey = new Map<string, { signal: TaskActivitySignalInput; timer: TTimer }>();
+
+  function keyOf(signal: TaskActivitySignalInput): string {
+    return `${signal.projectId}\0${signal.workItemId}`;
+  }
+
+  function cancelKey(key: string) {
+    const pending = pendingByKey.get(key);
+    if (!pending) return;
+    clearTimer(pending.timer);
+    pendingByKey.delete(key);
+  }
+
+  function clearAll() {
+    for (const pending of pendingByKey.values()) {
+      clearTimer(pending.timer);
+    }
+    pendingByKey.clear();
+    lastCommitMsByKey.clear();
+  }
+
+  function push(signal: TaskActivitySignalInput) {
+    if (!signal.projectId || !signal.workItemId) return;
+    const key = keyOf(signal);
+
+    if (signal.activity === null) {
+      cancelKey(key);
+      lastCommitMsByKey.delete(key);
+      onCommit(signal);
+      return;
+    }
+
+    const currentNow = now();
+    const lastCommit = lastCommitMsByKey.get(key);
+    if (minIntervalMs <= 0 || lastCommit === undefined || currentNow - lastCommit >= minIntervalMs) {
+      cancelKey(key);
+      lastCommitMsByKey.set(key, currentNow);
+      onCommit(signal);
+      return;
+    }
+
+    const existing = pendingByKey.get(key);
+    if (existing) {
+      existing.signal = signal;
+      return;
+    }
+
+    const delayMs = Math.max(1, minIntervalMs - (currentNow - lastCommit));
+    const entry = {
+      signal,
+      timer: setTimer(() => {
+        const latest = pendingByKey.get(key);
+        if (!latest) return;
+        pendingByKey.delete(key);
+        lastCommitMsByKey.set(key, now());
+        onCommit(latest.signal);
+      }, delayMs),
+    };
+    pendingByKey.set(key, entry);
+  }
+
+  return {
+    push,
+    clearAll,
+    dispose: clearAll,
+  };
 }
 
 export type FormattedTaskActivityParts = {

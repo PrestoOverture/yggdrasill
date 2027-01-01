@@ -167,7 +167,17 @@ export function MiddleHeader({
       </div>
 
       <div className="m8-middle-header-right">
-        <div className="segmented" role="tablist" aria-label="Workspace mode">
+        {mode === "chat" && canToggleRightPanel && (
+          <button
+            type="button"
+            className="btn btn-sm btn-subtle m8-panel-toggle-btn"
+            onClick={onToggleRightPanel}
+          >
+            {rightPanelOpen ? STRINGS.shell.closeRightPanel : STRINGS.shell.openTaskPanel}
+          </button>
+        )}
+
+        <div className="segmented m8-mode-switch" role="tablist" aria-label="Workspace mode">
           <button
             type="button"
             role="tab"
@@ -196,16 +206,6 @@ export function MiddleHeader({
             {STRINGS.shell.modes.board}
           </button>
         </div>
-
-        {mode === "chat" && canToggleRightPanel && (
-          <button
-            type="button"
-            className="btn btn-sm btn-subtle"
-            onClick={onToggleRightPanel}
-          >
-            {rightPanelOpen ? STRINGS.shell.closeRightPanel : STRINGS.shell.openTaskPanel}
-          </button>
-        )}
       </div>
     </header>
   );

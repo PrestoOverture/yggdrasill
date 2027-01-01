@@ -372,7 +372,11 @@ export function BoardGraph({
                 onKeyDown={event => {
                   const anchor = keyboardEdgeAnchor.current ?? activeNode;
                   if (!anchor) return;
-                  if (event.key === "Escape") nodeRefs.current.get(anchor)?.focus();
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    nodeRefs.current.get(anchor)?.focus();
+                  }
                   if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
                     event.preventDefault();
                     inspectEdge(anchor, edge.key, event.key === "ArrowLeft");
