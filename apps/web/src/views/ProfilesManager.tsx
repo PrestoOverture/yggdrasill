@@ -7,6 +7,7 @@ import type {
 } from "@ygg/protocol";
 import type { AgentCatalogEntry } from "../state/catalog.js";
 import { STRINGS } from "../i18n/strings.js";
+import { extractSignInErrorCode, localizeSignInError } from "../state/antigravity-accounts.js";
 import { localizeDraftServerMessage } from "../state/board-draft.js";
 import { useUiLocale } from "./LanguageSwitcher.js";
 import {
@@ -213,9 +214,11 @@ export function ProfilesManager({
       setNotice(STRINGS.profiles.deletedNotice(selectedProfile.name));
     } catch (err) {
       setError(
-        err instanceof Error
-          ? localizeDraftServerMessage(err.message, uiLocale)
-          : STRINGS.profiles.deleteFailedFallback,
+        extractSignInErrorCode(err)
+          ? localizeSignInError(err, uiLocale)
+          : err instanceof Error
+            ? localizeDraftServerMessage(err.message, uiLocale)
+            : STRINGS.profiles.deleteFailedFallback,
       );
     } finally {
       setDeleting(false);

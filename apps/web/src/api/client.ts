@@ -2,6 +2,7 @@ import {
   BOARD_SCENE_BASE_SEQ_HEADER,
   addProjectRequestSchema,
   agentSettingsResponseSchema,
+  answerProfileSignInRequestSchema,
   apiErrorSchema,
   boardSampleSceneSchema,
   boardSceneM8RefreshResponseSchema,
@@ -27,6 +28,7 @@ import {
   profileCheckResultSchema,
   profileChecksResponseSchema,
   profileSchema,
+  profileSignInSchema,
   projectGitRequiredSchema,
   projectSchema,
   publicProfileSchema,
@@ -34,6 +36,7 @@ import {
   sessionInfoSchema,
   updateAgentSettingsRequestSchema,
   type AgentSettingsResponse,
+  type AnswerProfileSignInRequest,
   type BoardSampleScene,
   type BoardScene,
   type BoardSceneM8RefreshResponse,
@@ -51,6 +54,7 @@ import {
   type Preset,
   type Profile,
   type ProfileCheckResult,
+  type ProfileSignIn,
   type Project,
   type PublicProfile,
   type ResolveApprovalRequest,
@@ -218,7 +222,7 @@ function extractServerErrorMessage(raw: unknown): string | undefined {
   return undefined;
 }
 
-async function readErrorMessage(response: Response): Promise<string> {
+async function readErrorDetails(response: Response): Promise<{ message: string; code?: string }> {
   const fallback = response.status === 501
     ? "Run engine not available yet (501)"
     : response.status === 404
@@ -226,17 +230,30 @@ async function readErrorMessage(response: Response): Promise<string> {
       : `Request failed (${response.status})`;
   try {
     const json: unknown = await response.json();
+    const code =
+      typeof json === "object" &&
+      json !== null &&
+      !Array.isArray(json) &&
+      typeof (json as Record<string, unknown>).code === "string" &&
+      ((json as Record<string, unknown>).code as string).length > 0
+        ? ((json as Record<string, unknown>).code as string)
+        : undefined;
     const parsed = apiErrorSchema.safeParse(json);
     if (parsed.success) {
       if (response.status === 501) {
-        return `Engine not available yet (${parsed.data.error})`;
+        return { message: `Engine not available yet (${parsed.data.error})`, ...(code ? { code } : {}) };
       }
-      return parsed.data.error;
+      return { message: parsed.data.error, ...(code ? { code } : {}) };
     }
+    return { message: fallback, ...(code ? { code } : {}) };
   } catch {
     // Response was not JSON.
   }
-  return fallback;
+  return { message: fallback };
+}
+
+async function readErrorMessage(response: Response): Promise<string> {
+  return (await readErrorDetails(response)).message;
 }
 
 export async function fetchBrowserSession(): Promise<BrowserSessionCheckResult> {
@@ -384,7 +401,8 @@ export function createApiClient(token: string | null, options: ApiClientOptions 
   async function requestJson(path: string, init: RequestInit = {}): Promise<unknown> {
     const response = await request(path, init);
     if (!response.ok) {
-      throw new ApiClientError(response.status, await readErrorMessage(response));
+      const details = await readErrorDetails(response);
+      throw new ApiClientError(response.status, details.message, details.code);
     }
     if (response.status === 204) return undefined;
     const text = await response.text();
@@ -580,6 +598,49 @@ export function createApiClient(token: string | null, options: ApiClientOptions 
     async deleteProfile(id: string): Promise<void> {
       await requestJson(`/api/profiles/${encodeURIComponent(id)}`, {
         method: "DELETE",
+      });
+    },
+
+    async getProfileSignIn(id: string): Promise<ProfileSignIn> {
+      const raw = await requestJson(`/api/profiles/${encodeURIComponent(id)}/sign-in`, {
+        method: "GET",
+        cache: "no-store",
+      });
+      return profileSignInSchema.parse(raw);
+    },
+
+    async startProfileSignIn(id: string): Promise<ProfileSignIn> {
+      const raw = await requestJson(`/api/profiles/${encodeURIComponent(id)}/sign-in`, {
+        method: "POST",
+        cache: "no-store",
+      });
+      return profileSignInSchema.parse(raw);
+    },
+
+    async answerProfileSignIn(
+      id: string,
+      payload: AnswerProfileSignInRequest,
+    ): Promise<ProfileSignIn> {
+      const body = answerProfileSignInRequestSchema.parse(payload);
+      const raw = await requestJson(`/api/profiles/${encodeURIComponent(id)}/sign-in/code`, {
+        method: "POST",
+        cache: "no-store",
+        body: JSON.stringify(body),
+      });
+      return profileSignInSchema.parse(raw);
+    },
+
+    async cancelProfileSignIn(id: string): Promise<void> {
+      await requestJson(`/api/profiles/${encodeURIComponent(id)}/sign-in`, {
+        method: "DELETE",
+        cache: "no-store",
+      });
+    },
+
+    async signOutProfile(id: string): Promise<void> {
+      await requestJson(`/api/profiles/${encodeURIComponent(id)}/sign-out`, {
+        method: "POST",
+        cache: "no-store",
       });
     },
 

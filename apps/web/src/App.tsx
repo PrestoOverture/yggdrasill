@@ -1096,14 +1096,46 @@ export function App({
       api
         ? async () => {
             const checks = await api.listProfileChecks();
-            setProfileChecksByProfileId(prev => {
-              const next = new Map(prev);
-              for (const check of checks) {
-                next.set(check.profileId, check);
-              }
-              return next;
-            });
+            setProfileChecksByProfileId(
+              new Map(checks.map(check => [check.profileId, check])),
+            );
             return checks;
+          }
+        : undefined,
+    [api],
+  );
+  const handleRefreshProfiles = useCallback(async () => {
+    if (!api) return;
+    const profilesResult = await api.listProfiles();
+    if (!profilesResult.notImplemented && !profilesResult.error) {
+      setProfiles(profilesResult.data);
+    }
+  }, [api]);
+  const handleAddAntigravityAccount = useCallback(
+    async (name: string) => {
+      if (!api) throw new Error("API unavailable");
+      const created = await api.createProfile({
+        name,
+        agentId: "antigravity",
+        env: [],
+        ownSignIn: true,
+      });
+      setProfiles(prev => [...prev, created]);
+      return created;
+    },
+    [api],
+  );
+  const antigravitySignInApi = useMemo(
+    () =>
+      api
+        ? {
+            getProfileSignIn: (id: string) => api.getProfileSignIn(id),
+            startProfileSignIn: (id: string) => api.startProfileSignIn(id),
+            answerProfileSignIn: (id: string, payload: Parameters<typeof api.answerProfileSignIn>[1]) =>
+              api.answerProfileSignIn(id, payload),
+            cancelProfileSignIn: (id: string) => api.cancelProfileSignIn(id),
+            signOutProfile: (id: string) => api.signOutProfile(id),
+            deleteProfile: (id: string) => handleDeleteProfile(id),
           }
         : undefined,
     [api],
@@ -2280,6 +2312,9 @@ export function App({
           onUpdateAgentSettings={handleUpdateAgentSettings}
           onListProfileChecks={handleListProfileChecks}
           onCheckProfile={handleCheckProfile}
+          antigravitySignInApi={antigravitySignInApi}
+          onAddAntigravityAccount={handleAddAntigravityAccount}
+          onRefreshProfiles={handleRefreshProfiles}
           onAppAgentSettingsLoaded={setAppAgentSettings}
           onSelectCoordinator={handleSelectCoordinator}
           onCancelProviderChange={() => {

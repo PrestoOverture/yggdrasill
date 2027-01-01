@@ -28,6 +28,7 @@ import {
   type AgentsSettingsScope,
   type SettingsCloseTrigger,
 } from "../state/agent-settings.js";
+import type { AntigravitySignInApi } from "../state/antigravity-accounts.js";
 import {
   executeCreatePairingLink,
   executeRevokeBrowserSession,
@@ -97,6 +98,9 @@ type ProjectSettingsDialogProps = {
   onUpdateAgentSettings?: (payload: UpdateAgentSettingsRequest) => Promise<AgentSettingsResponse>;
   onListProfileChecks?: () => Promise<ProfileCheckResult[]>;
   onCheckProfile?: (profileId: string, payload?: CheckProfileRequest) => Promise<ProfileCheckResult>;
+  antigravitySignInApi?: AntigravitySignInApi;
+  onAddAntigravityAccount?: (name: string) => Promise<Profile | PublicProfile>;
+  onRefreshProfiles?: () => Promise<void>;
   onAppAgentSettingsLoaded?: (settings: AgentSettings) => void;
   onSelectCoordinator: (
     choice: AgentChoice,
@@ -145,6 +149,9 @@ export function ProjectSettingsDialog({
   onUpdateAgentSettings,
   onListProfileChecks,
   onCheckProfile,
+  antigravitySignInApi,
+  onAddAntigravityAccount,
+  onRefreshProfiles,
   onAppAgentSettingsLoaded,
   onSelectCoordinator,
   onCancelProviderChange,
@@ -537,6 +544,9 @@ export function ProjectSettingsDialog({
               onUpdateAgentSettings={onUpdateAgentSettings}
               onListProfileChecks={onListProfileChecks}
               onCheckProfile={onCheckProfile}
+              antigravitySignInApi={antigravitySignInApi}
+              onAddAntigravityAccount={onAddAntigravityAccount}
+              onRefreshProfiles={onRefreshProfiles}
               onSelectCoordinator={onSelectCoordinator}
               onCancelProviderChange={onCancelProviderChange}
               onUpdateProjectSettings={onUpdateSettings}

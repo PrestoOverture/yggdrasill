@@ -1,6 +1,7 @@
 import {
   agentSettingsResponseSchema,
   agentSettingsSchema,
+  answerProfileSignInRequestSchema,
   applyBoardSceneM8,
   boardSampleSceneSchema,
   boardSceneM8RefreshResponseSchema,
@@ -13,6 +14,7 @@ import {
   pickDirectoryResponseSchema,
   profileCheckResultSchema,
   profileChecksResponseSchema,
+  profileSignInSchema,
   projectConversationSchema,
   projectSettingsSchema,
   stopCoordinatorTurnRequestSchema,
@@ -27,6 +29,7 @@ import {
   type AgentSettings,
   type BoardM8TaskContext,
   type ProfileCheckResult,
+  type ProfileSignIn,
   type TaskOutcome,
   workItemSchema,
   type AgentEvent,
@@ -630,6 +633,8 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
     { id: "default:claude", name: "Claude Code · default", agentId: "claude", env: [] },
     { id: "default:codex", name: "Codex · default", agentId: "codex", env: [] },
     { id: "default:antigravity", name: "Antigravity · default", agentId: "antigravity", env: [] },
+    { id: "prof:ag-work", name: "Antigravity · Work", agentId: "antigravity", env: [], ownSignIn: true, signedIn: true },
+    { id: "prof:ag-personal", name: "Antigravity · Personal", agentId: "antigravity", env: [], ownSignIn: true, signedIn: false },
     { id: "default:qwen", name: "Qwen Code · default", agentId: "qwen", env: [] },
     { id: "default:kimi", name: "Kimi Code · default", agentId: "kimi", env: [] },
     { id: "default:opencode", name: "OpenCode · default", agentId: "opencode", env: [] },
@@ -681,6 +686,21 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       "default:antigravity",
       profileCheckResultSchema.parse({
         profileId: "default:antigravity",
+        auth: "authenticated",
+        mcp: true,
+        models: [
+          { id: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
+          { id: "gemini-4-neon-high", name: "Gemini Neon (High)" },
+          { id: "gemini-4-carbon-medium", name: "Gemini Carbon (Medium)" },
+        ],
+        currentModel: "gemini-4-neon-high",
+        checkedAt: seedCheckedAt,
+      }),
+    ],
+    [
+      "prof:ag-work",
+      profileCheckResultSchema.parse({
+        profileId: "prof:ag-work",
         auth: "authenticated",
         mcp: true,
         models: [
@@ -747,6 +767,78 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
   let kimiAnswers = boardOptions.agents !== "unchecked";
   if (!kimiAnswers) profileChecks.delete("default:kimi");
   const listedChecks = () => [...new Map([...profileChecks, ...failedChecks]).values()];
+
+  /** Antigravity account sign-in demo state (kept in one place for clean merges). */
+  const workingAccountIds = new Set<string>(["prof:ag-work"]);
+  const accountSignIns = new Map<string, { state: ProfileSignIn; linkState?: string }>();
+  let signInSeq = 0;
+
+  function demoSignInUuid(): string {
+    signInSeq += 1;
+    const hex = signInSeq.toString(16).padStart(12, "0");
+    return `00000000-0000-4000-8000-${hex}`;
+  }
+
+  function requireOwnSignInProfile(profileId: string): Profile | PublicProfile {
+    const profile = profiles.find(item => item.id === profileId);
+    if (!profile) throw new ApiClientError(404, `Unknown profile ${profileId}`);
+    if (!profile.ownSignIn) {
+      throw new ApiClientError(409, "This profile uses the sign-in of this computer", "sign_in_unsupported");
+    }
+    return profile;
+  }
+
+  function assertSignedInIfAccount(profileId: string | undefined): void {
+    if (!profileId) return;
+    const profile = profiles.find(item => item.id === profileId);
+    if (profile?.ownSignIn && !profile.signedIn) {
+      throw new ApiClientError(409, "Sign in to this account before selecting it", "not_signed_in");
+    }
+  }
+
+  function extractDemoSignInCode(linkState: string, rawInput: string): string | null {
+    const trimmed = rawInput.trim();
+    if (!trimmed || /[\r\n]/.test(trimmed)) return null;
+    if (/^https?:\/\//i.test(trimmed)) {
+      try {
+        const parsed = new URL(trimmed);
+        if (
+          parsed.origin !== "https://antigravity.google" ||
+          parsed.pathname !== "/oauth-callback" ||
+          parsed.searchParams.get("state") !== linkState
+        ) {
+          return null;
+        }
+        const code = parsed.searchParams.get("code")?.trim();
+        return code || null;
+      } catch {
+        return null;
+      }
+    }
+    if (/\s/.test(trimmed)) return null;
+    return trimmed;
+  }
+
+  function resolveDemoSignInState(profileId: string): ProfileSignIn {
+    const entry = accountSignIns.get(profileId);
+    if (!entry) return { state: "idle" };
+    if (
+      (entry.state.state === "starting" ||
+        entry.state.state === "waiting" ||
+        entry.state.state === "verifying") &&
+      Date.now() >= Date.parse(entry.state.expiresAt)
+    ) {
+      const expired: ProfileSignIn = {
+        state: "failed",
+        signInId: entry.state.signInId,
+        reason: "expired",
+        error: "The sign-in expired. Start it again.",
+      };
+      accountSignIns.set(profileId, { state: expired });
+      return expired;
+    }
+    return entry.state;
+  }
 
   let appAgentSettingsRevision = 1;
   let appAgentSettings: AgentSettings = agentSettingsSchema.parse({
@@ -5401,6 +5493,7 @@ function buildRichDemoDiff(): string {
       if (!nextProfile) {
         throw new Error(`Unknown profile ${payload.profileId}`);
       }
+      assertSignedInIfAccount(nextProfile.id);
 
       if (
         currentProfile &&
@@ -5602,6 +5695,10 @@ function buildRichDemoDiff(): string {
     async updateProjectSettings(projectId, payload) {
       findProject(projectId);
       const parsedPatch = updateProjectSettingsRequestSchema.parse(payload);
+      assertSignedInIfAccount(parsedPatch.agents?.orchestration?.coordinator?.profileId);
+      for (const worker of parsedPatch.agents?.orchestration?.workers ?? []) {
+        assertSignedInIfAccount(worker.profileId);
+      }
       const current = settingsByProject.get(projectId) ?? {
         projectId,
         coordinatorProfileId: null,
@@ -6580,6 +6677,7 @@ function buildRichDemoDiff(): string {
         agentId: payload.agentId,
         ...(payload.model ? { model: payload.model } : {}),
         ...(payload.defaultMode ? { defaultMode: payload.defaultMode } : {}),
+        ...(payload.ownSignIn ? { ownSignIn: true, signedIn: false } : {}),
         env: payload.env.map(entry =>
           entry.secret
             ? { key: entry.key, secret: true as const, value: "••••" as const, hasValue: Boolean(entry.value) }
@@ -6615,8 +6713,107 @@ function buildRichDemoDiff(): string {
       return updated;
     },
     async deleteProfile(id) {
+      const existing = profiles.find(p => p.id === id);
+      if (existing?.ownSignIn && workingAccountIds.has(id)) {
+        throw new ApiClientError(409, "This account is in use by a working session", "profile_in_use");
+      }
       profiles = profiles.filter(p => p.id !== id);
       profileChecks.delete(id);
+      accountSignIns.delete(id);
+    },
+    async getProfileSignIn(id) {
+      requireOwnSignInProfile(id);
+      return profileSignInSchema.parse(resolveDemoSignInState(id));
+    },
+    async startProfileSignIn(id) {
+      const profile = requireOwnSignInProfile(id);
+      const current = resolveDemoSignInState(id);
+      if (current.state === "starting" || current.state === "waiting" || current.state === "verifying") {
+        return profileSignInSchema.parse(current);
+      }
+      if (profile.signedIn) {
+        throw new ApiClientError(409, "Sign out before signing in again", "already_signed_in");
+      }
+      if (workingAccountIds.has(id)) {
+        throw new ApiClientError(409, "This account is in use by a working session", "profile_in_use");
+      }
+      const signInId = demoSignInUuid();
+      const linkState = `demo-state-${signInSeq}`;
+      const expiresAt = new Date(Date.now() + 15 * 60_000).toISOString();
+      const url =
+        `https://accounts.google.com/o/oauth2/auth?client_id=antigravity-demo` +
+        `&redirect_uri=${encodeURIComponent("https://antigravity.google/oauth-callback")}` +
+        `&response_type=code&state=${encodeURIComponent(linkState)}`;
+      const waiting: ProfileSignIn = profileSignInSchema.parse({
+        state: "waiting",
+        signInId,
+        expiresAt,
+        url,
+      });
+      accountSignIns.set(id, { state: waiting, linkState });
+      return waiting;
+    },
+    async answerProfileSignIn(id, payload) {
+      requireOwnSignInProfile(id);
+      const parsed = answerProfileSignInRequestSchema.parse(payload);
+      const current = resolveDemoSignInState(id);
+      const entry = accountSignIns.get(id);
+      if (current.state !== "waiting" || !entry?.linkState || current.signInId !== parsed.signInId) {
+        throw new ApiClientError(409, "This sign-in does not wait for a code", "sign_in_not_waiting");
+      }
+      const code = extractDemoSignInCode(entry.linkState, parsed.code);
+      if (!code) {
+        throw new ApiClientError(
+          400,
+          "Paste the code from Google's page, or the address of that page",
+          "sign_in_code_invalid",
+        );
+      }
+      if (code === "wrong") {
+        const failed: ProfileSignIn = profileSignInSchema.parse({
+          state: "failed",
+          signInId: current.signInId,
+          reason: "code_rejected",
+          error: "Antigravity refused the code. Start the sign-in again.",
+        });
+        accountSignIns.set(id, { state: failed });
+        return failed;
+      }
+      profiles = profiles.map(p => (p.id === id ? { ...p, signedIn: true } : p));
+      profileChecks.set(
+        id,
+        profileCheckResultSchema.parse({
+          profileId: id,
+          auth: "authenticated",
+          mcp: true,
+          models: [
+            { id: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
+            { id: "gemini-4-neon-high", name: "Gemini Neon (High)" },
+            { id: "gemini-4-carbon-medium", name: "Gemini Carbon (Medium)" },
+          ],
+          currentModel: "gemini-4-neon-high",
+          checkedAt: new Date().toISOString(),
+        }),
+      );
+      const succeeded: ProfileSignIn = profileSignInSchema.parse({
+        state: "succeeded",
+        signInId: current.signInId,
+      });
+      accountSignIns.set(id, { state: succeeded });
+      return succeeded;
+    },
+    async cancelProfileSignIn(id) {
+      requireOwnSignInProfile(id);
+      accountSignIns.set(id, { state: { state: "idle" } });
+    },
+    async signOutProfile(id) {
+      requireOwnSignInProfile(id);
+      if (workingAccountIds.has(id)) {
+        throw new ApiClientError(409, "This account is in use by a working session", "profile_in_use");
+      }
+      profiles = profiles.map(p => (p.id === id ? { ...p, signedIn: false } : p));
+      profileChecks.delete(id);
+      accountSignIns.delete(id);
     },
     async getAgentSettings() {
       return agentSettingsResponseSchema.parse({
@@ -6626,6 +6823,10 @@ function buildRichDemoDiff(): string {
     },
     async updateAgentSettings(payload) {
       const parsed = updateAgentSettingsRequestSchema.parse(payload);
+      assertSignedInIfAccount(parsed.orchestration?.coordinator?.profileId);
+      for (const worker of parsed.orchestration?.workers ?? []) {
+        assertSignedInIfAccount(worker.profileId);
+      }
       appAgentSettingsRevision += 1;
       const orchestration = parsed.orchestration ?? appAgentSettings.orchestration;
       const firstDefault = appAgentSettings.orchestration.coordinator ? undefined : orchestration.coordinator;

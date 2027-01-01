@@ -50,8 +50,13 @@ import {
   type UnverifiedReasonKind,
 } from "../state/agent-settings.js";
 import type { AgentCatalogEntry } from "../state/catalog.js";
+import type {
+  AccountSignInEntryState,
+  AntigravitySignInApi,
+} from "../state/antigravity-accounts.js";
 import type { SelectCoordinatorOutcome } from "../state/m8-coordinator.js";
 import { resolveWorkerAutonomy } from "../state/m8-settings.js";
+import { AntigravityAccountsSection } from "./AntigravityAccountsSection.js";
 import { copyTextToClipboard } from "./clipboard.js";
 import { useUiLocale } from "./LanguageSwitcher.js";
 import { ModelCombobox } from "./ModelCombobox.js";
@@ -112,12 +117,16 @@ export type AgentSettingsPanelProps = {
   initialProfileChecks?: readonly ProfileCheckResult[];
   initialCheckingProfileIds?: readonly string[];
   initialCachedModelNames?: ModelNameCache;
+  initialAntigravitySignIns?: ReadonlyMap<string, AccountSignInEntryState>;
   pendingProviderChange: ProviderChangeConfirmationRequired | null;
   pendingProviderChangeModel?: string | null;
   onGetAgentSettings?: () => Promise<AgentSettingsResponse>;
   onUpdateAgentSettings?: (payload: UpdateAgentSettingsRequest) => Promise<AgentSettingsResponse>;
   onListProfileChecks?: () => Promise<ProfileCheckResult[]>;
   onCheckProfile?: (profileId: string, payload?: CheckProfileRequest) => Promise<ProfileCheckResult>;
+  antigravitySignInApi?: AntigravitySignInApi;
+  onAddAntigravityAccount?: (name: string) => Promise<Profile | PublicProfile>;
+  onRefreshProfiles?: () => Promise<void>;
   onSelectCoordinator: (
     choice: AgentChoice,
     confirmationToken?: string,
@@ -141,12 +150,16 @@ export function AgentSettingsPanel({
   initialProfileChecks = [],
   initialCheckingProfileIds = [],
   initialCachedModelNames,
+  initialAntigravitySignIns,
   pendingProviderChange,
   pendingProviderChangeModel = null,
   onGetAgentSettings,
   onUpdateAgentSettings,
   onListProfileChecks,
   onCheckProfile,
+  antigravitySignInApi,
+  onAddAntigravityAccount,
+  onRefreshProfiles,
   onSelectCoordinator,
   onCancelProviderChange,
   onUpdateProjectSettings,
@@ -509,6 +522,13 @@ export function AgentSettingsPanel({
     }
   }
 
+  async function handleRefreshAfterAccountAuthChange() {
+    await Promise.all([
+      onRefreshProfiles?.(),
+      checksControllerRef.current?.refreshChecks(),
+    ]);
+  }
+
   async function handleSave(event: FormEvent) {
     event.preventDefault();
     if (saving) return;
@@ -816,10 +836,13 @@ export function AgentSettingsPanel({
                     value={option.entry.profile.id}
                     disabled={!option.selectable}
                     data-checking={option.checking ? "true" : undefined}
+                    data-signed-out={option.signedOut ? "true" : undefined}
                   >
                     {option.checking
                       ? STRINGS.agents.optionChecking(option.entry.displayName)
-                      : option.entry.displayName}
+                      : option.signedOut
+                        ? STRINGS.agents.antigravityAccounts.optionSignedOut(option.entry.displayName)
+                        : option.entry.displayName}
                   </option>
                 ))}
               </select>
@@ -998,10 +1021,13 @@ export function AgentSettingsPanel({
                             value={option.entry.profile.id}
                             disabled={!option.selectable}
                             data-checking={option.checking ? "true" : undefined}
+                            data-signed-out={option.signedOut ? "true" : undefined}
                           >
                             {option.checking
                               ? STRINGS.agents.optionChecking(option.entry.displayName)
-                              : option.entry.displayName}
+                              : option.signedOut
+                                ? STRINGS.agents.antigravityAccounts.optionSignedOut(option.entry.displayName)
+                                : option.entry.displayName}
                           </option>
                         ))}
                       </select>
@@ -1083,6 +1109,17 @@ export function AgentSettingsPanel({
             )}
           </div>
         </section>
+
+        <AntigravityAccountsSection
+          profiles={profiles}
+          agents={agents}
+          entriesByProfileId={viewModel.entriesByProfileId}
+          checksByProfileId={checksState.checksByProfileId}
+          initialSignInStates={initialAntigravitySignIns}
+          signInApi={antigravitySignInApi}
+          onAddAccount={onAddAntigravityAccount}
+          onRefreshAfterAuthChange={handleRefreshAfterAccountAuthChange}
+        />
 
         {viewModel.needsLogin.length > 0 && (
           <details className="m8-agents-disclosure" data-agent-group="needs-login">
