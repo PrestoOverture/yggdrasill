@@ -6,7 +6,7 @@ Not decided and not scheduled. When one is picked, it becomes a change and leave
 
 - **The coordinator can probably reach Docker** and write the shared worker adapter cache. Suspected from the code, not tested.
 
-- **What "unverified" means on the Board without Docker.** In the second trial every green feature carried "11 unverified", and binding more passing tests raised the number. The newcomer read it as a fault (`openspec/changes/second-trial/trial/report-a2.md`, P1). Options: say "19 passed" in the overview and keep the missing proof to the feature's details; or keep it as it is. The rule that solid green needs independent proof stays in both.
+- **What "unverified" means on the Board without Docker.** In the second trial every green feature carried "11 unverified", and binding more passing tests raised the number. The newcomer read it as a fault (`openspec/changes/archive/2027-01-01-second-trial/trial/report-a2.md`, P1). Options: say "19 passed" in the overview and keep the missing proof to the feature's details; or keep it as it is. The rule that solid green needs independent proof stays in both.
 
 ## Found in use, not planned yet
 
@@ -29,6 +29,8 @@ Not decided and not scheduled. When one is picked, it becomes a change and leave
 - **Small conversation leftovers:** the answer to a `#n` message appears late in the conversation; a half-written message is recognised as sent by its text only.
 - **The Board's Working filter** doesn't count Tasks without a feature.
 - **From the acceptance of `stay-on-the-board`:** a Task keeps its title when more requests are added to it; a feature lights up as in progress because a shared file was touched; right after a Merge a feature reads as stale until the tests have run; Settings checks all agents again each time it opens; an agent that couldn't be checked is offered as a worker but not as a coordinator.
+
+- **From the live run of `second-trial`:** a later Task that changes bound tests leaves their features "outdated" until someone confirms them, and the coordinator doesn't do it in its update after the Merge; the coordinator writes "the card above" although the card is below; words such as JUnit and hidden acceptance reach someone who wants a small web page; the worker list in Settings offers agents that couldn't be checked, the coordinator list doesn't; an Antigravity coordinator shows nothing of what it does for the first minute.
 
 Other smaller findings from 2026-12-23 are under Findings in `openspec/changes/archive/2026-12-23-migrate-docs-to-specs/coverage/`.
 

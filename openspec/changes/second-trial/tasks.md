@@ -28,5 +28,5 @@
 ## 4. Claude: review and acceptance
 
 - [x] 4.1 Small fixes found in the report: the first commit and the README (Docker is optional), the commit guidance
-- [ ] 4.2 Review each diff and rerun the checks in the worktree and on `main`
-- [ ] 4.3 Live run for Success Condition 2 and the web steps; record it in `acceptance/`
+- [x] 4.2 Review each diff and rerun the checks in the worktree and on `main`
+- [x] 4.3 Live run for Success Condition 2 and the web steps; record it in `acceptance/`
