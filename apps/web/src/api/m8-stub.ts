@@ -131,6 +131,26 @@ export const DEMO_MERGE_NOTE = {
 } as const;
 
 export const DEMO_LONG_QUESTION_ID = "question-long-plan-1";
+export const DEMO_CJK_EMPHASIS_MSG_ID = "msg-cjk-emphasis-1";
+
+export function buildDemoCjkEmphasisReply(locale: UiLocale = getUiLocale()): string {
+  if (locale === "zh") {
+    return [
+      "已完成导出入口检查，详情如下：",
+      "",
+      "- 点击**「导出全部 CSV」**按钮会导出完整记录，*「按月导出」*仅包含当前月份，~~「旧版导出」~~入口已移除。",
+      "- 支持括号与书名号相邻格式：**（自动汇总）**说明、**《账本说明》**文档、**导出：**直接下载。",
+      "- 行内代码保持原样：`**「导出全部 CSV」**按钮`，外部链接正常渲染：[查看**「导出格式」**说明](https://example.com/csv-guide)。",
+    ].join("\n");
+  }
+  return [
+    "Checked the export controls and CJK formatting:",
+    "",
+    "- Click **「导出全部 CSV」**按钮 for all records, *「按月导出」*按钮 for the current month, and ~~「旧版导出」~~入口 has been removed.",
+    "- Adjacent punctuation works in both directions: **（Summary）**note, **《Guide》**doc, and **Export：**direct download.",
+    "- Inline code stays literal: `**「导出全部 CSV」**按钮`, and external links stay active: [Read **「CSV Guide」**docs](https://example.com/csv-guide).",
+  ].join("\n");
+}
 
 export function buildDemoLongQuestionProposal(locale: UiLocale = getUiLocale()): string {
   if (locale === "zh") {
@@ -250,6 +270,20 @@ function localizeDemoWorkItem(item: WorkItem): WorkItem {
 }
 
 function localizeDemoEntry(entry: ConversationEntry): ConversationEntry {
+  if (entry.kind === "message") {
+    if (entry.id === DEMO_CJK_EMPHASIS_MSG_ID && entry.message.role === "coordinator") {
+      const localizedText = buildDemoCjkEmphasisReply(getUiLocale());
+      if (entry.message.text === localizedText) return entry;
+      return {
+        ...entry,
+        message: {
+          ...entry.message,
+          text: localizedText,
+        },
+      };
+    }
+    return entry;
+  }
   if (entry.kind !== "card") return entry;
   if (entry.card.kind === "question" && entry.id === DEMO_LONG_QUESTION_ID) {
     const localizedText = buildDemoLongQuestionProposal(getUiLocale());
@@ -5199,6 +5233,118 @@ function buildRichDemoDiff(): string {
     entriesByProject.set("records", (entriesByProject.get("records") ?? []).filter(entry => entry.kind === "message"));
   }
 
+  if (boardOptions.merged === "recent") {
+    const mkLanded = (
+      id: string,
+      number: number,
+      title: string,
+      featureIds: string[],
+      agoMs: number,
+      candidateSha: string,
+    ) => {
+      const landedAt = new Date(demoNow - agoMs).toISOString();
+      const createdAt = new Date(demoNow - agoMs - 300_000).toISOString();
+      return workItemSchema.parse({
+        id,
+        projectId: "records",
+        number,
+        title,
+        brief: title,
+        profileId: "default:claude",
+        model: "claude-opus-4-6",
+        sessionId: `worker-${id}`,
+        worktreeId: `tree-${id}`,
+        branch: `ygg/task-${number}`,
+        targetBranch: "main",
+        featureIds,
+        dependsOn: [],
+        overlappingWorkItemIds: [],
+        createdAt,
+        updatedAt: landedAt,
+        state: "landed",
+        landedAt,
+        baseSha: SHA_A,
+        tipSha: SHA_B,
+        targetSha: SHA_C,
+        candidateSha,
+        diffStat: " src/records.ts | 14 ++++++++++++--\n 1 file changed, 12 insertions(+), 2 deletions(-)",
+        checks: {
+          outcome: "passed",
+          candidateSha,
+          command: "bun test",
+          cwd: ".",
+          timeoutSec: 900,
+          exitCode: 0,
+          finishedAt: landedAt,
+          counts: { passed: 42, failed: 0, skipped: 0 },
+        },
+      });
+    };
+    workItemsByProject.set("records", [
+      mkLanded("recent-1", 1, "Bootstrap record lookup storage", ["lookup"], 26 * 3_600_000, SHA_A),
+      mkLanded("recent-2", 2, "Inline edit validation", ["edit"], 2 * 3_600_000, SHA_B),
+      mkLanded("recent-3", 3, "Canonical record links", ["links"], 45 * 60_000, SHA_C),
+      mkLanded("recent-4", 4, "CSV export filters", ["csv"], 18 * 60_000, SHA_D),
+      mkLanded("recent-5", 5, "Export audit trail and retention", ["audit-log"], 2 * 60_000, SHA_E),
+    ]);
+    entriesByProject.set("records", (entriesByProject.get("records") ?? []).filter(entry => entry.kind === "message"));
+  }
+
+  if (boardOptions.tasks === "also-touches") {
+    const startedAt = new Date(demoNow - 140_000).toISOString();
+    const createdAt = new Date(demoNow - 240_000).toISOString();
+    workItemsByProject.set("records", [
+      workItemSchema.parse({
+        id: "also-1",
+        projectId: "records",
+        number: 1,
+        title: "Build record lookup and inline editing",
+        brief: "Implement record lookup and inline edits on shared store helpers.",
+        profileId: "default:claude",
+        model: "claude-sonnet-4-6",
+        sessionId: "worker-also-1",
+        worktreeId: "tree-also-1",
+        branch: "ygg/task-1",
+        targetBranch: "main",
+        featureIds: ["lookup", "edit"],
+        dependsOn: [],
+        overlappingWorkItemIds: [],
+        createdAt,
+        workStartedAt: startedAt,
+        updatedAt: new Date(demoNow - 10_000).toISOString(),
+        lastActivityAt: new Date(demoNow - 10_000).toISOString(),
+        state: "working",
+        phase: "worker",
+        baseSha: SHA_A,
+      }),
+      workItemSchema.parse({
+        id: "also-2",
+        projectId: "records",
+        number: 2,
+        title: "Implement CSV export",
+        brief: "Export filtered records to CSV after lookup is ready.",
+        profileId: "default:codex",
+        model: "gpt-5.4",
+        branch: "ygg/task-2",
+        targetBranch: "main",
+        featureIds: ["csv"],
+        dependsOn: ["also-1"],
+        overlappingWorkItemIds: [],
+        createdAt,
+        updatedAt: createdAt,
+        state: "waiting",
+        wait: {
+          reason: "dependency",
+          detail: "Wait for Task #1 to merge",
+          owner: { kind: "work_item", workItemId: "also-1" },
+          since: createdAt,
+          nextCheckAt: startedAt,
+        },
+      }),
+    ]);
+    entriesByProject.set("records", (entriesByProject.get("records") ?? []).filter(entry => entry.kind === "message"));
+  }
+
   /** The Ready Task a remembered rebuild started from, to return to. */
   const rebuiltFrom = new Map<string, WorkItem>();
 
@@ -5249,6 +5395,8 @@ function buildRichDemoDiff(): string {
     );
     const landedAt = new Date(demoNow - 150_000).toISOString();
     const conflictAt = new Date(demoNow - 120_000).toISOString();
+    const preConflictReadyAt = new Date(demoNow - 180_000).toISOString();
+    const repairStartedAt = new Date(demoNow - 110_000).toISOString();
     const repairCheckedAt = new Date(demoNow - 20_000).toISOString();
     const repairedReadyAt = new Date(demoNow - 15_000).toISOString();
     const task4Index = items.findIndex(item => item.id === "task-4");
@@ -5290,7 +5438,7 @@ function buildRichDemoDiff(): string {
         dependsOn: [],
         overlappingWorkItemIds: ["task-4"],
         createdAt: new Date(demoNow - 240_000).toISOString(),
-        workStartedAt: new Date(demoNow - 200_000).toISOString(),
+        workStartedAt: repairStartedAt,
         attemptReason: "base" as const,
         mergeFallback: {
           code: "conflict" as const,
@@ -5375,6 +5523,41 @@ function buildRichDemoDiff(): string {
         }),
       );
     }
+    if (!filteredEntries.some(e => e.kind === "card" && e.card.kind === "task_ready" && e.card.workItemId === "task-5")) {
+      seq += 1;
+      filteredEntries.push(
+        conversationEntrySchema.parse({
+          id: "card-ready-conflict-5",
+          projectId: "records",
+          seq,
+          createdAt: preConflictReadyAt,
+          kind: "card",
+          card: {
+            kind: "task_ready",
+            workItemId: "task-5",
+            taskNumber: 5,
+            title: "Align record lookup with default column",
+            candidate: {
+              baseSha: SHA_A,
+              tipSha: SHA_B,
+              targetSha: SHA_C,
+              candidateSha: SHA_D,
+              diffStat: " src/records.ts | 8 +++++---\n 1 file changed, 5 insertions(+), 3 deletions(-)",
+              checks: {
+                outcome: "passed",
+                candidateSha: SHA_D,
+                command: "bun test",
+                cwd: ".",
+                timeoutSec: 900,
+                exitCode: 0,
+                finishedAt: preConflictReadyAt,
+                counts: { passed: 42, failed: 0, skipped: 0 },
+              },
+            },
+          },
+        }),
+      );
+    }
     entriesByProject.set("records", filteredEntries);
   }
 
@@ -5382,6 +5565,8 @@ function buildRichDemoDiff(): string {
     boardOptions.tasks === "stopped-review" ||
     boardOptions.tasks === "unreviewed-ready" ||
     boardOptions.tasks === "attempt-reason" ||
+    boardOptions.tasks === "also-touches" ||
+    boardOptions.merged === "recent" ||
     boardOptions.merge === "conflict-repair" ||
     boardOptions.merge === "conflict-resolved"
   ) {
@@ -5397,6 +5582,128 @@ function buildRichDemoDiff(): string {
         };
       }
     }
+  }
+
+  if (boardOptions.tasks === "review-clock") {
+    const recordsConv = conversationsByProject.get("records");
+    if (recordsConv) {
+      recordsConv.acceptanceChecks = undefined;
+      if (recordsConv.coordinator) {
+        recordsConv.coordinator = {
+          profileId: recordsConv.coordinator.profileId,
+          model: recordsConv.coordinator.model,
+          sessionId: recordsConv.coordinator.sessionId,
+          status: "running",
+          activeTurnId: "turn-review-clock-1",
+          activity: {
+            kind: "thinking",
+            turnStartedAt: new Date(demoNow - 45_000).toISOString(),
+            lastStep: { kind: "looked", at: new Date(demoNow - 6_000).toISOString() },
+          },
+        };
+      }
+    }
+    const items = workItemsByProject.get("records") ?? [];
+    const keepIds = new Set(["task-24", "task-25", "task-26"]);
+    const nextItems = items
+      .filter(item => keepIds.has(item.id) || item.state === "landed")
+      .map(item => {
+        if (item.id === "task-24" && item.state === "reviewing") {
+          const { blockedBy: _b, reviewStopped: _rs, ...rest24 } = item;
+          return workItemSchema.parse({
+            ...rest24,
+            workStartedAt: new Date(demoNow - 161_000).toISOString(),
+            updatedAt: new Date(demoNow - 120_000).toISOString(),
+          });
+        }
+        if (item.id === "task-25" && item.state === "ready") {
+          return workItemSchema.parse({
+            ...item,
+            readyAt: new Date(demoNow - 180_000).toISOString(),
+          });
+        }
+        if (item.id === "task-26" && item.state === "ready") {
+          return workItemSchema.parse({
+            ...item,
+            readyAt: new Date(demoNow - 120_000).toISOString(),
+            checks: {
+              outcome: "passed",
+              candidateSha: item.candidateSha,
+              command: "bun test",
+              cwd: ".",
+              timeoutSec: 900,
+              exitCode: 0,
+              finishedAt: new Date(demoNow - 125_000).toISOString(),
+              counts: { passed: 18, failed: 0, skipped: 0 },
+            },
+            reviewVerdict: {
+              outcome: "approved",
+              summary: "Clean implementation with passing tests.",
+            },
+          });
+        }
+        return item;
+      });
+    workItemsByProject.set("records", nextItems);
+
+    const baseEntries = (entriesByProject.get("records") ?? []).filter(
+      entry =>
+        entry.id !== "approval-review-24" &&
+        (entry.kind !== "card" ||
+          ((entry.card.kind !== "approval" && entry.card.kind !== "question") ||
+            entry.card.resolution !== null)) &&
+        (entry.kind !== "card" ||
+          !("workItemId" in entry.card) ||
+          !entry.card.workItemId ||
+          keepIds.has(entry.card.workItemId)),
+    );
+    let nextSeq = (baseEntries.at(-1)?.seq ?? 0) + 1;
+    const fillerPairs: ConversationEntry[] = [];
+    for (let i = 1; i <= 5; i += 1) {
+      fillerPairs.push(
+        conversationEntrySchema.parse({
+          id: `msg-review-clock-user-${i}`,
+          projectId: "records",
+          seq: nextSeq++,
+          createdAt: new Date(demoNow - (300 - i * 25) * 1000).toISOString(),
+          kind: "message",
+          message: {
+            role: "user",
+            text: `Follow-up check ${i}: keep existing record ordering and confirm export tests stay green.`,
+            anchors: [],
+          },
+        }),
+        conversationEntrySchema.parse({
+          id: `msg-review-clock-coord-${i}`,
+          projectId: "records",
+          seq: nextSeq++,
+          createdAt: new Date(demoNow - (295 - i * 25) * 1000).toISOString(),
+          kind: "message",
+          message: {
+            role: "coordinator",
+            sessionId: "coordinator-records",
+            status: "complete",
+            text: `Noted for check ${i}. Existing record ordering is preserved and the export suite passes.`,
+          },
+        }),
+      );
+    }
+    fillerPairs.push(
+      conversationEntrySchema.parse({
+        id: DEMO_CJK_EMPHASIS_MSG_ID,
+        projectId: "records",
+        seq: nextSeq++,
+        createdAt: new Date(demoNow - 125_000).toISOString(),
+        kind: "message",
+        message: {
+          role: "coordinator",
+          sessionId: "coordinator-records",
+          status: "complete",
+          text: buildDemoCjkEmphasisReply(getUiLocale()),
+        },
+      }),
+    );
+    entriesByProject.set("records", [...baseEntries, ...fillerPairs]);
   }
 
   if (boardOptions.tasks === "stopped-review") {
@@ -6611,6 +6918,9 @@ function buildRichDemoDiff(): string {
       if (item.id === "task-2") {
         ctx.executing = true;
         ctx.observedFeatureIds = ["lookup"];
+      } else if (item.id === "also-1") {
+        ctx.executing = true;
+        ctx.observedFeatureIds = ["lookup", "edit", "links", "csv", "summary", "audit-log"];
       } else if (item.id === "task-32") {
         ctx.executing = true;
         ctx.observedFeatureIds = ["edit"];
@@ -6621,6 +6931,15 @@ function buildRichDemoDiff(): string {
         ctx.observedFeatureIds = ["lookup"];
       } else if ((item.id === "task-33" || item.id === "task-36") && item.state === "landed") {
         ctx.mergedFeatureIds = ["audit-log"];
+      } else if (boardOptions.merged === "recent" && item.state === "landed") {
+        ctx.mergedFeatureIds = [...item.featureIds];
+        if (item.id === "recent-4") {
+          ctx.touchedFeatureIds = ["csv", "lookup"];
+        } else if (item.id === "recent-5") {
+          ctx.touchedFeatureIds = ["audit-log", "lookup", "csv", "edit", "links"];
+        } else {
+          ctx.touchedFeatureIds = [...item.featureIds];
+        }
       } else if (
         boardOptions.see === "work" &&
         item.state === "landed" &&
@@ -6628,7 +6947,9 @@ function buildRichDemoDiff(): string {
       ) {
         ctx.mergedFeatureIds = [...item.featureIds];
       }
-      if (item.state === "landed") ctx.touchedFeatureIds = [...item.featureIds, ...ctx.mergedFeatureIds ?? []];
+      if (item.state === "landed" && !ctx.touchedFeatureIds) {
+        ctx.touchedFeatureIds = [...item.featureIds, ...ctx.mergedFeatureIds ?? []];
+      }
       if (
         ctx.acceptanceFailed ||
         ctx.executing !== undefined ||
@@ -9161,6 +9482,14 @@ function buildRichDemoDiff(): string {
         activity: "thinking",
         changedFiles: 2,
         lastStep: { kind: "edit", at: new Date(demoNow - 8_000).toISOString() },
+      });
+    } else if (boardOptions.tasks === "also-touches") {
+      onMessage({
+        type: "m8_task_activity",
+        projectId: "records",
+        workItemId: "also-1",
+        activity: "edit",
+        changedFiles: 6,
       });
     } else if (boardOptions.tasks === "recent-step") {
       onMessage({

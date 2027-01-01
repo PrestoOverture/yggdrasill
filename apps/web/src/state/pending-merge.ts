@@ -1,4 +1,4 @@
-import type { ConversationCard, MergeFallback, PendingMerge, WorkItem } from "@ygg/protocol";
+import type { ConversationCard, ConversationCardEntry, MergeFallback, PendingMerge, WorkItem } from "@ygg/protocol";
 import { STRINGS, type StringsCatalog } from "../i18n/strings.js";
 
 // A Merge click the server remembers: the Task merges by itself once its rebuild passes.
@@ -80,31 +80,66 @@ export function findConflictingLandedTaskNumber(params: {
   item: WorkItem;
   allWorkItems?: readonly WorkItem[];
   lifecycleCards?: readonly ConversationCard[];
+  lifecycleEntries?: readonly ConversationCardEntry[];
 }): number | null {
-  const { item, allWorkItems = [], lifecycleCards } = params;
+  const { item, allWorkItems = [], lifecycleCards, lifecycleEntries } = params;
   if (item.mergeFallback?.code !== "conflict" || allWorkItems.length === 0) return null;
   const conflictMs = Date.parse(item.mergeFallback.at);
   if (!Number.isFinite(conflictMs)) return null;
 
-  let sinceMs = Date.parse(item.workStartedAt ?? item.createdAt);
+  const createdMs = Date.parse(item.createdAt);
+  const workStartedMs = item.workStartedAt ? Date.parse(item.workStartedAt) : NaN;
+
+  // Prefer the latest Ready before the conflict; never let a restarted repair workStartedAt hide it.
+  let lastReadyMs = NaN;
+  const considerReadyMs = (candidateMs: number) => {
+    if (
+      Number.isFinite(candidateMs) &&
+      candidateMs <= conflictMs &&
+      (!Number.isFinite(lastReadyMs) || candidateMs > lastReadyMs)
+    ) {
+      lastReadyMs = candidateMs;
+    }
+  };
+
+  if (item.readyAt) {
+    considerReadyMs(Date.parse(item.readyAt));
+  }
+  if (lifecycleEntries) {
+    for (const entry of lifecycleEntries) {
+      if (entry.card.kind === "task_ready" && entry.card.workItemId === item.id) {
+        const finishedIso =
+          entry.card.candidate.checks.outcome !== "unavailable"
+            ? entry.card.candidate.checks.finishedAt
+            : undefined;
+        const finishedMs = finishedIso ? Date.parse(finishedIso) : NaN;
+        const entryMs = Date.parse(entry.createdAt);
+        considerReadyMs(Number.isFinite(finishedMs) ? finishedMs : entryMs);
+      }
+    }
+  }
   if (lifecycleCards) {
-    // Prefer the latest Ready card before the conflict when available.
     for (const card of lifecycleCards) {
-      if (card.kind === "task_ready") {
+      if (card.kind === "task_ready" && card.workItemId === item.id) {
         // Card objects do not carry createdAt, so use candidate check finish time when present.
         const finishedIso =
           card.candidate.checks.outcome !== "unavailable"
             ? card.candidate.checks.finishedAt
             : undefined;
         const finishedMs = finishedIso ? Date.parse(finishedIso) : NaN;
-        if (Number.isFinite(finishedMs) && finishedMs <= conflictMs && finishedMs > sinceMs) {
-          sinceMs = finishedMs;
-        }
+        considerReadyMs(finishedMs);
       }
     }
   }
 
-  const createdMs = Date.parse(item.createdAt);
+  // Only use workStartedAt as a fallback start when it precedes the conflict.
+  // Once repair starts after Ready, the server resets workStartedAt to the repair turn (>= conflictMs).
+  const preConflictStartMs =
+    Number.isFinite(workStartedMs) && workStartedMs < conflictMs
+      ? workStartedMs
+      : createdMs;
+  const sinceMs = Number.isFinite(lastReadyMs) ? lastReadyMs : preConflictStartMs;
+
   const overlappingSet = new Set(item.overlappingWorkItemIds);
 
   const landedOnBranch = allWorkItems.filter(
@@ -115,10 +150,12 @@ export function findConflictingLandedTaskNumber(params: {
   );
 
   const inWindow = (startMs: number) =>
-    landedOnBranch.filter(other => {
-      const landedMs = Date.parse(other.landedAt);
-      return Number.isFinite(landedMs) && landedMs >= startMs && landedMs <= conflictMs + 5_000;
-    });
+    Number.isFinite(startMs)
+      ? landedOnBranch.filter(other => {
+          const landedMs = Date.parse(other.landedAt);
+          return Number.isFinite(landedMs) && landedMs >= startMs && landedMs <= conflictMs + 5_000;
+        })
+      : [];
 
   if (overlappingSet.size > 0) {
     const overlappingInWindow = inWindow(sinceMs).filter(other => overlappingSet.has(other.id));
@@ -129,8 +166,10 @@ export function findConflictingLandedTaskNumber(params: {
 
   const windowMatches = inWindow(sinceMs);
   if (windowMatches.length === 1) return windowMatches[0]!.number;
+  // Multiple Tasks landed between the last Ready and the conflict without a unique overlap: stay generic.
+  if (windowMatches.length > 1) return null;
 
-  if (Number.isFinite(createdMs) && createdMs < sinceMs) {
+  if (Number.isFinite(createdMs) && (!Number.isFinite(sinceMs) || createdMs < sinceMs)) {
     const createdMatches = inWindow(createdMs);
     if (createdMatches.length === 1) return createdMatches[0]!.number;
   }
@@ -146,11 +185,17 @@ export function resolveConflictRepair(params: {
   item: WorkItem | null | undefined;
   allWorkItems?: readonly WorkItem[];
   lifecycleCards?: readonly ConversationCard[];
+  lifecycleEntries?: readonly ConversationCardEntry[];
   strings?: StringsCatalog;
 }): ConflictRepairDisplay | null {
-  const { item, allWorkItems, lifecycleCards, strings = STRINGS } = params;
+  const { item, allWorkItems, lifecycleCards, lifecycleEntries, strings = STRINGS } = params;
   if (!item || !isActiveMergeConflictRepair(item)) return null;
-  const otherTaskNumber = findConflictingLandedTaskNumber({ item, allWorkItems, lifecycleCards });
+  const otherTaskNumber = findConflictingLandedTaskNumber({
+    item,
+    allWorkItems,
+    lifecycleCards,
+    lifecycleEntries,
+  });
   return {
     fromClickedMerge: true,
     otherTaskNumber,

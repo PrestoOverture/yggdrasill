@@ -376,7 +376,7 @@ After a Merge, tests that the Task added and that no sample uses SHALL be bound 
 - **THEN** it stays listed as unbound and the person gets no message
 
 ### Requirement: Words the person knows
-The coordinator SHALL name buttons as they read in the language of the conversation, such as "合并" in Chinese. It SHALL NOT send the person messages about its own tool calls or their limits.
+The coordinator SHALL name buttons as they read in the language of the conversation, such as "合并" in Chinese, and only those the person needs: Merge rebuilds a moved Task by itself, so it doesn't send the person to retest first. It SHALL NOT send the person messages about its own tool calls or their limits.
 
 #### Scenario: Chinese conversation
 - **WHEN** a Task is Ready and the person writes Chinese
@@ -386,9 +386,41 @@ The coordinator SHALL name buttons as they read in the language of the conversat
 - **WHEN** the coordinator can't complete a Board edit before a Merge
 - **THEN** the person gets no message about it
 
+#### Scenario: Second of two Ready Tasks
+- **WHEN** one of two Ready Tasks has merged
+- **THEN** the coordinator tells the person to merge the other, without another button before it
+
 ### Requirement: Guidance on lines of Tasks
 The briefing SHALL tell the coordinator that a dependent Task goes on by itself once its prerequisite is Ready with passed checks, and that the person can merge the line in one click. It directs the coordinator to cut Tasks by what the person may want to accept or refuse alone, and not to join them only to save clicks.
 
 #### Scenario: Five requests for the night
 - **WHEN** the person leaves five requests of which each builds on the one before, in a project with checks
 - **THEN** the guidance calls for a line of Tasks
+
+### Requirement: Coordinator's last step
+While the coordinator works, its activity SHALL also say what it finished last in this turn and when: looked at the project, changed the Board, created or changed a Task, reviewed, or asked. It SHALL NOT contain its text or tool input.
+
+#### Scenario: Planning takes minutes
+- **WHEN** the coordinator has changed the Board and prepares Tasks for a minute
+- **THEN** the activity says that it is thinking and that the Board was changed, with the time
+
+### Requirement: Title of a Task that grows
+When a message adds work to a Task, the coordinator SHALL be able to change its title in the same step, and is told to do so when the old title no longer covers the work.
+
+#### Scenario: Second request joins
+- **WHEN** favourites are added to the running Task "Article comments"
+- **THEN** the Task can be renamed to cover both, and the Board lists it by the new title
+
+### Requirement: Results in the person's terms
+Messages to the person SHALL say what they can now do and what happens next. They name functions, Board ids, environment variables or report files only when the person asked about the code.
+
+#### Scenario: Ready Task in a small tool
+- **WHEN** a Task that added three functions is Ready
+- **THEN** the message says what the tool can do now and how to try it, without the functions' names
+
+### Requirement: A question is written once
+When the coordinator asks with a question card, the card SHALL hold the whole proposal, and no message repeats or extends it.
+
+#### Scenario: Plan with three options
+- **WHEN** the coordinator proposes three ways to go on
+- **THEN** they are in the card, and the conversation has no second copy

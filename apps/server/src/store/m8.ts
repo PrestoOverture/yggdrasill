@@ -123,6 +123,8 @@ export type TaskRecord = {
   // The coordinator's approval of exactly this worker commit, without a note that it was carried over.
   approval?: { tipSha: string; summary: string; mergeNote?: string };
   readyAt?: string;
+  /** Ready since its worker last started a turn, so the next turn starts the worker's clock anew. */
+  wasReady?: true;
   // Saved before Merge first changes the checkout, and kept until those changes have landed or are gone.
   // It outlives a refused recovery, even if the Task gets a new candidate.
   checkoutUpdate?: CheckoutUpdate;

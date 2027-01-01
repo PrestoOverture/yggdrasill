@@ -303,7 +303,10 @@ const workItemFields = z.object({
   updatedAt: z.iso.datetime(),
   /** When the Task became Ready. Present only while it waits at Ready. */
   readyAt: z.iso.datetime().optional(),
-  /** When its first worker turn started. Time spent waiting for a slot or another Task comes before it. */
+  /**
+   * When the worker's clock started: its first turn, or the first turn after the Task was last Ready. Time spent
+   * waiting for a slot, another Task or the person's Merge comes before it.
+   */
   workStartedAt: z.iso.datetime().optional(),
   lastActivityAt: z.iso.datetime().optional(),
   phase: workItemPhaseSchema.optional(),

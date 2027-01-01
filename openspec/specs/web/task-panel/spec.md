@@ -56,11 +56,15 @@ When a Task is queued, working, waiting, reviewing, or interrupted, the Task pan
 - **THEN** the app requests cancellation for that Task
 
 ### Requirement: Discarding a Task with confirmation
-When a Task is queued, ready, failed, interrupted, or cancelled and no host check is running, the Task panel SHALL offer Discard. Clicking Discard SHALL require an inline confirmation naming the Task number and branch before deleting the worktree.
+When a Task is queued, ready, failed, interrupted, or cancelled and no host check is running, the Task panel SHALL offer Discard. Clicking Discard SHALL require an inline confirmation that names the Task number and, when others build on it, those Tasks, before its work is deleted.
 
 #### Scenario: Confirming Discard
 - **WHEN** the person clicks Discard on a cancelled or ready Task
-- **THEN** an inline confirmation appears showing the Task number and branch name, and the Task is discarded only after confirming
+- **THEN** an inline confirmation appears showing the Task number, and the Task is discarded only after confirming
+
+#### Scenario: Others build on it
+- **WHEN** the person clicks Discard on #4, and #5 and #6 build on it
+- **THEN** the confirmation names both and says that the coordinator will propose what happens to them
 
 ### Requirement: Resetting transient state when switching Tasks
 Switching the Task panel from one Task to another SHALL clear pending local confirmations, errors, and busy state while preserving each Task's unsent message draft.
@@ -77,11 +81,15 @@ When Task detail is loading with no cached data, the Thread tab SHALL show a loa
 - **THEN** the Thread tab shows a loading message, and if loading completes with no messages, cards, or worker events it shows an empty-thread note
 
 ### Requirement: Task brief and active blockers in Thread
-The Thread tab SHALL display the Task brief rendered as Markdown with Copy Markdown, along with any active wait or blocked-prerequisite notice and active conflict-markers summary.
+The Thread tab SHALL display the Task brief rendered as Markdown with Copy Markdown, along with any active wait or blocked-prerequisite notice and active conflict-markers summary. Once the worker has started, a long brief is folded to a few lines and the tab opens at the newest step.
 
 #### Scenario: Viewing a blocked Task's brief
 - **WHEN** a Task is waiting on a blocked prerequisite
 - **THEN** the Thread tab shows the Task brief as Markdown with Copy Markdown alongside the blocked-prerequisite notice
+
+#### Scenario: Looking in while it works
+- **WHEN** the person opens a Task that has been running for three minutes
+- **THEN** its newest steps are in view without scrolling, and the brief can be unfolded
 
 ### Requirement: Task messages and history cards in Thread
 The Thread tab SHALL display durable Task messages with their delivery state—coordinator messages as Markdown with Copy Markdown, and person messages with literal prose and styled code blocks—alongside Task history cards where settled or superseded cards stay inert.
@@ -258,3 +266,17 @@ The panel of a Task that builds on unmerged work SHALL name and link the Task be
 #### Scenario: Switching the diff
 - **WHEN** the person opens the diff of #3, which builds on #2, and chooses the whole line
 - **THEN** it shows the changes of both against the branch, and says so
+
+### Requirement: Diff while the worker writes
+The Diff tab of a running Task SHALL show the files changed so far, say that the worker is still writing, and keep up without losing the place where the person reads.
+
+#### Scenario: Two minutes in
+- **WHEN** the worker has written ten files and isn't finished
+- **THEN** the tab lists the ten files with their lines and says that this isn't the final state
+
+### Requirement: Messages at their place in the Thread
+The Thread SHALL show messages to a Task among its worker's steps in order of time.
+
+#### Scenario: Message to a Ready Task
+- **WHEN** the person sends a Ready Task a change from its panel
+- **THEN** the message is at once the newest entry, and the steps it causes follow below it

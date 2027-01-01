@@ -2707,6 +2707,21 @@ pre {
   overflow-wrap: anywhere;
 }
 
+.board-also-touched,
+.m8-task-also-touched {
+  display: block;
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  font-weight: 400;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.m8-task-also-touched {
+  margin-top: 2px;
+}
+
 .board-attention-tag[data-attention-code="acceptance_overridden"] {
   display: inline-flex;
   color: var(--board-concern);
@@ -4889,6 +4904,84 @@ pre {
 .board-pulse-link:hover {
   background: var(--accent);
   color: var(--accent-text);
+}
+
+.board-merged-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+}
+
+.board-pulse-link.is-merged,
+.board-pulse-link.is-touched {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated, var(--surface));
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.board-pulse-link.is-merged:hover,
+.board-pulse-link.is-touched:hover {
+  border-color: var(--border-strong, var(--accent));
+  background: var(--bg-hover, var(--surface-hover, var(--bg-subtle)));
+  color: var(--text);
+}
+
+.board-pulse-link.is-touched {
+  background: transparent;
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.board-merged-task-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+}
+
+.board-m8-merged-check {
+  color: var(--success, #22c55e);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.board-pulse-link.is-merged .board-m8-working-title,
+.board-pulse-link.is-touched .board-m8-working-title {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-merged-task-meta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.board-merged-task-time {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.board-merged-tasks-block {
+  width: 100%;
 }
 
 .board-pulse-dot:not([data-executing="false"]) {

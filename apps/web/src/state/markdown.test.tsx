@@ -35,7 +35,12 @@ import {
 } from "../views/ConversationCardView.js";
 import { ConversationView } from "../views/ConversationView.js";
 import { HistoryView } from "../views/HistoryView.js";
-import { CopyMarkdownButtonView, MarkdownText, UserMessageText } from "../views/MarkdownText.js";
+import {
+  CopyMarkdownButtonView,
+  InlineMarkdownText,
+  MarkdownText,
+  UserMessageText,
+} from "../views/MarkdownText.js";
 import { TaskPanel } from "../views/TaskPanel.js";
 
 const noopCallbacks: CardActionCallbacks = {
@@ -1222,5 +1227,142 @@ describe("Markdown table <br> and pre-escaped HTML entities", () => {
     // Direct helper check: single-pass decoding never double-decodes
     expect(decodeBasicHtmlEntities("Todo &lt;id&gt; not found")).toBe("Todo <id> not found");
     expect(decodeBasicHtmlEntities("&amp;lt;id&amp;gt;")).toBe("&lt;id&gt;");
+  });
+});
+
+describe("Markdown emphasis beside Chinese punctuation (keep-up-with-the-person 2.10)", () => {
+  it("renders bold, italic, bold+italic, and strikethrough bordering Chinese punctuation in both directions", () => {
+    const cases: Array<[string, string, string]> = [
+      // Quoted button name from trial o (punctuation inside, CJK word immediately outside)
+      ["**「导出全部 CSV」**按钮", "<strong>「导出全部 CSV」</strong>按钮", "**"],
+      ["点击**「导出全部 CSV」**按钮", "点击<strong>「导出全部 CSV」</strong>按钮", "**"],
+      ["按钮**「导出全部 CSV」**", "按钮<strong>「导出全部 CSV」</strong>", "**"],
+      ["点击**「导出全部 CSV」**，继续", "点击<strong>「导出全部 CSV」</strong>，继续", "**"],
+      ["并显示**「导出全部 CSV」**按钮）。", "并显示<strong>「导出全部 CSV」</strong>按钮）。", "**"],
+      // Other CJK brackets, quotes, and full-width punctuation
+      ["中文**（括号）**说明", "中文<strong>（括号）</strong>说明", "**"],
+      ["中文**【标签】**说明", "中文<strong>【标签】</strong>说明", "**"],
+      ["中文**《账本指南》**目录", "中文<strong>《账本指南》</strong>目录", "**"],
+      ["中文**“引用内容”**说明", "中文<strong>“引用内容”</strong>说明", "**"],
+      ["中文**‘单引号’**说明", "中文<strong>‘单引号’</strong>说明", "**"],
+      ["**导出：**直接下载", "<strong>导出：</strong>直接下载", "**"],
+      ["说明：**导出**", "说明：<strong>导出</strong>", "**"],
+      ["（**加粗**）", "（<strong>加粗</strong>）", "**"],
+      // ASCII punctuation inside emphasis adjacent to CJK text
+      ["调用**foo()**方法", "调用<strong>foo()</strong>方法", "**"],
+      // Italic
+      ["*「导出全部 CSV」*按钮", "<em>「导出全部 CSV」</em>按钮", "*"],
+      ["点击*「导出全部 CSV」*按钮", "点击<em>「导出全部 CSV」</em>按钮", "*"],
+      ["*注意：*不要跳过", "<em>注意：</em>不要跳过", "*"],
+      ["测试*（斜体）*说明", "测试<em>（斜体）</em>说明", "*"],
+      // Bold + italic
+      ["***「重点」***提示", "<em><strong>「重点」</strong></em>提示", "*"],
+      // Strikethrough
+      ["~~「导出全部 CSV」~~按钮", "<del>「导出全部 CSV」</del>按钮", "~~"],
+      ["点击~~「导出全部 CSV」~~按钮", "点击<del>「导出全部 CSV」</del>按钮", "~~"],
+      ["测试~~（旧功能）~~说明", "测试<del>（旧功能）</del>说明", "~~"],
+      ["~~旧版：~~已移除", "<del>旧版：</del>已移除", "~~"],
+      ["停用~~bar()~~方法", "停用<del>bar()</del>方法", "~~"],
+    ];
+
+    for (const [input, expectedHtml, rawMarker] of cases) {
+      const html = renderToStaticMarkup(<MarkdownText text={input} showCopy={false} />);
+      expect(html, `failed for input: ${input}`).toContain(expectedHtml);
+      expect(html, `leaked marker for input: ${input}`).not.toContain(rawMarker);
+
+      // InlineMarkdownText (used in collapsed Q/A lines) uses the same parser
+      const inlineHtml = renderToStaticMarkup(<InlineMarkdownText text={input} />);
+      expect(inlineHtml, `inline failed for input: ${input}`).toContain(expectedHtml);
+      expect(inlineHtml, `inline leaked marker for input: ${input}`).not.toContain(rawMarker);
+    }
+  });
+
+  it("keeps code spans, links, raw HTML sanitising, and non-emphasis syntax untouched", () => {
+    const md = [
+      "代码：`**「导出全部 CSV」**按钮` 与 `*「斜体」*` 与 `~~「删除」~~`。",
+      "",
+      "链接：[**「导出全部 CSV」**按钮](https://example.com/csv) 与 [**「本地」**链接](http://127.0.0.1:4317/local)。",
+      "",
+      "转义：\\*\\*「导出全部 CSV」\\*\\*按钮，变量 `foo_bar_baz` 与普通 foo_bar_baz，算式 2 * 3 * 4。",
+      "",
+      "未闭合：**「导出全部 CSV」 与 ~~「未闭合。",
+      "",
+      "HTML：**「<script>alert(1)</script>」**按钮。",
+    ].join("\n");
+
+    const html = renderToStaticMarkup(<MarkdownText text={md} showCopy={false} />);
+
+    // Code spans keep literal delimiters untouched
+    expect(html).toContain('<code class="md-codespan">**「导出全部 CSV」**按钮</code>');
+    expect(html).toContain('<code class="md-codespan">*「斜体」*</code>');
+    expect(html).toContain('<code class="md-codespan">~~「删除」~~</code>');
+
+    // External links render bold CJK text inside safe <a>, local links stay inert
+    expect(html).toContain(
+      '<a href="https://example.com/csv" target="_blank" rel="noopener noreferrer" title="example.com" class="md-link"><strong>「导出全部 CSV」</strong>按钮</a>',
+    );
+    expect(html).toContain('<span class="md-link-inert"><strong>「本地」</strong>链接</span>');
+    expect(html).not.toContain("127.0.0.1");
+
+    // Escapes, intraword underscores, multiplication, and unbalanced markers stay literal
+    expect(html).toContain("**「导出全部 CSV」**按钮，变量");
+    expect(html).toContain("foo_bar_baz");
+    expect(html).toContain("2 * 3 * 4");
+    expect(html).toContain("未闭合：**「导出全部 CSV」 与 ~~「未闭合。");
+
+    // Raw HTML inside CJK emphasis stays escaped text with zero executable tags
+    expect(html).not.toMatch(/<script\b/i);
+    expect(html).toContain("<strong>「&lt;script&gt;alert(1)&lt;/script&gt;」</strong>按钮");
+
+    // Person-authored messages stay literal (not parsed as Markdown emphasis)
+    const userHtml = renderToStaticMarkup(<UserMessageText text="**「导出全部 CSV」**按钮" />);
+    expect(userHtml).toBe("**「导出全部 CSV」**按钮");
+  });
+
+  it("renders CJK punctuation emphasis inside tables, lists, headings, and TaskPanel briefs", async () => {
+    const tableAndList = [
+      "### **「导出」**功能说明",
+      "",
+      "| 入口 | 状态 |",
+      "| --- | --- |",
+      "| **「导出全部 CSV」**按钮 | ~~（旧接口）~~已替换 |",
+      "",
+      "- 点击*「按月导出」*按钮保存文件",
+    ].join("\n");
+
+    const html = renderToStaticMarkup(<MarkdownText text={tableAndList} showCopy={false} />);
+    expect(html).toContain('<h3 class="md-heading md-h3"><strong>「导出」</strong>功能说明</h3>');
+    expect(html).toContain("<td><strong>「导出全部 CSV」</strong>按钮</td>");
+    expect(html).toContain("<td><del>（旧接口）</del>已替换</td>");
+    expect(html).toContain("<li>点击<em>「按月导出」</em>按钮保存文件</li>");
+
+    // TaskPanel brief also uses the shared parser
+    const stub = createM8StubRuntime();
+    const { workItems } = await stub.m8.listWorkItems("records");
+    const item: WorkItem = {
+      ...workItems[0]!,
+      brief: "调整**「导出全部 CSV」**按钮并移除~~「旧导出」~~入口。",
+    };
+    const panelHtml = renderToStaticMarkup(
+      <TaskPanel
+        workItem={item}
+        detail={{ revision: 1, workItem: item, messages: [], cards: [], diff: null }}
+        detailLoading={false}
+        detailError={null}
+        workerEvents={[]}
+        workItems={[item]}
+        activeTab="thread"
+        onChangeTab={() => {}}
+        onBoardMode={false}
+        onClose={() => {}}
+        onSendMessage={async () => {}}
+        onCancel={async () => {}}
+        onDiscard={async () => {}}
+        onRebaseRetest={async () => {}}
+        onLand={async () => ({ status: "accepted" })}
+        cardCallbacks={noopCallbacks}
+      />,
+    );
+    expect(panelHtml).toContain("调整<strong>「导出全部 CSV」</strong>按钮并移除<del>「旧导出」</del>入口。");
   });
 });

@@ -107,12 +107,14 @@ mergeTest("a conflict during a rebuild ends a remembered click", async h => {
   await h.finished("Add two", { "readme.md": "Intro\nTwo\n" });
   await h.worker(unmark);
   const server = await h.start();
-  await Promise.all([server.state(1, "ready"), server.state(2, "ready")]);
+  const [, first] = await Promise.all([server.state(1, "ready"), server.state(2, "ready")]);
   await server.click(1);
   await server.state(1, "landed");
   await server.click(2);
   const ready = await server.when(2, "is repaired", item => item.state === "ready" && item.mergeFallback !== undefined);
   expect(ready.mergeFallback).toMatchObject({ code: "conflict", reason: "The Task conflicts with the newer main." });
+  // The repair starts the worker's clock anew: the wait for the person's Merge was no work.
+  expect(Date.parse(ready.workStartedAt!)).toBeGreaterThanOrEqual(Date.parse(first.readyAt!));
   await Bun.sleep(150);
   expect((await server.task(2)).state).toBe("ready");
   expect(await h.git("show", `${ready.candidateSha}:readme.md`)).toBe("Intro\nTwo\nOne");
