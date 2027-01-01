@@ -318,6 +318,8 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     const tasks = [...open, ...recent].map(({ item }) => ({
       id: item.id, number: item.number, title: item.title.slice(0, 150), brief: item.brief.slice(0, 180),
       state: item.state, detail: item.detail?.slice(0, 160), dependsOn: item.dependsOn.slice(0, 8), featureIds: item.featureIds.slice(0, 8),
+      // The number of the unmerged Task this one builds on.
+      buildsOn: item.mergeFirst,
     }));
     const runner = await acceptanceReadiness(id);
     const recipes = await runnerRecipes(project.path);

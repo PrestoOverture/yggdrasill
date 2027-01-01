@@ -59,6 +59,13 @@ export type ProjectState = {
   providerParts?: ProviderParts;
   awaitingMessage?: boolean;
   turn?: CoordinatorTurn;
+  /** Lines the person clicked Merge for, until each has a result. A start reports what a stopped server left here. */
+  lineMerges?: LineMerge[];
+};
+
+/** Exactly what one click covers, in landing order. The last entry is the Task the person clicked on. */
+export type LineMerge = {
+  entries: { workItemId: string; taskNumber: number; candidateSha: string; integrationId?: string }[];
 };
 
 export type TaskRecord = {
@@ -178,6 +185,10 @@ const openCardFilter = `json_extract(body, '$.kind') = 'card'
   AND json_extract(body, '$.card.kind') IN ('approval', 'question')
   AND json_type(body, '$.card.resolution') = 'null'`;
 
+/** Ready Tasks on unmerged work, and Tasks that still carry an offer to merge their line. */
+const lineTaskFilter = `(json_extract(body, '$.item.state') = 'ready' AND json_type(body, '$.item.mergeFirst') IS NOT NULL)
+  OR json_type(body, '$.item.mergeLine') IS NOT NULL`;
+
 /** Ready Tasks that wait for a Merge click; one with a remembered click merges by itself. */
 const awaitingMergeFilter = `json_extract(body, '$.item.state') = 'ready'
   AND json_type(body, '$.item.pendingMerge') IS NULL`;
@@ -199,6 +210,7 @@ export function openM8Store(db: Database) {
   db.exec(`CREATE INDEX IF NOT EXISTS m8_entries_open_cards ON m8_entries(project) WHERE ${openCardFilter}`);
   db.exec("DROP INDEX IF EXISTS m8_tasks_ready");
   db.exec(`CREATE INDEX IF NOT EXISTS m8_tasks_awaiting_merge ON m8_tasks(project) WHERE ${awaitingMergeFilter}`);
+  db.exec(`CREATE INDEX IF NOT EXISTS m8_tasks_lines ON m8_tasks(project) WHERE ${lineTaskFilter}`);
   // Tasks that became Ready under an earlier version kept the time outside the item that clients see.
   db.exec(`
     UPDATE m8_tasks SET body = json_set(body, '$.item.readyAt', json_extract(body, '$.readyAt'))
@@ -287,6 +299,10 @@ export function openM8Store(db: Database) {
   `);
   const readyTasks = db.query<{ count: number }, [string]>(`
     SELECT count(*) AS count FROM m8_tasks WHERE project = ? AND ${awaitingMergeFilter}
+  `);
+  // Every project write reads this, so its filter matches the partial index m8_tasks_lines.
+  const lineTasks = db.query<{ body: string }, [string]>(`
+    SELECT body FROM m8_tasks WHERE project = ? AND (${lineTaskFilter}) ORDER BY rowid
   `);
   const projects = records<ProjectState>(db, "m8_projects");
   const entries = records<ConversationEntry>(db, "m8_entries");
@@ -387,6 +403,7 @@ export function openM8Store(db: Database) {
     },
     saveProject: (state: ProjectState) => projects.set(state.settings.projectId, state.settings.projectId, state),
     entries, tasks, messages, turns, decisions, coordinatorQuestions, acceptance,
+    lineTasks: (projectId: string): TaskRecord[] => lineTasks.all(projectId).map(row => JSON.parse(row.body)),
     pendingDecisionCards: (projectId: string): PendingDecisionEntry[] =>
       pendingDecisions.all(projectId).map(row => JSON.parse(row.body)),
     /** What waits for the person: open approval and question cards, and Ready Tasks. */

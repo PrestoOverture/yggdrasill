@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { MAX_CHANGED_TEST_FILES, workItemCandidateSchema, workItemCommitMessageSchema } from "@ygg/protocol";
+import {
+  landRefusalDetailsSchema, MAX_CHANGED_TEST_FILES, workItemCandidateSchema, workItemCommitMessageSchema,
+} from "@ygg/protocol";
 import type {
-  AgentEvent, BoardM8TaskContext, BoardRun, CreateWorkItemRequest, LandRefusalDetails, LandWorkItemRequest, MergeFallback, Project, SessionMode, TaskFailure, TaskOutcomeCaughtBy,
+  AgentEvent, BoardM8TaskContext, BoardRun, CreateWorkItemRequest, LandLineRequest, LandRefusalDetails, LandWorkItemRequest, MergeFallback, MergeLineResult, Project, SessionMode, TaskFailure, TaskOutcomeCaughtBy,
   ReassignWorkItemResponse, TaskCandidateRef, UpdateWorkItemCommitMessageRequest, WorkItemCommitMessage, WorkItem, WorkItemCandidate, WorkItemCheck, WorkItemMessage, WorkItemReviewVerdict, WorkItemWait,
 } from "@ygg/protocol";
 import { changedBindingRev, makeAcceptanceLand } from "../acceptance/board-evidence.js";
@@ -18,7 +20,7 @@ import { ApiError } from "../http/errors.js";
 import { discardSnapshotWorktree, discardWorktree, mutateWorktrees, removeLandedWorktree, WorktreeError } from "../orchestration/worktrees.js";
 import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
-import type { TaskRecord } from "../store/m8.js";
+import type { LineMerge, TaskRecord } from "../store/m8.js";
 import { commitGuidance, commitText } from "./commit-messages.js";
 import { verifiedCandidate } from "./candidate-record.js";
 import { unfinishedDiff } from "./checkout-changes.js";
@@ -37,7 +39,7 @@ import {
   targetBranch, taskDiff, taskDiffLimit, taskRef, validateFeatureIds, verifyTaskBase,
 } from "./task-git.js";
 import { abandonWorkerMerge, moveWorker, openWorkerMerge, WorkerCheckoutError, type WorkerMove } from "./worker-merge.js";
-import { builtAbove, passedCandidate, recordedLine, stoppedBelow, taskLines, type DependencyPlan } from "./task-lines.js";
+import { builtAbove, lineHold, passedCandidate, recordedLine, stoppedBelow, taskLines, type DependencyPlan } from "./task-lines.js";
 
 export type TaskSignal = (tx: ProjectStateWrite, record: TaskRecord, detail: string, report?: string, readyCandidateSha?: string) => void;
 export const readyToLandDetail = "Worker finished. Integration is ready to merge";
@@ -56,6 +58,13 @@ const clearCandidate = {
   falsification: undefined, reviewVerdict: undefined, personInstructionCount: undefined,
 };
 type Landable = Extract<WorkItem, { state: "ready" | "landing" }>;
+type LineEntry = LineMerge["entries"][number];
+type LineStop = NonNullable<MergeLineResult["stopped"]>;
+
+const refOf = ({ workItemId, taskNumber, candidateSha }: LineEntry): TaskCandidateRef => ({ workItemId, taskNumber, candidateSha });
+const stopAt = (entry: LineEntry, code: LineStop["code"], reason: string): LineStop => ({ ...refOf(entry), code, reason });
+const interrupted = (entry: LineEntry) => stopAt(entry, "interrupted",
+  `The server stopped while merging the line. Task #${entry.taskNumber} was not merged`);
 
 export function isTurnActivity(event: AgentEvent) {
   return event.kind === "agent_message" || event.kind === "agent_thought" || event.kind === "tool_call" ||
@@ -114,6 +123,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   const hostChecks = new Map<string, { controller: AbortController; done: Promise<void> }>();
   const landings = new Map<string, Promise<void>>();
   const landTurns = new Map<string, Promise<void>>();
+  const lineRuns = new Set<Promise<unknown>>();
   const stopping = new Set<string>();
   const cleanups = new Set<Promise<void>>();
   const workerEventTails = new Map<string, { id: string; text: string }>();
@@ -150,6 +160,10 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     if (item.candidateSha !== record.item.candidateSha || patch.state === "landing" || patch.state === "landed") {
       delete item.landRefusal;
     }
+    // The result of a line's Merge stays until somebody clicks Merge again or the Task ends.
+    if (patch.state && closedStates.has(patch.state)) delete item.mergeLineResult;
+    // Every write recomputes the offer of a Ready Task. No other state has one.
+    if (item.state !== "ready") delete item.mergeLine;
     if (item.state !== "reviewing" && "blockedBy" in item) delete item.blockedBy;
     if (item.state !== "waiting" && "wait" in item) delete (item as Partial<typeof item>).wait;
     if (patch.lastActivityAt || record.item.state !== item.state || record.workerFinished && item.state === "working") {
@@ -805,7 +819,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
             pendingAcceptance: undefined, acceptanceResult: undefined, acceptanceRebuild: undefined,
             integrationRepairSent, started: true, activeDelivery: queued[0]?.id ?? taskId, unfinished: undefined,
             integrationBlocked: undefined, approval: undefined, workerCommitMessage: undefined,
-          }, { ...clearCandidate, state: "working", lastActivityAt: date(), detail: undefined }));
+          }, { ...clearCandidate, mergeLineResult: undefined, state: "working", lastActivityAt: date(), detail: undefined }));
           if (latest.integrationBlocked) refreshDependents(tx, latest.item);
           for (const message of queued) tx.delivery({ ...message, delivery: "delivered" });
         }).publish;
@@ -1458,6 +1472,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         throw new ApiError(409, `Task #${buildsOn.taskNumber} merged a different candidate. This Task needs a rebuild.`);
       }
     }
+    if (action === "land" && inLine(project.id, taskId)) throw new ApiError(409, "The Task is being merged with its line");
     if (record.item.candidateSha !== sha) {
       throw new CandidateActionError(host
         ? "The candidate changed before the host check could start. Open the Task, review the current candidate, and try again."
@@ -1599,6 +1614,12 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       if (upkeep) coordinator.upkeepWake(landed, upkeep);
       const override = record.landOverride ?? (record.review ? "unreviewed" : undefined);
       db.outcomes.append(landed, date(), "landed", override === "acceptance_failed" ? "acceptance" : undefined, override);
+      // A notice that a line stopped at this Task is out of date.
+      for (const other of records(project.id)) {
+        if (other.item.mergeLineResult?.stopped?.workItemId === item.id) {
+          tx.task(update(other, { mergeLineResult: undefined }));
+        }
+      }
       tx.card({ kind: "task_landed", ...cardFields(item), candidateSha: item.candidateSha, targetBranch: item.targetBranch });
       for (const [index, { item: other }] of others.entries()) {
         const latest = check(project.id, other.id);
@@ -1763,6 +1784,22 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const mergeClick = remembered ? record.mergeClick : confirmed ? undefined : {
       order: 1 + Math.max(0, ...records(project.id).map(other => other.mergeClick?.order ?? 0)), at: date(), tipSha: record.item.tipSha,
     };
+    // Merges take the repository in click order. The lock alone would let a later click overtake an earlier one.
+    const turn = Promise.withResolvers<void>();
+    const { item } = startLanding(project, record, { mergeClick, failed, reviewing }, landTurns.get(project.id), turn.resolve);
+    landTurns.set(project.id, turn.promise);
+    return item;
+  }
+
+  /**
+   * Sets the Task to landing and merges it once `after` has ended. `merged` settles when the branch and the Task
+   * say what became of it, before checkouts are cleaned up.
+   */
+  function startLanding(project: Project, record: TaskRecord, click: {
+    mergeClick?: TaskRecord["mergeClick"]; failed?: boolean; reviewing?: boolean;
+  }, after?: Promise<void>, release?: () => void) {
+    const taskId = record.item.id;
+    const { mergeClick, failed = false, reviewing = false } = click;
     const prepared = update({
       ...record, mergeClick, checkoutPrepared: false, landOverride: failed ? "acceptance_failed" : reviewing ? "unreviewed" : undefined,
       suppressAcceptanceProof: record.acceptance ? failed || reviewing : undefined,
@@ -1776,11 +1813,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       landing = { ...landing, checkoutUpdate };
       db.tasks.set(project.id, taskId, landing);
     }
-    // Merges take the repository in click order. The lock alone would let a later click overtake an earlier one.
-    const turn = Promise.withResolvers<void>();
-    const previousTurn = landTurns.get(project.id);
-    landTurns.set(project.id, turn.promise);
-    const done = Promise.resolve(previousTurn).then(async () => {
+    const merged = Promise.resolve(after).then(async () => {
       await mutateWorktrees(project.path, async () => {
         if (stopped) return;
         // True when this Merge has nothing in the checkout and has not landed.
@@ -1814,15 +1847,142 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         if (stopped) return;
         if (result.kind === "moved") rebuild(project, landing, result.targetSha, true);
         else await finishLanding(project, landing, landing.item.candidateSha);
-      }, true).finally(turn.resolve);
-      await cleanupLandedCheckouts(project, check(project.id, taskId));
-    }).finally(() => {
+      }, true).finally(release);
+    });
+    const done = merged.then(() => cleanupLandedCheckouts(project, check(project.id, taskId))).finally(() => {
       landings.delete(taskId);
       pump(project);
     });
     landings.set(taskId, done);
     void done.catch(error => console.error("Task merge failed", error));
-    return item;
+    return { item, merged };
+  }
+
+  const inLine = (id: string, taskId: string) =>
+    !!db.project(id).lineMerges?.some(line => line.entries.some(entry => entry.workItemId === taskId));
+
+  /** Why the clicked line can't go on at this Task, as things are now. `below` is the entry before it in the list. */
+  function lineStop(id: string, entry: LineEntry, below?: LineEntry): LineStop | undefined {
+    const record = check(id, entry.workItemId);
+    const { item, integrationId } = record;
+    // A rebuild can repeat the commit. The attempt tells the two apart.
+    if (item.candidateSha !== entry.candidateSha || integrationId !== entry.integrationId) {
+      return stopAt(entry, "candidate_changed", `Task #${item.number} no longer has the candidate you clicked on`);
+    }
+    const lower = item.buildsOn && db.tasks.get(id, item.buildsOn.workItemId);
+    // The list is the whole unmerged line: nothing below a Task may be left out.
+    const listed = below ? item.buildsOn?.workItemId === below.workItemId && item.buildsOn.candidateSha === below.candidateSha :
+      !item.buildsOn || lower?.item.state === "landed";
+    if (!listed) return stopAt(entry, "candidate_changed", `The Tasks below #${item.number} are not the ones you clicked on`);
+    const hold = lineHold(record, lower, stopping.has(item.id) || landings.has(item.id) || hostChecks.has(item.id) ||
+      !!queuedMessages(id, item.id).length || db.pendingDecisionCards(id).some(({ card }) => card.workItemId === item.id));
+    if (!hold) return;
+    const code = hold.code === "confirmation_required" ? hold.code : hold.code === "base_changed" ? "candidate_changed" : "not_ready";
+    return stopAt(entry, code, hold.reason);
+  }
+
+  /** What became of a Task whose merge has ended, unless it merged. */
+  function landingStop(id: string, entry: LineEntry): LineStop | undefined {
+    const { item } = check(id, entry.workItemId);
+    if (item.state === "landed" && item.candidateSha === entry.candidateSha) return;
+    const refusal = item.landRefusal;
+    if (refusal?.candidateSha === entry.candidateSha) {
+      return { ...stopAt(entry, "land_refused", refusal.reason), refusal: landRefusalDetailsSchema.safeParse(refusal).data };
+    }
+    if (stopped || item.state === "landing") return interrupted(entry);
+    return stopAt(entry, "target_moved", `The target branch moved. Task #${entry.taskNumber} is being checked again`);
+  }
+
+  function finishLine(project: Project, { entries }: LineMerge, result: MergeLineResult) {
+    // A stopping server leaves the line on record. The next start reports it.
+    if (stopped) return result;
+    const topId = entries.at(-1)!.workItemId;
+    projectState.write(project.id, tx => {
+      tx.project.lineMerges = tx.project.lineMerges?.filter(line => line.entries.at(-1)!.workItemId !== topId);
+      tx.task(update(check(project.id, topId), { mergeLineResult: result }));
+    });
+    return result;
+  }
+
+  /** One Task after the other, each the way a single Merge lands it, without remembering or confirming anything. */
+  async function mergeEntries(project: Project, line: LineMerge, after?: Promise<void>) {
+    const merged: TaskCandidateRef[] = [];
+    let stop: LineStop | undefined;
+    for (const [index, entry] of line.entries.entries()) {
+      try {
+        // Nothing runs between the click and the first Task, so it starts in the click's own turn.
+        stop = stopped ? interrupted(entry) : lineStop(project.id, entry, line.entries[index - 1]);
+        if (!stop) {
+          await startLanding(project, check(project.id, entry.workItemId), {}, index ? undefined : after).merged;
+          stop = landingStop(project.id, entry);
+        }
+      } catch (error) {
+        console.error("Merging a line failed", error);
+        stop = stopAt(entry, "interrupted", `Merging Task #${entry.taskNumber} failed. Open the Task to see its state`);
+      }
+      if (stop) break;
+      merged.push(refOf(entry));
+    }
+    return finishLine(project, line, { merged, ...(stop && { stopped: stop }), at: date() });
+  }
+
+  async function landLine(project: Project, taskId: string, { candidates }: LandLineRequest): Promise<MergeLineResult> {
+    const { id } = project;
+    const top = check(id, taskId).item;
+    if (candidates.at(-1)!.workItemId !== taskId) throw new ApiError(400, "The list has to end with this Task");
+    const line: LineMerge = { entries: candidates.map(({ workItemId, candidateSha }) => {
+      const { item, integrationId } = check(id, workItemId);
+      return { workItemId, taskNumber: item.number, candidateSha, integrationId };
+    }) };
+    if (line.entries.some(entry => inLine(id, entry.workItemId))) throw new ApiError(409, "This line is already being merged");
+    const running = line.entries.find(entry => check(id, entry.workItemId).item.state === "landing");
+    if (running) throw new ApiError(409, `Task #${running.taskNumber} is already being merged`);
+    if (terminalStates.has(top.state)) {
+      throw new ApiError(409, `Task #${top.number} ${top.state === "landed" ? "has already merged" : ended(top.state)}`);
+    }
+    // The click merges nothing unless every Task in it can merge now.
+    const refused = line.entries.map((entry, index) => lineStop(id, entry, line.entries[index - 1])).find(Boolean);
+    if (refused) return finishLine(project, line, { merged: [], stopped: refused, at: date() });
+
+    projectState.write(id, tx => {
+      tx.project.lineMerges = [...tx.project.lineMerges ?? [], line];
+      for (const { workItemId } of line.entries) {
+        // What an earlier click was told is out of date. A start must not take it for the outcome of this one.
+        const record = check(id, workItemId);
+        if (record.item.mergeLineResult || record.item.landRefusal) {
+          tx.task(update(record, { mergeLineResult: undefined, landRefusal: undefined }));
+        }
+      }
+    });
+    // The line keeps one place among the project's Merges, so that no later click gets between its Tasks.
+    const turn = Promise.withResolvers<void>();
+    const previousTurn = landTurns.get(id);
+    landTurns.set(id, turn.promise);
+    const run = mergeEntries(project, line, previousTurn).finally(() => {
+      turn.resolve();
+      lineRuns.delete(run);
+      pump(project);
+    });
+    lineRuns.add(run);
+    return run;
+  }
+
+  /** A line that a stopped server was merging stays where it got to. The person is told and clicks again. */
+  function reportLines(project: Project) {
+    for (const line of db.project(project.id).lineMerges ?? []) {
+      const merged: TaskCandidateRef[] = [];
+      let stop: LineStop | undefined;
+      for (const entry of line.entries) {
+        const { item } = check(project.id, entry.workItemId);
+        if (item.state === "landed" && item.candidateSha === entry.candidateSha) merged.push(refOf(entry));
+        else {
+          const refused = landingStop(project.id, entry);
+          stop = refused?.code === "land_refused" ? refused : interrupted(entry);
+          break;
+        }
+      }
+      finishLine(project, line, { merged, ...(stop && { stopped: stop }), at: date() });
+    }
   }
 
   function occupied(projectId: string) {
@@ -2225,6 +2385,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       for (const record of merged) if (!stopped) await cleanupLandedCheckouts(project, record);
     })().finally(() => cleanups.delete(cleanup));
     cleanups.add(cleanup);
+    // Every Merge that was under way has been settled above.
+    reportLines(project);
     // In particular, never release an obsolete review as "not reviewed" on restart.
     for (const record of records(project.id)) checkBase(record);
     watchReviews(project, activityMs);
@@ -2325,14 +2487,14 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   }
 
   return {
-    check, records, occupied, prepare, boardContext, queue, queuedRoute, reassign, cancel, discard, moveToBranch, rebaseRetest, land, takeBackMerge, activity, refreshWait, reconcile, watchdog, pump,
+    check, records, occupied, prepare, boardContext, queue, queuedRoute, reassign, cancel, discard, moveToBranch, rebaseRetest, land, landLine, takeBackMerge, activity, refreshWait, reconcile, watchdog, pump,
     sweepTemp,
     setWorkerCommitMessage, updateCommitMessage, runHostCheck, approveCandidate, requestRework, decideAcceptance, retryAcceptance, stageAcceptanceCheck, watchReviews, guardWorkerText, scanWorkerEvent,
     stop() {
       stopped = true;
       const checks = [...integrations.values(), ...hostChecks.values()];
       for (const { controller } of checks) controller.abort();
-      return Promise.allSettled([...active.values(), ...landings.values(), ...cleanups, ...checks.map(run => run.done)]);
+      return Promise.allSettled([...active.values(), ...landings.values(), ...lineRuns, ...cleanups, ...checks.map(run => run.done)]);
     },
     fromSession: (id: string, sessionId: string) => db.tasks.byField(id, "$.item.sessionId", sessionId)[0],
     async candidateDiff(project: Project, taskId: string) {

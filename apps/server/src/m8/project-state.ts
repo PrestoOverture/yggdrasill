@@ -10,6 +10,7 @@ import type { ProviderConfiguration } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
 import type { ProjectState, TaskRecord } from "../store/m8.js";
 import { syncHandled } from "./coordinator-handles.js";
+import { syncLineOffers } from "./line-offers.js";
 
 export const restartDetail = "The coordinator is not running. Your next message starts a new session.";
 const notRunning = new Set<ProjectCoordinator["status"]>(["error", "closed", "interrupted"]);
@@ -147,6 +148,7 @@ export function createProjectState(store: Store, publish: (frame: M8ServerUpdate
         }
       }
     }
+    syncLineOffers(db, project, revision, frames);
     syncHandled(db, project, revision, frames);
     db.saveProject(project);
     return { result, publish: () => frames.forEach(publish) };

@@ -384,6 +384,8 @@ function readyEntry(item: ReadyItem, featureIds: string[], context: BoardM8TaskC
     ...taskRef(item, text), featureIds, ...(item.readyAt && { since: item.readyAt }), candidateSha, diffStat: item.diffStat,
     ...(item.buildsOn && { buildsOn: item.buildsOn }),
     ...(item.mergeFirst && { mergeFirst: item.mergeFirst }),
+    ...(item.mergeLine && { mergeLine: item.mergeLine }),
+    ...(item.mergeLineResult && { mergeLineResult: item.mergeLineResult }),
     ...(item.boardRefSha && { boardRefSha: item.boardRefSha }),
     ...(item.boardRev !== undefined && { boardRev: item.boardRev }),
     ...(frozenBindingRev != null && { frozenBindingRev }),

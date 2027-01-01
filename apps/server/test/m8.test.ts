@@ -9,7 +9,7 @@ import {
   acceptanceFreezeOutputSchema, BOARD_SCENE_BASE_SEQ_HEADER, boardM8SignalSchema, boardSceneM8RefreshResponseSchema, projectWaitingSignalSchema, taskActivitySignalSchema, type BoardM8Signal, type ProjectWaitingSignal,
   type BoardScene, DEFAULT_CONVERSATION_PAGE_SIZE, acceptanceFailedConfirmationRequiredSchema, acceptanceStatusOutputSchema, apiErrorSchema, boardSampleSceneSchema,
   boardSceneSchema, boardVerifyResponseSchema, boardViewSchema, checksUnavailableConfirmationRequiredSchema, conversationMessageEntrySchema,
-  eventEnvelopeSchema, m8InvalidRequestBodySchema,
+  eventEnvelopeSchema, landLineResponseSchema, m8InvalidRequestBodySchema,
   MAX_MESSAGE_TEXT_LENGTH, m8ServerMessageSchema, mergeFirstRefusedSchema, projectConversationResponseSchema, projectSchema, projectSettingsResponseSchema, reportProblem,
   partialChecksConfirmationRequiredSchema, providerChangeConfirmationRequiredSchema, reassignWorkItemResponseSchema, resolveApprovalCardResponseSchema,
   selectCoordinatorResponseSchema, sessionInfoSchema, stopCoordinatorTurnResponseSchema, taskUnavailableSchema, taskOutcomesResponseSchema, unreviewedConfirmationRequiredSchema,
@@ -585,6 +585,10 @@ sandboxTest("a briefing carrying the first message replies in the conversation a
     expect(briefing?.text).toContain("Start only Tasks the person requested or agreed to");
     expect(briefing?.text).toContain("Combine small requests touching the same files into one Task");
     expect(briefing?.text).toContain("Run independent Tasks in parallel. Use dependsOn only when a Task cannot be built without another's result");
+    expect(briefing?.text).toContain("without waiting for a Merge, so create the whole line at once");
+    expect(briefing?.text).toContain("don't join such parts to save clicks: the person merges a Ready line in one click");
+    expect(briefing?.text).toContain("A line holds at most five unmerged Tasks and a project six");
+    expect(briefing?.text).toContain("move_task_to_branch moves a Task's own work to the target branch, cancel_task gives it up");
     expect(briefing?.text).toContain("Widen set_test_command only after the added tests pass on the target branch");
     expect(briefing?.text).toContain("Include missing reporter support in the first Task only with the person's agreement");
     expect(briefing?.text).toContain("Write every person-visible text in the language the person writes in");
@@ -2388,11 +2392,13 @@ sandboxTest("landing closes the worker and disposes its scratch while retaining 
 }, testTimeout);
 
 /** Queue the entire line before the first worker finishes. */
-async function queueLine(h: ReviewHarness, count: number) {
+async function queueLine(h: ReviewHarness, count: number, featureIds?: string[]) {
   const tasks: WorkItem[] = [];
   for (const name of ["one", "two", "three", "four", "five", "six"].slice(0, count)) {
     const previous = tasks.at(-1);
-    await h.create({ title: name, brief: `${previous ? "file" : "gate"}:${name}.txt`, dependsOn: previous ? [previous.id] : [] });
+    await h.create({
+      title: name, brief: `${previous ? "file" : "gate"}:${name}.txt`, dependsOn: previous ? [previous.id] : [], featureIds,
+    });
     const task = await h.item(tasks.length + 1);
     if (previous) expect(task).toMatchObject({ state: "waiting", wait: {
       dependency: { code: "ready", workItemId: previous.id, taskNumber: previous.number },
@@ -2434,6 +2440,315 @@ sandboxTest("four unattended Tasks land in four clicks as exactly the four check
     expect((await h.outcomes()).map(outcome => outcome.event)).toEqual([
       "ready", "ready", "ready", "ready", "landed", "landed", "landed", "landed",
     ]);
+  } finally { await h.close(); }
+}, 60_000);
+
+/** Task #1 to #count, each built on the one before, all Ready. */
+async function readyLine(h: ReviewHarness, count: number, featureIds?: string[]) {
+  await queueLine(h, count, featureIds);
+  const line = [];
+  for (let number = 1; number <= count; number++) line.push(await h.ready(number));
+  return line;
+}
+
+const named = (line: { id: string; candidateSha: string }[]) =>
+  ({ candidates: line.map(({ id, candidateSha }) => ({ workItemId: id, candidateSha })) });
+const lineRefs = (line: { id: string; number: number; candidateSha: string }[]) =>
+  line.map(({ id, number, candidateSha }) => ({ workItemId: id, taskNumber: number, candidateSha }));
+const landLine = async (h: ReviewHarness, line: { id: string; candidateSha: string }[]) =>
+  landLineResponseSchema.parse(await h.api("POST", `${h.base}/tasks/${line.at(-1)!.id}/land-line`, 200, named(line)));
+const branchSince = async (h: ReviewHarness, head: string) =>
+  (await gitLine(h.root, "log", "--reverse", "--format=%H", head + "..HEAD")).split("\n").filter(Boolean);
+
+/** Holds the Merge that updates the checkout for the given time, until `release`. Counts every such update from 1. */
+async function holdMerge(h: ReviewHarness, nth: number) {
+  const restore = await traceGit(h.dir, `case " $* " in *" read-tree -m -u --no-sparse-checkout "*)
+  echo . >> "$fixture/merges"
+  if test "$(wc -l < "$fixture/merges")" -eq ${nth}; then
+    : > "$fixture/held"
+    while ! test -f "$fixture/release-merge"; do sleep 0.02; done
+  fi ;;
+esac`);
+  return {
+    held: () => until("the held Merge", () => access(join(h.dir, "held")).then(() => true, () => undefined)),
+    release: () => writeFile(join(h.dir, "release-merge"), ""),
+    restore,
+  };
+}
+
+sandboxTest("four Ready Tasks in a line merge in one click as the four checked commits, with no credit before", async () => {
+  const h = await harness();
+  try {
+    // One agreed sample that every candidate of the line passes, so a Merge would earn the feature credit.
+    await mergedFixture(h, [{ samples: [mergedSample("first", "intent")],
+      paths: ["one.txt", "two.txt", "three.txt", "four.txt"] }], mergedReport());
+    const head = await gitLine(h.root, "rev-parse", "HEAD");
+    const credit = async () => {
+      const { merged, filterCounts } = (await h.boardRefresh()).scene.m8!;
+      return { merged, counts: { merged: filterCounts!.merged, verified: filterCounts!.verified } };
+    };
+    const before = await credit();
+    const line = await readyLine(h, 4, ["one"]);
+    expect(await credit()).toEqual(before);
+
+    expect(await h.item(1)).not.toHaveProperty("mergeLine");
+    const offer = (size: number) => ({ enabled: true, candidates: line.slice(0, size).map(task => ({
+      workItemId: task.id, taskNumber: task.number, candidateSha: task.candidateSha, title: task.title,
+      subject: task.commit!.subject,
+    })) });
+    for (const size of [2, 3, 4]) expect((await h.item(size)).mergeLine).toMatchObject(offer(size));
+    const entries = (await h.boardScene()).scene.m8!.ready;
+    expect(entries.map(entry => entry.mergeLine?.enabled)).toEqual([undefined, true, true, true]);
+    expect(entries[3].mergeLine).toMatchObject(offer(4));
+
+    const result = await landLine(h, line);
+    expect(result).toEqual({ merged: lineRefs(line), at: result.at });
+    expect(await branchSince(h, head)).toEqual(line.map(task => task.candidateSha));
+    for (const task of line) {
+      const landed = await h.item(task.number, item => item.state === "landed");
+      expect(landed).not.toHaveProperty("mergeLine");
+      expect(h.store.m8.tasks.get(h.project.id, task.id)?.integrationAttempt).toBe(1);
+    }
+    expect((await h.item(4)).mergeLineResult).toEqual(result);
+    expect(h.store.m8.project(h.project.id).lineMerges).toEqual([]);
+    expect((await h.outcomes()).map(outcome => outcome.event)).toEqual([
+      "ready", "ready", "ready", "ready", "landed", "landed", "landed", "landed",
+    ]);
+    // What was held back counts now.
+    expect((await credit()).merged).toHaveLength(4);
+    // A second window still shows the button.
+    const again = await h.api("POST", `${h.taskPath(line[3])}/land-line`, 409, named(line));
+    expect(again.error).toBe("Task #4 has already merged");
+  } finally { await h.close(); }
+}, 60_000);
+
+sandboxTest("a line stops at the Task that can't merge, keeps what merged and needs a new click for the rest", async () => {
+  const h = await harness();
+  try {
+    const head = await h.configureChecks("true");
+    await h.select();
+    const line = await readyLine(h, 3);
+    await writeFile(join(h.root, "two.txt"), "the person's own file\n");
+
+    const result = await landLine(h, line);
+    expect(result.merged).toEqual(lineRefs(line.slice(0, 1)));
+    expect(result.stopped).toMatchObject({
+      ...lineRefs(line)[1], code: "land_refused", reason: expect.stringContaining("two.txt"),
+      refusal: { kind: "local_changes", paths: ["two.txt"], more: 0, hasTracked: false },
+    });
+    expect(await branchSince(h, head)).toEqual([line[0].candidateSha]);
+    const second = await h.ready(2);
+    const third = await h.ready(3);
+    expect(second).toMatchObject({ candidateSha: line[1].candidateSha, landRefusal: { kind: "local_changes" } });
+    expect(third).toMatchObject({ candidateSha: line[2].candidateSha, mergeLineResult: result, mergeLine: { enabled: true } });
+    expect((await h.boardScene()).scene.m8!.ready.at(-1)).toMatchObject({ mergeLineResult: result });
+    // Nothing merges by itself once the way is free.
+    await rm(join(h.root, "two.txt"));
+    await h.restart();
+    expect((await h.ready(3)).mergeLineResult).toEqual(result);
+    expect(await branchSince(h, head)).toEqual([line[0].candidateSha]);
+
+    const rest = await landLine(h, line.slice(1));
+    expect(rest).toEqual({ merged: lineRefs(line.slice(1)), at: rest.at });
+    expect(await branchSince(h, head)).toEqual(line.map(task => task.candidateSha));
+  } finally { await h.close(); }
+}, 60_000);
+
+sandboxTest("a line on a moved branch merges nothing, is checked again and waits for a new click", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks("true");
+    await h.select();
+    const line = await readyLine(h, 2);
+    await writeFile(join(h.root, "mine.txt"), "mine\n");
+    const moved = await commitFiles(h.root, "The person's commit");
+
+    const result = await landLine(h, line);
+    expect(result).toMatchObject({ merged: [], stopped: { ...lineRefs(line)[0], code: "target_moved" } });
+    const lower = await h.ready(1, item => item.candidateSha !== line[0].candidateSha);
+    const upper = await h.ready(2, item => item.candidateSha !== line[1].candidateSha);
+    expect(lower).not.toHaveProperty("pendingMerge");
+    expect(upper.mergeLineResult).toEqual(result);
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(moved);
+    // The old list is of no use any more.
+    const stale = await landLine(h, line);
+    expect(stale).toMatchObject({ merged: [], stopped: { taskNumber: 1, code: "candidate_changed" } });
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(moved);
+    await landLine(h, [lower, upper]);
+    expect(await branchSince(h, moved)).toEqual([lower.candidateSha, upper.candidateSha]);
+  } finally { await h.close(); }
+}, 60_000);
+
+sandboxTest("a line click merges nothing unless the list is the whole line and no Task needs a confirmation", async () => {
+  const h = await harness();
+  try {
+    const report = (cases: string) => `printf '%s' '<testsuite>${cases}</testsuite>' > "$YGG_JUNIT_PATH"`;
+    const head = await h.configureChecks(`if test -f three.txt; then ${report("<testcase/><testcase><skipped/></testcase>")}; ` +
+      `else ${report("<testcase/>")}; fi`);
+    await h.select();
+    const line = await readyLine(h, 3);
+    expect(line[2].checks.outcome).toBe("partial");
+    expect(line[2].mergeLine).toMatchObject({ enabled: false, taskNumber: 3, code: "confirmation_required" });
+    expect(line[1].mergeLine).toMatchObject({ enabled: true });
+
+    const stopped = async (list: typeof line, taskNumber: number, code: string) => {
+      const result = await landLine(h, list);
+      expect(result).toMatchObject({ merged: [], stopped: { taskNumber, code } });
+      expect(await branchSince(h, head)).toEqual([]);
+    };
+    await stopped(line, 3, "confirmation_required");
+    // A Task left out below, or between.
+    await stopped(line.slice(1), 2, "candidate_changed");
+    await stopped([line[0], line[2]], 3, "candidate_changed");
+    await stopped([line[0], { ...line[1], candidateSha: line[2].candidateSha }], 2, "candidate_changed");
+    await h.api("POST", `${h.taskPath(line[0])}/land-line`, 400, named(line.slice(0, 2)));
+    await h.api("POST", `${h.taskPath(line[1])}/land-line`, 400,
+      { ...named(line.slice(0, 2)), confirmPartialChecks: true });
+  } finally { await h.close(); }
+}, 60_000);
+
+sandboxTest("while a line merges, other clicks wait their turn and a discard stops it at that Task", async () => {
+  const h = await harness();
+  let hold: Awaited<ReturnType<typeof holdMerge>> | undefined;
+  try {
+    const head = await h.configureChecks("true");
+    await h.select();
+    const line = await readyLine(h, 3);
+    await h.create({ title: "other", brief: "file:other.txt" });
+    const other = await h.ready(4);
+    hold = await holdMerge(h, 1);
+    const running = landLine(h, line);
+    await hold.held();
+
+    expect((await h.api("POST", `${h.taskPath(line[2])}/land-line`, 409, named(line))).error).toBe("This line is already being merged");
+    await h.api("POST", `${h.taskPath(line[1])}/land-line`, 409, named(line.slice(0, 2)));
+    await h.api("POST", `${h.taskPath(line[0])}/land`, 409, { candidateSha: line[0].candidateSha });
+    await h.api("POST", `${h.taskPath(line[1])}/land`, 409, { candidateSha: line[1].candidateSha });
+    expect((await h.item(3)).mergeLine).toMatchObject({ enabled: false, code: "busy" });
+    await h.land(other);
+    const discarding = h.api("POST", `${h.taskPath(line[2])}/discard`, 200);
+    await hold.release();
+
+    const result = await running;
+    await discarding;
+    expect(result).toMatchObject({ merged: lineRefs(line.slice(0, 2)), stopped: { ...lineRefs(line)[2], code: "not_ready" } });
+    // The single Merge was clicked during the line, so it comes after all of it and is rebuilt on it.
+    await h.item(4, item => item.state === "landed");
+    const merged = await branchSince(h, head);
+    expect(merged.slice(0, 2)).toEqual([line[0].candidateSha, line[1].candidateSha]);
+    expect(merged).toHaveLength(3);
+    expect((await h.item(3)).state).toBe("discarded");
+  } finally {
+    await hold?.release();
+    hold?.restore();
+    await h.close();
+  }
+}, 60_000);
+
+sandboxTest("a line click while one of its Tasks already merges is refused and changes nothing", async () => {
+  const h = await harness();
+  let hold: Awaited<ReturnType<typeof holdMerge>> | undefined;
+  try {
+    const head = await h.configureChecks("true");
+    await h.select();
+    const line = await readyLine(h, 2);
+    hold = await holdMerge(h, 1);
+    await h.land(line[0]);
+    await hold.held();
+    const refused = await h.api("POST", `${h.taskPath(line[1])}/land-line`, 409, named(line));
+    expect(refused.error).toBe("Task #1 is already being merged");
+    await hold.release();
+    await h.item(1, item => item.state === "landed");
+    expect(await branchSince(h, head)).toEqual([line[0].candidateSha]);
+    const upper = await h.ready(2);
+    expect(upper).not.toHaveProperty("mergeLine");
+    expect(upper).not.toHaveProperty("mergeLineResult");
+  } finally {
+    await hold?.release();
+    hold?.restore();
+    await h.close();
+  }
+}, 60_000);
+
+for (const change of ["a message", "a rebuild of the same commit"] as const) {
+  sandboxTest(`a line stops at a Task that got ${change} after the click`, async () => {
+    const h = await harness();
+    let hold: Awaited<ReturnType<typeof holdMerge>> | undefined;
+    try {
+      const head = await h.configureChecks("true");
+      await h.select();
+      const line = await readyLine(h, 3);
+      hold = await holdMerge(h, 1);
+      const running = landLine(h, line);
+      await hold.held();
+      if (change === "a message") {
+        await h.api("POST", `${h.taskPath(line[1])}/message`, 202, { text: "edit:two.txt:more" });
+        await h.api("POST", `${h.taskPath(line[0])}/message`, 409, { text: "edit:one.txt:more" });
+      } else {
+        const record = h.store.m8.tasks.get(h.project.id, line[1].id)!;
+        h.store.m8.tasks.set(h.project.id, line[1].id, { ...record, integrationId: randomUUID() });
+      }
+      await hold.release();
+      const result = await running;
+      expect(result).toMatchObject({
+        merged: lineRefs(line.slice(0, 1)),
+        stopped: { taskNumber: 2, code: change === "a message" ? expect.any(String) : "candidate_changed" },
+      });
+      expect(await branchSince(h, head)).toEqual([line[0].candidateSha]);
+    } finally {
+      await hold?.release();
+      hold?.restore();
+      await h.close();
+    }
+  }, 60_000);
+}
+
+sandboxTest("a restart during a line's Merge settles the Task under way, stops there and says what merged", async () => {
+  const h = await harness();
+  let hold: Awaited<ReturnType<typeof holdMerge>> | undefined;
+  try {
+    const head = await h.configureChecks("true");
+    await h.select();
+    const line = await readyLine(h, 3);
+    hold = await holdMerge(h, 2);
+    const running = landLine(h, line).catch(() => {});
+    await hold.held();
+    const restarted = h.restart();
+    await hold.release();
+    await restarted;
+    await running;
+
+    const third = await h.ready(3);
+    expect(third.mergeLineResult).toMatchObject({
+      merged: lineRefs(line.slice(0, 2)), stopped: { ...lineRefs(line)[2], code: "interrupted" },
+    });
+    expect(third.candidateSha).toBe(line[2].candidateSha);
+    expect(h.store.m8.project(h.project.id).lineMerges).toEqual([]);
+    await h.item(2, item => item.state === "landed");
+    expect(await branchSince(h, head)).toEqual(line.slice(0, 2).map(task => task.candidateSha));
+    await h.land(third);
+    expect(await h.item(3, item => item.state === "landed")).not.toHaveProperty("mergeLineResult");
+  } finally {
+    await hold?.release();
+    hold?.restore();
+    await h.close();
+  }
+}, 60_000);
+
+sandboxTest("the coordinator's Task lists name what each Task builds on", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks("true");
+    await h.select();
+    const [lower] = await readyLine(h, 2);
+    const listed = (await h.callResults({ name: "list_tasks" })).outputs[0];
+    const tasks = JSON.parse(listed.content[0].text) as WorkItem[];
+    expect(tasks[1]).toMatchObject({ mergeFirst: 1, buildsOn: { taskNumber: 1, candidateSha: lower.candidateSha } });
+    await h.restart();
+    const { conversation } = await h.select();
+    const briefing = (await h.sessionEvents(conversation.coordinator!.sessionId!))
+      .map(({ event }) => event).find(event => event.kind === "user_message");
+    expect(briefing?.text).toContain('"featureIds":[],"buildsOn":1}');
   } finally { await h.close(); }
 }, 60_000);
 
@@ -8594,7 +8909,8 @@ async function mergeFile(h: Awaited<ReturnType<typeof harness>>, number: number,
   return { ready, m8: (await h.boardScene()).scene.m8! };
 }
 
-async function mergedFixture(h: Awaited<ReturnType<typeof harness>>, features: { samples: ReturnType<typeof mergedSample>[] }[], command: string) {
+async function mergedFixture(h: Awaited<ReturnType<typeof harness>>, 
+  features: { samples: ReturnType<typeof mergedSample>[]; paths?: string[] }[], command: string) {
   const path = join(h.root, checkoutBoard);
   const board = JSON.parse(await readFile(path, "utf8"));
   board.features = features.map((feature, place) => ({ ...board.features[0], id: ["one", "two", "three"][place], place,
