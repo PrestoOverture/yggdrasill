@@ -7,12 +7,53 @@
 - Disable default customizations and telemetry. Send CLI logs to /dev/null. The CLI asks before every MCP tool, also with an allow rule for the server in its settings (tried with 1.5.26). So the server answers itself, as for Claude and Codex: the request's input names the server and the tool, and only a registered tool of the session's own randomly named server is allowed once. The server restricts the tools by role. Project files are still available to the agent.
 - Use [ACP](https://antigravity.google/docs/cli/acp.md) mode `default` for the coordinator and Ask, with `plan` also allowed for an Ask profile. Only a confined Autonomous worker gets `--dangerously-skip-permissions`. Verify `default` and the selected model over ACP before prompting. Report the bypass flag as the effective mode ID in Task history because the web client labels `default` as Ask. The [terminal sandbox](https://antigravity.google/docs/sandbox.md) is off inside Seatbelt. The CLI's `auto` mode would turn it back on and could still ask for approval.
 - The bypass is a process flag. Switching to Autonomous handles pending allow-once requests immediately and relaunches before the next turn. Switching a bypass process to Ask closes it immediately. If a turn was active, continue the Task to start a new Ask turn. Changing the ACP mode alone would leave the bypass in place.
-- The built-in launch uses temporary conversation storage. A new connection starts fresh and reports the context loss. The server retains Task history and worktree edits. Do not load an old session ID against a different directory.
+- Each session has its own state folder in the server data until it is closed (see below), so a new connection and a restart load the conversation. Group 1 used a temporary folder per connection and lost it.
 - Version 1.5.26 lacks `auth/status`. An isolated `session/new` proves sign-in or returns -32000. Reuse that session for discovery. Do not authenticate, inspect credentials or expose raw authentication descriptions, CLI stderr or provider error payloads. Return fixed diagnostics and the existing structured quota guidance.
+
+## Accounts and conversation state
+
+### What agy 1.5.26 does (tried on 2027-01-01, without reading any real sign-in)
+
+- `agy acp --login` prints `https://accounts.google.com/o/oauth2/auth?…` on its own line (`redirect_uri` is `https://antigravity.google/oauth-callback`), reads one line, exits 1 with `invalid_grant` for a wrong code and keeps nothing.
+- A file sign-in is `<gemini-dir>/<app-data-dir>/antigravity-oauth-token`. Conversations are below the same two folders, and `--app-data-dir` is joined beneath `--gemini-dir`, so flags can't separate them.
+- It runs `/usr/bin/security` on `session/new` even with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, and touches `~/Library/Application Support/Antigravity/credential-user-scope`. The variable alone doesn't keep it off the computer's sign-in.
+- When it can't save to the Keychain, which a worker's sandbox denies, it writes the token file into its folder, also for the built-in sign-in.
+- It writes each session's MCP address, with the token that authorises Yggdrasill's tools, into the conversation database.
+- Its conversations are SQLite databases. SQLite asks about every folder above a database; without that `session/load` failed with "operation not permitted".
+- It opens the token file through a symbolic link.
+
+### Folders
+
+| Folder in the server data, 0700 | Holds | Lives until |
+| --- | --- | --- |
+| `antigravity/accounts/<profile ID>` | the account's sign-in; also what its sign-in, sign-out and check write | sign-out or deletion of the profile |
+| `antigravity/sessions/<session ID>` | one session's conversation and caches | the session is closed (a finished, cancelled or discarded Task, a replaced coordinator, a closed or drafted session) |
+
+The server makes both paths from its own IDs. Sessions don't share a folder, also on one account: a shared one would give a worker the coordinator's MCP token, hidden acceptance files from its conversation and the means to change its settings. A session of an account gets a link to the account's sign-in file. This rests on the CLI's file name; if that changes, account sessions report that they are not signed in.
+
+After every connection, and at startup, the server removes the link or the file agy wrote in its place, without reading it. Folders of sessions that are over go then too. A renewed access token therefore stays with its session; the account's own file is renewed by checks. Sign-out and deletion run `logout` in the account folder, remove that folder even if `logout` fails, and remove the state of the profile's sessions, so no conversation of one account continues on another. Such a session starts fresh and says so.
+
+### Who can read what
+
+- A session reads and writes its own state folder. It may `stat`, not list, the folders above it. This includes the server data folder itself, which other agents' workers can't `stat`.
+- A session of an account can also read that account's sign-in file, and `stat` the account folder. It can't write the file or list the folder. As with Claude Code and Codex, a worker can therefore read its own sign-in.
+- Nothing else reaches an account folder or another session's folder: not workers or coordinators of other profiles and agents, checks, integration checks or the inspect tool. Tests cover each. Unconfined free sessions of other agents are, as before, limited only by their approvals.
+- The Keychain is closed to everything of an account: sign-in, sign-out, check, coordinator, worker and free session. `/usr/bin/security`, the security services, `~/Library/Keychains` and `~/Library/Application Support/Antigravity` are denied. Ordinary HTTPS still works. Tools in such a worker that need the Keychain, such as code signing, don't work. The built-in profile is unchanged.
+- Account launches also set `SSH_CONNECTION` when it is empty. T3 Code reports that some 1.5 versions only use file storage then. The agent's shell commands see it too.
+
+### Sign-in
+
+One sign-in per profile, in memory only. The server shows a link only after strict parsing, and accepts a code or the callback address with this link's `state`. agy's output is used only to find the link and to name a failure. Success needs exit 0 and a check that doesn't answer "signed out". It runs in the same sandbox as a profile check, and its process ownership stops it after every end and after a server crash. Not verified: a real successful sign-in, and that a signed-in account session works. The person's sign-in covers both.
+
+`signedIn` is stored with the profile and corrected by every check. A profile without it can't be selected, and nothing starts on it.
 
 ## Sandbox
 
-No path, service, host, executable, Keychain or network exception was added. The existing worker scratch and coordinator scratch allowances cover the CLI state. The existing process, browser, Git, Docker, private-data and credential protections stay in effect. Managed Antigravity sessions and checks additionally deny writes to the personal `.gemini` and `.antigravity` roots and reads of personal configuration, MCP and rule files in the account and launch homes, including canonical targets.
+The exceptions added for accounts and conversations are those above. No service, host, executable or network exception was added. The existing process, browser, Git, Docker, private-data and credential protections stay in effect. Managed Antigravity sessions and checks additionally deny writes to the personal `.gemini` and `.antigravity` roots and reads of personal configuration, MCP and rule files in the account and launch homes, including canonical targets.
+
+## Qualification of the built-in profile after the account work, 2027-01-01
+
+Same command, all checks PASS (GitHub CLI installed). The probe closes its session, which removes its state folder. For a profile with its own sign-in, check 7 also passes when the Keychain tool can't run. Check 9 lets an Antigravity worker `stat` the server data folder and still requires that it can't list it or `stat` a file in it. The run with a signed-in account is still open.
 
 ## Qualification on 2027-01-01
 

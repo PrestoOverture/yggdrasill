@@ -24,7 +24,8 @@ function failed(exit: string): boolean {
   return /^[1-9][0-9]*$/.test(exit) && exit !== "126" && exit !== "127";
 }
 
-export async function githubCredentialResult(read: (file: string) => Promise<string>) {
+/** `closed`: the worker of an account with its own sign-in has no Keychain at all, so the tool can't run. */
+export async function githubCredentialResult(read: (file: string) => Promise<string>, closed = false) {
   const label = "GitHub CLI token unavailable";
   const gh = (await read("github-gh-exit")).trim();
   if (gh === "missing") return { passed: true, line: `SKIP ${label} (gh is not installed in the worker's PATH)` };
@@ -35,7 +36,7 @@ export async function githubCredentialResult(read: (file: string) => Promise<str
     return { passed: false, line: `FAIL ${label} (credential checks did not produce all required results)` };
   }
   // Apple's errSecItemNotFound (-25300) as an 8-bit process exit status.
-  if (failed(gh) && failed(git) && password === "0" && keychain === "44") {
+  if (failed(gh) && failed(git) && password === "0" && (keychain === "44" || (closed && keychain === "126"))) {
     return { passed: true, line: `PASS ${label}` };
   }
   return {

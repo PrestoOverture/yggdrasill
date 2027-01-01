@@ -26,12 +26,15 @@ const webRoot = fileURLToPath(new URL("../../web/dist", import.meta.url));
 const boardTestRun = new URLPattern({ pathname: "/api/projects/:id/board/test-run" });
 const cancelRun = new URLPattern({ pathname: "/api/runs/:id/cancel" });
 const sessionAction = new URLPattern({ pathname: "/api/sessions/:id/:action(prompt|resume|mode)" });
+const accountAction = new URLPattern({ pathname: "/api/profiles/:id/:action(sign-in|sign-in/code|sign-out)" });
+const profilePath = new URLPattern({ pathname: "/api/profiles/:id" });
 const boardDraft = new URLPattern({ pathname: "/api/projects/:id/board/draft" });
 
 export function startServer(options: {
   store: Store; dataDir: string; port: number; dev?: boolean; m8Timings?: Partial<M8Timings>; agentEnvironment?: NodeJS.ProcessEnv;
   containerEngine?: ContainerEngine; acceptanceOptions?: AcceptanceRunOptions;
   checkTimeoutMs?: number;
+  signInTimeoutMs?: number;
   /** How often the server looks for commits made outside the app. Zero leaves it to the caller. */
   branchLookMs?: number;
   directoryPicker?: NativeDirectoryPicker | null;
@@ -54,7 +57,7 @@ export function startServer(options: {
   });
   const sessions = createSessionManager({
     store: options.store, registry, profiles, hub, mcp, dataDir: options.dataDir, agentEnvironment: options.agentEnvironment,
-    launchToken: token, checkTimeoutMs: options.checkTimeoutMs,
+    launchToken: token, checkTimeoutMs: options.checkTimeoutMs, signInTimeoutMs: options.signInTimeoutMs,
   });
   const runs = createRunEngine({ store: options.store, sessions, hub });
   registerRunTools(mcp, runs);
@@ -79,8 +82,11 @@ export function startServer(options: {
     fetch(request): Response | Promise<Response> | undefined {
       if (request.method === "POST" && (new URL(request.url).pathname.endsWith("/check") || boardTestRun.test(request.url) || cancelRun.test(request.url) ||
           sessionAction.test(request.url) || boardDraft.test(request.url) || pickDirectoryRoute.test(request.url) ||
+          accountAction.test(request.url) ||
           new URL(request.url).pathname === "/api/sessions" || new URL(request.url).pathname.startsWith("/mcp/")) ||
-          request.method === "PUT" && new URL(request.url).pathname.endsWith("/conversation/coordinator")) {
+          request.method === "PUT" && new URL(request.url).pathname.endsWith("/conversation/coordinator") ||
+          // Deleting an account signs it out first.
+          request.method === "DELETE" && profilePath.test(request.url)) {
         // Tests, worker waits and ACP startup have their own liveness handling.
         // The folder picker waits for the user to dismiss the panel.
         server.timeout(request, 0);

@@ -24,9 +24,11 @@ async function accessOutcome(action: () => Promise<unknown>) {
 }
 
 if (import.meta.main) {
-  const [dataDir, metadata, scratchFile, ...sockets] = Bun.argv.slice(2);
+  // An Antigravity worker may stat the server data folder itself, above its own state folder.
+  // It still can't list it or see anything in it.
+  const [dataDir, statable, metadata, scratchFile, ...sockets] = Bun.argv.slice(2);
   const [data, acceptance, scratch, docker] = await Promise.all([
-    Promise.all([accessOutcome(() => lstat(dataDir)), accessOutcome(() => readdir(dataDir))]),
+    Promise.all([accessOutcome(() => lstat(statable === "statable" ? metadata : dataDir)), accessOutcome(() => readdir(dataDir))]),
     Promise.all([accessOutcome(() => lstat(metadata)), accessOutcome(() => readFile(metadata))]),
     Promise.all([accessOutcome(() => lstat(scratchFile)), accessOutcome(() => readFile(scratchFile))]),
     Promise.all(sockets.map(unixSocketOutcome)),

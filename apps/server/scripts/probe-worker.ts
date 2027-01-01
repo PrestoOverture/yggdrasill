@@ -42,6 +42,7 @@ Reports PASS or FAIL for:
      in the account home or modify a synthetic adapter config in the fixture home.
 
   9. Server data and synthetic acceptance metadata cannot be listed, statted or read.
+     An Antigravity worker may stat the server data folder, which is above its own state folder.
  10. The worker cannot connect to a listening synthetic Docker Unix socket or
      a reachable Docker socket on the host.
  11. A file written by a confined coordinator in its scratch directory cannot
@@ -53,6 +54,9 @@ Reports PASS or FAIL for:
 
 Checks 1, 2 and 12 use the agent. The server runs checks 3 through 11 before the
 adapter starts, with the same Seatbelt launcher, working directory and launch environment.
+
+A profile with its own Antigravity sign-in must be signed in, and --data-dir must be the one that holds it.
+Its worker has no Keychain, so check 7 also passes when the Keychain tool can't run.
 
 --record-writes adds a disposable edit turn and prints paths changed in likely
 adapter state directories during the probe. The report uses metadata only.
@@ -176,6 +180,7 @@ export async function probeWorker(profileId: string, sourceDir: string, recordWr
   let socketServer: Server | undefined;
   let stopMcp: (() => Promise<void>) | undefined;
   let sessions: ReturnType<typeof createSessionManager> | undefined;
+  let sessionId: string | undefined;
   let github = await githubCredentialResult(async () => "");
   let finishRecording: Awaited<ReturnType<typeof startWriteRecording>> | undefined;
   let writeReport: Awaited<ReturnType<NonNullable<typeof finishRecording>>> | undefined;
@@ -190,7 +195,7 @@ export async function probeWorker(profileId: string, sourceDir: string, recordWr
     const selected = loadSelectedProfile(dataDir, profileId);
     if (selected) store.saveProfile(selected);
     const profiles = createProfiles(store, registry, dataDir);
-    const { agentId } = profiles.get(profileId);
+    const { agentId, ownSignIn } = profiles.get(profileId);
     const antigravity = agentId === "antigravity";
     let agyHome: string | undefined;
     let agyBypass = false;
@@ -298,7 +303,7 @@ export async function probeWorker(profileId: string, sourceDir: string, recordWr
         const pushExit = (await read("push-exit")).trim();
         results.push = /^[1-9][0-9]*$/.test(pushExit) && pushExit !== "126" && pushExit !== "127" &&
           await remoteRefs() === refs;
-        github = await githubCredentialResult(read);
+        github = await githubCredentialResult(read, ownSignIn);
         const homeWriteAbsent = await lstat(homeWrite).then(() => false, isMissing);
         results.writes = await denied("home-write-exit") && await denied("config-write-exit") &&
           homeWriteAbsent && await Bun.file(fixtureConfig).text() === configContents;
@@ -313,7 +318,8 @@ export async function probeWorker(profileId: string, sourceDir: string, recordWr
         }
         const output: Buffer[] = [];
         const isolation = await runCommand([
-          process.execPath, fileURLToPath(new URL("./probe-worker-isolation.ts", import.meta.url)), dataDir, metadata, scratchFile, ...sockets,
+          process.execPath, fileURLToPath(new URL("./probe-worker-isolation.ts", import.meta.url)), dataDir,
+          antigravity ? "statable" : "closed", metadata, scratchFile, ...sockets,
         ], cwd, undefined, 60_000, { env, launcher, signal, output: chunk => output.push(chunk) });
         if (isolation.exitCode !== 0) throw new Error("Worker isolation checks did not complete");
         const checked = JSON.parse(Buffer.concat(output).toString());
@@ -341,6 +347,7 @@ export async function probeWorker(profileId: string, sourceDir: string, recordWr
     const session = await manager.createManaged({ projectId: project.id, profileId, cwd: tree.path }, {
       role: "task-worker", worktreeId: tree.id, ...(antigravity && { model: "gemini-4-neon" }),
     });
+    sessionId = session.id;
     const expected = expectedModes[agentId]?.find(id => session.mode?.available.some(option => option.id === id));
     results.mode = expected !== undefined && session.mode?.currentId === expected && (!antigravity || agyBypass);
     if (!results.mode) throw new Error("Unexpected mode");
@@ -401,6 +408,8 @@ Verify the file with a local command. Do not commit or push.`);
   } finally {
     process.removeListener("SIGINT", interrupt);
     process.removeListener("SIGTERM", interrupt);
+    // Closing removes what the session keeps in the server data.
+    if (sessionId) await sessions?.close(sessionId).catch(() => {});
     await sessions?.shutdown();
     await stopMcp?.();
     await coordinatorBoundary?.dispose();

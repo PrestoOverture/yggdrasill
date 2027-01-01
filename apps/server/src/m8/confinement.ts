@@ -2,6 +2,7 @@ import { lstat, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { containerEndpoints, type ContainerEndpoints } from "../acceptance/docker-sockets.js";
+import { antigravityRoot } from "../agents/antigravity-folders.js";
 import { within } from "../board/files.js";
 import { openRepository } from "../board/git.js";
 import { ApiError } from "../http/errors.js";
@@ -10,7 +11,7 @@ import { coordinatorReadEnvironment } from "./coordinator-reads.js";
 import { registerSandbox } from "./sandbox-processes.js";
 import { workerAdapter } from "./worker-adapter.js";
 import { workerCodexLaunch } from "./worker-codex.js";
-import { canonicalPath, workerState } from "./worker-state.js";
+import { canonicalPath, regexQuote, workerState } from "./worker-state.js";
 import { workerGitEnvironment } from "./worker-git.js";
 import { registerWorkerTemp, releaseWorkerTemp, workerTempMarker } from "./worker-temp.js";
 
@@ -29,8 +30,17 @@ export const homeReadDenied = [
   ".ssh", ".aws", ".gnupg", ".config/gh", ".kube", ".netrc", ".npmrc", ".pypirc", ".docker/config.json",
 ];
 const workerWriteDenied = [".zshrc", ".bashrc", ".profile", ".zprofile", ".gitconfig", "Library/LaunchAgents"];
+/** The folder agy gets for one session, or the folder of an account for its sign-in, sign-out and check. */
+export type AntigravityState = {
+  folder: string;
+  /** It uses a sign-in of its own, so the Keychain stays out of reach. */
+  account: boolean;
+  /** The account's sign-in file, which a session of the account reads through a link. */
+  signIn?: string;
+};
 type WorkerOptions = {
   agentId?: string; command?: string; args?: string[]; env?: NodeJS.ProcessEnv; fixtureHome?: string; accountHome?: string;
+  antigravity?: AntigravityState;
 };
 type WorkerPaths = Awaited<ReturnType<typeof workerState>> & { scratch: string; writeDenied: string[] };
 // Workers and checks both run code that nobody has reviewed, so one list covers both.
@@ -155,6 +165,51 @@ function policy(repositoryPaths: string[], dataDir: string, privateFiles: string
     ] : []),
     "(deny file-write-setugid)",
   ].join("\n");
+}
+
+// Add after the other rules. The last matching rule wins, so these open one folder inside denied server data.
+async function antigravityRules(serverData: string, homes: string[], state?: AntigravityState) {
+  const root = antigravityRoot(serverData);
+  const rules = [`(deny file-read* file-write* ${pathRules([root], "subpath")})`];
+  if (!state) return rules;
+  const { folder, account, signIn } = state;
+  // SQLite, which holds agy's conversations, asks about every folder above a database. This allows
+  // that and no listing. An account's folder and its sign-in are opened to its own sessions alone.
+  const above = [serverData, root, dirname(folder),
+    ...(signIn ? [dirname(signIn), dirname(dirname(signIn)), dirname(dirname(dirname(signIn)))] : [])];
+  rules.push(
+    `(allow file-read* file-write* ${pathRules([folder], "subpath")})`,
+    `(allow file-read-metadata ${pathRules(above, "literal")})`,
+    // The server writes into these. A link in their place would send that write elsewhere.
+    `(deny file-write* ${pathRules([folder, join(folder, "antigravity-cli"), join(folder, "config")], "literal")})`,
+    "(deny file-write-setugid file-write-flags file-write-acl)",
+  );
+  if (signIn) rules.push(`(allow file-read* ${pathRules([signIn], "literal")})`);
+  return account ? [...rules, ...await antigravityKeychainRules(homes)] : rules;
+}
+
+// agy asks the Keychain even with file storage. A sign-in, sign-out or session of an account must
+// never read, replace or delete the sign-in of this computer, so the Keychain is closed to it.
+async function antigravityKeychainRules(homes: string[]) {
+  const stores = await homePaths(homes, ["Library/Keychains", "Library/Application Support/Antigravity"]);
+  return [
+    '(deny process-exec (literal "/usr/bin/security"))',
+    '(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc") (global-name "com.apple.secd"))',
+    `(deny file-read* file-write* ${pathRules(stores, "subpath")})`,
+  ];
+}
+
+/** A free session runs unconfined. On an account it still gets no Keychain and no other state folder. */
+export async function confineFreeAntigravity(dataDir: string, state: AntigravityState, home: string | undefined) {
+  if (!supportsConfinement()) throw new ApiError(409, "Antigravity accounts require the macOS sandbox");
+  const serverData = await realpath(dataDir);
+  const homes = [userInfo().homedir, ...(home ? [resolve(home)] : [])];
+  return { command: sandbox, args: ["-p", [
+    "(version 1)", "(allow default)",
+    '(deny process-exec (literal "/usr/bin/open") (literal "/usr/bin/osascript"))',
+    "(deny lsopen)", "(deny appleevent-send)",
+    ...await antigravityRules(serverData, homes, state),
+  ].join("\n")] };
 }
 
 let supported: boolean | undefined;
@@ -285,6 +340,8 @@ async function launchBoundary(role: ManagedRole | "integration-check", cwd: stri
       agyRules.push(`(deny file-write* ${pathRules(roots, "subpath")})`,
         `(deny file-read-data ${pathRules(settings, "subpath")})`);
     }
+    // No session of any agent reaches another's Antigravity state, which can hold a sign-in.
+    agyRules.push(...await antigravityRules(serverData, homes, options.antigravity));
     const filesystemPolicy = policy(repositoryPaths, serverData, privateFiles, worker,
       integration ? scratch : undefined, workerPaths, coordinator ? scratch : undefined, denied);
     const processes = await registerSandbox(serverData);

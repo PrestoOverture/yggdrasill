@@ -182,7 +182,9 @@ sandboxTest("Antigravity Ask forwards commands, Autonomous skips requests, and r
     expect((await h.sessions.resume(id)).mode?.currentId).toBe("default");
     const traces = await h.traces();
     expect(traces.map(t => t.bypass)).toEqual([false, true, false]);
-    expect(new Set(traces.map(t => t.home)).size).toBe(3);
+    // One folder as long as the session, so each relaunch loads the conversation.
+    expect(traces.map(t => t.method)).toEqual(["session/new", "session/load", "session/load"]);
+    expect(new Set(traces.map(t => t.home)).size).toBe(1);
     for (const t of traces) {
       expect(t.blocked).toEqual([true, true, true]);
       expect(t.customizations).toEqual([false, false, false]);
@@ -284,6 +286,24 @@ sandboxTest("Antigravity rejects conflicting registry flags before starting a se
   const h = await setup("--dangerously-skip-permissions");
   try {
     await expect(h.sessions.create(h.request)).rejects.toThrow("Remove Antigravity launch overrides");
+  } finally {
+    await h.close();
+  }
+});
+
+sandboxTest("Yggdrasill's tools show their names, and agy's reads of their descriptions don't show", async () => {
+  const h = await setup("--m8-role=coordinator");
+  try {
+    const { id } = await h.sessions.createManaged(h.request, { role: "coordinator", model });
+    await h.sessions.promptAndWait(id, "agy tools");
+    const calls = new Map<string, unknown>();
+    for (const { event } of h.store.replayEvents()) {
+      if (event.kind === "tool_call") calls.set(event.toolCallId, [event.title.split(" ")[0], event.toolKind, event.status]);
+    }
+    expect(Object.fromEntries(calls)).toEqual({
+      "project-file": ["File", "read", "completed"], "other-description": ["File", "read", "completed"],
+      "own-call": ["get_board", "other", "completed"], "other-call": ["MCP", "execute", "completed"],
+    });
   } finally {
     await h.close();
   }

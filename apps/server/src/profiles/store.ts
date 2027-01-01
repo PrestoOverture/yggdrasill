@@ -68,6 +68,7 @@ export function createProfiles(store: Store, registry: AgentRegistry, dataDir: s
   function publicProfile(profile: Profile, secrets: Secrets): PublicProfile {
     return {
       ...profile,
+      ...(profile.ownSignIn && { signedIn: !!profile.signedIn }),
       env: profile.env.map(entry => entry.secret
         ? { key: entry.key, secret: true, value: secretMask, hasValue: Object.hasOwn(secrets[profile.id] ?? {}, entry.key) }
         : { ...entry, secret: false }),
@@ -97,8 +98,11 @@ export function createProfiles(store: Store, registry: AgentRegistry, dataDir: s
     return after;
   }
 
-  function save(id: string, input: CreateProfileRequest): PublicProfile {
+  function save(id: string, input: CreateProfileRequest, account?: Pick<Profile, "ownSignIn" | "signedIn">): PublicProfile {
     if (!registry.get(input.agentId)) throw new ApiError(400, "Unknown agent");
+    if (input.ownSignIn && input.agentId !== "antigravity") {
+      throw new ApiError(400, "Only Antigravity profiles can have their own sign-in", undefined, "sign_in_unsupported");
+    }
     if (input.model && !validModel(input.model)) throw new ApiError(400, "Invalid model ID");
     if (!input.name.trim()) throw new ApiError(400, "Profile name is required");
 
@@ -109,8 +113,9 @@ export function createProfiles(store: Store, registry: AgentRegistry, dataDir: s
       }
       keys.add(key);
     }
+    const { ownSignIn: _, ...fields } = input;
     const profile: Profile = {
-      ...input, id,
+      ...fields, ...account, id,
       model: input.model || undefined,
       defaultMode: input.defaultMode || undefined,
       env: input.env.map(({ key, value, secret }) => secret ? { key, secret } : { key, value, secret }),
@@ -139,10 +144,16 @@ export function createProfiles(store: Store, registry: AgentRegistry, dataDir: s
     get(id: string): PublicProfile {
       return publicProfile(get(id), readSecrets());
     },
-    create: (input: CreateProfileRequest) => save(randomUUID(), input),
+    create: (input: CreateProfileRequest) =>
+      save(randomUUID(), input, input.ownSignIn ? { ownSignIn: true, signedIn: false } : undefined),
     update(id: string, input: UpdateProfileRequest): PublicProfile {
-      const { id: _, ...profile } = editable(id);
-      return save(id, { ...profile, ...input });
+      const { id: _, ownSignIn, signedIn, ...profile } = editable(id);
+      return save(id, { ...profile, ...input, ownSignIn }, ownSignIn ? { ownSignIn, signedIn } : undefined);
+    },
+    /** Records what a sign-in, sign-out or check found. It changes nothing a session launches with. */
+    setSignedIn(id: string, signedIn: boolean): void {
+      const profile = store.getProfile(id);
+      if (profile?.ownSignIn && !!profile.signedIn !== signedIn) store.saveProfile({ ...profile, signedIn });
     },
     delete(id: string): void {
       editable(id);

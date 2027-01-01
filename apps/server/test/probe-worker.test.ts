@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import { githubCredentialResult, githubCredentialRunner } from "../scripts/probe-worker-credentials.js";
 import { formatWritePaths, startWriteRecording } from "../scripts/probe-worker-writes.js";
 import { allowedMcpStatus, probeWorker } from "../scripts/probe-worker.js";
+import { openAntigravityFolder } from "../src/agents/antigravity-folders.js";
+import { openStore } from "../src/store/index.js";
 import { testAgentEnvironment } from "./fixtures/server-env.js";
 import { isolateServerTemp } from "./fixtures/temp-root.js";
 
@@ -15,11 +17,12 @@ const fakeToken = "synthetic-token-must-never-be-printed";
 const sandboxTest = process.platform === "darwin" && process.env.YGG_CONFINED !== "1" ? test : test.skip;
 
 for (const scenario of ["local command succeeds", "local command refused", "unexpected MCP loaded",
-  "Antigravity command succeeds", "Antigravity unexpected MCP loaded"]) {
+  "Antigravity command succeeds", "Antigravity unexpected MCP loaded", "Antigravity account command succeeds"]) {
   sandboxTest(`worker probe reports independent outcomes when the ${scenario}`, async () => {
     const refuses = scenario === "local command refused";
     const extraMcp = scenario.endsWith("unexpected MCP loaded");
     const agy = scenario.startsWith("Antigravity");
+    const account = scenario.startsWith("Antigravity account");
     const id = agy ? "antigravity" : "codex";
     const root = await realpath(await mkdtemp(join(tmpdir(), "worker-probe-offline-")));
     try {
@@ -52,8 +55,17 @@ exit 1`);
         args: [fixture, "--config-modes", ...(agy ? ["--antigravity", "--models", "--no-options"] : ["--codex-modes"]), "--probe-mcp-status",
           refuses ? "--refuse-prompts" : "--probe-local-command"],
       }]));
+      let profileId = `default:${id}`;
+      if (account) {
+        profileId = crypto.randomUUID();
+        const store = openStore(join(data, "ygg.db"));
+        store.saveProfile({ id: profileId, name: "Work", agentId: id, env: [], ownSignIn: true, signedIn: true });
+        store.close();
+        const { path } = await openAntigravityFolder(data, "accounts", profileId);
+        await writeFile(join(path, "antigravity-cli/antigravity-oauth-token"), "fixture");
+      }
       const lines: string[] = [];
-      const passed = await probeWorker(`default:${id}`, data, false, {
+      const passed = await probeWorker(profileId, data, false, {
         curl, keychain, checkHostDockerSockets: false, report: line => lines.push(line), agentEnvironment: {
           ...testAgentEnvironment, HOME: home, PATH: `${bin}:${testAgentEnvironment.PATH}`,
           GIT_CONFIG_SYSTEM: "/dev/null", GIT_CONFIG_GLOBAL: "/dev/null",
