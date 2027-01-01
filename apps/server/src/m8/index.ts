@@ -371,9 +371,17 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
 
   // Both kinds of follow-up wake a parked worker through the normal delivery
   // queue, including when an integration diagnostic is already waiting.
-  function messageTask(current: Project, taskId: string, text: string, source: "user" | "coordinator", conversationMessageId?: string) {
-    const message = projectState.write(current.id, tx => tasks.queue(tx, tasks.check(current.id, taskId), text, source,
-      { conversationMessageId, route: Boolean(conversationMessageId) }));
+  function messageTask(current: Project, taskId: string, text: string, source: "user" | "coordinator", conversationMessageId?: string,
+    title?: string) {
+    const message = projectState.write(current.id, tx => {
+      const queued = tasks.queue(tx, tasks.check(current.id, taskId), text, source,
+        { conversationMessageId, route: Boolean(conversationMessageId) });
+      if (title) {
+        const record = tasks.check(current.id, taskId);
+        tx.task({ ...record, item: { ...record.item, title, updatedAt: date() } });
+      }
+      return queued;
+    });
     tasks.pump(current);
     return message;
   }
@@ -477,10 +485,11 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
             },
           },
           create: (request: CreateWorkItemRequest) => createTask(current, sessionId, request),
-          message(taskId: string, text: string) {
+          message(taskId: string, text: string, title?: string) {
             const turn = activeCoordinator(current, sessionId);
-            tasks.guardWorkerText(tasks.check(id, taskId), text);
-            return messageTask(current, taskId, sessions.redact(sessionId, text), "coordinator", turn.conversationMessageId);
+            tasks.guardWorkerText(tasks.check(id, taskId), title ? `${title}\n${text}` : text);
+            return messageTask(current, taskId, sessions.redact(sessionId, text), "coordinator", turn.conversationMessageId,
+              title && sessions.redact(sessionId, title));
           },
           cancel(taskId: string) {
             activeCoordinator(current, sessionId);

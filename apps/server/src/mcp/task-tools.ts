@@ -135,9 +135,9 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine, profiles?: 
       inputSchema: createWorkItemRequestSchema,
     }, request => result(() => tools.create(request)));
     server.registerTool("message_task", {
-      description: "Queue a message to a Task, continuing an interrupted worker. Use get_task to check its current state. A route is recorded when acting on a user's conversation message.",
+      description: "Queue a message to a Task, continuing an interrupted worker. Use get_task to check its current state. A route is recorded when acting on a user's conversation message. When the message adds work that the Task's title no longer covers, pass a new title in the person's language.",
       inputSchema: messageWorkItemToolRequestSchema,
-    }, ({ workItemId, text }) => result(() => tools.message(workItemId, text)));
+    }, ({ workItemId, text, title }) => result(() => tools.message(workItemId, text, title)));
     server.registerTool("cancel_task", {
       description: "Stop a Task and keep its worktree and History.",
       inputSchema: workItemToolTargetSchema,

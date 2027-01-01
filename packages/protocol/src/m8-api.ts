@@ -221,7 +221,11 @@ export const approveCandidateRequestSchema = reviewCandidateTargetSchema.extend(
   summary: messageText, mergeNote: workItemReviewVerdictSchema.shape.mergeNote,
 });
 export const requestReworkRequestSchema = reviewCandidateTargetSchema.extend({ findings: messageText });
-export const messageWorkItemToolRequestSchema = workItemToolTargetSchema.extend(messageWorkItemRequestSchema.shape);
+export const messageWorkItemToolRequestSchema = workItemToolTargetSchema.extend({
+  ...messageWorkItemRequestSchema.shape,
+  /** A new title for the Task, when the message adds work that the old one doesn't cover. */
+  title: messageText.optional(),
+});
 export const askWorkItemQuestionRequestSchema = z.strictObject({ text: messageText });
 export const askCoordinatorQuestionRequestSchema = z.strictObject({
   text: boundedMessageText,

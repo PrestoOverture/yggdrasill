@@ -207,3 +207,13 @@ sandboxTest("a coordinator that can't take the update leaves the Task to the per
     await until("the person's turn to act", () => !handled(h) || undefined);
   } finally { await h.close(); }
 });
+
+sandboxTest("a message that adds work can give its Task a new title", async () => {
+  const h = await harness();
+  try {
+    const { item } = await watchedTask(h);
+    await h.send(`M8 ${JSON.stringify([{ name: "message_task",
+      args: { workItemId: item.id, text: "Also favourites", title: "Comments and favourites" } }])}`);
+    await until("the new title", () => h.store.m8.tasks.get(h.project.id, item.id)!.item.title === "Comments and favourites" || undefined);
+  } finally { await h.close(); }
+});
