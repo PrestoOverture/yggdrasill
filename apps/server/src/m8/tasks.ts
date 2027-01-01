@@ -358,10 +358,9 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   /** Those above an ended Task keep their work. One update covers the whole line. A turn that runs there finishes first. */
   function strandAbove(tx: ProjectStateWrite, item: WorkItem) {
     const above = builtAbove(records(item.projectId), item);
-    // A line that already waits for the coordinator has been reported.
-    const news = above.some(record => !(record.item.state === "waiting" && record.item.wait.dependency?.code === "blocked"));
+    // A paused repair can already have blocked the whole line. Ending it now makes a move possible.
+    if (!above.length) return;
     for (const record of above) pauseOnBase(tx, record, baseWait(record.item, cardFields(item)));
-    if (!news) return;
     const numbers = (list: TaskRecord[]) => list.map(record => `#${record.item.number}`).join(", ");
     const direct = above.filter(record => record.item.buildsOn?.workItemId === item.id);
     const running = above.filter(record => record.activeDelivery);
@@ -1626,8 +1625,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const { item } = record;
     const others = records(project.id).filter(({ item: other }) =>
       other.state === "ready" && other.id !== item.id && other.targetBranch === item.targetBranch);
-    const behind = await Promise.all(others.map(async ({ item: other }) =>
-      behindBy(project, other.targetSha!, head)));
+    // The branch has advanced. A missing distance for another Task cannot undo this landing.
+    const behind = await Promise.allSettled(others.map(({ item: other }) => behindBy(project, other.targetSha!, head)));
     if (stopped) return;
     if (record.acceptance) await closeWorker(item);
     if (stopped) return;
@@ -1672,7 +1671,12 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       for (const [index, { item: other }] of others.entries()) {
         const latest = check(project.id, other.id);
         if (latest.item.state !== "ready" || latest.item.candidateSha !== other.candidateSha) continue;
-        const commitsBehind = behind[index];
+        const distance = behind[index];
+        if (distance.status === "rejected") {
+          console.warn(`Could not count commits behind for Task ${other.id}`);
+          continue;
+        }
+        const commitsBehind = distance.value;
         tx.task(update(latest, { baseBehindBy: commitsBehind }));
         if (commitsBehind) postBehind(tx, latest.item, head, commitsBehind);
       }
@@ -1947,9 +1951,13 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const topId = entries.at(-1)!.workItemId;
     projectState.write(project.id, tx => {
       const saved = tx.project.lineMerges?.find(line => line.entries.at(-1)!.workItemId === topId);
-      // One batch takes them all, in the order they merged.
-      for (const { workItemId, upkeep } of saved?.entries ?? []) {
-        if (upkeep) coordinator.upkeepWake(check(project.id, workItemId), upkeep);
+      // The landing is the fact. Empty commits and failures preparing optional Board data
+      // still belong to this update, including when a restart completes an older line.
+      for (const { workItemId, taskNumber, candidateSha } of result.merged) {
+        const upkeep = saved?.entries.find(entry => entry.workItemId === workItemId)?.upkeep;
+        coordinator.upkeepWake(check(project.id, workItemId), upkeep ?? {
+          merges: [{ taskNumber, candidateSha }], changedPaths: [], publicTests: [], recipes: [],
+        });
       }
       tx.project.lineMerges = tx.project.lineMerges?.filter(line => line !== saved);
       tx.task(update(check(project.id, topId), { mergeLineResult: result }));

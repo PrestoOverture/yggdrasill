@@ -2472,6 +2472,89 @@ const delivered = (h: ReviewHarness) => until("delivered updates", () => {
   return h.store.m8.turns.list(h.project.id).every(turn => turn.state === "complete" || turn.state === "interrupted") || undefined;
 });
 
+// Each Git call from the ref transaction through the landing record. The Board evidence and
+// the coordinator's upkeep both read the changed paths and the current Board ref.
+for (const [command, nth = 1] of [
+  ["update-ref"], ["rev-list --count"], ["rev-parse --show-toplevel"], ["rev-parse --path-format=absolute --git-common-dir"],
+  ["ls-tree"], ["cat-file blob"], ["diff --name-only -z --no-renames"], ["symbolic-ref --quiet HEAD"],
+  ["rev-parse --verify --quiet refs/yggdrasill/board/main"], ["diff --name-only -z --no-renames", 2],
+  ["symbolic-ref --quiet HEAD", 2], ["rev-parse --verify --quiet refs/yggdrasill/board/main", 2],
+  ["ls-files -z --deduplicate --"], ["ls-files -z --deduplicate --", 2],
+] as const) sandboxTest(`a Git error after the second advance cannot split a line update: ${command} (${nth})`, async () => {
+  const h = await harness();
+  let restore = () => {};
+  try {
+    const head = await h.configureChecks("true");
+    await h.select();
+    const line = await readyLine(h, 4);
+    await delivered(h);
+    restore = await traceGit(h.dir, `
+      case " $* " in *" update-ref --stdin -m ygg land: ${line[1].id} "*)
+        ${shellQuote(Bun.which("git")!)} "$@"
+        ${command === "update-ref" ? 'mkdir "$fixture/failed"; exit 2' : 'touch "$fixture/advanced"'}
+        exit 0 ;;
+      esac
+      if test -f "$fixture/advanced"; then
+        case " $* " in *" ${command} "*)
+          ${nth === 2 ? 'if mkdir "$fixture/first" 2>/dev/null; then exec ' + shellQuote(Bun.which("git")!) + ' "$@"; fi' : ""}
+          if mkdir "$fixture/failed" 2>/dev/null; then exit 2; fi ;;
+        esac
+      fi
+    `);
+    const result = await landLine(h, line);
+    await access(join(h.dir, "failed"));
+    const commits = await branchSince(h, head);
+    expect(commits.length).toBeGreaterThanOrEqual(2);
+    expect(result.merged).toEqual(lineRefs(line.slice(0, commits.length)));
+    expect(result.merged.map(task => task.candidateSha)).toEqual(commits);
+    if (commits.length < 4) expect(result.stopped?.reason).toBeTruthy();
+    const states = (await h.list()).workItems.map(item => item.state);
+    expect(states).not.toContain("landing");
+    expect(states.slice(0, commits.length)).toEqual(commits.map(() => "landed"));
+    await delivered(h);
+    expect(mergeUpdates(h)).toEqual([result.merged.map(task => task.taskNumber)]);
+    if (command === "rev-list --count") {
+      await h.restart();
+      await delivered(h);
+      expect(mergeUpdates(h)).toEqual([result.merged.map(task => task.taskNumber)]);
+    }
+  } finally { restore(); await h.close(); }
+}, 60_000);
+
+sandboxTest("the coordinator hears of a line even with a dangling apps link and can start again", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks("true");
+    const first = (await h.select()).conversation.coordinator!.sessionId!;
+    const line = await readyLine(h, 2);
+    await symlink("not-here", join(h.root, "apps"));
+    expect((await landLine(h, line)).merged).toEqual(lineRefs(line));
+    await delivered(h);
+    expect(mergeUpdates(h)).toEqual([[1, 2]]);
+    await h.restart();
+    const second = (await h.select()).conversation.coordinator!.sessionId!;
+    expect(second).not.toBe(first);
+    expect(coordinatorPrompts(h, second)[0].coordinatorTurnKind).toBe("briefing");
+  } finally { await h.close(); }
+}, 60_000);
+
+sandboxTest("the line update includes a Task with no changes", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks("true");
+    await h.select();
+    await h.create({ title: "One", brief: "file:one.txt" });
+    const lower = await h.ready(1);
+    await h.create({ title: "No change", brief: "file:one.txt", dependsOn: [lower.id] });
+    const upper = await h.ready(2);
+    const line = [lower, upper];
+    expect(await gitLine(h.root, "diff", "--name-only", lower.candidateSha, upper.candidateSha)).toBe("");
+    expect((await landLine(h, line)).merged).toEqual(lineRefs(line));
+    await delivered(h);
+    expect(mergeUpdates(h)).toEqual([[1, 2]]);
+  } finally { await h.close(); }
+}, 60_000);
+
 sandboxTest("the coordinator hears of a line of five in one update, however long a Task of it takes to merge", async () => {
   const h = await harness();
   let hold: Awaited<ReturnType<typeof holdMerge>> | undefined;
@@ -3307,6 +3390,26 @@ for (const merged of [false, true]) sandboxTest(`a worker turn cut short is fini
     const finished = await h.ready(2);
     await expectOnTopOf(h, finished, changed.candidateSha);
     expect(await gitLine(h.root, "diff", "--name-only", changed.candidateSha, finished.candidateSha)).toBe("three.txt");
+  } finally { await h.close(); }
+}, 60_000);
+
+sandboxTest("discarding a paused prerequisite wakes the coordinator once for the already blocked line", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks(`if test -f broken.txt; then echo '${failXml}' > "$YGG_JUNIT_PATH"; fi`);
+    const coordinator = (await h.select()).conversation.coordinator!.sessionId!;
+    const [lower] = await readyLine(h, 3);
+    await h.api("POST", `${h.taskPath(lower)}/message`, 202, { text: "edit:broken.txt:fail" });
+    await h.item(1, item => item.state === "interrupted");
+    for (const number of [2, 3]) await h.item(number, item => item.state === "waiting" && item.wait.blocker?.state === "failed");
+    await delivered(h);
+    await h.api("POST", `${h.taskPath(lower)}/discard`, 200);
+    await h.api("POST", `${h.taskPath(lower)}/discard`, 200);
+    await delivered(h);
+    const updates = coordinatorPrompts(h, coordinator).filter(prompt => prompt.text.includes("Task #1 below was discarded"));
+    expect(updates).toHaveLength(1);
+    expect(updates[0].text).toContain("Tasks built on it (#2, #3)");
+    expect(updates[0].text).toContain("move_task_to_branch");
   } finally { await h.close(); }
 }, 60_000);
 
