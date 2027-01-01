@@ -117,6 +117,11 @@ export const conversationMessageSchema = z.discriminatedUnion("role", [
     pendingApprovalCardIds: z.array(z.string().min(1)).min(1).optional(),
     /** Stop ended the turn that covered this message, so it won't be answered. */
     stopped: z.literal(true).optional(),
+    /**
+     * This message waited when the person pressed Stop. It goes along with the coordinator's next start and doesn't
+     * cause one. Gone once it is delivered.
+     */
+    held: z.literal(true).optional(),
   }),
   z.object({
     role: z.literal("coordinator"),
