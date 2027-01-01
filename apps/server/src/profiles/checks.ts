@@ -44,7 +44,7 @@ export function createProfileChecks(profiles: Profiles, launch: (id: string, mod
     if (entry && entry.key === cacheKey(id, launch(id, entry.model))) return entry.result;
   }
 
-  async function run(profileId: string, config: Launch, stopped: AbortSignal) {
+  async function run(profileId: string, config: Launch, stopped: AbortSignal, verifying = false) {
     const result: ProfileCheckResult = { profileId, auth: "unknown", mcp: false, checkedAt: new Date().toISOString() };
     const signal = AbortSignal.any([shutdown.signal, stopped, AbortSignal.timeout(timeoutMs)]);
     const timeout = Promise.withResolvers<void>();
@@ -65,11 +65,12 @@ export function createProfileChecks(profiles: Profiles, launch: (id: string, mod
 
     async function probe() {
       if (!dataDir) throw new Error("Missing data directory");
-      const account = !!profiles.get(profileId).ownSignIn;
+      const profile = profiles.get(profileId);
+      const account = !!profile.ownSignIn;
       let antigravity: AntigravityState | undefined;
       if (account) {
-        // Nothing has signed in to a profile without a folder, so there is nothing to ask agy.
-        if (!await hasAntigravityFolder(dataDir, "accounts", profileId)) {
+        // The folder may contain an unfinished login. Only that attempt may verify it.
+        if ((!verifying && !profile.signedIn) || !await hasAntigravityFolder(dataDir, "accounts", profileId)) {
           result.auth = "unauthenticated";
           result.loginHint = antigravityAccountLogin;
           return;
@@ -140,6 +141,26 @@ export function createProfileChecks(profiles: Profiles, launch: (id: string, mod
 
   return {
     invalidate, cached,
+    /** A private check owned and cancelled by the login flow. Ordinary checks cannot join it. */
+    async verifySignIn(profileId: string, signal: AbortSignal) {
+      const config = launch(profileId);
+      const key = cacheKey(profileId, config);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        signal.throwIfAborted();
+        const result = await run(profileId, config, signal, true);
+        signal.throwIfAborted();
+        if (result.auth === "unauthenticated") break;
+        if (result.auth === "authenticated" && !result.error) {
+          // Commit and publish synchronously, only for the configuration that was checked.
+          if (key !== cacheKey(profileId, launch(profileId))) break;
+          invalidate(profileId);
+          profiles.setSignedIn(profileId, true);
+          cache.set(profileId, { key, result });
+          return true;
+        }
+      }
+      return false;
+    },
     /** Ends the checks of one profile and waits for their processes. */
     async abort(profileId: string) {
       invalidate(profileId);
@@ -173,9 +194,7 @@ export function createProfileChecks(profiles: Profiles, launch: (id: string, mod
         }
         if (pending.get(profileId) === request) {
           cache.set(profileId, { key, model, result });
-          if (result.auth === "authenticated" || result.auth === "unauthenticated") {
-            profiles.setSignedIn(profileId, result.auth === "authenticated");
-          }
+          if (result.auth === "unauthenticated") profiles.setSignedIn(profileId, false);
         }
         return result;
       }).finally(() => {

@@ -207,7 +207,18 @@ async function antigravityKeychainRules(homes: string[]) {
   ];
 }
 
-/** A free session runs unconfined. On an account it still gets no Keychain and no other state folder. */
+// Keep the installed binary usable while excluding personal customizations, including via an alias.
+async function antigravitySettingsRules(homes: string[]) {
+  const roots = await homePaths(homes, [".gemini", ".antigravity"]);
+  const settings = await homePaths(homes, [
+    ".gemini/config", ".gemini/GEMINI.md", ".gemini/antigravity-cli/settings.json",
+    ".gemini/antigravity/mcp_config.json", ".antigravity/config", ".antigravity/settings.json",
+  ]);
+  return [`(deny file-write* ${pathRules([...roots, ...settings], "subpath")})`,
+    `(deny file-read-data ${pathRules(settings, "subpath")})`];
+}
+
+/** Only a free session on an account has a sandbox, protecting other state and personal settings. */
 export async function confineFreeAntigravity(dataDir: string, state: AntigravityState, home: string | undefined) {
   if (!supportsConfinement()) throw new ApiError(409, "Antigravity accounts require the macOS sandbox");
   const serverData = await realpath(dataDir);
@@ -217,6 +228,7 @@ export async function confineFreeAntigravity(dataDir: string, state: Antigravity
     '(deny process-exec (literal "/usr/bin/open") (literal "/usr/bin/osascript"))',
     "(deny lsopen)", "(deny appleevent-send)",
     ...await antigravityRules(serverData, homes, state),
+    ...await antigravitySettingsRules(homes),
   ].join("\n")] };
 }
 
@@ -349,15 +361,7 @@ async function launchBoundary(role: ManagedRole | "integration-check", cwd: stri
     }
     const agyRules: string[] = [];
     if (options.agentId === "antigravity" && !integration) {
-      // Keep the installed binary and the CLI's own sign-in usable. Never load
-      // personal customizations, including via an alias or a coordinator shell.
-      const roots = await homePaths(homes, [".gemini", ".antigravity"]);
-      const settings = await homePaths(homes, [
-        ".gemini/config", ".gemini/GEMINI.md", ".gemini/antigravity-cli/settings.json",
-        ".gemini/antigravity/mcp_config.json", ".antigravity/config", ".antigravity/settings.json",
-      ]);
-      agyRules.push(`(deny file-write* ${pathRules(roots, "subpath")})`,
-        `(deny file-read-data ${pathRules(settings, "subpath")})`);
+      agyRules.push(...await antigravitySettingsRules(homes));
     }
     // No session of any agent reaches another's Antigravity state, which can hold a sign-in.
     agyRules.push(...await antigravityRules(serverData, homes, options.antigravity));

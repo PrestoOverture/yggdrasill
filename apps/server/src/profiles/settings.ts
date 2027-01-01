@@ -15,16 +15,20 @@ export function createAgentPolicy(profiles: Profiles, registry: AgentRegistry, c
     throw new ApiError(400, "This adapter has no model mapping or verified model option. Check the profile or use Agent default.");
   }
 
+  function requireSignIn(profile: ReturnType<Profiles["get"]>) {
+    if (profile.ownSignIn && !profile.signedIn) {
+      throw new ApiError(409, "Sign in to this account before selecting it", undefined, "not_signed_in");
+    }
+  }
+
   function validate(choice: AgentChoice, coordinator = false) {
     const { profileId } = choice;
     const profile = profiles.get(profileId);
+    requireSignIn(profile);
     const agent = registry.get(profile.agentId);
     if (!agent?.available) throw new ApiError(400, "Agent is unavailable");
     const model = choice.model ?? profile.model;
     validateModel(agent.id, model, profileId);
-    if (profile.ownSignIn && !profile.signedIn) {
-      throw new ApiError(409, "Sign in to this account before selecting it", undefined, "not_signed_in");
-    }
     const check = checks.cached(profileId);
     if (check?.auth === "unauthenticated") throw new ApiError(409, "Sign in and recheck this profile before selecting it");
     const knownMcp = agent.id === "claude" || agent.id === "codex";
@@ -40,6 +44,7 @@ export function createAgentPolicy(profiles: Profiles, registry: AgentRegistry, c
     if (pool?.length === 0) throw new ApiError(409, "No workers allowed");
     const { profileId } = choice;
     const profile = profiles.get(profileId);
+    requireSignIn(profile);
     if (!pool) return resolved ? choice : validate(choice);
     const matches = pool.filter(entry => entry.profileId === profileId)
       .map(entry => ({ profileId, model: entry.model ?? profile.model }));

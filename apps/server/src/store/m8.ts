@@ -81,6 +81,8 @@ export type TaskRecord = {
   relatedChainIds?: string[];
   started?: boolean;
   activeDelivery?: string;
+  /** A failed session/load keeps its queued messages until an explicit retry or new message. */
+  loadInterrupted?: true;
   workerFinished?: boolean;
   pendingFinish?: { report: string };
   integrationReport?: string;
