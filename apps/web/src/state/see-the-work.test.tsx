@@ -1380,10 +1380,11 @@ describe("see-the-work 2.7 rework (EN + ZH)", () => {
 
       expect(groups.needsYou.some(item => item.id === "task-24")).toBe(true);
       expect(groups.working.some(item => item.id === "task-24")).toBe(false);
-      // #24 and its approval-review-24 card are NOT double-counted; all four surfaces agree.
+      // #24 and its approval-review-24 card are NOT double-counted; all surfaces agree.
       expect(groups.attentionCount).toBe(summary.count);
       expect(liveBar.needsYouCount).toBe(summary.count);
-      expect(tray.headingCount).toBe(summary.count);
+      // The heading counts the cards below it.
+      expect(tray.totalCount).toBe(pending.length);
       expect(liveBar.workingCount).toBe(groups.working.length);
 
       const expectedProjectBadge = summary.count + groups.readyCount;
@@ -1446,7 +1447,7 @@ describe("see-the-work 2.7 rework (EN + ZH)", () => {
           onAnswerQuestion={async () => {}}
         />,
       );
-      expect(trayHtml).toContain(strings.legibility.decisionsTray.heading(summary.count));
+      expect(trayHtml).toContain(strings.legibility.decisionsTray.heading(pending.length));
     },
   );
 

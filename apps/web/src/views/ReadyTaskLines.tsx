@@ -12,7 +12,9 @@ import {
   groupReadyEntriesIntoLines,
   hasUnsavedCommitInLine,
   isTopOfReadyLine,
+  resolveLineMergeProgress,
   resolveOpenMergeLineCandidates,
+  type ActiveLineMerge,
   type LandLineFn,
 } from "../state/merge-line.js";
 import { isCheckedAgain, waitingMergeText } from "../state/pending-merge.js";
@@ -40,6 +42,8 @@ import { WaitingTime } from "./WaitingTime.js";
 
 type ReadyTaskLinesProps = {
   items: readonly ReadyLine[];
+  allWorkItems?: readonly WorkItem[];
+  activeLineMerge?: ActiveLineMerge | null;
   entries: readonly ConversationEntry[];
   disconnected: boolean;
   landBusyTaskId: string | null;
@@ -103,8 +107,11 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
     snapshot: readonly { workItemId: string; candidateSha: string }[];
   } | null>(null);
   const [lineBusyTaskId, setLineBusyTaskId] = useState<string | null>(null);
+  const [localActiveLineMerge, setLocalActiveLineMerge] = useState<ActiveLineMerge | null>(null);
   const [lineError, setLineError] = useState<{ workItemId: string; message: string } | null>(null);
   const [expandedNoteIds, setExpandedNoteIds] = useState<ReadonlySet<string>>(() => new Set());
+  const effectiveActiveLineMerge = props.activeLineMerge ?? localActiveLineMerge;
+  const allWorkItems = props.allWorkItems ?? props.items;
 
   useEffect(() => {
     confirmRef.current?.scrollIntoView({ block: "nearest" });
@@ -126,10 +133,11 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
     if (!props.onLandLine || props.disconnected || lineBusyTaskId) return;
     const payload = buildLandLinePayload(candidates);
     setLineBusyTaskId(workItemId);
+    setLocalActiveLineMerge({ taskIds: candidates.map(c => c.workItemId) });
+    setOpenedLine(prev => (prev?.workItemId === workItemId ? null : prev));
     setLineError(null);
     try {
       await props.onLandLine(workItemId, payload.candidates);
-      setOpenedLine(prev => (prev?.workItemId === workItemId ? null : prev));
     } catch (err) {
       setLineError({
         workItemId,
@@ -140,6 +148,7 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
       });
     } finally {
       setLineBusyTaskId(prev => (prev === workItemId ? null : prev));
+      setLocalActiveLineMerge(null);
     }
   }
 
@@ -156,20 +165,37 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
         if (group.kind === "line") {
           const { items: lineItems, topItem } = group;
           const lineBusy = lineBusyTaskId === topItem.id;
-          const anyMerging = lineItems.some(
-            item => props.landBusyTaskId === item.id || item.state === "landing",
-          );
+          const anyLanding = lineItems.some(item => item.state === "landing");
+          const anyMerging =
+            lineBusy ||
+            anyLanding ||
+            lineItems.some(item => props.landBusyTaskId === item.id);
           const anyPendingOrCheckedAgain = lineItems.some(
             item => Boolean(item.pendingMerge) || isCheckedAgain(item),
           );
+          const rawDisabledMergeLine =
+            topItem.mergeLine && !topItem.mergeLine.enabled ? topItem.mergeLine : null;
+          const lineMergeProgress = resolveLineMergeProgress({
+            lineItemIds: lineItems.map(item => item.id),
+            allWorkItems,
+            activeLineMerge: effectiveActiveLineMerge,
+            inFlight: lineBusy || Boolean(props.activeLineMerge),
+            anyLanding,
+            disabledMergeLine: rawDisabledMergeLine,
+          });
+          const isLineMerging = lineMergeProgress !== null;
           const activeMergeLine =
-            !anyMerging && !anyPendingOrCheckedAgain ? topItem.mergeLine : undefined;
+            !isLineMerging && !anyMerging && !anyPendingOrCheckedAgain
+              ? topItem.mergeLine
+              : undefined;
           const enabledMergeLine =
             activeMergeLine?.enabled && props.onLandLine ? activeMergeLine : null;
           const disabledMergeLine =
-            activeMergeLine && !activeMergeLine.enabled ? activeMergeLine : null;
+            !isLineMerging && activeMergeLine && !activeMergeLine.enabled
+              ? activeMergeLine
+              : null;
           const openLineCandidates =
-            openedLine?.workItemId === topItem.id
+            !isLineMerging && openedLine?.workItemId === topItem.id
               ? resolveOpenMergeLineCandidates(openedLine.snapshot, activeMergeLine)
               : null;
           const lineBlockedByUnsaved = hasUnsavedCommitInLine(
@@ -177,7 +203,7 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
             props.unsavedCommitTaskIds,
           );
           const stopResult =
-            !anyMerging && !lineBusy && topItem.state !== "landed"
+            !isLineMerging && !anyMerging && !lineBusy && topItem.state !== "landed"
               ? (topItem.mergeLineResult?.stopped
                   ? topItem.mergeLineResult
                   : lineItems.find(item => item.state !== "landed" && item.mergeLineResult?.stopped)
@@ -193,23 +219,42 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
               className="m8-tray-ready-group"
               data-tray-ready-line={topItem.id}
               data-line-mergeable={enabledMergeLine ? "true" : "false"}
+              data-line-merging={isLineMerging ? "true" : undefined}
             >
               <div className="m8-tray-ready-group-head">
                 <div className="m8-tray-ready-group-title-wrap">
-                  <span className="m8-tray-ready-group-title">
-                    {formatReadyLineTitle(lineTitleCount)}
-                  </span>
-                  {!enabledMergeLine && disabledMergeLine && (
+                  {lineMergeProgress ? (
                     <span
-                      className="m8-tray-ready-group-reason"
-                      data-merge-line-disabled={disabledMergeLine.code}
-                      data-blocking-task={disabledMergeLine.taskNumber}
+                      className="m8-tray-ready-group-merging"
+                      role="status"
+                      data-line-merging-status="true"
+                      data-line-merge-current={lineMergeProgress.current ?? undefined}
+                      data-line-merge-total={lineMergeProgress.total ?? undefined}
                     >
-                      {formatMergeLineDisabledReason(disabledMergeLine)}
+                      <span
+                        className={`m8-live-bar-dot ${!props.disconnected ? "is-animated" : ""}`}
+                        aria-hidden="true"
+                      />
+                      <span>{lineMergeProgress.label}</span>
                     </span>
+                  ) : (
+                    <>
+                      <span className="m8-tray-ready-group-title">
+                        {formatReadyLineTitle(lineTitleCount)}
+                      </span>
+                      {!enabledMergeLine && disabledMergeLine && (
+                        <span
+                          className="m8-tray-ready-group-reason"
+                          data-merge-line-disabled={disabledMergeLine.code}
+                          data-blocking-task={disabledMergeLine.taskNumber}
+                        >
+                          {formatMergeLineDisabledReason(disabledMergeLine)}
+                        </span>
+                      )}
+                    </>
                   )}
                 </div>
-                {enabledMergeLine && props.onLandLine && (
+                {!isLineMerging && enabledMergeLine && props.onLandLine && (
                   <MergeLineTriggerButton
                     mergeLine={enabledMergeLine}
                     open={openLineCandidates !== null}
@@ -301,7 +346,7 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
                             >
                               {commitSubject}
                             </span>
-                            {canEditCommit && (
+                            {canEditCommit && !isLineMerging && (
                               <button
                                 type="button"
                                 className="m8-commit-subject-edit"
@@ -318,7 +363,11 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
                             )}
                           </span>
                         )}
-                        {pending ? (
+                        {isLineMerging ? (
+                          merging ? (
+                            <span className="meta-pill">{STRINGS.legibility.states.merging}</span>
+                          ) : null
+                        ) : pending ? (
                           <div className="m8-merge-wait">
                             <span role="status">{waitingMergeText(pending)}</span>
                             <TakeBackButton
@@ -416,11 +465,66 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
           );
         }
 
-        // Single Task outside a line: renders as before.
+        // Single Task outside a line: renders as before, unless it is the final remaining
+        // member of a clicked line that is currently being merged.
         const item = group.item;
         const busy = props.landBusyTaskId === item.id;
         const lineBusy = lineBusyTaskId === item.id;
         const merging = busy || item.state === "landing";
+        const singleLineMergeProgress = resolveLineMergeProgress({
+          lineItemIds: [item.id],
+          allWorkItems,
+          activeLineMerge: effectiveActiveLineMerge,
+          inFlight: lineBusy || Boolean(props.activeLineMerge),
+          anyLanding: false,
+        });
+        if (singleLineMergeProgress) {
+          return (
+            <li
+              key={`line-single-${item.id}`}
+              className="m8-tray-ready-group"
+              data-tray-ready-line={item.id}
+              data-line-mergeable="false"
+              data-line-merging="true"
+            >
+              <div className="m8-tray-ready-group-head">
+                <div className="m8-tray-ready-group-title-wrap">
+                  <span
+                    className="m8-tray-ready-group-merging"
+                    role="status"
+                    data-line-merging-status="true"
+                    data-line-merge-current={singleLineMergeProgress.current ?? undefined}
+                    data-line-merge-total={singleLineMergeProgress.total ?? undefined}
+                  >
+                    <span
+                      className={`m8-live-bar-dot ${!props.disconnected ? "is-animated" : ""}`}
+                      aria-hidden="true"
+                    />
+                    <span>{singleLineMergeProgress.label}</span>
+                  </span>
+                </div>
+              </div>
+              <ol className="m8-tray-ready-line-items">
+                <li className="m8-tray-ready-line-item" data-tray-ready={item.id}>
+                  <div className="m8-tray-ready-compact-row">
+                    <button
+                      type="button"
+                      className="m8-tray-origin-btn m8-tray-ready-compact-task"
+                      title={STRINGS.legibility.taskNumberTitle(item.number, item.title)}
+                      onClick={() => props.onOpenTask(item.id, "thread")}
+                    >
+                      <span className="m8-tray-ready-num">#{item.number}</span>
+                      <span className="m8-tray-ready-compact-title">{item.title}</span>
+                    </button>
+                    {merging && (
+                      <span className="meta-pill">{STRINGS.legibility.states.merging}</span>
+                    )}
+                  </div>
+                </li>
+              </ol>
+            </li>
+          );
+        }
         const refusal = merging ? null : getActiveMergeRefusal(item, props.entries);
         const rebuild = merging ? null : getActiveMergeRebuild(item, props.entries);
         const confirmation = confirmingId === item.id ? props.confirmation!.confirmation : null;

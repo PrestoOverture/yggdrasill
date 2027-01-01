@@ -1018,6 +1018,44 @@ export function evaluateSettingsCloseAttempt(params: {
   return { action: "close", confirmDiscardOpen: false };
 }
 
+export type EscapeKeyEventLike = {
+  key: string;
+  isComposing?: boolean;
+  defaultPrevented: boolean;
+  preventDefault: () => void;
+};
+
+export type EscapeKeyEventTargetLike = {
+  addEventListener: (type: "keydown", listener: (event: EscapeKeyEventLike) => void) => void;
+  removeEventListener: (type: "keydown", listener: (event: EscapeKeyEventLike) => void) => void;
+};
+
+/**
+ * Attaches a global Escape listener on both `document` and `window` so Escape closes Settings
+ * even when nothing inside the dialog has focus (or an event is dispatched on `document` alone),
+ * while deduplicating events that bubble from `document` to `window` and ignoring IME composition.
+ */
+export function attachSettingsEscapeListener(params: {
+  doc?: EscapeKeyEventTargetLike | null;
+  win?: EscapeKeyEventTargetLike | null;
+  onEscape: (eventDefaultPrevented: boolean) => boolean;
+}): () => void {
+  const handledEvents = new WeakSet<object>();
+  const handleKeyDown = (event: EscapeKeyEventLike) => {
+    if (event.key !== "Escape" || event.isComposing || handledEvents.has(event)) return;
+    handledEvents.add(event);
+    if (params.onEscape(event.defaultPrevented)) {
+      event.preventDefault();
+    }
+  };
+  params.doc?.addEventListener("keydown", handleKeyDown);
+  params.win?.addEventListener("keydown", handleKeyDown);
+  return () => {
+    params.doc?.removeEventListener("keydown", handleKeyDown);
+    params.win?.removeEventListener("keydown", handleKeyDown);
+  };
+}
+
 /**
  * Filters combobox options when the user has typed into the input; shows all options
  * when opened without typing so an existing selection does not hide alternatives.

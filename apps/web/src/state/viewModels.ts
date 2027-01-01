@@ -45,6 +45,7 @@ export type TurnEndStopReason = Extract<AgentEvent, { kind: "turn_end" }>["stopR
 type SubagentItem = {
   kind: "subagent";
   key: string;
+  ts?: string;
   title?: string | null;
   description?: string | null;
   status?: "Running" | "Done";
@@ -52,12 +53,13 @@ type SubagentItem = {
 };
 
 export type TimelineItem =
-  | { kind: "user_message"; key: string; text: string; coordinatorTurnKind?: CoordinatorTurnKind }
-  | { kind: "agent_message"; key: string; messageId: string; text: string; final: boolean }
-  | { kind: "agent_thought"; key: string; messageId: string; text: string }
+  | { kind: "user_message"; key: string; ts?: string; text: string; coordinatorTurnKind?: CoordinatorTurnKind }
+  | { kind: "agent_message"; key: string; ts?: string; messageId: string; text: string; final: boolean }
+  | { kind: "agent_thought"; key: string; ts?: string; messageId: string; text: string }
   | {
       kind: "tool_call";
       key: string;
+      ts?: string;
       toolCallId: string;
       title: string;
       toolKind?: string;
@@ -68,6 +70,7 @@ export type TimelineItem =
   | {
       kind: "approval";
       key: string;
+      ts?: string;
       requestId: string;
       toolCallId?: string;
       title: string;
@@ -79,13 +82,14 @@ export type TimelineItem =
   | {
       kind: "turn_end";
       key: string;
+      ts?: string;
       stopReason: TurnEndStopReason;
       usage?: { inputTokens?: number; outputTokens?: number };
     }
-  | { kind: "status_notice"; key: string; status: SessionStatus; detail: string }
-  | { kind: "plan"; key: string; entries: readonly PlanEntry[] }
+  | { kind: "status_notice"; key: string; ts?: string; status: SessionStatus; detail: string }
+  | { kind: "plan"; key: string; ts?: string; entries: readonly PlanEntry[] }
   | SubagentItem
-  | { kind: "error"; key: string; message: string; quota?: AgentQuotaError };
+  | { kind: "error"; key: string; ts?: string; message: string; quota?: AgentQuotaError };
 
 export type StatusBadgeMeta = {
   status: SessionStatus;
@@ -322,6 +326,7 @@ export function deriveSessionViewModel(
   lookups?: {
     agentNames?: ReadonlyMap<string, string>;
     profileNames?: ReadonlyMap<string, string>;
+    eventTimestamps?: readonly (string | undefined)[];
   },
 ): SessionViewModel {
   const title = session.title.trim() || "Untitled session";
@@ -337,15 +342,20 @@ export function deriveSessionViewModel(
   const subagents = new Map<string, SubagentItem>();
   const pendingApprovals: ApprovalItem[] = [];
   const seenPendingRequestIds = new Set<string>();
+  const eventTimestamps = lookups?.eventTimestamps;
 
   events.forEach((event, index) => {
+    const ts = eventTimestamps?.[index];
+    const tsField = ts ? { ts } : {};
     let timeline = items;
     if ("subagentId" in event && event.subagentId) {
       let group = subagents.get(event.subagentId);
       if (!group) {
-        group = { kind: "subagent", key: `subagent-${event.subagentId}`, items: [] };
+        group = { kind: "subagent", key: `subagent-${event.subagentId}`, ...tsField, items: [] };
         subagents.set(event.subagentId, group);
         items.push(group);
+      } else if (!group.ts && ts) {
+        group.ts = ts;
       }
       if (event.kind === "subagent") {
         if (event.title !== undefined) group.title = event.title;
@@ -360,12 +370,13 @@ export function deriveSessionViewModel(
     }
     switch (event.kind) {
       case "user_message":
-        timeline.push({ ...event, key: `u-${index}` });
+        timeline.push({ ...event, key: `u-${index}`, ...tsField });
         break;
       case "agent_message":
         timeline.push({
           kind: "agent_message",
           key: `m-${event.messageId}`,
+          ...tsField,
           messageId: event.messageId,
           text: event.text,
           final: event.final,
@@ -375,6 +386,7 @@ export function deriveSessionViewModel(
         timeline.push({
           kind: "agent_thought",
           key: `th-${event.messageId}`,
+          ...tsField,
           messageId: event.messageId,
           text: event.text,
         });
@@ -383,6 +395,7 @@ export function deriveSessionViewModel(
         timeline.push({
           kind: "tool_call",
           key: `tc-${event.toolCallId}`,
+          ...tsField,
           toolCallId: event.toolCallId,
           title: event.title,
           toolKind: event.toolKind,
@@ -403,6 +416,7 @@ export function deriveSessionViewModel(
         timeline.push({
           kind: "approval",
           key: `ap-${event.requestId}-${index}`,
+          ...tsField,
           requestId: event.requestId,
           toolCallId: event.toolCallId,
           title: event.title,
@@ -430,6 +444,7 @@ export function deriveSessionViewModel(
         timeline.push({
           kind: "turn_end",
           key: `te-${index}`,
+          ...tsField,
           stopReason: event.stopReason,
           usage: event.usage,
         });
@@ -442,16 +457,17 @@ export function deriveSessionViewModel(
           timeline.push({
             kind: "status_notice",
             key: `st-${index}`,
+            ...tsField,
             status: event.status,
             detail,
           });
         }
         break;
       case "error":
-        timeline.push({ kind: "error", key: `err-${index}`, message: event.message, ...(event.quota && { quota: event.quota }) });
+        timeline.push({ kind: "error", key: `err-${index}`, ...tsField, message: event.message, ...(event.quota && { quota: event.quota }) });
         break;
       case "plan":
-        if (event.subagentId) timeline.push({ kind: "plan", key: `plan-${index}`, entries: event.entries });
+        if (event.subagentId) timeline.push({ kind: "plan", key: `plan-${index}`, ...tsField, entries: event.entries });
         break;
       case "approval_resolved":
         break;

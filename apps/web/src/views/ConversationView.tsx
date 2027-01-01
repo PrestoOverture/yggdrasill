@@ -78,6 +78,7 @@ import {
   getReadyBarLineButtonTaskIds,
   getReadyBarStopNoticeTaskIds,
   isTopOfReadyLine,
+  type ActiveLineMerge,
 } from "../state/merge-line.js";
 import {
   adjustScrollTopAfterPrepend,
@@ -294,6 +295,7 @@ type ConversationViewProps = {
   decisionsTrayShowAll?: boolean;
   onDecisionsTrayShowAllChange?: (showAll: boolean) => void;
   unsavedCommitTaskIds?: ReadonlySet<string>;
+  activeLineMerge?: ActiveLineMerge | null;
   cardCallbacks: CardActionCallbacks;
   /** Keeps the half-typed message of `draftProjectId`. */
   draftStore?: DraftStore;
@@ -337,6 +339,7 @@ export function ConversationView({
   decisionsTrayShowAll,
   onDecisionsTrayShowAllChange,
   unsavedCommitTaskIds,
+  activeLineMerge = null,
   cardCallbacks,
   draftStore,
   draftProjectId,
@@ -539,6 +542,8 @@ export function ConversationView({
         acceptanceChecks: conversation?.acceptanceChecks,
         workItems,
         pendingDecisions,
+        taskActivities,
+        reviewLimit,
         disconnected,
         nowMs: effectiveNowMs,
       }),
@@ -547,6 +552,8 @@ export function ConversationView({
       conversation?.acceptanceChecks,
       workItems,
       pendingDecisions,
+      taskActivities,
+      reviewLimit,
       disconnected,
       effectiveNowMs,
       uiLocale,
@@ -647,6 +654,8 @@ export function ConversationView({
     ready.length,
     decisionsTray.totalCount,
     liveBar.visible,
+    liveBar.runningTasks.length,
+    liveBar.runningTasksOverflow,
     scrollToBottom,
   ]);
 
@@ -886,6 +895,7 @@ export function ConversationView({
                     key={item.id}
                     row={item.row}
                     workItem={workItem}
+                    allWorkItems={workItems}
                     frozenBindingRev={candidateFrozenBindingRev(workItem, workItem?.candidateSha, boardScene)}
                     disconnected={disconnected}
                     connectionStatus={connectionStatus}
@@ -1187,6 +1197,8 @@ export function ConversationView({
               readyLines={ready.length > 0 ? (
                 <ReadyTaskLines
                   items={ready}
+                  allWorkItems={workItems}
+                  activeLineMerge={activeLineMerge}
                   entries={entries}
                   disconnected={disconnected}
                   landBusyTaskId={landBusyTaskId}
@@ -1211,6 +1223,7 @@ export function ConversationView({
               stopNotice={stopNotice}
               stopError={stopError}
               onStop={onStopCoordinatorTurn ? turnId => void handleStopCoordinator(turnId) : undefined}
+              onOpenTask={cardCallbacks.onOpenTask}
               onDismissStopNotice={() => {
                 setStopNotice(null);
                 setStopError(null);

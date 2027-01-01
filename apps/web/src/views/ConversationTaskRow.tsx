@@ -14,6 +14,7 @@ import { canEditCommitMessage, resolveReadyCommitSubject } from "../state/commit
 import {
   buildLandLinePayload,
   hasUnsavedCommitInLine,
+  isMergeLineDisabledBecauseMerging,
   resolveOpenMergeLineCandidates,
   type LandLineFn,
 } from "../state/merge-line.js";
@@ -174,6 +175,7 @@ function TaskRowStatusIcon({
 export type ConversationTaskRowProps = {
   row: TaskRowViewModel;
   workItem?: WorkItem;
+  allWorkItems?: readonly WorkItem[];
   /** Set when the Ready candidate was checked with an older binding. */
   frozenBindingRev?: number;
   disconnected: boolean;
@@ -198,6 +200,7 @@ export type ConversationTaskRowProps = {
 export function ConversationTaskRow({
   row,
   workItem,
+  allWorkItems,
   frozenBindingRev,
   disconnected,
   connectionStatus,
@@ -284,7 +287,11 @@ export function ConversationTaskRow({
     row.canMerge && !row.isMerging && isTopOfLine ? workItem?.mergeLine : undefined;
   const enabledMergeLine =
     !hideLineMergeButton && activeMergeLine?.enabled ? activeMergeLine : null;
-  const disabledMergeLine = activeMergeLine && !activeMergeLine.enabled ? activeMergeLine : null;
+  const rawDisabledMergeLine =
+    activeMergeLine && !activeMergeLine.enabled ? activeMergeLine : null;
+  const disabledMergeLine = isMergeLineDisabledBecauseMerging(rawDisabledMergeLine, allWorkItems)
+    ? null
+    : rawDisabledMergeLine;
   const openLineCandidates = enabledMergeLine
     ? resolveOpenMergeLineCandidates(openedLineSnapshot, enabledMergeLine)
     : null;

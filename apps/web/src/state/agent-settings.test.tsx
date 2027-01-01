@@ -2123,7 +2123,7 @@ describe("Settings polish, Esc guard, and Task discard confirmation (25.2)", () 
       workItemId: "task-ready-1",
       taskNumber: 7,
       taskTitle: "Add export filter",
-      branch: "ygg/task-7",
+      dependentTaskNumbers: [],
     });
 
     // Confirmation hides automatically if Task changes or becomes non-discardable (e.g. landed)
@@ -2189,21 +2189,24 @@ describe("Settings polish, Esc guard, and Task discard confirmation (25.2)", () 
 
     const enConfirmHtml = renderTaskPanel(true);
     expect(enConfirmHtml).toContain('data-discard-confirm="true"');
-    expect(enConfirmHtml).toContain(STRINGS_EN.task.discardConfirmTitle(7));
-    expect(enConfirmHtml).toContain("changes");
-    expect(enConfirmHtml).toContain("worktree");
-    expect(enConfirmHtml).toContain("ygg/task-7");
-    expect(enConfirmHtml).toContain(STRINGS_EN.task.discardConfirmProceed);
-    expect(enConfirmHtml).toContain(STRINGS_EN.task.discardConfirmCancel);
+    const enConfirmBox = enConfirmHtml.slice(enConfirmHtml.indexOf('data-discard-confirm="true"'));
+    expect(enConfirmBox).toContain(STRINGS_EN.task.discardConfirmTitle(7));
+    expect(enConfirmBox).toContain("changes");
+    expect(enConfirmBox).not.toContain("worktree");
+    expect(enConfirmBox).not.toContain("ygg/task-7");
+    expect(enConfirmBox).toContain(STRINGS_EN.task.discardConfirmProceed);
+    expect(enConfirmBox).toContain(STRINGS_EN.task.discardConfirmCancel);
 
     setUiLocale("zh");
     const zhConfirmHtml = renderTaskPanel(true);
     expect(zhConfirmHtml).toContain('data-discard-confirm="true"');
-    expect(zhConfirmHtml).toContain(STRINGS_ZH.task.discardConfirmTitle(7));
-    expect(zhConfirmHtml).toContain("改动");
-    expect(zhConfirmHtml).toContain("工作树");
-    expect(zhConfirmHtml).toContain(STRINGS_ZH.task.discardConfirmProceed);
-    expect(zhConfirmHtml).toContain(STRINGS_ZH.task.discardConfirmCancel);
+    const zhConfirmBox = zhConfirmHtml.slice(zhConfirmHtml.indexOf('data-discard-confirm="true"'));
+    expect(zhConfirmBox).toContain(STRINGS_ZH.task.discardConfirmTitle(7));
+    expect(zhConfirmBox).toContain("改动");
+    expect(zhConfirmBox).not.toContain("工作树");
+    expect(zhConfirmBox).not.toContain("ygg/task-7");
+    expect(zhConfirmBox).toContain(STRINGS_ZH.task.discardConfirmProceed);
+    expect(zhConfirmBox).toContain(STRINGS_ZH.task.discardConfirmCancel);
 
     const css = readFileSync(resolve(REPO_ROOT, "apps/web/src/views/M8Shell.css"), "utf8");
     expect(css).toMatch(/\.m8-task-panel-destructive-actions\s*\{[^}]*margin-left:\s*auto;/);

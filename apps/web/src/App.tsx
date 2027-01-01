@@ -45,6 +45,7 @@ import {
   getUnsavedCommitMessageTaskIds,
   type CommitMessageDraft,
 } from "./state/commit-message.js";
+import type { ActiveLineMerge } from "./state/merge-line.js";
 import { createM8StubRuntime, type DemoConfig } from "./api/m8-stub.js";
 import {
   connectSocketController,
@@ -162,6 +163,7 @@ import {
 } from "./state/preferences.js";
 import { deriveProjectSessions } from "./state/viewModels.js";
 import { initialWorkspace, reduceWorkspace } from "./state/workspace.js";
+import { foldSessionEnvelopes } from "./state/events.js";
 import { AddProjectDialog, GitInitOfferDialog } from "./views/AddProjectDialog.js";
 import {
   CheckingSessionScreen,
@@ -276,6 +278,9 @@ export function App({
   const [commitRecheckingById, setCommitRecheckingById] = useState<
     Readonly<Record<string, boolean>>
   >({});
+  const [activeLineMergeByProject, setActiveLineMergeByProject] = useState<
+    Readonly<Record<string, ActiveLineMerge | null>>
+  >({});
 
   const [agents, setAgents] = useState<readonly CoordinatorAgentInfo[]>([]);
   const [profiles, setProfiles] = useState<readonly (Profile | PublicProfile)[]>([]);
@@ -312,6 +317,9 @@ export function App({
   );
   const [fetchedWorkerEvents, setFetchedWorkerEvents] = useState<
     ReadonlyMap<string, readonly AgentEvent[]>
+  >(() => new Map());
+  const [fetchedWorkerEventTimestamps, setFetchedWorkerEventTimestamps] = useState<
+    ReadonlyMap<string, readonly (string | undefined)[]>
   >(() => new Map());
 
   const draftStore = useMemo(
@@ -581,7 +589,15 @@ export function App({
         fetchDetail: (projId, id) => m8.getWorkItemDetail(projId, id),
         fetchSessionEvents: async sessionId => {
           const envelopes = await api.getSessionEvents(sessionId);
-          return envelopes.map(envelope => envelope.event);
+          const folded = foldSessionEnvelopes(envelopes);
+          if (taskDetailLatestReqRef.current.get(key) === requestId) {
+            setFetchedWorkerEventTimestamps(prev => {
+              const next = new Map(prev);
+              next.set(sessionId, folded.timestamps);
+              return next;
+            });
+          }
+          return folded.events;
         },
         updateDetailState: updater => setTaskDetailState(updater),
         onWorkItem: (projId, workItem, revision) => {
@@ -1530,17 +1546,25 @@ export function App({
         throw new Error("M8 API unavailable");
       }
       const projectId = selectedProjectId;
-      const result = await m8.landLine(projectId, taskId, { candidates });
-      const list = await m8.listWorkItems(projectId);
-      updateProjectM8State(projectId, state =>
-        applyWorkItemsSnapshot(state, list, { onlyWhenNotSyncing: true }),
-      );
-      void refreshTaskOutcomes(projectId);
-      if (rightPanel?.kind === "task") {
-        void loadTaskDetail(projectId, rightPanel.taskId, false);
+      const activeMerge: ActiveLineMerge = { taskIds: candidates.map(c => c.workItemId) };
+      setActiveLineMergeByProject(prev => ({ ...prev, [projectId]: activeMerge }));
+      try {
+        const result = await m8.landLine(projectId, taskId, { candidates });
+        const list = await m8.listWorkItems(projectId);
+        updateProjectM8State(projectId, state =>
+          applyWorkItemsSnapshot(state, list, { onlyWhenNotSyncing: true }),
+        );
+        void refreshTaskOutcomes(projectId);
+        if (rightPanel?.kind === "task") {
+          void loadTaskDetail(projectId, rightPanel.taskId, false);
+        }
+        setM8BoardRefreshTick(tick => tick + 1);
+        return result;
+      } finally {
+        setActiveLineMergeByProject(prev =>
+          prev[projectId] === activeMerge ? { ...prev, [projectId]: null } : prev,
+        );
       }
-      setM8BoardRefreshTick(tick => tick + 1);
-      return result;
     },
 
     async onTakeBackMerge(taskId) {
@@ -1754,9 +1778,16 @@ export function App({
     if (!workItem) return null;
 
     const liveEvents = workItem.sessionId ? workspace.timelines.get(workItem.sessionId) : undefined;
+    const liveTimestamps = workItem.sessionId
+      ? workspace.timelineTimestamps.get(workItem.sessionId)
+      : undefined;
     const initialEvents = workItem.sessionId ? fetchedWorkerEvents.get(workItem.sessionId) : undefined;
-    const workerEvents =
-      liveEvents && liveEvents.length > 0 ? liveEvents : (initialEvents ?? []);
+    const initialTimestamps = workItem.sessionId
+      ? fetchedWorkerEventTimestamps.get(workItem.sessionId)
+      : undefined;
+    const useLiveEvents = Boolean(liveEvents && liveEvents.length > 0);
+    const workerEvents = useLiveEvents ? liveEvents! : (initialEvents ?? []);
+    const workerEventTimestamps = useLiveEvents ? liveTimestamps : initialTimestamps;
 
     const detailKey = makeTaskDetailKey(workItem.projectId, workItem.id);
     return renderTaskPanelElement({
@@ -1767,6 +1798,7 @@ export function App({
       detailLoading: taskDetailState.loading,
       detailError: taskDetailState.error,
       workerEvents,
+      workerEventTimestamps,
       workItems: activeM8State?.workItems ?? [],
       conversationEntries: activeM8State?.entries ?? [],
       reviewLimit: reviewLimitText(activeM8State?.conversation?.coordinator, { brief: true }),
@@ -2114,6 +2146,7 @@ export function App({
           activeConvLoaded ? taskGroups.attentionCount + taskGroups.readyCount : undefined
         }
         taskGroups={taskGroups}
+        taskActivities={activeTaskActivities}
         conversationEntries={activeM8State?.entries ?? []}
         reviewLimit={reviewLimitText(activeM8State?.conversation?.coordinator, { brief: true })}
         selectedTaskId={rightPanel?.kind === "task" ? rightPanel.taskId : null}
@@ -2127,6 +2160,7 @@ export function App({
         addProjectError={addProjectState.error}
         onDismissAddProjectError={handleDismissAddProjectError}
         onSelectTask={taskId => handleOpenTask(taskId, "thread")}
+        onShowApproval={handleShowApproval}
         onOpenSettings={() => openAgentSettings(selectedProject ? "project" : "app")}
         connectionStatus={connectionStatus}
         isDemoMode={demoEnabled}
@@ -2371,6 +2405,9 @@ export function App({
                 decisionsTrayShowAll={decisionsTrayShowAll}
                 onDecisionsTrayShowAllChange={setDecisionsTrayShowAll}
                 unsavedCommitTaskIds={unsavedCommitTaskIds}
+                activeLineMerge={
+                  selectedProjectId ? (activeLineMergeByProject[selectedProjectId] ?? null) : null
+                }
                 cardCallbacks={cardCallbacks}
               />
             )}

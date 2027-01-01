@@ -153,7 +153,6 @@ export function PendingDecisionsTray({
   const [errorsByCardId, setErrorsByCardId] = useState<ReadonlyMap<string, string>>(new Map());
 
   const hasDecisions = tray.totalCount > 0 && tray.primary !== null;
-  const headingCount = tray.headingCount ?? tray.totalCount;
   if (!hasDecisions && !readyLines) {
     return null;
   }
@@ -233,7 +232,7 @@ export function PendingDecisionsTray({
     <section
       className="m8-decisions-tray"
       aria-label={hasDecisions
-        ? STRINGS.legibility.decisionsTray.heading(headingCount)
+        ? STRINGS.legibility.decisionsTray.heading(tray.totalCount)
         : STRINGS.waiting.readyLabel}
       data-disconnected={disconnected ? "true" : undefined}
       data-ready-only={hasDecisions ? undefined : "true"}
@@ -241,7 +240,7 @@ export function PendingDecisionsTray({
       {hasDecisions && <>
       <div className="m8-decisions-tray-bar">
         <span className="m8-decisions-tray-count">
-          {STRINGS.legibility.decisionsTray.heading(headingCount)}
+          {STRINGS.legibility.decisionsTray.heading(tray.totalCount)}
         </span>
         {tray.remainingCount > 0 && (
           <button
@@ -285,6 +284,7 @@ export function ConversationLiveBar({
   stopNotice = null,
   stopError = null,
   onStop,
+  onOpenTask,
   onDismissStopNotice,
 }: {
   liveBar: LiveBarViewModel;
@@ -292,16 +292,24 @@ export function ConversationLiveBar({
   stopNotice?: string | null;
   stopError?: string | null;
   onStop?: (turnId: string) => void;
+  onOpenTask?: (workItemId: string, tab?: "thread" | "diff" | "checks" | "land") => void;
   onDismissStopNotice?: () => void;
 }) {
   const showStopButton = Boolean(liveBar.canStop && liveBar.activeTurnId && onStop);
+  const runningTasks = liveBar.runningTasks ?? [];
+  const runningTasksOverflow = liveBar.runningTasksOverflow ?? 0;
+  const hasCoordinatorRow = Boolean(liveBar.activityText || showStopButton);
+  const hasRunningTasks = runningTasks.length > 0;
   const hasNotice = Boolean(stopNotice || stopError);
-  const hasLeftActivity = Boolean(liveBar.activityText || showStopButton);
+  const hasLeftActivity = Boolean(hasCoordinatorRow || hasRunningTasks);
   const hasAcceptanceRow = Boolean(liveBar.acceptanceCheck);
   const inlineAcceptanceInMainRow = hasAcceptanceRow && !hasLeftActivity;
   const hasMainRow = Boolean(hasLeftActivity || liveBar.countsText || inlineAcceptanceInMainRow);
   const isAnimated =
-    (liveBar.activityAnimated || hasAcceptanceRow) && !liveBar.disconnected;
+    (liveBar.activityAnimated ||
+      runningTasks.some(task => task.animated) ||
+      hasAcceptanceRow) &&
+    !liveBar.disconnected;
 
   if (!liveBar.visible && !hasNotice) {
     return null;
@@ -344,38 +352,116 @@ export function ConversationLiveBar({
         >
           {hasMainRow && (
             <div className="m8-live-bar-main">
-              <div className="m8-live-bar-left">
-                {liveBar.activityText && (
-                  <div className="m8-live-bar-activity">
-                    <span
-                      className={`m8-live-bar-dot ${
-                        liveBar.activityAnimated && !liveBar.disconnected ? "is-animated" : ""
-                      }`}
-                      data-disconnected={liveBar.disconnected ? "true" : undefined}
-                      aria-hidden="true"
-                    />
-                    <span className="m8-live-bar-activity-text">{liveBar.activityText}</span>
+              <div className="m8-live-bar-left-stack">
+                {hasCoordinatorRow && (
+                  <div className="m8-live-bar-left">
+                    {liveBar.activityText && (
+                      <div className="m8-live-bar-activity">
+                        <span
+                          className={`m8-live-bar-dot ${
+                            liveBar.activityAnimated && !liveBar.disconnected ? "is-animated" : ""
+                          }`}
+                          data-disconnected={liveBar.disconnected ? "true" : undefined}
+                          aria-hidden="true"
+                        />
+                        <span className="m8-live-bar-activity-text">{liveBar.activityText}</span>
+                      </div>
+                    )}
+                    {showStopButton && (
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-subtle m8-live-bar-stop-btn"
+                        data-action="stop-coordinator"
+                        data-turn-id={liveBar.activeTurnId ?? undefined}
+                        aria-disabled={stopping || undefined}
+                        // The click gives the focus to the composer. A second press must not take it back.
+                        onMouseDown={event => event.preventDefault()}
+                        onClick={() => {
+                          if (!stopping && liveBar.activeTurnId && onStop) {
+                            onStop(liveBar.activeTurnId);
+                          }
+                        }}
+                      >
+                        {stopping ? STRINGS.conversation.stopping : STRINGS.conversation.stop}
+                      </button>
+                    )}
                   </div>
                 )}
-                {showStopButton && (
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-subtle m8-live-bar-stop-btn"
-                    data-action="stop-coordinator"
-                    data-turn-id={liveBar.activeTurnId ?? undefined}
-                    aria-disabled={stopping || undefined}
-                    // The click gives the focus to the composer. A second press must not take it back.
-                    onMouseDown={event => event.preventDefault()}
-                    onClick={() => {
-                      if (!stopping && liveBar.activeTurnId && onStop) {
-                        onStop(liveBar.activeTurnId);
-                      }
-                    }}
+                {hasRunningTasks && (
+                  <div
+                    className="m8-live-bar-tasks"
+                    data-live-bar-tasks={runningTasks.length}
                   >
-                    {stopping ? STRINGS.conversation.stopping : STRINGS.conversation.stop}
-                  </button>
+                    {runningTasks.map(task => {
+                      const taskTitle = `${STRINGS.legibility.taskNumberTitle(task.taskNumber, task.title)} · ${task.summary}`;
+                      return (
+                        <button
+                          key={task.workItemId}
+                          type="button"
+                          className="m8-live-bar-task-btn"
+                          data-live-bar-task={task.workItemId}
+                          data-task-number={task.taskNumber}
+                          data-task-activity={task.activity ?? undefined}
+                          title={taskTitle}
+                          onClick={() => onOpenTask?.(task.workItemId, "thread")}
+                        >
+                          <span
+                            className={`m8-live-bar-dot ${
+                              task.animated && !liveBar.disconnected ? "is-animated" : ""
+                            }`}
+                            data-disconnected={liveBar.disconnected ? "true" : undefined}
+                            aria-hidden="true"
+                          />
+                          <span className="m8-live-bar-task-num">
+                            {STRINGS.legibility.shortNumber(task.taskNumber)}
+                          </span>
+                          <span className="m8-live-bar-task-activity">{task.activityLabel}</span>
+                          {task.changedFilesLabel && (
+                            <span
+                              className="m8-live-bar-task-files"
+                              data-changed-files={task.changedFiles ?? undefined}
+                            >
+                              <span className="m8-live-bar-task-sep" aria-hidden="true"> · </span>
+                              <span>{task.changedFilesLabel}</span>
+                            </span>
+                          )}
+                          {task.lastStepLabel && (
+                            <span
+                              className="m8-live-bar-task-last-step"
+                              data-last-step={task.lastStepKind ?? undefined}
+                            >
+                              <span className="m8-live-bar-task-sep" aria-hidden="true"> · </span>
+                              <span>{task.lastStepLabel}</span>
+                            </span>
+                          )}
+                          {task.elapsedLabel && (
+                            <span
+                              className="m8-live-bar-task-elapsed"
+                              title={task.elapsedTitle ?? undefined}
+                            >
+                              <span
+                                className="m8-live-bar-task-sep m8-live-bar-task-elapsed-sep"
+                                aria-hidden="true"
+                              >
+                                {" · "}
+                              </span>
+                              <span>{task.elapsedLabel}</span>
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                    {runningTasksOverflow > 0 && (
+                      <span
+                        className="m8-live-bar-task-more"
+                        data-live-bar-tasks-more={runningTasksOverflow}
+                      >
+                        {STRINGS.legibility.liveBarMoreTasks(runningTasksOverflow)}
+                      </span>
+                    )}
+                  </div>
                 )}
-                {inlineAcceptanceInMainRow && acceptanceNode}
+                {inlineAcceptanceInMainRow && <div className="m8-live-bar-left">{acceptanceNode}</div>}
               </div>
               {liveBar.countsText && (
                 <span className="m8-live-bar-counts">{liveBar.countsText}</span>

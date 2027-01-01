@@ -6,24 +6,28 @@ import type {
   LandRefusalDetails,
   PendingDecisionEntry,
   WorkItem,
+  WorkItemMessage,
   WorkItemWaitBlocker,
 } from "@ygg/protocol";
 import { getStrings, STRINGS, type StringsCatalog, type UiLocale } from "../i18n/strings.js";
 import { formatShortSha } from "./board.js";
 import { localizeDraftServerMessage } from "./board-draft.js";
 import { formatSendError, type ConnectionStatus } from "./reconnect.js";
-import { classifyEffectiveModeId } from "./viewModels.js";
+import { classifyEffectiveModeId, type TimelineItem } from "./viewModels.js";
 import {
   canRunHostCheckForWorkItem,
   getMatchingHostCheck,
   hasPassedHostCheck,
 } from "./m8-checks.js";
 import { formatDependencyWait } from "./merge-line.js";
+import { questionCardText } from "./task-confirmation.js";
 
 export type TaskSidebarGroupKey = "needs_you" | "working" | "up_next" | "ready" | "done" | "closed";
 
 export type TaskSidebarGroups = {
   needsYou: readonly WorkItem[];
+  /** Pending coordinator requests (questions/approvals) not already represented by a Needs-you Task. */
+  needsYouDecisions: readonly PendingDecisionEntry[];
   working: readonly WorkItem[];
   upNext: readonly WorkItem[];
   ready: readonly WorkItem[];
@@ -514,36 +518,94 @@ export type PendingDiscardConfirmation = {
   workItemId: string;
   taskNumber: number;
   taskTitle: string;
-  branch?: string;
+  /** Numbers of live Tasks that build on this Task (directly or further up), sorted ascending. */
+  dependentTaskNumbers: readonly number[];
 };
+
+const DISCARD_DEPENDENT_TERMINAL_STATES = new Set<WorkItem["state"]>([
+  "landed",
+  "cancelled",
+  "discarded",
+]);
+
+/**
+ * Finds all live Tasks (not landed, cancelled, or discarded) that build on `targetWorkItemId`
+ * directly or transitively further up via `buildsOn`, `dependsOn`, or `wait.dependency`.
+ * Returns their unique Task numbers in ascending order.
+ */
+export function findDependentTasksBuildingOn(
+  targetWorkItemId: string,
+  workItems: readonly WorkItem[] = [],
+): readonly number[] {
+  if (!targetWorkItemId || workItems.length === 0) return [];
+  const live = workItems.filter(
+    item => item.id !== targetWorkItemId && !DISCARD_DEPENDENT_TERMINAL_STATES.has(item.state),
+  );
+  if (live.length === 0) return [];
+
+  const affectedIds = new Set<string>([targetWorkItemId]);
+  const dependentNumbers: number[] = [];
+  const seenNumbers = new Set<number>();
+
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const item of live) {
+      if (affectedIds.has(item.id)) continue;
+      const buildsDirectlyOn =
+        (item.buildsOn !== undefined && affectedIds.has(item.buildsOn.workItemId)) ||
+        (item.state === "waiting" &&
+          item.wait.reason === "dependency" &&
+          item.wait.dependency !== undefined &&
+          affectedIds.has(item.wait.dependency.workItemId)) ||
+        item.dependsOn.some(depId => affectedIds.has(depId));
+      if (!buildsDirectlyOn) continue;
+      affectedIds.add(item.id);
+      if (!seenNumbers.has(item.number)) {
+        seenNumbers.add(item.number);
+        dependentNumbers.push(item.number);
+      }
+      grew = true;
+    }
+  }
+
+  dependentNumbers.sort((a, b) => a - b);
+  return dependentNumbers;
+}
 
 /**
  * Builds a discard confirmation descriptor when the Task is currently discardable.
  */
 export function createDiscardConfirmation(
   item: WorkItem,
+  workItems: readonly WorkItem[] = [],
 ): PendingDiscardConfirmation | null {
   if (!getWorkItemActions(item).canDiscard) return null;
   return {
     workItemId: item.id,
     taskNumber: item.number,
     taskTitle: item.title,
-    ...(item.branch ? { branch: item.branch } : {}),
+    dependentTaskNumbers: findDependentTasksBuildingOn(item.id, workItems),
   };
 }
 
 /**
  * Keeps a pending discard confirmation visible only while it targets the current Task
- * and that Task can still be discarded.
+ * and that Task can still be discarded, recomputing dependent live Tasks when `workItems` is supplied.
  */
 export function resolveVisibleDiscardConfirmation(
   pending: PendingDiscardConfirmation | null,
   item: WorkItem | null | undefined,
+  workItems?: readonly WorkItem[],
 ): PendingDiscardConfirmation | null {
   if (!pending || !item) return null;
   if (pending.workItemId !== item.id) return null;
   if (!getWorkItemActions(item).canDiscard) return null;
-  return pending;
+  if (!workItems) return pending;
+  return {
+    ...pending,
+    dependentTaskNumbers: findDependentTasksBuildingOn(item.id, workItems),
+  };
 }
 
 export function getTaskContinueMessage(locale?: UiLocale): string {
@@ -816,6 +878,30 @@ export function summarizeNeedsYou(
 }
 
 /**
+ * Formats the second-line summary for a coordinator decision entry under Sidebar -> Needs you:
+ * "Needs approval" / "需要审批" for approvals, or the collapsed question text for questions.
+ */
+export function formatSidebarDecisionSummary(
+  entry: PendingDecisionEntry,
+  localeOrStrings?: UiLocale | StringsCatalog,
+): string {
+  const strings =
+    typeof localeOrStrings === "string"
+      ? getStrings(localeOrStrings)
+      : (localeOrStrings ?? STRINGS);
+  if (entry.card.kind === "approval") {
+    return strings.legibility.states.needsApproval;
+  }
+  const text = questionCardText(entry.card, strings)
+    .replace(/\*\*(.+?)\*\*/gu, "$1")
+    .replace(/__(.+?)__/gu, "$1")
+    .replace(/`([^`]+)`/gu, "$1")
+    .replace(/\s+/gu, " ")
+    .trim();
+  return text || strings.legibility.states.needsReply;
+}
+
+/**
  * Groups and orders WorkItems for the sidebar task list.
  */
 export function groupWorkItemsForSidebar(
@@ -863,6 +949,7 @@ export function groupWorkItemsForSidebar(
 
   return {
     needsYou,
+    needsYouDecisions: needsYouSummary.extraDecisions,
     working,
     upNext,
     ready,
@@ -1122,15 +1209,16 @@ export function getWorkItemActions(item: WorkItem): WorkItemActionState {
 }
 
 /**
- * Filters raw worker session events for Task Thread rendering:
+ * Filters raw worker session events (and their aligned envelope timestamps) for Task Thread rendering:
  * omits duplicate `user_message` events (already shown via durable WorkItemMessages)
  * and omits `approval_request` / `approval_resolved` events whose `requestId` already
  * appears as a unified M8 approval card on the Task.
  */
-export function filterWorkerSessionEventsForTaskThread(
+export function filterWorkerSessionEventsWithTimestamps(
   events: readonly AgentEvent[],
+  timestamps: readonly (string | undefined)[] | undefined,
   taskCards: readonly ConversationCardEntry[],
-): readonly AgentEvent[] {
+): { events: readonly AgentEvent[]; timestamps: readonly (string | undefined)[] } {
   const cardRequestIds = new Set<string>();
   for (const entry of taskCards) {
     if (entry.card.kind === "approval") {
@@ -1138,16 +1226,118 @@ export function filterWorkerSessionEventsForTaskThread(
     }
   }
 
-  return events.filter(event => {
-    if (event.kind === "user_message") return false;
+  const keptEvents: AgentEvent[] = [];
+  const keptTimestamps: (string | undefined)[] = [];
+  for (let i = 0; i < events.length; i += 1) {
+    const event = events[i]!;
+    if (event.kind === "user_message") continue;
     if (
       (event.kind === "approval_request" || event.kind === "approval_resolved") &&
       cardRequestIds.has(event.requestId)
     ) {
-      return false;
+      continue;
     }
-    return true;
+    keptEvents.push(event);
+    keptTimestamps.push(timestamps?.[i]);
+  }
+  return { events: keptEvents, timestamps: keptTimestamps };
+}
+
+export function filterWorkerSessionEventsForTaskThread(
+  events: readonly AgentEvent[],
+  taskCards: readonly ConversationCardEntry[],
+): readonly AgentEvent[] {
+  return filterWorkerSessionEventsWithTimestamps(events, undefined, taskCards).events;
+}
+
+export type TaskThreadEntry =
+  | { kind: "message"; key: string; message: WorkItemMessage }
+  | { kind: "card"; key: string; entry: ConversationCardEntry }
+  | { kind: "worker"; key: string; item: TimelineItem };
+
+function parseTimeOrNull(iso: string | undefined): number | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Merges durable Task messages, Task cards, and worker timeline items in chronological order.
+ * Messages still waiting for delivery (`delivery === "queued"`) always stand last so a message
+ * sent to a running or Ready Task is immediately visible at the bottom with its queued badge.
+ */
+export function mergeTaskThreadEntries(params: {
+  messages: readonly WorkItemMessage[];
+  cards: readonly ConversationCardEntry[];
+  workerItems: readonly TimelineItem[];
+  fallbackWorkerStartIso?: string;
+}): readonly TaskThreadEntry[] {
+  const { messages, cards, workerItems, fallbackWorkerStartIso } = params;
+
+  type TimedCandidate = {
+    entry: TaskThreadEntry;
+    timeMs: number;
+    priority: number; // 0 = message, 1 = card, 2 = worker (so a message at T precedes worker steps at T)
+    order: number;
+  };
+
+  const timed: TimedCandidate[] = [];
+  const queuedMessages: Array<{ message: WorkItemMessage; timeMs: number; order: number }> = [];
+
+  messages.forEach((message, index) => {
+    const timeMs = parseTimeOrNull(message.createdAt) ?? Number.MAX_SAFE_INTEGER;
+    if (message.delivery === "queued") {
+      queuedMessages.push({ message, timeMs, order: index });
+    } else {
+      timed.push({
+        entry: { kind: "message", key: `msg-${message.id}`, message },
+        timeMs,
+        priority: 0,
+        order: index,
+      });
+    }
   });
+
+  cards.forEach((cardEntry, index) => {
+    const timeMs = parseTimeOrNull(cardEntry.createdAt) ?? 0;
+    timed.push({
+      entry: { kind: "card", key: `card-${cardEntry.id}`, entry: cardEntry },
+      timeMs,
+      priority: 1,
+      order: index,
+    });
+  });
+
+  let lastWorkerTimeMs = parseTimeOrNull(fallbackWorkerStartIso) ?? 0;
+  workerItems.forEach((item, index) => {
+    const parsed = parseTimeOrNull(item.ts);
+    const timeMs = parsed ?? lastWorkerTimeMs;
+    if (parsed !== null) {
+      lastWorkerTimeMs = parsed;
+    }
+    timed.push({
+      entry: { kind: "worker", key: `worker-${item.key}`, item },
+      timeMs,
+      priority: 2,
+      order: index,
+    });
+  });
+
+  timed.sort(
+    (a, b) => a.timeMs - b.timeMs || a.priority - b.priority || a.order - b.order,
+  );
+  queuedMessages.sort((a, b) => a.timeMs - b.timeMs || a.order - b.order);
+
+  return [
+    ...timed.map(candidate => candidate.entry),
+    ...queuedMessages.map(
+      ({ message }): TaskThreadEntry => ({
+        kind: "message",
+        key: `msg-${message.id}`,
+        message,
+      }),
+    ),
+  ];
 }
 
 /**

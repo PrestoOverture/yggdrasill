@@ -458,6 +458,18 @@ function renderUserPlainText(text: string): ReactNode {
 }
 
 /**
+ * Renders literal text with inline `code` spans styled as code (and raw HTML safely escaped).
+ */
+export const InlineCodeText = memo(function InlineCodeText({ text: rawText }: { text: string }) {
+  const text = useMemo(() => stripControlCodes(rawText), [rawText]);
+  const inlineNodes = useMemo(() => parseUserInlineNodes(text), [text]);
+  if (!inlineNodes) {
+    return <>{text}</>;
+  }
+  return <>{renderInlineNodes(inlineNodes, false, false)}</>;
+});
+
+/**
  * Renders person-authored messages safely: ordinary prose stays literal (preserving
  * Shift+Enter newlines and escaping HTML), while inline `code` spans and triple-backtick
  * fenced blocks render with the same code styling as agent messages.

@@ -9,12 +9,12 @@
 
 ## 2. Gemini: web
 
-- [ ] 2.1 Discard says which Tasks build on this one and that the coordinator will propose what happens to them; no branch id and no "worktree" in the text
-- [ ] 2.2 Messages to a Task stand in the Thread in order of time, so that what was just sent is the newest entry; once there are messages, the brief is headed as the first brief
-- [ ] 2.3 While a line is being merged: "Merging in order, 3 of 5" instead of reasons why it can't; the open list's first button closes it and reads so
-- [ ] 2.4 Escape closes Settings also when nothing in it has the focus
-- [ ] 2.5 Sidebar: the coordinator's own questions and approvals have an entry under Needs you, so the count equals what is listed; inline code in a review's summary; the panel's head of a Task on top of another says so instead of "→ main"
-- [ ] 2.6 Demo and web tests; Success Condition 4; web checks green
+- [x] 2.1 Discard says which Tasks build on this one and that the coordinator will propose what happens to them; no branch id and no "worktree" in the text
+- [x] 2.2 Messages to a Task stand in the Thread in order of time, so that what was just sent is the newest entry; once there are messages, the brief is headed as the first brief
+- [x] 2.3 While a line is being merged: "Merging in order, 3 of 5" instead of reasons why it can't; the open list's first button closes it and reads so
+- [x] 2.4 Escape closes Settings also when nothing in it has the focus
+- [x] 2.5 Sidebar: the coordinator's own questions and approvals have an entry under Needs you, so the count equals what is listed; inline code in a review's summary; the panel's head of a Task on top of another says so instead of "→ main"
+- [x] 2.6 Demo and web tests; Success Condition 4; web checks green
 
 ## 3. Claude: review and acceptance
 

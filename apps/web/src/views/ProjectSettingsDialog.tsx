@@ -24,6 +24,7 @@ import type {
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import {
+  attachSettingsEscapeListener,
   evaluateSettingsCloseAttempt,
   type AgentsSettingsScope,
   type SettingsCloseTrigger,
@@ -284,6 +285,25 @@ export function ProjectSettingsDialog({
     }
   }, [hasUnsavedChanges, initialConfirmDiscard]);
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  // Move focus into the dialog on open without preempting App's opener capture,
+  // while still allowing Escape to close Settings even when nothing inside has focus.
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const dialog = dialogRef.current;
+      if (!dialog || typeof document === "undefined") return;
+      if (!dialog.contains(document.activeElement)) {
+        dialog.focus({ preventScroll: true });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const requestClose = useCallback(
     (trigger: SettingsCloseTrigger, eventDefaultPrevented = false) => {
       const decision = evaluateSettingsCloseAttempt({
@@ -294,21 +314,20 @@ export function ProjectSettingsDialog({
       });
       if (decision.action === "close") {
         onClose();
-        return;
+        return true;
       }
       setConfirmDiscardOpen(decision.confirmDiscardOpen);
+      return !(trigger === "escape" && eventDefaultPrevented);
     },
     [confirmDiscardOpen, hasUnsavedChanges, onClose],
   );
 
   useEffect(() => {
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        requestClose("escape", event.defaultPrevented);
-      }
-    }
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    return attachSettingsEscapeListener({
+      doc: typeof document !== "undefined" ? document : null,
+      win: typeof window !== "undefined" ? window : null,
+      onEscape: eventDefaultPrevented => requestClose("escape", eventDefaultPrevented),
+    });
   }, [requestClose]);
 
   const workItemSessionIds = useMemo(
@@ -441,10 +460,12 @@ export function ProjectSettingsDialog({
       }}
     >
       <div
+        ref={dialogRef}
         className="modal modal-wide m8-settings-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="m8-settings-title"
+        tabIndex={-1}
       >
         <div className="modal-header">
           <div className="m8-settings-header-title">

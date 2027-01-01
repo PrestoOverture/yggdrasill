@@ -79,15 +79,18 @@ export function MergeLineTriggerButton({
   const strings = getStrings(locale);
   const label = busy
     ? strings.chain.mergeLineBusy
-    : formatMergeLineButtonLabel(mergeLine, strings);
+    : open
+      ? strings.chain.mergeLineClose
+      : formatMergeLineButtonLabel(mergeLine, strings);
   const sizeClass = size === "xs" ? "btn-xs" : size === "sm" ? "btn-sm" : "";
-  const variantClass = variant === "primary" ? "btn-primary" : "btn-subtle";
+  const effectiveVariant = open && !busy ? "subtle" : variant;
+  const variantClass = effectiveVariant === "primary" ? "btn-primary" : "btn-subtle";
   return (
     <button
       type="button"
       className={`btn ${sizeClass} ${variantClass} m8-merge-line-btn ${open ? "is-open" : ""}`}
       data-action="open-merge-line"
-      data-merge-prominence={variant === "primary" ? "primary" : "quiet"}
+      data-merge-prominence={effectiveVariant === "primary" ? "primary" : "quiet"}
       aria-expanded={open}
       disabled={disabled || busy}
       title={title}

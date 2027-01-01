@@ -4548,12 +4548,16 @@ function buildRichDemoDiff(): string {
 
   let nextSeq = 1;
   const sessionEvents = new Map<string, EventEnvelope[]>();
-  function seedWorkerEvent(sessionId: string, event: AgentEvent) {
+  function seedWorkerEvent(
+    sessionId: string,
+    event: AgentEvent,
+    ts = "2026-12-03T09:02:00.000Z",
+  ) {
     const list = sessionEvents.get(sessionId) ?? [];
     list.push({
       seq: nextSeq++,
       sessionId,
-      ts: "2026-12-03T09:02:00.000Z",
+      ts,
       event,
     });
     sessionEvents.set(sessionId, list);
@@ -4776,9 +4780,11 @@ function buildRichDemoDiff(): string {
     const recordsItems = workItemsByProject.get("records") ?? [];
     const runningTask = recordsItems.find(item => item.id === "task-2");
     if (runningTask) {
-      // Keep updatedAt at or below the fixture max (demoNow - 120s) so resolveDemoClockMs
+      // Created earlier while waiting, started working 2m 40s ago (`workStartedAt`),
+      // keeping updatedAt at or below fixture max (demoNow - 120s) so resolveDemoClockMs
       // stays aligned with demoNow (elapsed = 2m 40s, lastStep = 40s ago, coordinator = 1m 12s).
-      runningTask.createdAt = new Date(demoNow - 160_000).toISOString();
+      runningTask.createdAt = new Date(demoNow - 600_000).toISOString();
+      runningTask.workStartedAt = new Date(demoNow - 160_000).toISOString();
       runningTask.updatedAt = new Date(demoNow - 120_000).toISOString();
       runningTask.lastActivityAt = new Date(demoNow - 120_000).toISOString();
       runningTask.brief = [
@@ -4790,53 +4796,101 @@ function buildRichDemoDiff(): string {
         "- Verify existing lookup and help formatting tests stay green without changing public IDs.",
       ].join("\n");
 
-      seedWorkerEvent("worker-2", {
-        kind: "agent_message",
-        messageId: "w2-m1",
-        text: "Reading existing help text and shortcut bindings across `src/help.ts` and `src/lookup.ts`.",
-        final: true,
-      });
-      seedWorkerEvent("worker-2", {
-        kind: "tool_call",
-        toolCallId: "w2-tc1",
-        title: "read src/help.ts",
-        toolKind: "read",
-        status: "completed",
-      });
-      seedWorkerEvent("worker-2", {
-        kind: "tool_call",
-        toolCallId: "w2-tc2",
-        title: "edit src/help.ts",
-        toolKind: "edit",
-        status: "completed",
-      });
-      seedWorkerEvent("worker-2", {
-        kind: "agent_message",
-        messageId: "w2-m2",
-        text: "Updated the CLI usage block and added `/` and `Esc` shortcut hints.",
-        final: true,
-      });
-      seedWorkerEvent("worker-2", {
-        kind: "tool_call",
-        toolCallId: "w2-tc3",
-        title: "edit src/shortcuts.ts",
-        toolKind: "edit",
-        status: "completed",
-      });
-      seedWorkerEvent("worker-2", {
-        kind: "tool_call",
-        toolCallId: "w2-tc4",
-        title: "bun test test/help.test.ts",
-        toolKind: "execute",
-        status: "completed",
-        output: "12 pass, 0 fail",
-      });
-      seedWorkerEvent("worker-2", {
-        kind: "agent_message",
-        messageId: "w2-m3",
-        text: "Checking the empty-state copy in `src/empty-state.ts` before updating the remaining help docs.",
-        final: false,
-      });
+      seedWorkerEvent(
+        "worker-2",
+        {
+          kind: "agent_message",
+          messageId: "w2-m1",
+          text: "Reading existing help text and shortcut bindings across `src/help.ts` and `src/lookup.ts`.",
+          final: true,
+        },
+        new Date(demoNow - 155_000).toISOString(),
+      );
+      seedWorkerEvent(
+        "worker-2",
+        {
+          kind: "tool_call",
+          toolCallId: "w2-tc1",
+          title: "read src/help.ts",
+          toolKind: "read",
+          status: "completed",
+        },
+        new Date(demoNow - 140_000).toISOString(),
+      );
+      seedWorkerEvent(
+        "worker-2",
+        {
+          kind: "tool_call",
+          toolCallId: "w2-tc2",
+          title: "edit src/help.ts",
+          toolKind: "edit",
+          status: "completed",
+        },
+        new Date(demoNow - 125_000).toISOString(),
+      );
+      seedWorkerEvent(
+        "worker-2",
+        {
+          kind: "agent_message",
+          messageId: "w2-m2",
+          text: "Updated the CLI usage block and added `/` and `Esc` shortcut hints.",
+          final: true,
+        },
+        new Date(demoNow - 110_000).toISOString(),
+      );
+      seedWorkerEvent(
+        "worker-2",
+        {
+          kind: "tool_call",
+          toolCallId: "w2-tc3",
+          title: "edit src/shortcuts.ts",
+          toolKind: "edit",
+          status: "completed",
+        },
+        new Date(demoNow - 75_000).toISOString(),
+      );
+      seedWorkerEvent(
+        "worker-2",
+        {
+          kind: "tool_call",
+          toolCallId: "w2-tc4",
+          title: "bun test test/help.test.ts",
+          toolKind: "execute",
+          status: "completed",
+          output: "12 pass, 0 fail",
+        },
+        new Date(demoNow - 55_000).toISOString(),
+      );
+      seedWorkerEvent(
+        "worker-2",
+        {
+          kind: "agent_message",
+          messageId: "w2-m3",
+          text: "Checking the empty-state copy in `src/empty-state.ts` before updating the remaining help docs.",
+          final: false,
+        },
+        new Date(demoNow - 40_000).toISOString(),
+      );
+
+      // Follow-up messages in chronological order: one delivered mid-run, one queued at the end.
+      taskMessagesByTaskId.set("task-2", [
+        workItemMessageSchema.parse({
+          id: "wm-see-work-1",
+          workItemId: "task-2",
+          source: "user",
+          text: "Also include `?` for opening the shortcut sheet in `src/shortcuts.ts`.",
+          createdAt: new Date(demoNow - 90_000).toISOString(),
+          delivery: "delivered",
+        }),
+        workItemMessageSchema.parse({
+          id: "wm-see-work-2",
+          workItemId: "task-2",
+          source: "user",
+          text: "Keep the empty-state hint to one short line.",
+          createdAt: new Date(demoNow - 15_000).toISOString(),
+          delivery: "queued",
+        }),
+      ]);
 
       const makeSeeWorkDiffFile = (path: string, lines: readonly string[]) =>
         [
@@ -4879,6 +4933,20 @@ function buildRichDemoDiff(): string {
     const handledTask = recordsItems.find(item => item.id === "task-10");
     if (handledTask) {
       handledTask.coordinatorHandles = true;
+    }
+
+    // Running stacked Task #32: created earlier, started working 1m 12s ago, stacked on #1.
+    const task32 = recordsItems.find(item => item.id === "task-32");
+    if (task32 && task32.state === "working") {
+      task32.createdAt = new Date(demoNow - 480_000).toISOString();
+      task32.workStartedAt = new Date(demoNow - 72_000).toISOString();
+      task32.buildsOn = { workItemId: "task-1", taskNumber: 1, candidateSha: SHA_1 };
+      task32.mergeFirst = 1;
+    }
+
+    const landingTask = recordsItems.find(item => item.id === "task-7");
+    if (landingTask && landingTask.state === "landing") {
+      landingTask.workStartedAt = new Date(demoNow - 40_000).toISOString();
     }
 
     // Structured dependency wait on #5 and clean approval wait on #34 so ZH sidebar has no English wait.detail.
@@ -5353,7 +5421,7 @@ function buildRichDemoDiff(): string {
       checks: chainChecks(SHA_23, c3ReadyAt, isConfirm),
       reviewVerdict: {
         outcome: "approved",
-        summary: "Builds cleanly on #2's parser tokens.",
+        summary: "Builds cleanly on `#2`'s `parseQuery` tokens and `QueryToken` types.",
         mergeNote: DEMO_CHAIN_NOTES.c3.en,
       },
     });
@@ -5429,7 +5497,7 @@ function buildRichDemoDiff(): string {
       checks: chainChecks(SHA_24, c4ReadyAt),
       reviewVerdict: {
         outcome: "approved",
-        summary: "Adds tag filtering with focused unit coverage.",
+        summary: "Adds `tag:` filtering via `filterByQuery` with focused unit coverage.",
         mergeNote: DEMO_CHAIN_NOTES.c4.en,
       },
     });
@@ -7517,6 +7585,7 @@ function buildRichDemoDiff(): string {
       }
 
       const now = nextDemoTimestamp(projectId);
+      const originalCandidates = top.mergeLine?.enabled ? top.mergeLine.candidates : parsed.candidates;
       const merged: { workItemId: string; taskNumber: number; candidateSha: string }[] = [];
       let stopped:
         | {
@@ -7580,6 +7649,33 @@ function buildRichDemoDiff(): string {
           };
           break;
         }
+
+        const landingRev = nextRev(projectId);
+        updateWorkItem(
+          workItemSchema.parse({
+            ...live,
+            state: "landing",
+            updatedAt: now,
+          }),
+          landingRev,
+        );
+        const currentTop = getProjectWorkItems(projectId).find(item => item.id === taskId);
+        if (currentTop && currentTop.state === "ready" && currentTop.id !== live.id) {
+          updateWorkItem(
+            workItemSchema.parse({
+              ...currentTop,
+              mergeLine: {
+                enabled: false,
+                taskNumber: live.number,
+                code: "busy",
+                reason: `Task #${live.number} is busy.`,
+              },
+              updatedAt: now,
+            }),
+            nextRev(projectId),
+          );
+        }
+        await new Promise(resolve => setTimeout(resolve, 60));
 
         const rev = nextRev(projectId);
         const {
@@ -7650,10 +7746,7 @@ function buildRichDemoDiff(): string {
       const latestTop = getProjectWorkItems(projectId).find(item => item.id === taskId);
       if (latestTop && latestTop.state === "ready") {
         const mergedIds = new Set(merged.map(m => m.workItemId));
-        const remaining =
-          latestTop.mergeLine?.enabled
-            ? latestTop.mergeLine.candidates.filter(c => !mergedIds.has(c.workItemId))
-            : [];
+        const remaining = originalCandidates.filter(c => !mergedIds.has(c.workItemId));
         const { mergeLine: _oldMl, ...topRest } = latestTop;
         updateWorkItem(
           workItemSchema.parse({
@@ -8630,6 +8723,13 @@ function buildRichDemoDiff(): string {
         activity: "thinking",
         changedFiles: 12,
         lastStep: { kind: "edit", at: silentAtIso },
+      });
+      onMessage({
+        type: "m8_task_activity",
+        projectId: "records",
+        workItemId: "task-32",
+        activity: "edit",
+        changedFiles: 7,
       });
 
       const growthFiles = [

@@ -14,7 +14,7 @@ import { ConfirmChangedCoordinator, useCoordinatorConfirm } from "./ConfirmChang
 import type { ConversationCardEntry, TaskOutcome, WorkItem, WorkItemDetailResponse } from "@ygg/protocol";
 import { wasForceLanded } from "../state/m8-acceptance.js";
 import { MergeFallbackLine, WaitingMergeLine, type TakeBackMergeFn } from "./PendingMerge.js";
-import { formatTaskRebuildingDetail } from "../state/m8-tasks.js";
+import { findDependentTasksBuildingOn, formatTaskRebuildingDetail } from "../state/m8-tasks.js";
 import { canEditCommitMessage, resolveReadyCommitSubject } from "../state/commit-message.js";
 import type { LandLineFn } from "../state/merge-line.js";
 import { resolveReadyCardMergeNote } from "../state/merge-note.js";
@@ -796,7 +796,11 @@ export function ConversationCardView({
                   aria-label={STRINGS.task.discardConfirmTitle(card.taskNumber)}
                 >
                   <strong>{STRINGS.task.discardConfirmTitle(card.taskNumber)}</strong>
-                  <p>{STRINGS.task.discardConfirmBody(liveWorkItem?.branch)}</p>
+                  <p>
+                    {STRINGS.task.discardConfirmBody(
+                      findDependentTasksBuildingOn(card.workItemId, [...workItemsById.values()]),
+                    )}
+                  </p>
                   <div className="m8-card-actions">
                     <button
                       type="button"
@@ -864,7 +868,11 @@ export function ConversationCardView({
                   aria-label={STRINGS.task.discardConfirmTitle(card.taskNumber)}
                 >
                   <strong>{STRINGS.task.discardConfirmTitle(card.taskNumber)}</strong>
-                  <p>{STRINGS.task.discardConfirmBody(liveWorkItem?.branch)}</p>
+                  <p>
+                    {STRINGS.task.discardConfirmBody(
+                      findDependentTasksBuildingOn(card.workItemId, [...workItemsById.values()]),
+                    )}
+                  </p>
                   <div className="m8-card-actions">
                     <button
                       type="button"
