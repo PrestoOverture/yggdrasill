@@ -48,6 +48,7 @@ export async function finishTaskWorktree(project: Project, item: WorkItem, repai
   const diffStat = await finishWorkerWorktree(project.path, item.id, item.title,
     { base: baseSha, subject: workerSubject(item), merging: merge === "open" });
   await verifyTaskBase(project, { ...item, baseSha });
+  if (repair?.mergeBase) await git(tree.path, "config", "--local", `branch.${item.branch}.ygg-base`, baseSha);
   const tipSha = await gitLine(project.path, "rev-parse", "--verify", taskRef(item));
   await gitLine(project.path, "update-ref", `refs/yggdrasill/tasks/${item.id}`, tipSha);
   return { baseSha, diffStat, tipSha };

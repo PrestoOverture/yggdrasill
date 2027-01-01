@@ -815,6 +815,15 @@ const connection = new AgentApp()
         await message("Worker edited both files");
         return { stopReason: "end_turn" };
       }
+      if (prompt.text.startsWith("Merge conflicts with the work of Task #")) {
+        // Resolves a conflict with the Task below in one turn by keeping both sides.
+        for (const [, file] of prompt.text.matchAll(/^"([a-z]+\.txt)"$/gm)) {
+          const both = await readFile(file, "utf8");
+          await writeFile(file, both.replace(/^(?:<<<<<<<|=======|>>>>>>>).*\n/gm, ""));
+        }
+        await message("Worker resolved the conflict with the Task below");
+        return { stopReason: "end_turn" };
+      }
       if (prompt.text.startsWith("Merge conflicts with ")) {
         await message("Worker received the conflict guidance but left the markers in place");
         return { stopReason: "end_turn" };
@@ -828,6 +837,8 @@ const connection = new AgentApp()
         return { stopReason: "end_turn" };
       }
       const fileTask = /^(file|gate):([a-z]+\.txt)$/.exec(brief ?? "");
+      // A brief or a follow-up that changes one file: edit:name:word, remove:name or replace:old:new.
+      const change = /^(gate-)?(edit|remove|replace):([a-z]+\.txt)(?::([a-z]+(?:\.txt)?))?$/.exec(brief ?? prompt.text);
       if (brief?.startsWith("inspect diff ")) {
         const workItemId = brief.slice("inspect diff ".length);
         await withMcp(async mcp => {
@@ -848,6 +859,19 @@ const connection = new AgentApp()
         await writeFile("existing.test.ts", 'test("existing", () => expect(true).toBe(false));\n');
       } else if (brief === "large review patch") {
         await writeFile("large.txt", "±".repeat(50_000) + "\nend of candidate\n");
+      } else if (change) {
+        const [, gated, verb, file, value] = change;
+        if (gated) {
+          await message("Waiting for fixture release");
+          const marker = `${process.env.FAKE_M8_CHECKOUT}.release`;
+          while (!(await Bun.file(marker).exists())) await Bun.sleep(10);
+        }
+        if (verb === "edit") await writeFile(file, `${value}\n`);
+        else {
+          await rm(file);
+          if (verb === "replace") await writeFile(value, `worker file: ${value}\n`);
+        }
+        await message(`Worker changed ${file}`);
       } else if (fileTask) {
         if (fileTask[1] === "gate") {
           await message("Waiting for fixture release");

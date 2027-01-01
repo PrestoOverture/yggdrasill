@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Integration candidate
-The server SHALL merge the worker's commit into the current branch tip, or into the candidate the Task builds on, in a fresh detached worktree and make the result one commit with that as its only parent. It keeps the worker's branch unchanged, compares the candidate to the tested target and retains candidate and worker commits for History. A candidate built before this rule lands as it was checked.
+The server SHALL merge the worker's commit into the current branch tip, or into the candidate the Task builds on, in a fresh detached worktree and make the result one commit with that as its only parent. Building keeps the worker's branch unchanged, except where it moves a Task onto changed work below. It compares the candidate to the tested target and retains candidate and worker commits for History. A candidate built before this rule lands as it was checked.
 
 #### Scenario: Concurrent work
 - **WHEN** another Task has already advanced the target

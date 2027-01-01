@@ -1,8 +1,10 @@
+import { rename, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { Project, WorkItem } from "@ygg/protocol";
 import { git, gitLine } from "../board/git.js";
 import { boardFile, optionalTip } from "../board/ref.js";
 import {
-  commitPendingChanges, listWorktrees, mutateWorktrees, requireManagedWorktree, waitForLocks, WorktreeError, worktreeStatus,
+  commitPendingChanges, findTaskWorktree, listWorktrees, mutateWorktrees, requireManagedWorktree, waitForLocks, WorktreeError, worktreeStatus,
 } from "../orchestration/worktrees.js";
 import { workerSubject } from "./commit-messages.js";
 
@@ -17,6 +19,8 @@ import { workerSubject } from "./commit-messages.js";
 
 export type ConflictRepair = {
   targetSha: string;
+  /** A replacement prerequisite must use the worker's recorded base in both checkouts. */
+  mergeBase?: string;
   /** Saved while the checkout is clean, right before Git changes it. Files found without a MERGE_HEAD are then Git's. */
   started?: true;
 };
@@ -66,6 +70,75 @@ async function undoPartialMerge(path: string, item: WorkItem) {
   await git(path, ...gitOptions, "reset", "--hard", "HEAD");
 }
 
+/** Takes out a conflict merge the worker never received, because its target was replaced in the meantime. */
+export function abandonWorkerMerge(project: Project, item: WorkItem, repair: ConflictRepair): Promise<void> {
+  return mutateWorktrees(project.path, async () => {
+    if (!repair.started) return;
+    const { path } = await findTaskWorktree(project.path, item.id, item.branch);
+    await waitForWorkerGit(path, item);
+    await undoPartialMerge(path, item);
+    // A merge without changes leaves a clean status and still has to be closed.
+    if (await mergeHead(path)) await git(path, ...gitOptions, "reset", "--hard", "HEAD");
+  }, true);
+}
+
+export type WorkerMove = { baseSha: string; tipSha: string; unchanged: boolean };
+
+/** A clean transplant has one parent, the new base. Keep the old worker history off the new line.
+ * Journal the two possible branch tips before touching files so restart can finish either side of the ref update. */
+export function moveWorker(project: Project, item: WorkItem, operation: WorkerMove | {
+  baseSha: string; tree: string; unchanged: boolean; save: (move: WorkerMove) => void;
+}) {
+  return mutateWorktrees(project.path, async () => {
+    const { path } = await findTaskWorktree(project.path, item.id, item.branch);
+    await waitForWorkerGit(path, item);
+    const old = item.tipSha!;
+    const head = await gitLine(path, "rev-parse", "HEAD");
+    if (await mergeHead(path) || (head !== old && (!("tipSha" in operation) || head !== operation.tipSha))) {
+      throw new WorkerCheckoutError("The worker branch changed during a move. Check the Task worktree before restarting.");
+    }
+    const { baseSha, unchanged } = operation;
+    let move: WorkerMove;
+    if ("tree" in operation) {
+      if (await worktreeStatus(path)) throw new WorkerCheckoutError("The Task worktree has uncommitted changes. Check it before restarting.");
+      // A Task with no change of its own needs no commit of its own.
+      const tipSha = await gitLine(path, "rev-parse", `${baseSha}^{tree}`) === operation.tree ? baseSha
+        : await gitLine(path, ...gitOptions, "commit-tree", operation.tree, "-p", baseSha, "-m", workerSubject(item));
+      move = { baseSha, tipSha, unchanged };
+      await git(path, ...gitOptions, "update-ref", `refs/yggdrasill/worker-tips/${item.id}/${old}`, old);
+      operation.save(move);
+    } else {
+      move = operation;
+      if (head === old) await undoPartialMerge(path, item);
+    }
+    if (head === old) {
+      // read-tree compares file times, which a status read doesn't refresh.
+      await git(path, ...gitOptions, "update-index", "-q", "--refresh");
+      await git(path, ...gitOptions, "read-tree", "-u", "-m", old, move.tipSha);
+      await git(path, ...gitOptions, "update-ref", `refs/heads/${item.branch}`, move.tipSha, old);
+    }
+    await git(path, "config", "--local", `branch.${item.branch}.ygg-base`, baseSha);
+    await git(path, ...gitOptions, "update-ref", `refs/yggdrasill/tasks/${item.id}`, move.tipSha);
+    return move;
+  }, true);
+}
+
+/** merge-recursive populates the index and files but leaves recording an open merge to its caller.
+ * Publish MERGE_HEAD last. Until then recovery can undo an incomplete merge and open it again. */
+async function openReplay(path: string, base: string, target: string) {
+  try {
+    await git(path, ...gitOptions, "merge-recursive", base, "--", "HEAD", target);
+  } catch (error) {
+    if (!await git(path, "ls-files", "--unmerged")) throw error;
+  }
+  const dir = await gitLine(path, "rev-parse", "--absolute-git-dir");
+  for (const [name, text] of [["MERGE_MODE", "no-ff"], ["MERGE_HEAD", target + "\n"]] as const) {
+    const temporary = join(dir, name + ".ygg");
+    await writeFile(temporary, text);
+    await rename(temporary, join(dir, name));
+  }
+}
+
 /** Merges the target into the worker's checkout and leaves the conflicts for the worker. Safe to repeat after a kill at any step. */
 export function openWorkerMerge(project: Project, item: WorkItem, repair: ConflictRepair, saveStarted: () => void): Promise<void> {
   return mutateWorktrees(project.path, async repo => {
@@ -82,13 +155,15 @@ export function openWorkerMerge(project: Project, item: WorkItem, repair: Confli
     }
     if (merging && merging !== targetSha) throw new WorkerCheckoutError("The Task worktree holds another unfinished merge. Finish or abort it, then restart the server.");
     if (!merging) {
-      if (await contains(path, "HEAD", targetSha)) return;
+      // The branch tip can already be an ancestor when the prerequisite was discarded.
+      if (!repair.mergeBase && await contains(path, "HEAD", targetSha)) return;
       if (repair.started) await undoPartialMerge(path, item);
       // Anything written since the last turn is the worker's.
       await commitPendingChanges(repo, worktrees, worktree, { subject: workerSubject(item), serverManaged: true });
       saveStarted();
       try {
-        await git(path, ...gitOptions, "merge", "--no-commit", "--no-ff", "--no-autostash", targetSha);
+        if (repair.mergeBase) await openReplay(path, repair.mergeBase, targetSha);
+        else await git(path, ...gitOptions, "merge", "--no-commit", "--no-ff", "--no-autostash", targetSha);
       } catch {
         if (await mergeHead(path) !== targetSha) {
           throw new WorkerCheckoutError("Git could not merge the target branch into the Task worktree. Check the worktree, then restart the server.");

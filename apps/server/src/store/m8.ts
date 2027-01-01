@@ -12,7 +12,7 @@ import type { JUnitCase } from "../board/junit.js";
 import type { BoardVerificationRecord } from "../board/verification.js";
 import type { FalsificationRecord } from "../m8/falsification.js";
 import type { CheckoutUpdate } from "../m8/land.js";
-import type { ConflictRepair } from "../m8/worker-merge.js";
+import type { ConflictRepair, WorkerMove } from "../m8/worker-merge.js";
 import type { PackageAttachment, PackageRecord, PackageWake } from "../acceptance/packages.js";
 
 export type CoordinatorTurn = {
@@ -97,6 +97,15 @@ export type TaskRecord = {
   integrationRepairMessageId?: string;
   // The next worker turn resolves this merge in the worker's checkout. Kept until its result is committed.
   conflictRepair?: ConflictRepair;
+  /**
+   * The recorded base is not in the target. Every integration transplants baseSha..tipSha with that base named,
+   * until the worker checkout moves or a conflict repair commits the target. A failure in between keeps it.
+   */
+  replaying?: true;
+  /** A restart cut the worker's turn short. Its checkout stays where it is until another turn finishes the work. */
+  unfinished?: true;
+  /** Written before changing the worker checkout, retired together with the new base and tip. */
+  workerMove?: WorkerMove;
   // Set while a Merge that needed no confirmation runs, and `remembered` while it waits for a rebuild.
   // `order` counts the project's clicks. Only the worker commit the person clicked on may merge.
   mergeClick?: { order: number; at: string; tipSha: string; remembered?: true; afterTaskNumber?: number };

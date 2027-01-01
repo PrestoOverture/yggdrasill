@@ -22,6 +22,24 @@ export function passedCandidate(record: TaskRecord) {
       result.targetSha === item.targetSha && result.integrationId === record.integrationId));
 }
 
+/** A Task that ended, or gave up on its checks, can't be built on. A later message can revive only the latter. */
+export function stoppedState({ item, integrationBlocked }: TaskRecord) {
+  const state = item.state === "interrupted" && integrationBlocked ? "failed" : item.state;
+  if (state === "failed" || state === "cancelled" || state === "discarded") return state;
+}
+
+/** The nearest unmerged Task below that stopped, if any. */
+export function stoppedBelow(item: WorkItem, get: (id: string) => TaskRecord | undefined) {
+  let current = item;
+  while (current.buildsOn) {
+    const lower = get(current.buildsOn.workItemId);
+    if (!lower || lower.item.state === "landed") return;
+    const state = stoppedState(lower);
+    if (state) return { item: lower.item, state };
+    current = lower.item;
+  }
+}
+
 /** Follow only recorded, exact parents. A common ancestor does not put siblings on the same line. */
 export function recordedLine(item: WorkItem, get: (id: string) => TaskRecord | undefined) {
   const below: TaskRecord[] = [];
@@ -39,6 +57,18 @@ export function recordedLine(item: WorkItem, get: (id: string) => TaskRecord | u
   return { below };
 }
 
+/** Follow Task identities even when a candidate has already been withdrawn or replaced. */
+export function builtAbove(records: readonly TaskRecord[], root: WorkItem) {
+  const affected = new Set([root.id]);
+  // Dependencies always point to earlier Tasks. Landed work is independent of later changes.
+  return records.filter(({ item }) => {
+    if (!item.buildsOn || !affected.has(item.buildsOn.workItemId) ||
+        ["cancelled", "discarded", "landed", "failed"].includes(item.state)) return false;
+    affected.add(item.id);
+    return true;
+  });
+}
+
 export function taskLines(records: readonly TaskRecord[], busy: (record: TaskRecord) => boolean) {
   const byId = new Map(records.map(record => [record.item.id, record]));
   const get = (id: string) => byId.get(id);
@@ -46,13 +76,14 @@ export function taskLines(records: readonly TaskRecord[], busy: (record: TaskRec
   const stacked = ({ item }: TaskRecord) => item.buildsOn ? unmerged(item.buildsOn.workItemId) :
     !item.baseSha && item.dependsOn.some(unmerged);
 
-  function plan(branch: string, dependsOn: readonly string[]): DependencyPlan {
+  function plan(branch: string, dependsOn: readonly string[], movingId?: string): DependencyPlan {
     const prerequisites = dependsOn.map(id => get(id)!);
     const pending = prerequisites.filter(({ item }) => item.state !== "landed");
     if (!pending.length) return {};
-    for (const { item, integrationBlocked } of pending) {
-      const state = item.state === "interrupted" && integrationBlocked ? "failed" : item.state;
-      if (state === "failed" || state === "cancelled" || state === "discarded") {
+    for (const record of pending) {
+      const { item } = record;
+      const state = stoppedState(record);
+      if (state) {
         return { wait: {
           dependency: { ...ref(item), code: "blocked" }, blocker: { ...ref(item), state },
           detail: `Waiting for #${item.number} to merge. Prerequisite #${item.number} ${state}`,
@@ -84,7 +115,7 @@ export function taskLines(records: readonly TaskRecord[], busy: (record: TaskRec
     if (line.length >= MAX_UNMERGED_LINE) {
       return { buildsOn, ...hold(ref(root), "line_full", `The line is full. Waiting for #${root.number} to merge`) };
     }
-    const count = records.filter(record => record.item.buildsOn && stacked(record) &&
+    const count = records.filter(record => record.item.id !== movingId && record.item.buildsOn && stacked(record) &&
       !["failed", "cancelled", "discarded", "landed"].includes(record.item.state)).length;
     if (count >= maxBuildingOnUnmerged) {
       return { buildsOn, ...hold(ref(top.item), "project_full", "Six Tasks already build on unmerged work. Waiting for a project slot") };

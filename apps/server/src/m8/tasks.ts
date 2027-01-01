@@ -36,14 +36,16 @@ import {
   boardOverlap, candidatePatch, ensureTaskWorktree, finishTaskWorktree, legacyHistory, openTaskWorktree,
   targetBranch, taskDiff, taskDiffLimit, taskRef, validateFeatureIds, verifyTaskBase,
 } from "./task-git.js";
-import { openWorkerMerge, WorkerCheckoutError } from "./worker-merge.js";
-import { passedCandidate, recordedLine, taskLines, type DependencyPlan } from "./task-lines.js";
+import { abandonWorkerMerge, moveWorker, openWorkerMerge, WorkerCheckoutError, type WorkerMove } from "./worker-merge.js";
+import { builtAbove, passedCandidate, recordedLine, stoppedBelow, taskLines, type DependencyPlan } from "./task-lines.js";
 
 export type TaskSignal = (tx: ProjectStateWrite, record: TaskRecord, detail: string, report?: string, readyCandidateSha?: string) => void;
 export const readyToLandDetail = "Worker finished. Integration is ready to merge";
 
 const closedStates = new Set(["cancelled", "discarded", "landed", "failed", "landing"]);
 const terminalStates = new Set(["cancelled", "discarded", "landed", "failed"]);
+/** Nothing brings these back, so the work above can be moved off them. */
+const goneStates = new Set(["cancelled", "discarded", "failed"]);
 const cancellable = new Set(["queued", "working", "waiting", "interrupted", "reviewing"]);
 const discardable = new Set(["queued", "ready", "failed", "interrupted", "cancelled"]);
 const clearCandidate = {
@@ -134,7 +136,9 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     (item.state === "ready" || item.state === "reviewing" || item.state === "interrupted" ||
       (item.state === "working" && workerFinished === true));
   // A parked integration diagnostic alone does not resume an interrupted worker.
-  const hasFollowUp = ({ item, integrationRepairMessageId, loadInterrupted }: TaskRecord) => !loadInterrupted &&
+  const hasFollowUp = ({ item, integrationRepairMessageId, loadInterrupted, replaying }: TaskRecord) => !loadInterrupted &&
+    // A message waits until the checkout has moved, so the worker reads the work as it is now.
+    !(replaying && item.state === "working") &&
     queuedMessages(item.projectId, item.id).some(message => item.state !== "interrupted" || message.id !== integrationRepairMessageId);
 
   function waiting(reason: WorkItemWait["reason"], detail: string, owner: WorkItemWait["owner"]): WorkItemWait {
@@ -270,27 +274,141 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     return dirty && cardFields(dirty.item);
   }
 
+  function pauseOnBase(tx: ProjectStateWrite, record: TaskRecord, wait: WorkItemWait) {
+    const { item, review } = record;
+    // A turn that has already taken its messages finishes and commits privately, including after a restart.
+    if (record.activeDelivery || record.pendingFinish || record.unfinished || item.state === "interrupted" ||
+        (item.state === "waiting" && item.wait.reason !== "dependency")) return record;
+    if (item.state === "waiting" && item.wait.detail === wait.detail) return record;
+    clearStalls(tx, item);
+    // Preserve only completed Ready evidence for a possible withdrawal. No running gate or
+    // review can resume with the old attempt, even if the message goes away before it finishes.
+    const keep = record.readyAt && item.reviewVerdict;
+    const paused = update({
+      ...record, review: undefined, pendingReady: undefined, pendingAcceptance: undefined,
+      ...(!keep && { acceptanceResult: undefined, acceptanceRebuild: undefined, readyAt: undefined }),
+    }, {
+      ...(!keep && clearCandidate), state: "waiting", wait, detail: wait.detail, hostCheckRunning: undefined,
+    });
+    tx.task(paused);
+    integrations.get(item.id)?.controller.abort();
+    hostChecks.get(item.id)?.controller.abort();
+    if (review?.sessionId && tx.project.turn?.id === review.turnId) {
+      const project = store.getProject(item.projectId);
+      if (project) cancelStalledReview(project, review.turnId, review.sessionId);
+    }
+    return paused;
+  }
+
+  function changedWait(changed: ReturnType<typeof cardFields>): WorkItemWait {
+    const detail = `Task #${changed.taskNumber} changed. Waiting for a rebuild on the updated work.`;
+    return { ...waiting("dependency", detail, { kind: "work_item", workItemId: changed.workItemId }),
+      dependency: { code: "changed", ...changed } };
+  }
+
+  const ended = (state: string) => state === "failed" ? "failed" : `was ${state}`;
+
+  /** Why a Task above a changed one waits: for the rebuild, or for the coordinator if nothing will rebuild below. */
+  function baseWait(item: WorkItem, changed: ReturnType<typeof cardFields>): WorkItemWait {
+    const below = stoppedBelow(item, id => db.tasks.get(item.projectId, id));
+    if (!below) return changedWait(changed);
+    const detail = `Task #${below.item.number} below ${ended(below.state)}. This Task keeps its work`;
+    return { ...waiting("dependency", detail, { kind: "coordinator" }),
+      dependency: { code: "blocked", ...cardFields(below.item) },
+      blocker: { ...cardFields(below.item), state: below.state } };
+  }
+
+  /** Those above an ended Task keep their work and wait. One update covers the whole line. */
+  function strandAbove(tx: ProjectStateWrite, item: WorkItem) {
+    const above = builtAbove(records(item.projectId), item);
+    // A line that already waits for the coordinator has been reported.
+    const news = above.some(record => !(record.item.state === "waiting" && record.item.wait.dependency?.code === "blocked"));
+    for (const record of above) pauseOnBase(tx, record, baseWait(record.item, cardFields(item)));
+    if (!news) return;
+    const numbers = (list: TaskRecord[]) => list.map(record => `#${record.item.number}`).join(", ");
+    const direct = above.filter(record => record.item.buildsOn?.workItemId === item.id);
+    wake(tx, direct[0], `Task #${item.number} below ${ended(item.state)}. Tasks built on it (${numbers(above)}) keep their work and wait. ` +
+      `For ${numbers(direct)}, either move its own work to the branch with move_task_to_branch, or give it up with cancel_task. ` +
+      "Tasks further up follow the ones below them.");
+  }
+
+  function pauseAbove(tx: ProjectStateWrite, item: WorkItem) {
+    const wait = changedWait(cardFields(item));
+    for (const record of builtAbove(records(item.projectId), item)) pauseOnBase(tx, record, wait);
+  }
+
+  /** Reserve a replacement pin, but keep baseSha and tipSha together until Git has moved the checkout. */
+  function replay(tx: ProjectStateWrite, record: TaskRecord, buildsOn?: TaskCandidateRef) {
+    const { item, approval, integrationRepairMessageId } = record;
+    // A queued diagnostic for the old candidate cannot be applied to the new one. An undelivered
+    // conflict merge stays recorded until the integration has taken it out of the checkout.
+    const diagnostic = integrationRepairMessageId && db.messages.get(item.projectId, integrationRepairMessageId);
+    if (diagnostic && diagnostic.delivery === "queued") tx.delivery({ ...diagnostic, delivery: "cancelled" });
+    const next = update({
+      ...record, replaying: true, workerFinished: true, readyAt: undefined, review: undefined, pendingReady: undefined,
+      approval: buildsOn ? approval : undefined, reworkFrom: undefined, reworkAcceptance: undefined,
+      acceptanceResult: undefined, pendingAcceptance: undefined, acceptanceRebuild: undefined,
+      integrationRepairMessageId: undefined, integrationRepairSent: undefined, integrationBlocked: undefined,
+    }, {
+      ...clearCandidate, state: "working", buildsOn, tipSha: item.tipSha ?? item.baseSha,
+      mergeFirst: buildsOn && check(item.projectId, buildsOn.workItemId).item.state !== "landed" ? buildsOn.taskNumber : undefined,
+      detail: buildsOn ? `Rebuilding on the updated Task #${buildsOn.taskNumber}` : "Rebuilding on the target branch",
+    });
+    tx.task(next);
+    return next;
+  }
+
+  function replacementBase(item: WorkItem) {
+    const pin = item.buildsOn!;
+    const lower = db.tasks.get(item.projectId, pin.workItemId)?.item;
+    if (!lower?.candidateSha || lower.candidateSha === pin.candidateSha || lower.targetBranch !== item.targetBranch) return;
+    if (lower.state === "landed") return { ...cardFields(lower), candidateSha: lower.candidateSha };
+    const plan = lines(item.projectId).plan(item.targetBranch, [lower.id], item.id);
+    if (!plan.wait) return plan.buildsOn;
+  }
+
+  /** Always complete an already journalled checkout update, even if another change arrived while Git ran. */
+  function movedWorker(record: TaskRecord, { baseSha, tipSha, unchanged }: WorkerMove) {
+    const { item, approval, commitMessageEdit } = record;
+    const queued = !record.started || queuedMessages(item.projectId, item.id).length > 0;
+    const moved = update({
+      ...record, workerMove: undefined, replaying: undefined, workerFinished: !queued,
+      approval: unchanged && approval && approval.tipSha === item.tipSha ? { ...approval, tipSha } : undefined,
+      commitMessageEdit: commitMessageEdit?.tipSha === item.tipSha && commitMessageEdit ? { ...commitMessageEdit, tipSha } : undefined,
+    }, {
+      baseSha, tipSha, ...(queued && item.state === "working" && { state: "queued", detail: undefined }),
+    });
+    projectState.write(item.projectId, tx => tx.task(moved));
+    return moved;
+  }
+
+  /** An interrupted turn is finished on the checkout it started on. The result moves afterwards. */
+  const keepsItsBase = ({ item, unfinished }: TaskRecord) => unfinished || item.state === "interrupted";
+
+  /** Whether a worker turn has to wait until the Task has moved. */
+  const heldByBase = (record: TaskRecord) => !keepsItsBase(record) && !!changedBelow(record.item);
+
   /** Keep the checkout and the pin. Never turn a previously dispatched Task back into a new dependency selection. */
-  function checkBase(record: TaskRecord) {
+  function checkBase(stale: TaskRecord) {
+    let record = check(stale.item.projectId, stale.item.id);
     const { item } = record;
-    if (!item.buildsOn || closedStates.has(item.state) || item.state === "interrupted" ||
+    if (!item.buildsOn || closedStates.has(item.state) || keepsItsBase(record) || record.pendingFinish ||
         (item.state === "waiting" && item.wait.reason !== "dependency")) return record;
     const changed = changedBelow(item);
     if (changed) {
-      if (item.state === "waiting") return record;
-      const detail = `Task #${changed.taskNumber} changed. Waiting for a rebuild on the updated work.`;
-      const wait: WorkItemWait = {
-        ...waiting("dependency", detail, { kind: "work_item", workItemId: changed.workItemId }),
-        dependency: { code: "changed", workItemId: changed.workItemId, taskNumber: changed.taskNumber },
-      };
-      integrations.get(item.id)?.controller.abort();
-      const paused = update({ ...record, review: undefined }, { state: "waiting", wait, detail });
-      projectState.write(item.projectId, tx => { clearStalls(tx, item); tx.task(paused); });
-      return paused;
+      const wait = baseWait(item, changed);
+      // Every write counts as a new revision, so write only what changes.
+      if (!record.activeDelivery && !(item.state === "waiting" && item.wait.detail === wait.detail)) {
+        record = projectState.write(item.projectId, tx => pauseOnBase(tx, record, wait));
+      }
+      if (integrations.has(item.id) || active.has(item.id) || record.workerMove || record.recoveryBlocked) return record;
+      const replacement = replacementBase(item);
+      if (replacement) return projectState.write(item.projectId, tx => replay(tx, record, replacement));
+      return record;
     }
-    if (item.state === "waiting" && item.wait.dependency?.code === "changed") {
+    if (item.state === "waiting") {
       // A queued message can be withdrawn. Only the identical underlying commits reach this path.
-      const state = record.readyAt && item.reviewVerdict ? "ready" : record.workerFinished || record.pendingFinish ? "working" : "queued";
+      const state = record.readyAt && item.reviewVerdict ? "ready" : record.workerFinished ? "working" : "queued";
       record = update(record, { state, detail: undefined });
       projectState.write(item.projectId, tx => tx.task(record));
     }
@@ -372,6 +490,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       conversationMessageId: opts.conversationMessageId, questionCardId: opts.questionCardId,
     };
     tx.delivery(message);
+    pauseAbove(tx, item);
     if (opts.route && opts.conversationMessageId) {
       tx.card({
         kind: "task_routed", ...cardFields(item), messageId: opts.conversationMessageId,
@@ -429,6 +548,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       const revised = beforeMessage(target);
       if (revised !== target) tx.task(revised);
       tx.delivery({ ...message, workItemId: targetId });
+      pauseAbove(tx, target.item);
       return tx.entry({ ...route, card: { ...card, ...cardFields(target.item), previousWorkItemId: taskId } });
     });
     pump(project);
@@ -506,6 +626,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       settleQuestions(tx, record.item);
       wake(tx, record, "Worker failed. See the Task failure card for details", detail);
       refreshDependents(tx, failed.item);
+      strandAbove(tx, failed.item);
     });
     await closeWorker(record.item);
     await sweepTemp(record.item.id);
@@ -562,7 +683,9 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         const latest = current();
         const hasQueued = queuedMessages(id, taskId).length > 0;
         const { reworkFrom } = latest;
-        if (!hasQueued && reworkFrom?.tipSha === evidence.tipSha) {
+        // A committed conflict repair brought the target into the checkout.
+        const replaying = evidence.baseSha === latest.item.baseSha ? latest.replaying : undefined;
+        if (!hasQueued && !replaying && reworkFrom?.tipSha === evidence.tipSha && !changedBelow(latest.item)) {
           scheduleReady(tx, update({
             ...latest, workerFinished: true, pendingFinish: undefined, conflictRepair: undefined,
             acceptanceResult: latest.reworkAcceptance?.result, acceptanceRebuild: latest.reworkAcceptance?.rebuild,
@@ -573,7 +696,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
           return;
         }
         const item = tx.task(update({
-          ...latest, pendingFinish: undefined, conflictRepair: undefined, workerFinished: !hasQueued, integrationReport: latest.pendingFinish?.report,
+          ...latest, replaying, pendingFinish: undefined, conflictRepair: undefined, workerFinished: !hasQueued, integrationReport: latest.pendingFinish?.report,
           commitMessageEdit: latest.commitMessageEdit?.tipSha === evidence.tipSha ? latest.commitMessageEdit : undefined,
         }, {
           ...clearCandidate, ...evidence, state: hasQueued ? "queued" : "working",
@@ -614,7 +737,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       await verifyTaskBase(project, current().item);
       if (!allowed()) return;
       record = current();
-      if (changedBelow(record.item) && !record.pendingFinish) return;
+      if (heldByBase(record) && !record.pendingFinish) return;
       if (followUp && !hasFollowUp(record)) return;
       if (!followUp || record.item.worktreeId !== tree.id) {
         record = update(record, { worktreeId: tree.id, ...(!followUp && { state: "working", lastActivityAt: date(), detail: undefined }) });
@@ -668,7 +791,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         // Reassignment or a new message can race startup. Change the candidate only after revalidating the delivery.
         const latest = current();
         const queued = waitingMessages(id, taskId);
-        if (changedBelow(latest.item) || queued.length !== waiting.length || queued.some((message, index) => message.id !== waiting[index].id) ||
+        if (heldByBase(latest) || queued.length !== waiting.length || queued.some((message, index) => message.id !== waiting[index].id) ||
             (followUp && !hasFollowUp(latest))) {
           throw new ApiError(409, "Queued delivery changed");
         }
@@ -680,7 +803,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
           tx.task(update({
             ...latest, workerFinished: false, readyAt: undefined, pendingReady: undefined,
             pendingAcceptance: undefined, acceptanceResult: undefined, acceptanceRebuild: undefined,
-            integrationRepairSent, started: true, activeDelivery: queued[0]?.id ?? taskId,
+            integrationRepairSent, started: true, activeDelivery: queued[0]?.id ?? taskId, unfinished: undefined,
             integrationBlocked: undefined, approval: undefined, workerCommitMessage: undefined,
           }, { ...clearCandidate, state: "working", lastActivityAt: date(), detail: undefined }));
           if (latest.integrationBlocked) refreshDependents(tx, latest.item);
@@ -698,7 +821,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     } catch (error) {
       if (!allowed()) return;
       if (error instanceof ApiError && ["Queued delivery changed", "Session is not ready for a prompt"].includes(error.message)) {
-        if (!followUp) projectState.write(id, tx => tx.task(update(current(), { state: "queued" })));
+        // A Task that was paused meanwhile keeps waiting.
+        if (!followUp && current().item.state !== "waiting") projectState.write(id, tx => tx.task(update(current(), { state: "queued" })));
         return;
       }
       if (error instanceof ApiError && error.code === "conversation_load_failed") {
@@ -774,7 +898,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         });
         const rejected = update({
           ...record, workerFinished: false, integrationReport: undefined, integrationBlocked: paused || undefined,
-          conflictRepair: conflict && { targetSha: conflict.targetSha },
+          approval: undefined,
+          conflictRepair: conflict && { targetSha: conflict.targetSha, mergeBase: record.replaying ? record.item.baseSha : undefined },
           ...(messageId && { integrationRepairSent: true, integrationRepairMessageId: messageId }),
         }, {
           ...evidence, state: paused ? "interrupted" : "queued",
@@ -806,11 +931,30 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         await cleanupIntegration(project, previous.integrationId);
         if (!allowed()) return;
         projectState.write(id, tx => tx.task({ ...current(), integrationId: attempt }));
+        const { replaying, conflictRepair } = current();
+        if (replaying && conflictRepair) {
+          await abandonWorkerMerge(project, current().item, conflictRepair);
+          if (!allowed()) return;
+          projectState.write(id, tx => tx.task({ ...current(), conflictRepair: undefined }));
+        }
         const building = current();
         const edit = building.commitMessageEdit;
         const message = edit && edit.tipSha === building.item.tipSha ? edit.message : building.workerCommitMessage;
         const candidate = await buildCandidate(project, building.item, attempt, dataDir, signal, message,
-          text => sessions.redactTaskPatch(text, false));
+          text => sessions.redactTaskPatch(text, false), building.replaying ? async (baseSha, tree, unchanged) => {
+            // A lower change can even race the very first worker checkout.
+            if (!building.item.worktreeId) {
+              const worktree = await ensureTaskWorktree(project, building.item);
+              if (!allowed()) throw new Error("Move superseded");
+              projectState.write(id, tx => tx.task(update(current(), { worktreeId: worktree.id })));
+            }
+            const move = await moveWorker(project, building.item, { baseSha, tree, unchanged, save(workerMove) {
+              if (!allowed()) throw new Error("Move superseded");
+              projectState.write(id, tx => tx.task({ ...current(), workerMove }));
+            } });
+            movedWorker(current(), move);
+            return move.tipSha;
+          } : undefined);
         if (!allowed()) return;
         projectState.write(id, tx => tx.task(update({ ...current(), candidateRecordSha: candidate.recordSha }, {
           ...candidate.evidence, detail: "Checking the integration candidate",
@@ -837,17 +981,28 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
           enterReview(project, checked, candidate.tree, candidate.withoutConflict);
         }
       } catch (error) {
-        if (!allowed()) return;
-        if (error instanceof IntegrationConflictMarkers) {
+        // A checkout that is half moved or needs the person is reported even if the attempt is already obsolete.
+        if (!stopped && !terminalStates.has(current().item.state) &&
+            (error instanceof WorkerCheckoutError || current().workerMove)) {
+          const detail = error instanceof WorkerCheckoutError ? error.message : "Could not finish moving the Task checkout. Check it and restart the server.";
+          projectState.write(id, tx => {
+            const parked = update({ ...current(), recoveryBlocked: true }, { state: "interrupted", detail });
+            tx.task(parked);
+            wake(tx, parked, detail);
+          });
+        } else if (!allowed()) {
+          return;
+        } else if (error instanceof IntegrationConflictMarkers) {
           const { tipSha, files } = error;
           integrationFailed("conflict_markers", `Unresolved conflict markers in:\n${files.join("\n")}`,
             undefined, true, { kind: "conflict_markers", tipSha, files });
         } else if (error instanceof IntegrationConflict) {
           const { targetSha, files, unmarked } = error;
-          const { targetBranch } = current().item;
+          const { targetBranch, buildsOn } = current().item;
+          const into = buildsOn?.candidateSha === targetSha ? `the work of Task #${buildsOn.taskNumber}` : JSON.stringify(targetBranch);
           const marked = files.filter(file => !unmarked.some(entry => entry.file === file));
           const prompt = [
-            `Merge conflicts with ${JSON.stringify(targetBranch)} at ${targetSha}.`,
+            `Merge conflicts with ${into} at ${targetSha}.`,
             "The server merges that commit into your worktree before this turn. Files that merged cleanly are already in place and belong to the result, so don't undo them.",
             ...(marked.length ? [
               "Each of these files holds both versions between conflict markers, yours above ======= and the target's below it. Edit it to keep the intent of both sides, and remove every marker line:",
@@ -975,6 +1130,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       integrationAttempt: (record.integrationAttempt ?? 1) + 1,
     }, tree, revision);
     tx.task(pending);
+    pauseAbove(tx, record.item);
     return pending;
   }
 
@@ -1272,6 +1428,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         });
       }
       clearStalls(tx, item);
+      pauseAbove(tx, item);
       const acceptanceRebuild = record.acceptance && item.candidateSha && item.targetSha && record.acceptanceResult
         ? { candidateSha: item.candidateSha, targetSha: item.targetSha, previous: record.acceptanceResult }
         : undefined;
@@ -1337,19 +1494,21 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const done = Promise.resolve().then(async () => {
       let results: JUnitCase[] | undefined;
       const hostCheck = await checkHostCandidate(project, candidate, attempt, controller.signal, date, cases => { results = cases; });
-      if (results) db.checkResults.save(record, sha, attempt, "host", results);
       await removeHostCheck(attempt).catch(() => console.error("Could not remove the host check checkout"));
       if (stopped) return;
       const latest = check(project.id, taskId);
+      if (latest.hostCheckId !== attempt) return;
+      if (controller.signal.aborted || latest.item.state !== "ready" || latest.item.candidateSha !== sha || changedBelow(latest.item)) {
+        projectState.write(project.id, tx => tx.task(update({ ...latest, hostCheckId: undefined }, { hostCheckRunning: undefined })));
+        return;
+      }
+      if (results) db.checkResults.save(record, sha, attempt, "host", results);
       projectState.write(project.id, tx => {
         tx.task(update({ ...latest, hostCheckId: undefined }, {
-          hostCheckRunning: undefined,
-          ...(latest.item.candidateSha === sha && { hostCheck }),
+          hostCheckRunning: undefined, hostCheck,
         }));
-        if (latest.item.state === "ready" && latest.item.candidateSha === sha) {
-          tx.card({ kind: "task_ready", ...cardFields(latest.item),
-            candidate: { ...workItemCandidateSchema.parse(latest.item), hostCheck } });
-        }
+        tx.card({ kind: "task_ready", ...cardFields(latest.item),
+          candidate: { ...workItemCandidateSchema.parse(latest.item), hostCheck } });
       });
     }).finally(() => {
       hostChecks.delete(taskId);
@@ -1776,6 +1935,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         const item = tx.task(cancelled);
         db.outcomes.append(cancelled, date(), "cancelled");
         refreshDependents(tx, item);
+        strandAbove(tx, item);
         return item;
       });
       const integration = integrations.get(taskId);
@@ -1825,6 +1985,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         const item = tx.task(discarded);
         db.outcomes.append(discarded, date(), "discarded");
         refreshDependents(tx, item);
+        if (!goneStates.has(record.item.state)) strandAbove(tx, item);
         return item;
       });
       await sweepTemp(taskId);
@@ -1833,6 +1994,43 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       stopping.delete(taskId);
       pump(project);
     }
+  }
+
+  /** The coordinator's choice after the Task below ended. Only this Task's own changes go to the branch. */
+  async function moveToBranch(project: Project, taskId: string) {
+    const { id } = project;
+    const stranded = () => {
+      const record = check(id, taskId);
+      const { item } = record;
+      if (closedStates.has(item.state) || stopping.has(taskId)) {
+        throw new ApiError(409, `Task #${item.number} is ${item.state} and cannot move`);
+      }
+      if (!item.buildsOn) throw new ApiError(409, `Task #${item.number} does not build on another Task`);
+      const lower = check(id, item.buildsOn.workItemId).item;
+      if (!goneStates.has(lower.state)) {
+        throw new ApiError(409, `Task #${lower.number} below is still alive. Task #${item.number} follows it. ` +
+          "Only a discarded, cancelled or failed Task can be left behind");
+      }
+      if (record.recoveryBlocked || record.workerMove) throw new ApiError(409, "Repair the Task worktree and restart the server first");
+      if (active.has(taskId) && item.state === "waiting") throw new ApiError(409, "The Task is starting. Try again in a moment");
+      return record;
+    };
+    stranded();
+    // An obsolete build may still be moving the checkout. Let it finish before choosing what to move.
+    const integration = integrations.get(taskId);
+    integration?.controller.abort();
+    await integration?.done;
+    const found = stranded();
+    const moved = projectState.write(id, tx => {
+      clearStalls(tx, found.item);
+      const record = update({ ...found, replaying: true, approval: undefined }, { buildsOn: undefined, mergeFirst: undefined });
+      // A turn that runs, or was cut short, is finished first. Its integration then moves the result.
+      const held = record.activeDelivery || record.pendingFinish || active.has(taskId) || record.unfinished || record.loadInterrupted ||
+        (record.item.state === "waiting" && record.item.wait.reason !== "dependency");
+      return held ? tx.task(record) : replay(tx, record).item;
+    });
+    pump(project);
+    return moved;
   }
 
   function activity(project: Project, record: TaskRecord, event: AgentEvent, mode: SessionMode | undefined) {
@@ -1896,8 +2094,10 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
 
   async function reconcile(project: Project, activityMs: number) {
     const merged: TaskRecord[] = [];
-    for (let record of records(project.id)) {
+    for (const saved of records(project.id)) {
       if (stopped) return;
+      // Resolving an earlier landing may have changed the pins or paused this Task.
+      let record = check(project.id, saved.item.id);
       // Older records carry the watchdog alert only in conversation history.
       if (["working", "waiting", "ready"].includes(record.item.state)) {
         const alert = projectState.cards(project.id, record.item.id).find(({ card }) =>
@@ -1950,6 +2150,18 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
           continue;
         }
       }
+      if (record.workerMove && !closedStates.has(record.item.state)) {
+        try {
+          const move = await moveWorker(project, record.item, record.workerMove);
+          record = movedWorker(record.recoveryBlocked
+            ? update({ ...record, recoveryBlocked: undefined }, { state: "working", detail: undefined }) : record, move);
+        } catch {
+          projectState.write(project.id, tx => tx.task(update({ ...record, recoveryBlocked: true }, {
+            state: "interrupted", detail: "Could not recover the worker checkout move. Check the Task worktree and restart the server.",
+          })));
+          continue;
+        }
+      }
       const { item } = record;
       if (item.state === "landed" || item.state === "failed") await closeWorker(item);
       if (item.state === "landed") merged.push(record);
@@ -1970,9 +2182,10 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         }
       }
       if (record.recoveryBlocked) {
-        record = update({ ...record, recoveryBlocked: undefined }, {
-          detail: "Task worktree verified. Resume or send a message to continue",
-        });
+        // A move that stopped on the checkout is tried again. Nothing else starts without the person.
+        record = update({ ...record, recoveryBlocked: undefined }, record.replaying && record.workerFinished
+          ? { state: "working", detail: undefined }
+          : { detail: "Task worktree verified. Resume or send a message to continue" });
         projectState.write(project.id, tx => tx.task(record));
       }
       if (item.state === "working" && (!item.phase || (record.pendingAcceptance && !item.acceptanceActivity))) {
@@ -2000,7 +2213,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
           clearStalls(tx, item);
           // The worker never got this conflict repair, so its turn can still start by itself.
           const undelivered = record.conflictRepair && !record.activeDelivery;
-          tx.task(update({ ...record, activeDelivery: undefined }, undelivered ? { state: "queued" } : {
+          tx.task(update({ ...record, activeDelivery: undefined, unfinished: record.activeDelivery ? true : record.unfinished },
+            undelivered ? { state: "queued" } : {
             state: "interrupted", detail: "Worker turn interrupted by a server restart",
           }));
         });
@@ -2011,6 +2225,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       for (const record of merged) if (!stopped) await cleanupLandedCheckouts(project, record);
     })().finally(() => cleanups.delete(cleanup));
     cleanups.add(cleanup);
+    // In particular, never release an obsolete review as "not reviewed" on restart.
+    for (const record of records(project.id)) checkBase(record);
     watchReviews(project, activityMs);
   }
 
@@ -2021,7 +2237,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const selected = conversation.coordinator;
     const limited = quotaHolds(id);
     for (let record of records(id)) {
-      if (record.item.state !== "reviewing" || limited) continue;
+      if (record.item.state !== "reviewing" || limited || changedBelow(record.item)) continue;
       let { review } = record;
       const finish = (reason: string) => projectState.write(id, tx => scheduleReady(tx, record, notReviewed(reason), false));
       if (review && !review.sessionId && coordinator.reviewStartPending(id)) continue;
@@ -2109,7 +2325,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   }
 
   return {
-    check, records, occupied, prepare, boardContext, queue, queuedRoute, reassign, cancel, discard, rebaseRetest, land, takeBackMerge, activity, refreshWait, reconcile, watchdog, pump,
+    check, records, occupied, prepare, boardContext, queue, queuedRoute, reassign, cancel, discard, moveToBranch, rebaseRetest, land, takeBackMerge, activity, refreshWait, reconcile, watchdog, pump,
     sweepTemp,
     setWorkerCommitMessage, updateCommitMessage, runHostCheck, approveCandidate, requestRework, decideAcceptance, retryAcceptance, stageAcceptanceCheck, watchReviews, guardWorkerText, scanWorkerEvent,
     stop() {
