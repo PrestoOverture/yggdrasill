@@ -50,7 +50,6 @@ import {
   computeTreeTabIndices,
   createDebouncedBoardRefetcher,
   decideBoardRefetch,
-  deriveDraftEligibleProfiles,
   deriveL2VerifyControl,
   describeL2FailureKind,
   describeL2Verification,
@@ -1168,7 +1167,7 @@ describe("Moving features: dialog columns, drag targets, move_feature + expected
       },
       async markBoardSeen() {},
       async draftBoard() {
-        return { sessionId: "sess-1" };
+        return { status: "started", sessionId: "sess-1" };
       },
       async rearrangeBoardGraph() {
         throw new Error("Unexpected Graph rearrange");
@@ -1197,7 +1196,6 @@ describe("Moving features: dialog columns, drag targets, move_feature + expected
       setLens: () => {},
       setView: () => {},
       confirmGraphRearrange: () => false,
-      openDraftDialog: () => {},
       onDraftStarted: () => {},
       openMoveDialog: () => {},
       onAskAgent: () => {},
@@ -1397,19 +1395,7 @@ describe("still-used helpers: Ask agent, drafting, WS debouncing, formatting", (
     expect(resolveAskAgentSessionId([{ id: "s-closed", status: "closed" }], "s-closed")).toBeNull();
   });
 
-  test("deriveDraftEligibleProfiles & findDraftSession", () => {
-    const agents: AgentCatalogEntry[] = [
-      { id: "claude", name: "Claude Code", available: true },
-      { id: "codex", name: "Codex", available: false, reason: "npx not found" },
-    ];
-    const profiles: Profile[] = [
-      { id: "default:claude", name: "Claude Code · default", agentId: "claude", env: [] },
-      { id: "default:codex", name: "Codex · default", agentId: "codex", env: [] },
-    ];
-    const eligible = deriveDraftEligibleProfiles(profiles, agents);
-    expect(eligible.map(choice => choice.profile.id)).toEqual(["default:claude"]);
-    expect(deriveDraftEligibleProfiles(profiles, [])).toEqual([]);
-
+  test("findDraftSession prefers tracked session and newest active draft", () => {
     const sessions = [
       {
         session: { id: "s-old", createdAt: "2026-11-22T09:00:00.000Z" },
@@ -2346,7 +2332,6 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
     let conflictMsg: string | null = null;
     let errorMsg: string | null = null;
     let moveTarget: { featureId: string; expectedRev: number } | null = null;
-    let draftDialogOpened = false;
     let draftStartedSession: string | null = null;
     let zoomOutCount = 0;
     let refetchCount = 0;
@@ -2362,8 +2347,8 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
         calls.push(`markBoardSeen:${projectId}:${payload.eventSeq}:${payload.commit}`);
       },
       async draftBoard(projectId, profileId) {
-        calls.push(`draftBoard:${projectId}:${profileId}`);
-        return { sessionId: "sess-draft" };
+        calls.push(`draftBoard:${projectId}:${profileId ?? ""}`);
+        return { status: "started", sessionId: "sess-draft", profileId: profileId ?? "default:codex" };
       },
       async rearrangeBoardGraph() {
         throw new Error("Unexpected Graph rearrange");
@@ -2397,11 +2382,8 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
       },
       setView: () => {},
       confirmGraphRearrange: () => false,
-      openDraftDialog: () => {
-        draftDialogOpened = true;
-      },
-      onDraftStarted: sessionId => {
-        draftStartedSession = sessionId;
+      onDraftStarted: draft => {
+        draftStartedSession = draft.sessionId;
       },
       openMoveDialog: (featureId, expectedRev) => {
         moveTarget = { featureId, expectedRev };
@@ -2479,7 +2461,7 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
       { code: "draft_board", params: {}, enabled: true, disabledReason: null },
       context,
     );
-    expect(draftDialogOpened).toBe(true);
+    expect(draftStartedSession as string | null).toBe("sess-draft");
     await dispatchBoardIntent(
       { code: "draft_board", params: { profileId: "default:claude" }, enabled: true, disabledReason: null },
       context,
@@ -2535,6 +2517,7 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
     expect(calls).toEqual([
       "runBoardTests:proj-1",
       `markBoardSeen:proj-1:42:${scene.hud.head}`,
+      "draftBoard:proj-1:",
       "draftBoard:proj-1:default:claude",
       "moveBoardFeature:proj-1:move:failed,2:12",
       "moveBoardFeature:proj-1:move:other-branch,0:13",

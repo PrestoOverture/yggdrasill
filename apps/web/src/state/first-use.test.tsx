@@ -1,9 +1,30 @@
-import { afterEach, describe, expect, it } from "bun:test";
-import { readFileSync } from "node:fs";
+import { afterEach, describe, expect, it, mock } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { AgentEvent, SessionInfo } from "@ygg/protocol";
+import type { AgentEvent, Profile, ProfileCheckResult, Project, SessionInfo } from "@ygg/protocol";
 import { renderToStaticMarkup } from "react-dom/server";
+import { ApiClientError, createApiClient } from "../api/client.js";
+import { createM8StubRuntime, parseDemoConfig } from "../api/m8-stub.js";
 import { STRINGS, STRINGS_EN, STRINGS_ZH, getUiLocale, setUiLocale } from "../i18n/strings.js";
+import {
+  createAddProjectFlowController,
+  createFallbackAddProjectDialogController,
+  createInitialAddProjectFlowState,
+  createInitialFallbackAddProjectDialogState,
+  localizeAddProjectServerMessage,
+  type AddProjectFlowState,
+  type AddProjectOptions,
+  type FallbackAddProjectDialogState,
+} from "./add-project.js";
+import {
+  draftFailureNeedsAgentSettings,
+  failedDraftState,
+  formatDraftAgentAndModel,
+  localizeDraftServerMessage,
+  resolveBoardDraftViewModel,
+  startedDraftState,
+} from "./board-draft.js";
+import { dispatchBoardIntent, type BoardIntentApi, type BoardIntentContext } from "./board-scene.js";
 import {
   LOCALE_STORAGE_KEY,
   chooseUiLocale,
@@ -25,6 +46,8 @@ import {
   resolveSelectedHistorySessionId,
   scrollHistoryTimelineToNewest,
 } from "./viewModels.js";
+import { AddProjectDialogView, GitInitOfferDialog } from "../views/AddProjectDialog.js";
+import { BoardNotFoundState, DraftSessionStatusInline } from "../views/BoardView.js";
 import { HistoryView } from "../views/HistoryView.js";
 import { LanguageSwitcher } from "../views/LanguageSwitcher.js";
 import { ProjectSettingsDialog } from "../views/ProjectSettingsDialog.js";
@@ -374,5 +397,735 @@ describe("first-use 2.3: History opens at newest event with briefing collapsed",
     expect(resolveSelectedHistorySessionId(entries, "s-old", "s-new")).toBe("s-old");
     expect(resolveSelectedHistorySessionId(entries, "missing", "s-new")).toBe("s-new");
     expect(resolveSelectedHistorySessionId(entries, null, null)).toBe("s-old");
+  });
+});
+
+function deferred<T>() {
+  let resolvePromise!: (value: T) => void;
+  let rejectPromise!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolvePromise = res;
+    rejectPromise = rej;
+  });
+  return { promise, resolve: resolvePromise, reject: rejectPromise };
+}
+
+describe("first-use 3.1: offer to create the repository or first commit", () => {
+  it("sends initializeGit only on explicit consent and distinguishes coded offers from plain refusals", async () => {
+    const originalFetch = globalThis.fetch;
+    const bodies: unknown[] = [];
+    const responses = [
+      Response.json(
+        { error: "This folder has no Git repository.", code: "not_git_repository" },
+        { status: 400 },
+      ),
+      Response.json(
+        { error: "This branch has no commits.", code: "no_commits" },
+        { status: 400 },
+      ),
+      Response.json(
+        { error: "Choose a folder other than your home folder or its parents." },
+        { status: 400 },
+      ),
+      Response.json(
+        {
+          id: "proj-new",
+          name: "empty-app",
+          path: "/tmp/empty-app",
+          addedAt: "2027-01-01T00:00:00.000Z",
+        },
+        { status: 201 },
+      ),
+    ];
+
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(init?.body ? JSON.parse(String(init.body)) : undefined);
+      return responses.shift()!;
+    }) as unknown as typeof fetch;
+
+    try {
+      const api = createApiClient("tok");
+
+      await expect(api.addProject("/tmp/empty-app")).rejects.toMatchObject({
+        status: 400,
+        code: "not_git_repository",
+        message: "This folder has no Git repository.",
+      });
+      await expect(api.addProject("/tmp/unborn-app")).rejects.toMatchObject({
+        status: 400,
+        code: "no_commits",
+        message: "This branch has no commits.",
+      });
+
+      let plainErr: unknown;
+      try {
+        await api.addProject("/Users/alice");
+      } catch (err) {
+        plainErr = err;
+      }
+      expect(plainErr).toBeInstanceOf(ApiClientError);
+      expect((plainErr as ApiClientError).status).toBe(400);
+      expect((plainErr as ApiClientError).code).toBeUndefined();
+
+      const created = await api.addProject("/tmp/empty-app", { initializeGit: true });
+      expect(created.id).toBe("proj-new");
+
+      expect(bodies).toEqual([
+        { path: "/tmp/empty-app" },
+        { path: "/tmp/unborn-app" },
+        { path: "/Users/alice" },
+        { path: "/tmp/empty-app", initializeGit: true },
+      ]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("offers creating repository or first commit after folder picker, adds nothing on decline, and blocks duplicate clicks", async () => {
+    const addCalls: Array<{ path: string; options?: AddProjectOptions }> = [];
+    let nextResult: "not_git" | "no_commits" | "plain_refusal" | "ok" = "not_git";
+    let initDeferred: ReturnType<typeof deferred<void>> | null = null;
+
+    let flowState: AddProjectFlowState = createInitialAddProjectFlowState();
+    const controller = createAddProjectFlowController({
+      onPickDirectory: async () => ({ status: "picked", path: "/tmp/fresh-folder" }),
+      onAdd: async (path, options) => {
+        addCalls.push({ path, options });
+        if (options?.initializeGit && initDeferred) {
+          return initDeferred.promise;
+        }
+        if (nextResult === "not_git") {
+          throw new ApiClientError(400, "This folder has no Git repository.", "not_git_repository");
+        }
+        if (nextResult === "no_commits") {
+          throw new ApiClientError(400, "This branch has no commits.", "no_commits");
+        }
+        if (nextResult === "plain_refusal") {
+          throw new ApiClientError(
+            400,
+            "This folder is inside a Git repository. Choose the repository root.",
+          );
+        }
+      },
+      onStateChange: next => {
+        flowState = next;
+      },
+    });
+
+    // 1. Plain folder -> offer appears, no error banner.
+    await controller.startAddProject();
+    expect(flowState.pendingGitInit).toEqual({
+      path: "/tmp/fresh-folder",
+      code: "not_git_repository",
+    });
+    expect(flowState.error).toBeNull();
+    expect(addCalls).toEqual([{ path: "/tmp/fresh-folder", options: undefined }]);
+
+    const enOfferHtml = renderToStaticMarkup(
+      <GitInitOfferDialog
+        offer={flowState.pendingGitInit!}
+        submitting={false}
+        onAccept={() => {}}
+        onDecline={() => {}}
+      />,
+    );
+    expect(enOfferHtml).toContain(STRINGS_EN.addProject.gitInitMissingRepo);
+    expect(enOfferHtml).toContain(STRINGS_EN.addProject.gitInitFilesSafe);
+    expect(enOfferHtml).toContain(STRINGS_EN.addProject.gitInitCreateRepo);
+    expect(enOfferHtml).toContain("Don&#x27;t create");
+
+    // 2. Declining adds nothing and clears the offer.
+    controller.declineGitInit();
+    expect(flowState.pendingGitInit).toBeUndefined();
+    expect(addCalls).toHaveLength(1);
+
+    // 3. Re-add and accept with a double click -> sends initializeGit: true once.
+    await controller.startAddProject();
+    initDeferred = deferred<void>();
+    const firstAccept = controller.acceptGitInit();
+    const secondAccept = controller.acceptGitInit();
+    expect(flowState.phase).toBe("adding");
+    expect(addCalls.filter(c => c.options?.initializeGit)).toHaveLength(1);
+    initDeferred.resolve();
+    await Promise.all([firstAccept, secondAccept]);
+    expect(flowState.pendingGitInit).toBeUndefined();
+    expect(flowState.phase).toBe("idle");
+    expect(flowState.error).toBeNull();
+
+    // 4. Repository without commits -> offer names the missing first commit (tested in ZH too).
+    initDeferred = null;
+    nextResult = "no_commits";
+    await controller.startAddProject();
+    expect(flowState.pendingGitInit).toEqual({
+      path: "/tmp/fresh-folder",
+      code: "no_commits",
+    });
+    setUiLocale("zh");
+    const zhCommitHtml = renderToStaticMarkup(
+      <GitInitOfferDialog
+        offer={flowState.pendingGitInit!}
+        submitting={false}
+        onAccept={() => {}}
+        onDecline={() => {}}
+      />,
+    );
+    expect(zhCommitHtml).toContain(STRINGS_ZH.addProject.gitInitNoCommits);
+    expect(zhCommitHtml).toContain(STRINGS_ZH.addProject.gitInitStagedSafe);
+    expect(zhCommitHtml).toContain(STRINGS_ZH.addProject.gitInitCreateCommit);
+    controller.declineGitInit();
+
+    // 5. Plain 400 refusal without code -> localized Chinese reason and no offer.
+    nextResult = "plain_refusal";
+    await controller.startAddProject();
+    expect(flowState.pendingGitInit).toBeUndefined();
+    expect(flowState.error).toBe(STRINGS_ZH.serverMessages.insideGitRepository);
+  });
+
+  it("offers creating repository or first commit inside the manual path dialog and refuses uncoded errors without an offer", async () => {
+    const addCalls: Array<{ path: string; options?: AddProjectOptions }> = [];
+    let closedCount = 0;
+    let mode: "not_git" | "no_commits" | "home" | "ok" = "not_git";
+
+    const runDialog = () => {
+      let state: FallbackAddProjectDialogState = createInitialFallbackAddProjectDialogState();
+      const controller = createFallbackAddProjectDialogController({
+        onAdd: async (path, options) => {
+          addCalls.push({ path, options });
+          if (options?.initializeGit) return;
+          if (mode === "not_git") {
+            throw new ApiClientError(400, "This folder has no Git repository.", "not_git_repository");
+          }
+          if (mode === "no_commits") {
+            throw new ApiClientError(400, "This branch has no commits.", "no_commits");
+          }
+          if (mode === "home") {
+            throw new ApiClientError(
+              400,
+              "Choose a folder other than your home folder or its parents.",
+            );
+          }
+        },
+        onClose: () => {
+          closedCount += 1;
+        },
+        onStateChange: next => {
+          state = next;
+        },
+      });
+      return { controller, getState: () => state };
+    };
+
+    // Plain folder -> offer inside dialog, decline closes without adding.
+    const first = runDialog();
+    first.controller.setPath("/tmp/plain-dir");
+    await first.controller.submit();
+    expect(first.getState().offer).toEqual({
+      path: "/tmp/plain-dir",
+      code: "not_git_repository",
+    });
+    expect(first.getState().error).toBeNull();
+    const offerHtml = renderToStaticMarkup(
+      <AddProjectDialogView
+        state={first.getState()}
+        onPathChange={() => {}}
+        onSubmit={() => {}}
+        onAcceptOffer={() => {}}
+        onDeclineOffer={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(offerHtml).toContain('data-git-init-offer="not_git_repository"');
+    expect(offerHtml).toContain(STRINGS_EN.addProject.gitInitCreateRepo);
+    expect(offerHtml).toContain(STRINGS_EN.addProject.gitInitFilesSafe);
+
+    first.controller.declineOffer();
+    expect(closedCount).toBe(1);
+    expect(addCalls).toEqual([{ path: "/tmp/plain-dir", options: undefined }]);
+
+    // Editing path clears an existing offer; accepting sends initializeGit: true and closes.
+    mode = "no_commits";
+    const second = runDialog();
+    second.controller.setPath("/tmp/unborn-dir");
+    await second.controller.submit();
+    expect(second.getState().offer?.code).toBe("no_commits");
+    second.controller.setPath("/tmp/other-dir");
+    expect(second.getState().offer).toBeNull();
+    await second.controller.submit();
+    expect(second.getState().offer).toEqual({ path: "/tmp/other-dir", code: "no_commits" });
+    await second.controller.acceptOffer();
+    expect(closedCount).toBe(2);
+    expect(addCalls.at(-1)).toEqual({ path: "/tmp/other-dir", options: { initializeGit: true } });
+
+    // Home folder refusal (no code) -> localized error in Chinese, no offer.
+    setUiLocale("zh");
+    mode = "home";
+    const third = runDialog();
+    third.controller.setPath("/Users/alice");
+    await third.controller.submit();
+    expect(third.getState().offer).toBeNull();
+    expect(third.getState().error).toBe(STRINGS_ZH.serverMessages.homeFolderNotAllowed);
+
+    // Unknown server messages stay verbatim in Chinese.
+    expect(localizeAddProjectServerMessage("Custom disk error", "zh")).toBe("Custom disk error");
+  });
+
+  it("wires demo stub states for empty folder, no commits, and manual path dialog", async () => {
+    expect(parseDemoConfig("?demo=m8&add=empty&draft=quota")).toEqual({
+      mode: "m8",
+      projectId: undefined,
+      taskId: undefined,
+      view: undefined,
+      board: { add: "empty", draft: "quota" },
+    });
+
+    const emptyStub = createM8StubRuntime({ add: "empty" });
+    const picked = await emptyStub.api.pickDirectory();
+    expect(picked).toEqual({ status: "picked", path: "/workspace/new-empty-folder" });
+    await expect(emptyStub.api.addProject("/workspace/new-empty-folder")).rejects.toMatchObject({
+      status: 400,
+      code: "not_git_repository",
+    });
+    const added = await emptyStub.api.addProject("/workspace/new-empty-folder", {
+      initializeGit: true,
+    });
+    expect(added.path).toBe("/workspace/new-empty-folder");
+
+    const manualStub = createM8StubRuntime({ add: "manual" });
+    expect((await manualStub.api.pickDirectory()).status).toBe("unsupported");
+    await expect(manualStub.api.addProject("/workspace/no-commits")).rejects.toMatchObject({
+      status: 400,
+      code: "no_commits",
+    });
+    await expect(manualStub.api.addProject("/workspace/home")).rejects.toMatchObject({
+      status: 400,
+      code: undefined,
+    });
+  });
+});
+
+describe("first-use 3.2: dialog-free Board drafting and failure reasons", () => {
+  const agents = [
+    { id: "claude", name: "Claude Code" },
+    { id: "codex", name: "Codex" },
+  ];
+  const profiles: Profile[] = [
+    { id: "default:claude", name: "Claude Code · default", agentId: "claude", env: [] },
+    { id: "default:codex", name: "Codex · default", agentId: "codex", env: [] },
+  ];
+  const checks = new Map<string, ProfileCheckResult>([
+    [
+      "default:codex",
+      {
+        profileId: "default:codex",
+        auth: "authenticated",
+        mcp: true,
+        models: [{ id: "gpt-5.4", name: "GPT-5.4" }],
+        currentModel: "gpt-5.4",
+        checkedAt: "2027-01-01T00:00:00.000Z",
+      },
+    ],
+  ]);
+
+  it("removes DraftBoardDialog and its unused texts, and keeps new Chinese strings free of 说", () => {
+    expect(existsSync(resolve(import.meta.dir, "../views/DraftBoardDialog.tsx"))).toBe(false);
+    for (const removedKey of [
+      "draftDialogSubtitle",
+      "draftDialogChooseProfile",
+      "draftDialogRefreshing",
+      "draftDialogCheckingProfiles",
+      "draftDialogNoProfiles",
+      "draftDialogStarting",
+    ]) {
+      expect(removedKey in STRINGS_EN.board.empty).toBe(false);
+      expect(removedKey in STRINGS_ZH.board.empty).toBe(false);
+    }
+
+    const zhTexts = [
+      ...Object.values(STRINGS_ZH.addProject),
+      ...Object.values(STRINGS_ZH.serverMessages),
+      STRINGS_ZH.board.empty.draftAgain,
+      STRINGS_ZH.board.empty.draftFailedTitle,
+      STRINGS_ZH.board.empty.draftQuotaTitle,
+      STRINGS_ZH.board.empty.draftStatusOpenInHistory,
+      STRINGS_ZH.board.empty.draftQuotaReached("Codex · GPT-5.4"),
+    ];
+    for (const text of zhTexts) {
+      expect(text.includes("说"), `Unexpected 说 in: ${text}`).toBe(false);
+    }
+  });
+
+  it("POSTs {} to /board/draft, opens Settings → Agents on 409 coordinator_required, and parses 201 and errors", async () => {
+    const originalFetch = globalThis.fetch;
+    const bodies: unknown[] = [];
+    const responses = [
+      Response.json(
+        { error: "Select a coordinator in agent settings first", code: "coordinator_required" },
+        { status: 409 },
+      ),
+      Response.json(
+        { sessionId: "draft-1", profileId: "default:codex", agentId: "codex", model: "gpt-5.4" },
+        { status: 201 },
+      ),
+      Response.json(
+        {
+          error: "Could not apply and verify the requested model. Check the profile and model selection.",
+          profileId: "default:codex",
+          agentId: "codex",
+          model: "bad-model",
+          sessionId: "draft-2",
+        },
+        { status: 409 },
+      ),
+    ];
+
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(init?.body ? JSON.parse(String(init.body)) : undefined);
+      return responses.shift()!;
+    }) as unknown as typeof fetch;
+
+    try {
+      const api = createApiClient("tok");
+      expect(await api.draftBoard("proj-1")).toEqual({
+        status: "coordinator_required",
+        message: "Select a coordinator in agent settings first",
+      });
+      expect(await api.draftBoard("proj-1")).toEqual({
+        status: "started",
+        sessionId: "draft-1",
+        profileId: "default:codex",
+        agentId: "codex",
+        model: "gpt-5.4",
+      });
+      expect(await api.draftBoard("proj-1")).toEqual({
+        status: "error",
+        message:
+          "Could not apply and verify the requested model. Check the profile and model selection.",
+        profileId: "default:codex",
+        agentId: "codex",
+        model: "bad-model",
+        sessionId: "draft-2",
+        httpStatus: 409,
+      });
+      expect(bodies).toEqual([{}, {}, {}]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    // dispatchBoardIntent opens Settings → Agents on coordinator_required without starting a draft.
+    const onCoordinatorRequired = mock(() => {});
+    const onDraftStarted = mock(() => {});
+    const stubApi: BoardIntentApi = {
+      runBoardTests: async () => ({ status: "started", runId: "r-1" }),
+      markBoardSeen: async () => {},
+      draftBoard: async () => ({
+        status: "coordinator_required",
+        message: "Select a coordinator in agent settings first",
+      }),
+      rearrangeBoardGraph: async () => ({ status: "ok", boardRev: 1 }),
+      moveBoardFeature: async () => ({ status: "ok", boardRev: 1 }),
+    };
+    const ctx: BoardIntentContext = {
+      projectId: "proj-1",
+      scene: {} as BoardIntentContext["scene"],
+      lastSeq: 1,
+      api: stubApi,
+      navigate: () => {},
+      zoomOut: () => {},
+      setLens: () => {},
+      setView: () => {},
+      confirmGraphRearrange: () => false,
+      onDraftStarted,
+      onCoordinatorRequired,
+      openMoveDialog: () => {},
+      onAskAgent: () => {},
+      refetchScene: async () => {},
+      onConflict: () => {},
+      onError: () => {},
+    };
+    await dispatchBoardIntent(
+      { code: "draft_board", params: {}, enabled: true, disabledReason: null },
+      ctx,
+    );
+    expect(onCoordinatorRequired).toHaveBeenCalledTimes(1);
+    expect(onDraftStarted).not.toHaveBeenCalled();
+  });
+
+  it("names agent and model (or Agent default) while drafting, and shows failure reasons, quota resets, Draft again, and Agent settings", () => {
+    const project: Project = {
+      id: "empty-repo",
+      name: "Empty Repo",
+      path: "/tmp/empty-repo",
+      addedAt: "2027-01-01T00:00:00.000Z",
+    };
+
+    // 1. Missing model means Agent default (with currentModel if known, or bare Agent default).
+    expect(
+      formatDraftAgentAndModel({
+        profileId: "default:claude",
+        agentId: "claude",
+        model: undefined,
+        profiles,
+        agents,
+        locale: "en",
+      })?.combined,
+    ).toBe("Claude Code · Agent default");
+    expect(
+      formatDraftAgentAndModel({
+        profileId: "default:claude",
+        agentId: "claude",
+        model: undefined,
+        profiles,
+        agents,
+        locale: "zh",
+      })?.combined,
+    ).toBe("Claude Code · Agent 默认");
+    expect(
+      formatDraftAgentAndModel({
+        profileId: "default:codex",
+        agentId: "codex",
+        model: undefined,
+        profiles,
+        agents,
+        checksByProfileId: checks,
+        locale: "en",
+      })?.combined,
+    ).toBe("Codex · Agent default (GPT-5.4)");
+
+    // 2. Running draft names Codex and GPT-5.4 and links to History.
+    const runningSession = deriveSessionViewModel(
+      {
+        id: "draft-run-1",
+        projectId: project.id,
+        profileId: "default:codex",
+        agentId: "codex",
+        model: "gpt-5.4",
+        title: "Draft board",
+        cwd: project.path,
+        status: "running",
+        createdAt: "2027-01-01T09:00:00.000Z",
+      },
+      [
+        {
+          kind: "tool_call",
+          toolCallId: "tc-1",
+          title: "Inspecting repository structure",
+          status: "in_progress",
+        },
+      ],
+    );
+    const runningVm = resolveBoardDraftViewModel({
+      tracked: startedDraftState({
+        status: "started",
+        sessionId: "draft-run-1",
+        profileId: "default:codex",
+        agentId: "codex",
+        model: "gpt-5.4",
+      }),
+      session: runningSession,
+      profiles,
+      agents,
+      checksByProfileId: checks,
+      locale: "en",
+    });
+    expect(runningVm?.kind).toBe("running");
+    const runningHtml = renderToStaticMarkup(
+      <BoardNotFoundState
+        project={project}
+        draft={runningVm}
+        onDraftBoard={() => {}}
+        onOpenAgentSettings={() => {}}
+        onJumpToSession={() => {}}
+        onRefresh={() => {}}
+      />,
+    );
+    expect(runningHtml).toContain("Codex · GPT-5.4");
+    expect(runningHtml).toContain("Inspecting repository structure");
+    expect(runningHtml).toContain("Open in History →");
+    expect(runningHtml).not.toContain("Open in Chat");
+
+    // 3. Async model error from session events -> shows reason, agent+model, Draft again, Agent settings, Open in History.
+    const failedSession = deriveSessionViewModel(
+      {
+        id: "draft-err-1",
+        projectId: project.id,
+        profileId: "default:codex",
+        agentId: "codex",
+        model: "nonexistent-model",
+        title: "Draft board",
+        cwd: project.path,
+        status: "error",
+        createdAt: "2027-01-01T09:05:00.000Z",
+      },
+      [
+        { kind: "error", message: "Agent prompt failed: Model not found: nonexistent-model" },
+        { kind: "status", status: "error", detail: "Model not found: nonexistent-model" },
+      ],
+    );
+    const failedVm = resolveBoardDraftViewModel({
+      tracked: startedDraftState({
+        status: "started",
+        sessionId: "draft-err-1",
+        profileId: "default:codex",
+        agentId: "codex",
+        model: "nonexistent-model",
+      }),
+      session: failedSession,
+      profiles,
+      agents,
+      checksByProfileId: checks,
+      locale: "en",
+    });
+    expect(failedVm?.kind).toBe("failed");
+    const failedHtml = renderToStaticMarkup(
+      <BoardNotFoundState
+        project={project}
+        draft={failedVm}
+        onDraftBoard={() => {}}
+        onOpenAgentSettings={() => {}}
+        onJumpToSession={() => {}}
+        onRefresh={() => {}}
+      />,
+    );
+    expect(failedHtml).toContain('role="alert"');
+    expect(failedHtml).toContain("Codex · nonexistent-model");
+    expect(failedHtml).toContain("Model not found: nonexistent-model");
+    expect(failedHtml).toContain("Draft again");
+    expect(failedHtml).toContain(STRINGS_EN.agents.openAgentSettings);
+    expect(failedHtml).toContain("Open in History →");
+
+    // 4. Quota / usage limit error -> names agent + model, reset time, Agent settings, Draft again (EN & ZH).
+    const quotaSession = deriveSessionViewModel(
+      {
+        id: "draft-quota-1",
+        projectId: project.id,
+        profileId: "default:codex",
+        agentId: "codex",
+        model: "gpt-5.4",
+        title: "Draft board",
+        cwd: project.path,
+        status: "error",
+        createdAt: "2027-01-01T09:10:00.000Z",
+      },
+      [
+        {
+          kind: "error",
+          message: "Agent prompt failed: Usage limit reached",
+          quota: {
+            model: "gpt-5.4",
+            hint: "Choose another model in the profile",
+            code: "choose_another_model",
+            resetsAt: "2027-01-01T10:30:00.000Z",
+          },
+        },
+        { kind: "status", status: "error", detail: "quota" },
+      ],
+    );
+    const quotaVmEn = resolveBoardDraftViewModel({
+      tracked: startedDraftState({
+        status: "started",
+        sessionId: "draft-quota-1",
+        profileId: "default:codex",
+        agentId: "codex",
+        model: "gpt-5.4",
+      }),
+      session: quotaSession,
+      profiles,
+      agents,
+      checksByProfileId: checks,
+      locale: "en",
+      nowMs: Date.parse("2027-01-01T09:15:00.000Z"),
+    });
+    expect(quotaVmEn?.kind).toBe("failed");
+    if (quotaVmEn?.kind === "failed") {
+      expect(quotaVmEn.quota).not.toBeNull();
+      expect(quotaVmEn.quota?.headline).toBe("Codex · GPT-5.4 reached its usage limit.");
+      expect(quotaVmEn.quota?.resetsLabel).toBeTruthy();
+      expect(quotaVmEn.needsAgentSettings).toBe(true);
+    }
+    const quotaHtmlEn = renderToStaticMarkup(
+      <DraftSessionStatusInline
+        draft={quotaVmEn!}
+        onDraftAgain={() => {}}
+        onOpenAgentSettings={() => {}}
+        onJumpToSession={() => {}}
+      />,
+    );
+    expect(quotaHtmlEn).toContain("Codex · GPT-5.4 reached its usage limit.");
+    expect(quotaHtmlEn).toContain("Limit resets:");
+    expect(quotaHtmlEn).toContain("Draft again");
+    expect(quotaHtmlEn).toContain(STRINGS_EN.agents.openAgentSettings);
+
+    // 5. Known server errors translate to Chinese; 503 service unavailable omits Agent settings.
+    setUiLocale("zh");
+    expect(
+      localizeDraftServerMessage(
+        "Could not apply and verify the requested model. Check the profile and model selection.",
+        "zh",
+      ),
+    ).toBe(STRINGS_ZH.serverMessages.modelRejected);
+    expect(localizeDraftServerMessage("Unknown backend detail", "zh")).toBe(
+      "Unknown backend detail",
+    );
+    expect(
+      draftFailureNeedsAgentSettings({
+        message: "Session service is unavailable",
+        httpStatus: 503,
+      }),
+    ).toBe(false);
+
+    const unavailableVm = resolveBoardDraftViewModel({
+      tracked: failedDraftState({
+        status: "error",
+        message: "Session service is unavailable",
+        httpStatus: 503,
+      }),
+      session: null,
+      profiles,
+      agents,
+      locale: "zh",
+    });
+    const unavailableHtml = renderToStaticMarkup(
+      <DraftSessionStatusInline
+        draft={unavailableVm!}
+        onDraftAgain={() => {}}
+        onOpenAgentSettings={() => {}}
+        onJumpToSession={() => {}}
+      />,
+    );
+    expect(unavailableHtml).toContain(STRINGS_ZH.serverMessages.sessionServiceUnavailable);
+    expect(unavailableHtml).toContain(STRINGS_ZH.board.empty.draftAgain);
+    expect(unavailableHtml).not.toContain("data-board-draft-agent-settings");
+    expect(unavailableHtml).not.toContain("data-board-draft-history");
+  });
+
+  it("supports demo stub drafting states: coordinator_required, running, bad model, and quota", async () => {
+    const defaultStub = createM8StubRuntime();
+    expect(await defaultStub.api.draftBoard("empty-repo")).toEqual({
+      status: "coordinator_required",
+      message: "Select a coordinator in agent settings first",
+    });
+
+    const runningRes = await defaultStub.api.draftBoard("records");
+    expect(runningRes.status).toBe("started");
+    if (runningRes.status === "started") {
+      expect(runningRes.profileId).toBe("default:claude");
+      expect(runningRes.model).toBe("claude-opus-4-6");
+    }
+
+    const quotaStub = createM8StubRuntime({ draft: "quota" });
+    const quotaRes = await quotaStub.api.draftBoard("empty-repo");
+    expect(quotaRes.status).toBe("started");
+    if (quotaRes.status === "started") {
+      const events = await quotaStub.api.getSessionEvents(quotaRes.sessionId);
+      expect(events.some(e => e.event.kind === "error" && Boolean(e.event.quota?.resetsAt))).toBe(
+        true,
+      );
+    }
+
+    const unavailableStub = createM8StubRuntime({ draft: "unavailable" });
+    expect(await unavailableStub.api.draftBoard("records")).toMatchObject({
+      status: "error",
+      httpStatus: 503,
+    });
   });
 });

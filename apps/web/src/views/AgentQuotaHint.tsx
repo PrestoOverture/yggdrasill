@@ -16,7 +16,7 @@ export function AgentQuotaHint({ model, hint, code, resetsAt, since, locale = ge
       <div>
         {text.quotaModelLabel} <strong>{shownModel}</strong>
       </div>
-      <div>{formatQuotaHint({ hint, code })}</div>
+      <div>{formatQuotaHint({ hint, code }, locale)}</div>
       {resets && (
         <div>{text.quotaResetsLabel} <time dateTime={resetsAt}>{resets}</time></div>
       )}

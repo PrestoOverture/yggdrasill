@@ -4461,6 +4461,13 @@ pre {
   padding: 6px 10px;
 }
 
+.board-draft-status.is-error {
+  align-items: flex-start;
+  border-color: var(--danger);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
 .board-draft-status-main {
   display: flex;
   align-items: center;
@@ -4468,6 +4475,40 @@ pre {
   gap: 8px;
   min-width: 0;
   flex: 1;
+}
+
+.board-draft-error-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.board-draft-error-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.board-draft-status.is-error .board-draft-status-title {
+  color: var(--danger);
+}
+
+.board-draft-error-reason,
+.board-draft-quota {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.board-draft-agent {
+  font-weight: 500;
 }
 
 .board-draft-status-title {
@@ -4485,8 +4526,33 @@ pre {
 .board-draft-status-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 6px;
   flex-shrink: 0;
+}
+
+.git-init-offer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.git-init-offer-body {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.git-init-offer-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
 }
 
 .board-notice {

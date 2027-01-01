@@ -16,9 +16,9 @@
 
 ## 3. Gemini: web on top of group 1
 
-- [ ] 3.1 Offer to create the repository or the first commit, with demo states; tests for Success Condition 6
-- [ ] 3.2 Draft without a dialog and the reason of a failed draft, with demo states; tests for the rest of Success Condition 7
-- [ ] 3.3 Run the full checks; all green
+- [x] 3.1 Offer to create the repository or the first commit, with demo states; tests for Success Condition 6
+- [x] 3.2 Draft without a dialog and the reason of a failed draft, with demo states; tests for the rest of Success Condition 7
+- [x] 3.3 Run the full checks; all green
 
 ## 4. Claude: review and acceptance
 

@@ -60,6 +60,18 @@
  *                                               and #14 fell back: it needs a new click
  *   merge=taken-back                            the same, but #19's click was taken back: its checks
  *                                               run again and it stays in the tray and the Ready group
+ *
+ * First-use folder creation and Board drafting (first-use):
+ *
+ *   add=empty | no-commits | manual             folder picker returns a plain folder or an unborn
+ *                                               repository (triggering the Git init offer), or falls
+ *                                               back to the manual path dialog (/workspace/empty,
+ *                                               /workspace/no-commits, /workspace/home,
+ *                                               /workspace/inside-repo, /workspace/missing)
+ *   draft=error | sync-error | quota | unavailable
+ *                                               Board draft fails asynchronously with a model error,
+ *                                               synchronously with a rejected model, with a usage
+ *                                               limit + reset time, or with 503 service unavailable
  */
 import { boardSyncSchema, reportProblem, type BoardSync, type BoardSyncIntent, type BoardView } from "@ygg/protocol";
 import { formatBoardSyncRefusal, type BoardSyncActionResult } from "../state/board-truth.js";
@@ -80,6 +92,8 @@ export type DemoBoardOptions = {
   tasks?: "loose";
   merge?: "waiting" | "taken-back";
   agents?: "unchecked";
+  add?: "empty" | "no-commits" | "manual";
+  draft?: "error" | "sync-error" | "quota" | "unavailable";
 };
 
 const CHOICES = {
@@ -94,6 +108,8 @@ const CHOICES = {
   tasks: ["loose"],
   merge: ["waiting", "taken-back"],
   agents: ["unchecked"],
+  add: ["empty", "no-commits", "manual"],
+  draft: ["error", "sync-error", "quota", "unavailable"],
 } as const;
 
 export function parseDemoBoardOptions(params: URLSearchParams): DemoBoardOptions {
