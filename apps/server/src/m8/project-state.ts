@@ -9,6 +9,7 @@ import { configurationChanges } from "../agents/provider-environment.js";
 import type { ProviderConfiguration } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
 import type { ProjectState, TaskRecord } from "../store/m8.js";
+import { syncHandled } from "./coordinator-handles.js";
 
 export const restartDetail = "The coordinator is not running. Your next message starts a new session.";
 const notRunning = new Set<ProjectCoordinator["status"]>(["error", "closed", "interrupted"]);
@@ -100,6 +101,7 @@ export function createProjectState(store: Store, publish: (frame: M8ServerUpdate
         const item = { ...saved.item };
         if (item.state === "ready" && saved.readyAt) item.readyAt = saved.readyAt;
         else delete item.readyAt;
+        if (item.state !== "interrupted" && item.state !== "failed") delete item.coordinatorHandles;
         const record = { ...saved, item };
         if (record.item.stall) stallChecks.add(record.item.id);
         db.tasks.set(projectId, record.item.id, record);
@@ -145,6 +147,7 @@ export function createProjectState(store: Store, publish: (frame: M8ServerUpdate
         }
       }
     }
+    syncHandled(db, project, revision, frames);
     db.saveProject(project);
     return { result, publish: () => frames.forEach(publish) };
   }

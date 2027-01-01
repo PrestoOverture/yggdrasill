@@ -123,6 +123,13 @@ export const workItemDetailResponseSchema = z.object({
   messages: z.array(workItemMessageSchema),
   cards: z.array(conversationCardEntrySchema),
   diff: z.string().nullable(),
+  /**
+   * `diff` is what the Task's checkout holds now against its base, uncommitted and new files included: the Task has no
+   * candidate yet. Read the detail again when the Task's activity shows a new `lastStep` or `changedFiles`.
+   */
+  unfinished: z.literal(true).optional(),
+  /** Only with `unfinished`: the patch was cut because it is too large. */
+  diffTruncated: z.literal(true).optional(),
   /** Cumulative patch from the lowest unmerged Task's tested branch commit to this candidate. */
   lineDiff: z.object({ baseSha: gitShaSchema, candidateSha: gitShaSchema, diff: z.string() }).optional(),
 });
@@ -241,6 +248,12 @@ export const taskActivitySchema = z.enum([
   "thinking", "read", "edit", "delete", "move", "search", "execute", "fetch", "switch_mode", "other",
 ]);
 
+/** A step a worker finished: the kind of the tool, never what it did. */
+export const taskStepSchema = z.object({
+  kind: taskActivitySchema.exclude(["thinking"]),
+  at: z.iso.datetime(),
+});
+
 /**
  * Sent to M8 clients when a Task's activity changes, and after `m8_ready` for each Task that has one. `null` once the
  * worker's turn has ended. It isn't stored and has no revision. Kept out of `m8ServerUpdateSchema` so existing
@@ -251,6 +264,13 @@ export const taskActivitySignalSchema = z.object({
   projectId: id,
   workItemId: id,
   activity: taskActivitySchema.nullable(),
+  /** The tool the worker finished last in this turn and when. Missing before the first one. */
+  lastStep: taskStepSchema.optional(),
+  /**
+   * Files in the Task's checkout that differ from its base, uncommitted and new ones included. Counted at the start of
+   * the turn and after steps end. Missing while unknown.
+   */
+  changedFiles: z.int().nonnegative().optional(),
 });
 
 export type M8InvalidRequestBody = z.infer<typeof m8InvalidRequestBodySchema>;
@@ -293,4 +313,5 @@ export type M8ClientMessage = z.infer<typeof m8ClientMessageSchema>;
 export type M8ServerUpdate = z.infer<typeof m8ServerUpdateSchema>;
 export type M8ServerMessage = z.infer<typeof m8ServerMessageSchema>;
 export type TaskActivity = z.infer<typeof taskActivitySchema>;
+export type TaskStep = z.infer<typeof taskStepSchema>;
 export type TaskActivitySignal = z.infer<typeof taskActivitySignalSchema>;

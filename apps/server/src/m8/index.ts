@@ -8,6 +8,7 @@ import { DockerContainerEngine } from "../acceptance/docker.js";
 import { createAcceptancePackages } from "../acceptance/packages.js";
 import type { AcceptanceRunOptions, ContainerEngine } from "../acceptance/runner.js";
 import { recoverPublications } from "../board/publication.js";
+import { changedFileCount, checkoutBase } from "./checkout-changes.js";
 import { ApiError } from "../http/errors.js";
 import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
@@ -20,7 +21,7 @@ import { createCoordinator, personTurnText } from "./coordinator.js";
 import { personInstructions } from "./person-instructions.js";
 import { createProjectState, type ProjectStateWrite } from "./project-state.js";
 import { createTaskActivity } from "./task-activity.js";
-import { loadScopeBoard, validateFeatureIds } from "./task-git.js";
+import { loadScopeBoard, openTaskWorktree, validateFeatureIds } from "./task-git.js";
 import { createTasks, isTurnActivity } from "./tasks.js";
 
 export type M8Timings = {
@@ -53,7 +54,12 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     waitingSignals(frame);
   }, timings.now, profileId => sessions.providerConfiguration(profileId, store.m8.providerKey));
   const { db, date, now } = projectState;
-  const taskActivity = createTaskActivity(hub.publishTaskActivity);
+  const taskActivity = createTaskActivity(hub.publishTaskActivity, { async changedFiles(projectId, taskId) {
+    const record = db.tasks.get(projectId, taskId);
+    const base = record && checkoutBase(record);
+    if (!base) return;
+    return changedFileCount((await openTaskWorktree(project(projectId), record.item)).path, base);
+  } });
   const coordinator = createCoordinator(store, projectState, sessions, timings.wakeMs, reviewProgress, id => acceptance.readiness(id));
   const acceptance = createAcceptancePackages(store, engine, dataDir, (project, signal, chainId) => {
     coordinator.acceptanceWake(project, signal, chainId);
@@ -376,7 +382,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     ready, tempCleanup, tick, tasks, project, coordinator, acceptance,
     profileChanged: projectState.profileChanged,
     async shutdown() {
-      taskActivity.stop();
+      const activityDrain = taskActivity.stop();
       stopped = true;
       stopInspecting.abort(new ApiError(409, "Server is stopping"));
       clearInterval(timer);
@@ -387,6 +393,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
       const acceptanceDrain = acceptance.stop();
       await sessions.shutdown();
       await Promise.all(inspections);
+      await activityDrain;
       await taskDrain;
       await acceptanceDrain;
       await ready;

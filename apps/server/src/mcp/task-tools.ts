@@ -49,6 +49,7 @@ function inspectText({ output, exitCode, timedOut, truncated }: InspectResult) {
 }
 
 export function registerTaskTools(mcp: McpService, engine: M8Engine, profiles?: Pick<Profiles, "list">) {
+  mcp.observeTools((projectId, sessionId, tool) => engine.coordinator.toolFinished(engine.project(projectId), sessionId, tool));
   mcp.registerTools((server, { sessionId, projectId, role, authorize }) => {
     if (role !== "coordinator" && role !== "task-worker") return;
     const tools = engine.tools(engine.project(projectId), sessionId, role);

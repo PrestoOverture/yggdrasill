@@ -320,6 +320,11 @@ const workItemFields = z.object({
   acceptance: workItemCandidateSchema.shape.acceptance,
   acceptanceActivity: z.enum(["candidate", "base_revision"]).optional(),
   hostCheckRunning: z.literal(true).optional(),
+  /**
+   * Only on an interrupted or failed Task: the update about it waits for the coordinator, or the coordinator works on
+   * it, so the Task doesn't need the person now.
+   */
+  coordinatorHandles: z.literal(true).optional(),
 });
 
 export const reviewBlockerSchema = z.object({

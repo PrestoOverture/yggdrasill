@@ -18,9 +18,16 @@ type McpSession = Pick<SessionInfo, "id" | "projectId" | "access" | "role">;
 
 class ScopedMcpServer extends McpServer {
   readonly toolNames = new Set<string>();
-  override registerTool: McpServer["registerTool"] = (...args) => {
-    const tool = super.registerTool(...args);
-    this.toolNames.add(args[0]);
+  /** Told the name of each tool that finished without an error. */
+  onToolFinished?: (name: string) => void;
+  override registerTool: McpServer["registerTool"] = (name, config, handler) => {
+    const run = handler as (...args: unknown[]) => unknown;
+    const tool = super.registerTool(name, config, (async (...args: unknown[]) => {
+      const value = await run(...args) as { isError?: boolean };
+      if (!value.isError) this.onToolFinished?.(name);
+      return value;
+    }) as typeof handler);
+    this.toolNames.add(name);
     return tool;
   };
 }
@@ -32,6 +39,7 @@ export function createMcpService(options: {
 }) {
   const sessions = new Map<string, McpSession>();
   const providers: ToolProvider[] = [];
+  let observer: ((projectId: string, sessionId: string, tool: string) => void) | undefined;
 
   function registerSessionTools(server: ScopedMcpServer, session: McpSession, project: { id: string; path: string }) {
     const { id: projectId, path: projectPath } = project;
@@ -43,6 +51,9 @@ export function createMcpService(options: {
     }
 
     const context = { sessionId, projectId, projectPath, role, authorize };
+    server.onToolFinished = tool => {
+      if (role === "coordinator") observer?.(projectId, sessionId, tool);
+    };
     registerBoardReadTool(server, projectPath, authorize, () => options.store.m8.verifications.listAll(projectId));
     if (role === "coordinator" || (role !== "task-worker" && session.access !== "ro")) {
       // Each MCP request has its own registration. Recheck that same turn before Git
@@ -64,6 +75,9 @@ export function createMcpService(options: {
   }
 
   return {
+    observeTools(listener: (projectId: string, sessionId: string, tool: string) => void): void {
+      observer = listener;
+    },
     registerTools(provider: ToolProvider): void {
       providers.push(provider);
     },
