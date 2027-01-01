@@ -2386,6 +2386,40 @@ sandboxTest("landing closes the worker and disposes its scratch while retaining 
   } finally { await h.close(); }
 }, testTimeout);
 
+sandboxTest("a dependent is reviewed against just the checked Task below and stops on a changed parent across restart", async () => {
+  const h = await harness();
+  try {
+    const head = await h.configureChecks("test -f lower.txt");
+    const coordinator = (await h.select()).conversation.coordinator!.sessionId!;
+    await h.create({ title: "Lower", brief: "file:lower.txt" });
+    const lower = await h.ready(1);
+    await h.create({ title: "Upper", brief: "file:upper.txt", dependsOn: [lower.id] });
+    const upper = await h.ready(2);
+    const buildsOn = { workItemId: lower.id, taskNumber: 1, candidateSha: lower.candidateSha };
+    expect(upper).toMatchObject({ buildsOn, mergeFirst: 1, baseSha: lower.candidateSha, targetSha: lower.candidateSha,
+      checks: { outcome: "passed" }, reviewVerdict: { outcome: "approved" } });
+    expect(await gitLine(h.root, "show", "-s", "--format=%P", upper.candidateSha)).toBe(lower.candidateSha);
+    const detail = await h.detail(upper);
+    expect(detail.diff).toContain("+worker file: upper.txt");
+    expect(detail.diff).not.toContain("lower.txt");
+    expect(detail.lineDiff).toMatchObject({ baseSha: head, candidateSha: upper.candidateSha });
+    expect(detail.lineDiff?.diff).toContain("+worker file: lower.txt");
+    expect(detail.lineDiff?.diff).toContain("+worker file: upper.txt");
+    expect((await h.engine.tasks.candidateDiff(h.project, upper.id)).patch).toBe(detail.diff!);
+    expect(coordinatorPrompts(h, coordinator).some(prompt => prompt.text.includes(`builds on Task #1 at ${lower.candidateSha}`))).toBeTrue();
+    expect(detail.cards.find(entry => entry.card.kind === "task_ready")?.card).toMatchObject({ candidate: { buildsOn } });
+    await h.api("POST", `${h.taskPath(lower)}/commit-message`, 202, { candidateSha: lower.candidateSha, subject: "New subject" });
+    expect(await h.item(2)).toMatchObject({ state: "waiting", wait: { dependency: { code: "changed", taskNumber: 1 } } });
+    const replacement = await h.ready(1, item => item.candidateSha !== lower.candidateSha);
+    await h.restart();
+    expect(await h.item(2)).toMatchObject({ state: "waiting", buildsOn, tipSha: upper.tipSha });
+    await h.land(replacement);
+    await h.item(1, item => item.state === "landed");
+    await h.api("POST", `${h.taskPath(upper)}/land`, 409, { candidateSha: upper.candidateSha });
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(replacement.candidateSha);
+  } finally { await h.close(); }
+}, 40_000);
+
 sandboxTest("waits for a dependency to land, then pins the new target tip at dispatch", async () => {
   const h = await harness();
   try {

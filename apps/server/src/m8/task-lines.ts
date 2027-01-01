@@ -14,7 +14,7 @@ function hold(task: Dependency, code: DependencyWait["code"], detail: string): D
   return { wait: { dependency: { ...task, code }, detail } };
 }
 
-function passed(record: TaskRecord) {
+export function passedCandidate(record: TaskRecord) {
   const { item, acceptanceResult: result } = record;
   return item.state === "ready" && item.checks.outcome === "passed" &&
     item.checks.candidateSha === item.candidateSha && item.reviewVerdict?.outcome === "approved" &&
@@ -66,7 +66,7 @@ export function taskLines(records: readonly TaskRecord[], busy: (record: TaskRec
     const line = [top, ...below];
     for (const record of new Set([...pending, ...below])) {
       const { item } = record;
-      if (item.targetBranch !== branch || (item.state === "ready" && !passed(record))) {
+      if (item.targetBranch !== branch || (item.state === "ready" && !passedCandidate(record))) {
         return hold(ref(item), "merge", `Waiting for #${item.number} to merge`);
       }
       if (item.state !== "ready" || item.hostCheckRunning || record.pendingAcceptance || record.recoveryBlocked ||

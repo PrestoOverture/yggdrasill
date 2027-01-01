@@ -158,7 +158,10 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
   message?: WorkItemCommitMessage, redact: (text: string) => string = text => text) {
   const { baseSha, tipSha } = item;
   if (!baseSha || !tipSha) throw new Error("Missing committed worker evidence");
-  const targetSha = await targetTip(project, item);
+  // Every comparison below, including the later revert control, uses this same parent.
+  // Once it lands, a subsequent rebuild follows the branch again.
+  const targetSha = item.buildsOn && item.mergeFirst ? item.buildsOn.candidateSha : await targetTip(project, item);
+  const buildsOn = item.buildsOn?.candidateSha === targetSha ? item.buildsOn : undefined;
   const markers = await conflictMarkerFiles(project.path, targetSha, baseSha, tipSha);
   if (markers.length) throw new IntegrationConflictMarkers(tipSha, markers);
   const sha = await optionalTip(project.path, boardRef(item.targetBranch));
@@ -202,7 +205,7 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
     identityFallback, signingRequested,
   };
   const { candidateSha, recordSha } = await reserveCandidate(project.path,
-    { task: item.id, attempt, tree, targetSha, tipSha, boardRefSha }, commitText(commit), identity);
+    { task: item.id, attempt, tree, targetSha, tipSha, boardRefSha, buildsOn }, commitText(commit), identity);
   if (regeneration) {
     // Discard all installer side effects, including ignored files, before normal setup and checks.
     await discardSnapshotWorktree(project.path, `integration-${attempt}`);
@@ -215,7 +218,7 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
     candidateDiffEvidence(path, targetSha, candidateSha),
   ]);
   return { path, tree, check, recordSha, withoutConflict: !regeneration,
-    evidence: { commit, baseSha, tipSha, targetSha, boardRefSha, boardRev: board?.rev, candidateSha,
+    evidence: { commit, baseSha, tipSha, targetSha, buildsOn, boardRefSha, boardRev: board?.rev, candidateSha,
       diffStat: [stat.trim(), regeneration].filter(Boolean).join("\n"), diffFlags,
       changedTestFiles: changedTestFiles.sort().slice(0, MAX_CHANGED_TEST_FILES) } };
 }
