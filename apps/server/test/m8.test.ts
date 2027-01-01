@@ -585,6 +585,10 @@ sandboxTest("a briefing carrying the first message replies in the conversation a
     expect(briefing?.text).toContain("Start only Tasks the person requested or agreed to");
     expect(briefing?.text).toContain("Combine small requests touching the same files into one Task");
     expect(briefing?.text).toContain("Run independent Tasks in parallel. Use dependsOn only when a Task cannot be built without another's result");
+    expect(briefing?.text).toContain("without waiting for a Merge, so create the whole line at once");
+    expect(briefing?.text).toContain("don't join such parts to save clicks: the person merges a Ready line in one click");
+    expect(briefing?.text).toContain("A line holds at most five unmerged Tasks and a project six");
+    expect(briefing?.text).toContain("move_task_to_branch moves a Task's own work to the target branch, cancel_task gives it up");
     expect(briefing?.text).toContain("Widen set_test_command only after the added tests pass on the target branch");
     expect(briefing?.text).toContain("Include missing reporter support in the first Task only with the person's agreement");
     expect(briefing?.text).toContain("Write every person-visible text in the language the person writes in");
@@ -2729,6 +2733,23 @@ sandboxTest("a restart during a line's Merge settles the Task under way, stops t
     hold?.restore();
     await h.close();
   }
+}, 60_000);
+
+sandboxTest("the coordinator's Task lists name what each Task builds on", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks("true");
+    await h.select();
+    const [lower] = await readyLine(h, 2);
+    const listed = (await h.callResults({ name: "list_tasks" })).outputs[0];
+    const tasks = JSON.parse(listed.content[0].text) as WorkItem[];
+    expect(tasks[1]).toMatchObject({ mergeFirst: 1, buildsOn: { taskNumber: 1, candidateSha: lower.candidateSha } });
+    await h.restart();
+    const { conversation } = await h.select();
+    const briefing = (await h.sessionEvents(conversation.coordinator!.sessionId!))
+      .map(({ event }) => event).find(event => event.kind === "user_message");
+    expect(briefing?.text).toContain('"featureIds":[],"buildsOn":1}');
+  } finally { await h.close(); }
 }, 60_000);
 
 sandboxTest("a sixth in line and a seventh building on unmerged work wait separately, then ordinary work goes first", async () => {

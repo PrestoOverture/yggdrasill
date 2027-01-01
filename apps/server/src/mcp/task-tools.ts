@@ -147,7 +147,7 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine, profiles?: 
       inputSchema: workItemToolTargetSchema,
     }, ({ workItemId }) => result(() => tools.moveToBranch(workItemId)));
     server.registerTool("list_tasks", {
-      description: "List the project's Tasks.",
+      description: "List the project's Tasks. buildsOn names the Task and candidate that a Task builds on, and mergeFirst is present while that one is unmerged.",
       inputSchema: z.strictObject({}), annotations: { readOnlyHint: true },
     }, () => result(tools.list));
     server.registerTool("get_task", {

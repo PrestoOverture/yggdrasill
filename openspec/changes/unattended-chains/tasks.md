@@ -25,7 +25,7 @@ One group at a time, in order. Each ends with the affected server suites and the
 
 ## 4. Codex: coordinator
 
-- [ ] 4.1 Briefing and the tool's texts; the project's list of Tasks names what each builds on
+- [x] 4.1 Briefing and the tool's texts; the project's list of Tasks names what each builds on
 
 ## 5. Gemini: web (after group 1 is merged)
 
