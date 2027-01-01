@@ -401,7 +401,7 @@ test("inference sample tokens carry no visible label", () => {
   expect(scene.rail.features[0].samples.items[0].layer).toEqual({ code: "inference", text: null });
 });
 
-test("branch verification counts whole features only", () => {
+test("a live branch line counts passed and proven samples, while a feature is verified only as a whole", () => {
   const facts = view([feature("mixed", { samples: [
     sample(0, "passed_verified"), sample(1, "passed_unfalsified"), sample(2, "passed_verified"),
   ] })]);
@@ -409,10 +409,10 @@ test("branch verification counts whole features only", () => {
   const { map, rail } = compileBoardScene(facts);
   expect(map.features[0].status.text).toBe("passed · unverified");
   expect(rail.features[0].statusSentence).toContain("without independent acceptance proof");
-  expect(map.branches[0].statusLine).toBe("1 feature · 3 passed");
+  expect(map.branches[0].statusLine).toBe("1 feature · 3 passed · 2 verified");
   expect(rail.branches[0].statusLine).toBe(map.branches[0].statusLine);
   expect(compileBoardScene({ ...facts, language: "zh-CN" }).map.branches[0].statusLine)
-    .toBe("1 项 · 3 个样例通过");
+    .toBe("1 项 · 3 个样例通过 · 2 个样例有独立验收证明");
 });
 
 test("the scene lists the first 50 unmapped files next to their count, and a scene without the list still parses", () => {

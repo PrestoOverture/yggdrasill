@@ -13,3 +13,12 @@ Features that were put off SHALL be counted as deferred in the overview and not 
 #### Scenario: One of nine put off
 - **WHEN** eight features are merged and one is deferred
 - **THEN** the overview names eight and one, and nothing is called untested
+
+## MODIFIED Requirements
+
+### Requirement: Branch counts
+The live branch line SHALL give the total feature count, nonzero failed, stale and untested counts in that order, then the number of samples that passed, proven or not, and the number of proven samples if there are any. Older standalone views without command information keep legacy pass labels and sample totals.
+
+#### Scenario: Mixed feature
+- **WHEN** one feature has a verified sample and an untested sample
+- **THEN** that feature contributes to Untested, and the line counts one passed and one verified sample

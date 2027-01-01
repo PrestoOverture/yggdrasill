@@ -2286,7 +2286,8 @@ sandboxTest("can send a failed Task reference verbatim to the coordinator", asyn
     const refusal = { error: "Task cannot accept messages in its current state" };
     expect(await h.api("POST", `${h.taskPath(failed)}/message`, 409, { text })).toEqual(refusal);
     expect(h.store.listSessions(h.project.id).map(session => session.id)).toEqual(sessionIds);
-    expect(await h.item(2)).toEqual(failed);
+    // Whether the coordinator still has the failure changes with its turn, not with the refused message.
+    expect({ ...await h.item(2), coordinatorHandles: undefined }).toEqual({ ...failed, coordinatorHandles: undefined });
     taskUnavailableSchema.parse(await h.api("POST", path, 409, { text }));
     const sent = conversationMessageEntrySchema.parse(await h.api("POST", path, 202, { text, route: "coordinator" }));
     expect(sent.message).toEqual({ role: "user", text, anchors: [] });
@@ -7971,8 +7972,10 @@ sandboxTest("27.2 coordinator streams only thinking and ACP tool kinds and clear
       return start < 0 ? [] : updates.slice(start);
     };
     await until("idle", () => turn().find(coordinator => coordinator?.status === "idle"));
-    expect(turn().map(coordinator => coordinator?.activity))
-      .toEqual([{ kind: "thinking" }, { kind: "tool", toolKind: "search" }, { kind: "thinking" }, undefined]);
+    const activities = turn().map(coordinator => coordinator?.activity);
+    expect(activities).toMatchObject(
+      [{ kind: "thinking" }, { kind: "tool", toolKind: "search" }, { kind: "thinking", lastStep: { kind: "looked" } }, undefined]);
+    expect(JSON.stringify(activities)).not.toContain("Private search title");
     expect((await h.history()).conversation.coordinator?.activity).toBeUndefined();
   } finally { await h.close(); }
 }, testTimeout);

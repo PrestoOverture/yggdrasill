@@ -24,7 +24,11 @@ class ScopedMcpServer extends McpServer {
     const run = handler as (...args: unknown[]) => unknown;
     const tool = super.registerTool(name, config, (async (...args: unknown[]) => {
       const value = await run(...args) as { isError?: boolean };
-      if (!value.isError) this.onToolFinished?.(name);
+      try {
+        if (!value.isError) this.onToolFinished?.(name);
+      } catch {
+        // The tool has done its work. Failing to note it must not tell the agent to do it again.
+      }
       return value;
     }) as typeof handler);
     this.toolNames.add(name);
