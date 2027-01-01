@@ -2,10 +2,10 @@
 
 ## 1. Codex: protocol and server
 
-- [ ] 1.1 Consent and refusal codes for adding a folder; tests for Success Conditions 1 and 2
-- [ ] 1.2 Board of a repository without commits; test for Success Condition 3
-- [ ] 1.3 Draft with the project's coordinator and model; tests for Success Condition 4
-- [ ] 1.4 Run the server and protocol checks; all green
+- [x] 1.1 Consent and refusal codes for adding a folder; tests for Success Conditions 1 and 2
+- [x] 1.2 Board of a repository without commits; test for Success Condition 3
+- [x] 1.3 Draft with the project's coordinator and model; tests for Success Condition 4
+- [x] 1.4 Run the server and protocol checks; all green
 
 ## 2. Gemini: web without protocol changes
 

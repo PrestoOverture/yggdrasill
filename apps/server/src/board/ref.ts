@@ -19,6 +19,12 @@ export async function optionalTip(root: string, ref: string) {
   });
 }
 
+export async function boardHead(root: string) {
+  const head = await optionalTip(root, "HEAD");
+  if (!head) throw new BoardError(404, "Board not found");
+  return head;
+}
+
 export async function currentBoardRef(root: string) {
   const branch = await checkoutBranch(root);
   return { branch, sha: branch ? await optionalTip(root, boardRef(branch)) : "" };
