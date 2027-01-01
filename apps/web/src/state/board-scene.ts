@@ -2044,11 +2044,42 @@ export function buildL1RailViewModel(
     })),
   });
 
-  const workingTasks = dedupeWorkingTasks(
-    scene.m8?.working?.filter(
+  const coordinatorHandledEntries: BoardM8Working[] = [];
+  if (workItemsById) {
+    for (const item of workItemsById.values()) {
+      if (
+        (item.state !== "interrupted" && item.state !== "failed") ||
+        !item.coordinatorHandles ||
+        !item.featureIds.includes(featureId)
+      ) {
+        continue;
+      }
+      coordinatorHandledEntries.push({
+        featureId,
+        task: {
+          workItemId: item.id,
+          number: item.number,
+          label: strings.boardEvidence.taskRef(item.number),
+          title: item.title,
+          openIntent: {
+            code: "open_task",
+            params: { workItemId: item.id },
+            enabled: true,
+            disabledReason: null,
+          },
+        },
+        declared: true,
+        observed: false,
+        executing: true,
+      });
+    }
+  }
+  const workingTasks = dedupeWorkingTasks([
+    ...(scene.m8?.working?.filter(
       entry => entry.featureId === featureId && isWorkingRefRunning(entry, workItemsById),
-    ) ?? [],
-  ).map(entry => ({
+    ) ?? []),
+    ...coordinatorHandledEntries,
+  ]).map(entry => ({
     ...entry,
     task: { ...entry.task, label: strings.boardEvidence.taskRef(entry.task.number) },
   }));

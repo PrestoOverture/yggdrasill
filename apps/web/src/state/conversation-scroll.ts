@@ -115,18 +115,41 @@ export function reduceTranscriptScroll(
     };
   }
 
-  const scrolledUp = metrics.scrollTop < state.lastScrollTop - 1;
-  if (scrolledUp) {
+  const scrollTopMoved = Math.abs(metrics.scrollTop - state.lastScrollTop) > 1;
+  if (scrollTopMoved) {
     return {
       stickToBottom: false,
       lastScrollTop: metrics.scrollTop,
     };
   }
 
-  // `scrollTop` did not move upward; the bottom moved away because content grew
+  // `scrollTop` did not move; the bottom moved away because content grew
   // or bottom bars shrank `clientHeight`. Stay stuck to the bottom.
   return {
     stickToBottom: true,
+    lastScrollTop: metrics.scrollTop,
+  };
+}
+
+/**
+ * Handles keyboard/focus scrolling when focus moves into a descendant of the transcript.
+ * If the focused element sits above the bottom band, unsticks immediately even if `lastScrollTop`
+ * was still 0 before layout settled.
+ */
+export function reduceTranscriptFocusScroll(
+  state: ConversationScrollState,
+  metrics: ScrollMetrics,
+  options?: { restickThresholdPx?: number },
+): ConversationScrollState {
+  const threshold = options?.restickThresholdPx ?? CONVERSATION_BOTTOM_THRESHOLD_PX;
+  if (!isNearBottom(metrics, threshold)) {
+    return {
+      stickToBottom: false,
+      lastScrollTop: metrics.scrollTop,
+    };
+  }
+  return {
+    ...state,
     lastScrollTop: metrics.scrollTop,
   };
 }

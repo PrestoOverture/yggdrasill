@@ -19,7 +19,7 @@
 - [x] 2.4 Board: wording of passes, deferred features, the More menu
 - [x] 2.5 Adding a folder that doesn't exist yet
 - [x] 2.6 Demo for all of it; Success Condition 6; web checks green
-- [ ] 2.7 From the demo run (`acceptance/report-demo.md`, defects 2 to 7 and the notes beside the scenarios): a Task the coordinator handles is on the Board too; the Diff tab is never older than the count beside it, however it was opened; "Deferred" in the chosen language; "needs you" counts the same Tasks in the sidebar, the live bar and the tray's heading, and a review that waits for an approval belongs to them; the Copy button never covers text; reading further up isn't interrupted by an update. The demo shows what it couldn't: the worker finishes while its Diff is open, the coordinator leaves a Task, a message to three Tasks, a feature built by two Tasks. Folding the other sidebar groups isn't wanted
+- [x] 2.7 From the demo run (`acceptance/report-demo.md`, defects 2 to 7 and the notes beside the scenarios): a Task the coordinator handles is on the Board too; the Diff tab is never older than the count beside it, however it was opened; "Deferred" in the chosen language; "needs you" counts the same Tasks in the sidebar, the live bar and the tray's heading, and a review that waits for an approval belongs to them; the Copy button never covers text; reading further up isn't interrupted by an update. The demo shows what it couldn't: the worker finishes while its Diff is open, the coordinator leaves a Task, a message to three Tasks, a feature built by two Tasks. Folding the other sidebar groups isn't wanted
 
 ## 3. Claude: review and acceptance
 

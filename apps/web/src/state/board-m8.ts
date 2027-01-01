@@ -599,8 +599,7 @@ export function buildL0WorkingTasks(
   locale: UiLocale = getUiLocale(),
   workItemsById?: ReadonlyMap<string, WorkItem>,
 ): readonly L0WorkingTaskViewModel[] {
-  const working = scene.m8?.working;
-  if (!working || working.length === 0) return [];
+  const working = scene.m8?.working ?? [];
   const strings = getStrings(locale);
 
   const grouped = new Map<
@@ -634,6 +633,36 @@ export function buildL0WorkingTasks(
       }
     }
   }
+
+  if (workItemsById) {
+    for (const item of workItemsById.values()) {
+      if (!isCoordinatorHandledWorkItem(item) || grouped.has(item.id)) continue;
+      grouped.set(item.id, {
+        entry: {
+          featureId: item.featureIds[0] ?? "",
+          task: {
+            workItemId: item.id,
+            number: item.number,
+            label: strings.boardEvidence.taskRef(item.number),
+            title: item.title,
+            openIntent: {
+              code: "open_task",
+              params: { workItemId: item.id },
+              enabled: true,
+              disabledReason: null,
+            },
+          },
+          declared: item.featureIds.length > 0,
+          observed: false,
+          executing: true,
+        },
+        featureIds: [...item.featureIds],
+        executing: true,
+      });
+    }
+  }
+
+  if (grouped.size === 0) return [];
 
   return [...grouped.values()]
     .sort((a, b) => a.entry.task.number - b.entry.task.number)
@@ -752,7 +781,10 @@ export function buildL0AttentionEntries(
     entries.splice(lastDecisionInsertIdx, 0, ...trailingDecisions);
   }
 
-  if (hasM8Working) {
+  const hasCoordinatorHandled = workItemsById
+    ? [...workItemsById.values()].some(isCoordinatorHandledWorkItem)
+    : false;
+  if (hasM8Working || hasCoordinatorHandled) {
     for (const task of buildL0WorkingTasks(scene, locale, workItemsById)) {
       entries.push({ kind: "working_task", task });
     }

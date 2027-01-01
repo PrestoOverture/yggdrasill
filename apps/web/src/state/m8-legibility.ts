@@ -36,6 +36,7 @@ import {
   getActiveMergeRefusal,
   getReviewApprovalBlockerCardId,
   isCoordinatorHandledWorkItem,
+  summarizeNeedsYou,
   type ActiveMergeRebuild,
   type ActiveMergeRefusal,
 } from "./m8-tasks.js";
@@ -275,6 +276,8 @@ export type DecisionTrayItemViewModel = {
 
 export type DecisionsTrayViewModel = {
   totalCount: number;
+  /** Shared "Needs you" heading count (matches sidebar, icon rail, and live bar). */
+  headingCount?: number;
   primary: DecisionTrayItemViewModel | null;
   rest: readonly DecisionTrayItemViewModel[];
   remainingCount: number;
@@ -2114,32 +2117,21 @@ export function buildLiveBarViewModel(params: {
 
   let workingCount = 0;
   let readyCount = 0;
-  const pendingWorkItemIds = new Set<string>();
-  for (const decision of pendingDecisions) {
-    if (decision.card.workItemId) {
-      pendingWorkItemIds.add(decision.card.workItemId);
-    }
-  }
 
-  let fallbackWaitingWithoutCard = 0;
   for (const item of workItems) {
     if (
       item.state === "working" ||
-      item.state === "reviewing" ||
+      (item.state === "reviewing" && getReviewApprovalBlockerCardId(item) === null) ||
       item.state === "landing" ||
       isCoordinatorHandledWorkItem(item)
     ) {
       workingCount += 1;
     } else if (item.state === "ready") {
       if (!item.pendingMerge) readyCount += 1;
-    } else if (item.state === "waiting") {
-      if (item.wait.reason !== "dependency" && !pendingWorkItemIds.has(item.id)) {
-        fallbackWaitingWithoutCard += 1;
-      }
     }
   }
 
-  const needsYouCount = pendingDecisions.length + fallbackWaitingWithoutCard;
+  const needsYouCount = summarizeNeedsYou(workItems, pendingDecisions).count;
 
   const countParts: string[] = [];
   if (workingCount > 0) countParts.push(strings.legibility.liveCounts.working(workingCount));
@@ -2202,9 +2194,11 @@ export function buildDecisionsTrayViewModel(params: {
   strings?: StringsCatalog;
 }): DecisionsTrayViewModel {
   const { pendingDecisions, workItems, strings = STRINGS } = params;
+  const needsYouCount = summarizeNeedsYou(workItems, pendingDecisions).count;
   if (pendingDecisions.length === 0) {
     return {
       totalCount: 0,
+      headingCount: needsYouCount,
       primary: null,
       rest: [],
       remainingCount: 0,
@@ -2231,6 +2225,7 @@ export function buildDecisionsTrayViewModel(params: {
   const [primary, ...rest] = items;
   return {
     totalCount: items.length,
+    headingCount: needsYouCount,
     primary: primary ?? null,
     rest,
     remainingCount: rest.length,

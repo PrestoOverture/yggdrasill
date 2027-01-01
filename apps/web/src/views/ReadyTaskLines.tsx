@@ -178,7 +178,10 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
           );
           const stopResult =
             !anyMerging && !lineBusy && topItem.state !== "landed"
-              ? topItem.mergeLineResult
+              ? (topItem.mergeLineResult?.stopped
+                  ? topItem.mergeLineResult
+                  : lineItems.find(item => item.state !== "landed" && item.mergeLineResult?.stopped)
+                      ?.mergeLineResult)
               : undefined;
           const lineTitleCount = enabledMergeLine
             ? enabledMergeLine.candidates.length
@@ -249,6 +252,7 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
 
               {stopResult?.stopped && <MergeLineStopNotice result={stopResult} compact />}
 
+              {!openLineCandidates && (
               <ol className="m8-tray-ready-line-items">
                 {lineItems.map(item => {
                   const busy = props.landBusyTaskId === item.id;
@@ -407,6 +411,7 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
                   );
                 })}
               </ol>
+              )}
             </li>
           );
         }

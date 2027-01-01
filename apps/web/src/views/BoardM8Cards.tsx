@@ -941,7 +941,15 @@ export function BoardM8ReadyLineGroup({
     hasUnsavedCommitInLine(activeMergeLine, unsavedCommitTaskIds);
   const stopResult =
     !anyMerging && !lineBusy && topEntry.liveWorkItem?.state !== "landed"
-      ? (topEntry.liveWorkItem?.mergeLineResult ?? topEntry.item.mergeLineResult)
+      ? ((topEntry.liveWorkItem?.mergeLineResult ?? topEntry.item.mergeLineResult)?.stopped
+          ? (topEntry.liveWorkItem?.mergeLineResult ?? topEntry.item.mergeLineResult)
+          : entries
+              .map(entry =>
+                entry.liveWorkItem?.state !== "landed"
+                  ? (entry.liveWorkItem?.mergeLineResult ?? entry.item.mergeLineResult)
+                  : undefined,
+              )
+              .find(res => Boolean(res?.stopped)))
       : undefined;
   const lineTitleCount = enabledMergeLine ? enabledMergeLine.candidates.length : entries.length;
 
@@ -1026,6 +1034,7 @@ export function BoardM8ReadyLineGroup({
         <MergeLineStopNotice result={stopResult} locale={boardLocale} compact />
       )}
 
+      {!openLineCandidates && (
       <div className="board-m8-ready-line-cards">
         {entries.map(entry => (
           <BoardM8ReadyCard
@@ -1055,6 +1064,7 @@ export function BoardM8ReadyLineGroup({
           />
         ))}
       </div>
+      )}
     </div>
   );
 }

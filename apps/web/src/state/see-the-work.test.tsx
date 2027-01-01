@@ -34,7 +34,11 @@ import {
   doesFeatureMatchBoardFilter,
   isWorkingRefRunning,
 } from "./board-filters.js";
-import { buildBoardInterruptedTasks, buildL0WorkingTasks } from "./board-m8.js";
+import {
+  buildBoardInterruptedTasks,
+  buildL0AttentionEntries,
+  buildL0WorkingTasks,
+} from "./board-m8.js";
 import {
   buildBranchNodeViewModels,
   buildBranchRailViewModel,
@@ -42,15 +46,21 @@ import {
   buildL1RailViewModel,
   buildL2RailViewModel,
   formatLocalizedBranchStatusLine,
+  localizeBoardReason,
   localizeBoardStatusText,
 } from "./board-scene.js";
 import { buildDecisionSummary, buildProjectProblems } from "./board-truth.js";
+import {
+  reduceTranscriptFocusScroll,
+  reduceTranscriptScroll,
+} from "./conversation-scroll.js";
 import {
   describeCoordinatorActivity,
   formatCoordinatorLiveBarText,
 } from "./m8-coordinator.js";
 import {
   buildConversationTimeline,
+  buildDecisionsTrayViewModel,
   buildLiveBarViewModel,
   CLOCK_TICK_LIVE_FAST_MS,
   deriveTaskRowViewModel,
@@ -62,9 +72,11 @@ import {
   getWorkItemStatusMeta,
   groupWorkItemsForSidebar,
   shouldFoldTaskBrief,
+  summarizeNeedsYou,
 } from "./m8-tasks.js";
 import {
   applyTaskActivitySignal,
+  computeDiffTabRefetchDelayMs,
   computeRunningDiffRefetchDelayMs,
   EMPTY_TASK_ACTIVITIES,
   formatTaskActivityParts,
@@ -79,10 +91,12 @@ import {
   toggleDiffFileFold,
 } from "./task-diff.js";
 import { ConversationTaskRow } from "../views/ConversationTaskRow.js";
+import { MarkdownText } from "../views/MarkdownText.js";
 import { MiddleHeader } from "../views/MiddleHeader.js";
+import { PendingDecisionsTray } from "../views/PendingDecisionsTray.js";
 import { ReadyTaskLines } from "../views/ReadyTaskLines.js";
-import { SidebarContent } from "../views/Sidebar.js";
-import { TaskPanel } from "../views/TaskPanel.js";
+import { SidebarContent, SidebarView } from "../views/Sidebar.js";
+import { TaskPanel, WorkerTimelineItem } from "../views/TaskPanel.js";
 
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
@@ -1136,7 +1150,399 @@ describe("see-the-work: missing folder creation flow and demo stub", () => {
       (e): e is ConversationCardEntry =>
         e.kind === "card" && e.card.kind === "task_routed" && e.card.messageId === "followup",
     );
-    expect(routedForFollowup).toHaveLength(2);
+    expect(routedForFollowup).toHaveLength(3);
+  });
+});
+
+describe("see-the-work 2.7 rework (EN + ZH)", () => {
+  afterEach(() => setUiLocale("en"));
+
+  it.each(["en", "zh"] as const)(
+    "lists a coordinator-handled Task once on the Board (L0 & L1) without protocol changes, and moves it to interrupted when left (%s)",
+    async locale => {
+      setUiLocale(locale);
+      const strings = getStrings(locale);
+      const stub = createM8StubRuntime(parseDemoConfig("?demo=m8&see=work")!.board);
+      const itemsRes = await stub.m8.listWorkItems("records");
+      const sceneRes = await stub.api.getBoardScene("records");
+      if (sceneRes.status !== "ok") throw new Error("expected board scene");
+      const workItemsById = new Map(itemsRes.workItems.map(item => [item.id, item] as const));
+
+      // Even though scene.m8.working omits interrupted task-10, buildL0WorkingTasks includes it once.
+      expect(sceneRes.scene.m8?.working?.some(w => w.task.workItemId === "task-10")).toBe(false);
+      const workingTasks = buildL0WorkingTasks(sceneRes.scene, locale, workItemsById);
+      const matching = workingTasks.filter(task => task.workItemId === "task-10");
+      expect(matching).toHaveLength(1);
+      expect(matching[0]!.stateText).toBe(strings.task.status.coordinatorHandling);
+
+      // L0 attention entries include task-10 once as a working_task and not as interrupted.
+      const entries = buildL0AttentionEntries(sceneRes.scene, locale, workItemsById);
+      expect(
+        entries.filter(entry => entry.kind === "working_task" && entry.task.workItemId === "task-10"),
+      ).toHaveLength(1);
+      expect(
+        buildBoardInterruptedTasks({ scene: sceneRes.scene, workItemsById, locale }).some(
+          task => task.workItemId === "task-10",
+        ),
+      ).toBe(false);
+
+      // If scene.m8.working ALSO contains task-10, it still appears only once.
+      const dupScene: BoardScene = {
+        ...sceneRes.scene,
+        m8: {
+          ...sceneRes.scene.m8!,
+          working: [
+            ...(sceneRes.scene.m8?.working ?? []),
+            {
+              featureId: "lookup",
+              task: {
+                workItemId: "task-10",
+                number: 10,
+                label: "#10",
+                title: "Add a sort option",
+                openIntent: {
+                  code: "open_task",
+                  params: { workItemId: "task-10" },
+                  enabled: true,
+                  disabledReason: null,
+                },
+              },
+              declared: true,
+              observed: false,
+              executing: true,
+            },
+          ],
+        },
+      };
+      expect(
+        buildL0WorkingTasks(dupScene, locale, workItemsById).filter(t => t.workItemId === "task-10"),
+      ).toHaveLength(1);
+
+      // L1 feature rail also lists task-10 once for its declared feature.
+      const task10 = workItemsById.get("task-10")!;
+      if (task10.featureIds[0]) {
+        const l1 = buildL1RailViewModel(sceneRes.scene, task10.featureIds[0], workItemsById);
+        expect(l1?.workingTasks.filter(w => w.task.workItemId === "task-10")).toHaveLength(1);
+      }
+
+      // Stopping the coordinator leaves task-10 -> removes from Working and puts it into Interrupted.
+      const conv = await stub.m8.getConversation("records");
+      await stub.m8.stopCoordinatorTurn("records", {
+        turnId: conv.conversation.coordinator!.activeTurnId!,
+      });
+      const afterItems = (await stub.m8.listWorkItems("records")).workItems;
+      const afterById = new Map(afterItems.map(item => [item.id, item] as const));
+      expect(afterById.get("task-10")?.coordinatorHandles).toBeUndefined();
+      expect(
+        buildL0WorkingTasks(sceneRes.scene, locale, afterById).some(t => t.workItemId === "task-10"),
+      ).toBe(false);
+      expect(
+        buildBoardInterruptedTasks({ scene: sceneRes.scene, workItemsById: afterById, locale }).some(
+          task => task.workItemId === "task-10",
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it("refreshes a stale Diff tab on entry and once after worker ends without looping on lagging answers", () => {
+    // Opened on Thread tab at changedFiles=12; later activity reached changedFiles=14 before switching to Diff.
+    expect(
+      computeDiffTabRefetchDelayMs({
+        isDiffTabOpen: true,
+        hasDetail: true,
+        detailUnfinished: true,
+        detailWorkState: "working",
+        detailCandidateSha: null,
+        liveWorkState: "working",
+        liveCandidateSha: null,
+        liveFingerprint: "edit:2026-12-03T09:00:00.000Z|14",
+        lastRequest: {
+          requestedFingerprint: "edit:2026-12-03T09:00:00.000Z|12",
+          requestedWorkState: "working",
+          requestedCandidateSha: null,
+          lastFetchAtMs: 9_500,
+        },
+        enteringDiffTab: true,
+        nowMs: 10_000,
+      }),
+    ).toBe(0);
+
+    // Same fingerprint on re-render -> no request.
+    expect(
+      computeDiffTabRefetchDelayMs({
+        isDiffTabOpen: true,
+        hasDetail: true,
+        detailUnfinished: true,
+        detailWorkState: "working",
+        detailCandidateSha: null,
+        liveWorkState: "working",
+        liveCandidateSha: null,
+        liveFingerprint: "edit:2026-12-03T09:00:00.000Z|14",
+        lastRequest: {
+          requestedFingerprint: "edit:2026-12-03T09:00:00.000Z|14",
+          requestedWorkState: "working",
+          requestedCandidateSha: null,
+          lastFetchAtMs: 10_000,
+        },
+        enteringDiffTab: false,
+        nowMs: 10_100,
+      }),
+    ).toBeNull();
+
+    // Worker ended (ready) while shown detail is still unfinished -> fetch immediately once.
+    expect(
+      computeDiffTabRefetchDelayMs({
+        isDiffTabOpen: true,
+        hasDetail: true,
+        detailUnfinished: true,
+        detailWorkState: "working",
+        detailCandidateSha: null,
+        liveWorkState: "ready",
+        liveCandidateSha: SHA_D,
+        liveFingerprint: null,
+        lastRequest: {
+          requestedFingerprint: "edit:2026-12-03T09:00:00.000Z|14",
+          requestedWorkState: "working",
+          requestedCandidateSha: null,
+          lastFetchAtMs: 10_000,
+        },
+        enteringDiffTab: false,
+        nowMs: 10_500,
+      }),
+    ).toBe(0);
+
+    // Server's answer lags behind (detail still says unfinished) after we already requested for (ready, SHA_D) -> NO loop!
+    expect(
+      computeDiffTabRefetchDelayMs({
+        isDiffTabOpen: true,
+        hasDetail: true,
+        detailUnfinished: true,
+        detailWorkState: "working",
+        detailCandidateSha: null,
+        liveWorkState: "ready",
+        liveCandidateSha: SHA_D,
+        liveFingerprint: null,
+        lastRequest: {
+          requestedFingerprint: null,
+          requestedWorkState: "ready",
+          requestedCandidateSha: SHA_D,
+          lastFetchAtMs: 10_500,
+        },
+        enteringDiffTab: false,
+        nowMs: 20_000,
+      }),
+    ).toBeNull();
+  });
+
+  it.each(["en", "zh"] as const)(
+    "localizes Board Deferred reason into the chosen web language (%s)",
+    async locale => {
+      setUiLocale(locale);
+      const localized = localizeBoardReason({ code: "deferred", text: "Deferred." }, locale);
+      expect(localized.text).toBe(locale === "zh" ? "已推迟。" : "Deferred.");
+
+      const stub = createM8StubRuntime(parseDemoConfig("?demo=m8&see=work")!.board);
+      const sceneRes = await stub.api.getBoardScene("records");
+      if (sceneRes.status !== "ok") throw new Error("expected board scene");
+      const l1 = buildL1RailViewModel(sceneRes.scene, "bulk-import");
+      expect(l1?.header.primaryReason?.code).toBe("deferred");
+      expect(l1?.header.primaryReason?.text).toBe(locale === "zh" ? "已推迟。" : "Deferred.");
+    },
+  );
+
+  it.each(["en", "zh"] as const)(
+    "shares one Needs-you function across sidebar, icon rail, live bar, tray heading, and project badge, including review waiting for approval (%s)",
+    async locale => {
+      setUiLocale(locale);
+      const strings = getStrings(locale);
+      const stub = createM8StubRuntime(parseDemoConfig("?demo=m8")!.board);
+      const conv = await stub.m8.getConversation("records");
+      const items = (await stub.m8.listWorkItems("records")).workItems;
+      const pending = conv.pendingDecisions ?? [];
+
+      // Task #24 (reviewing with blockedBy coordinator_approval) belongs to Needs you, not Working.
+      const task24 = items.find(item => item.id === "task-24")!;
+      expect(classifyWorkItemGroup(task24)).toBe("needs_you");
+
+      const summary = summarizeNeedsYou(items, pending);
+      const groups = groupWorkItemsForSidebar(items, pending);
+      const liveBar = buildLiveBarViewModel({
+        coordinator: conv.conversation.coordinator,
+        workItems: items,
+        pendingDecisions: pending,
+        strings,
+      });
+      const tray = buildDecisionsTrayViewModel({
+        pendingDecisions: pending,
+        workItems: items,
+        strings,
+      });
+
+      expect(groups.needsYou.some(item => item.id === "task-24")).toBe(true);
+      expect(groups.working.some(item => item.id === "task-24")).toBe(false);
+      // #24 and its approval-review-24 card are NOT double-counted; all four surfaces agree.
+      expect(groups.attentionCount).toBe(summary.count);
+      expect(liveBar.needsYouCount).toBe(summary.count);
+      expect(tray.headingCount).toBe(summary.count);
+      expect(liveBar.workingCount).toBe(groups.working.length);
+
+      const expectedProjectBadge = summary.count + groups.readyCount;
+      const projectWithStaleWaiting: Project = {
+        ...SAMPLE_PROJECT,
+        waiting: { approvals: 4, questions: 2, ready: groups.readyCount },
+      };
+
+      const sidebarHtml = renderToStaticMarkup(
+        <SidebarContent
+          projects={[projectWithStaleWaiting]}
+          selectedProjectId="records"
+          selectedProjectWaitingCount={expectedProjectBadge}
+          taskGroups={groups}
+          selectedTaskId={null}
+          onSelectProject={() => {}}
+          onOpenAddProject={() => {}}
+          onSelectTask={() => {}}
+          onOpenSettings={() => {}}
+          onCollapse={() => {}}
+          connectionStatus="Connected"
+          isDemoMode={true}
+        />,
+      );
+      expect(sidebarHtml).toContain(
+        `<span>${strings.sidebar.groups.needs_you}</span><span class="m8-sidebar-count">${summary.count}</span>`,
+      );
+      expect(sidebarHtml).toContain(`data-project-waiting="${expectedProjectBadge}"`);
+
+      const railHtml = renderToStaticMarkup(
+        <SidebarView
+          projects={[projectWithStaleWaiting]}
+          selectedProjectId="records"
+          selectedProjectWaitingCount={expectedProjectBadge}
+          taskGroups={groups}
+          selectedTaskId={null}
+          sidebarMode="rail"
+          canToggleExpandInPlace={false}
+          onToggleExpandInPlace={() => {}}
+          onSelectProject={() => {}}
+          onOpenAddProject={() => {}}
+          onSelectTask={() => {}}
+          onOpenSettings={() => {}}
+          connectionStatus="Connected"
+          isDemoMode={true}
+          drawerOpen={false}
+          onSetDrawerOpen={() => {}}
+        />,
+      );
+      expect(railHtml).toContain(`title="${strings.sidebar.groups.needs_you} (${summary.count})"`);
+      expect(railHtml).toContain(
+        `aria-label="Records App · ${strings.waiting.project(expectedProjectBadge)}"`,
+      );
+
+      const trayHtml = renderToStaticMarkup(
+        <PendingDecisionsTray
+          tray={tray}
+          disconnected={false}
+          onResolveApproval={async () => {}}
+          onAnswerQuestion={async () => {}}
+        />,
+      );
+      expect(trayHtml).toContain(strings.legibility.decisionsTray.heading(summary.count));
+    },
+  );
+
+  it.each(["en", "zh"] as const)(
+    "keeps the Copy button in a non-overlapping flex slot beside worker text (%s)",
+    locale => {
+      setUiLocale(locale);
+      const strings = getStrings(locale);
+      const mdHtml = renderToStaticMarkup(
+        <MarkdownText text="Reading existing help text and shortcut bindings." />,
+      );
+      expect(mdHtml).toContain('class="md-root has-copy"');
+      expect(mdHtml).toContain(`>${strings.markdown.copyLabel}</button>`);
+
+      const workerHtml = renderToStaticMarkup(
+        <WorkerTimelineItem
+          item={{
+            kind: "agent_message",
+            key: "w2-m1",
+            messageId: "w2-m1",
+            text: "Reading existing help text and shortcut bindings.",
+            final: true,
+          }}
+        />,
+      );
+      expect(workerHtml).toContain("md-root has-copy");
+      expect(workerHtml).toContain(`>${strings.markdown.copyLabel}</button>`);
+
+      const stylesCss = readFileSync(
+        new URL("../styles.css", import.meta.url),
+        "utf8",
+      );
+      expect(stylesCss).toMatch(/\.md-root\.has-copy\s*\{[^}]*display:\s*flex;/);
+      expect(stylesCss).toMatch(/\.md-root\.has-copy\s*>\s*\.md-copy-btn\s*\{[^}]*position:\s*static;/);
+    },
+  );
+
+  it("stops following the bottom on keyboard or focus scrolling even from scrollTop 0", () => {
+    // Tab/focus scrolls from initial lastScrollTop=0 to scrollTop=175 while bottom is 2291.
+    const afterFocusScroll = reduceTranscriptScroll(
+      { stickToBottom: true, lastScrollTop: 0 },
+      { scrollTop: 175, scrollHeight: 3000, clientHeight: 709 },
+    );
+    expect(afterFocusScroll.stickToBottom).toBe(false);
+    expect(afterFocusScroll.lastScrollTop).toBe(175);
+
+    // Focus landing at the very top (scrollTop=0) when far from bottom also unsticks.
+    const afterTopFocus = reduceTranscriptFocusScroll(
+      { stickToBottom: true, lastScrollTop: 0 },
+      { scrollTop: 0, scrollHeight: 3000, clientHeight: 709 },
+    );
+    expect(afterTopFocus.stickToBottom).toBe(false);
+
+    // Content growth while truly stationary at the bottom stays stuck.
+    const afterStreamGrowth = reduceTranscriptScroll(
+      { stickToBottom: true, lastScrollTop: 2291 },
+      { scrollTop: 2291, scrollHeight: 3200, clientHeight: 709 },
+    );
+    expect(afterStreamGrowth.stickToBottom).toBe(true);
+  });
+
+  it("see=work demo supports 3-Task routing, a feature built by 2 Tasks, and leaves the plain demo unchanged", async () => {
+    const workStub = createM8StubRuntime(parseDemoConfig("?demo=m8&see=work")!.board);
+    const sent = await workStub.m8.sendConversationMessage("records", {
+      text: "#2 #6 #32 Align hints across three tasks",
+      anchors: [],
+    });
+    const convAfterSend = await workStub.m8.getConversation("records");
+    const newRoutes = convAfterSend.entries.filter(
+      (entry): entry is ConversationCardEntry =>
+        entry.kind === "card" &&
+        entry.card.kind === "task_routed" &&
+        entry.card.messageId === sent.id,
+    );
+    expect(newRoutes.map(r => r.card.kind === "task_routed" ? r.card.taskNumber : null)).toEqual([
+      2, 6, 32,
+    ]);
+
+    const workSceneRes = await workStub.api.getBoardScene("records");
+    if (workSceneRes.status !== "ok") throw new Error("expected board scene");
+    const auditL1 = buildL1RailViewModel(workSceneRes.scene, "audit-log");
+    expect(auditL1?.mergedTasks.map(m => m.task.number)).toEqual([33, 36]);
+
+    // Plain demo remains unchanged.
+    const plainStub = createM8StubRuntime(parseDemoConfig("?demo=m8")!.board);
+    const plainItems = (await plainStub.m8.listWorkItems("records")).workItems;
+    expect(plainItems.some(item => item.id === "task-36")).toBe(false);
+    expect(plainItems.find(item => item.id === "task-10")?.coordinatorHandles).toBeUndefined();
+    const plainConv = await plainStub.m8.getConversation("records");
+    const plainFollowupRoutes = plainConv.entries.filter(
+      (entry): entry is ConversationCardEntry =>
+        entry.kind === "card" &&
+        entry.card.kind === "task_routed" &&
+        entry.card.messageId === "followup",
+    );
+    expect(plainFollowupRoutes).toHaveLength(1);
   });
 });
 

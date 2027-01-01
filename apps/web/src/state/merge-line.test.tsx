@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import type {
   BoardM8Ready,
@@ -20,6 +21,7 @@ import {
 } from "../views/BoardM8Cards.js";
 import { WithoutFeatureSection } from "../views/BoardWithoutFeature.js";
 import { ConversationTaskRow } from "../views/ConversationTaskRow.js";
+import { ConversationView } from "../views/ConversationView.js";
 import { MergeLinePreviewList, MergeLineStopNotice } from "../views/MergeLineControls.js";
 import { ReadyTaskLines } from "../views/ReadyTaskLines.js";
 import { SidebarContent } from "../views/Sidebar.js";
@@ -33,11 +35,15 @@ import {
   formatMergeLineStopNotice,
   formatReadyLineTitle,
   getReadyBarLineButtonTaskIds,
+  getReadyBarStopNoticeTaskIds,
   getTaskBuildsOnDisplay,
   groupReadyEntriesIntoLines,
+  hasMergeLineOverflowBelow,
   hasUnsavedCommitInLine,
   isTopOfReadyLine,
   resolveOpenMergeLineCandidates,
+  shouldDismissMergeLineOnKeyDown,
+  shouldDismissMergeLineOnOutsideTarget,
 } from "./merge-line.js";
 import { deriveTaskRowViewModel } from "./m8-legibility.js";
 import { getWorkItemActions, getWorkItemStatusMeta, groupWorkItemsForSidebar } from "./m8-tasks.js";
@@ -1236,4 +1242,191 @@ describe("unattended-chains web helpers, views, client, and demo (SC8)", () => {
       expect(disabledBoardHtml.slice(disabledCard2Idx)).toContain('data-merge-prominence="primary"');
     }
   });
+
+  it.each(["en", "zh"] as const)(
+    "5.6: deduplicates the stopped-line notice so Conversation keeps only the Ready bar copy while Board rail and panel each show once (%s)",
+    async locale => {
+      setUiLocale(locale);
+      const stub = createM8StubRuntime(parseDemoConfig("?demo=m8&chain=stop")!.board);
+      const beforeItems = (await stub.m8.listWorkItems("records")).workItems;
+      const topBefore = beforeItems.find(item => item.number === 4)!;
+      expect(topBefore.mergeLine?.enabled).toBe(true);
+      await stub.m8.landLine(
+        "records",
+        topBefore.id,
+        buildLandLinePayload(topBefore.mergeLine!.enabled ? topBefore.mergeLine!.candidates : []),
+      );
+
+      const conv = await stub.m8.getConversation("records");
+      const items = (await stub.m8.listWorkItems("records")).workItems;
+      const task3 = items.find(item => item.number === 3)! as ReadyWorkItem;
+      const task4 = items.find(item => item.number === 4)!;
+      const stopIds = getReadyBarStopNoticeTaskIds(items.filter(item => item.state === "ready"));
+      expect(stopIds.has(task4.id)).toBe(true);
+      expect(stopIds.has(task3.id)).toBe(true);
+
+      // In ConversationView (transcript + Ready bar visible together), the stop notice appears ONCE.
+      const convHtml = renderToStaticMarkup(
+        <ConversationView
+          conversation={conv.conversation}
+          entries={conv.entries}
+          pendingDecisions={conv.pendingDecisions}
+          nextBeforeSeq={null}
+          loadingHistory={false}
+          historyError={null}
+          syncError={null}
+          workItems={items}
+          boardScene={null}
+          profiles={[]}
+          agents={[]}
+          composerAnchors={[]}
+          onLoadEarlier={async () => {}}
+          onSendMessage={async () => {}}
+          onRemoveAnchor={() => {}}
+          onOpenBoardAnchor={() => {}}
+          cardCallbacks={noopCardCallbacks}
+        />,
+      );
+      expect(convHtml.match(/data-merge-line-stopped="/g)).toHaveLength(1);
+      // And that single copy sits in the Ready bar, not inside the transcript task row.
+      const trayStart = convHtml.indexOf("m8-tray-ready-list");
+      expect(trayStart).toBeGreaterThan(-1);
+      expect(convHtml.slice(0, trayStart)).not.toContain('data-merge-line-stopped="');
+      expect(convHtml.slice(trayStart)).toContain('data-merge-line-stopped="');
+
+      // When rendered alone (without Ready bar showing it), ConversationTaskRow shows it once under the top Task.
+      const rowVm = deriveTaskRowViewModel({
+        workItemId: task4.id,
+        taskNumber: 4,
+        item: task4,
+        lifecycleCards: [],
+        strings: locale === "zh" ? STRINGS_ZH : STRINGS_EN,
+      });
+      const soloRowHtml = renderToStaticMarkup(
+        <ConversationTaskRow
+          row={rowVm}
+          workItem={task4}
+          disconnected={false}
+          landBusy={false}
+          isTopOfLine={true}
+          hideLineStopNotice={false}
+          landConfirmation={null}
+          onOpenTask={() => {}}
+          onLandClick={() => {}}
+          onConfirmLand={() => {}}
+          onCancelLand={() => {}}
+          onLandLine={noopCardCallbacks.onLandLine}
+        />,
+      );
+      expect(soloRowHtml.match(/data-merge-line-stopped="/g)).toHaveLength(1);
+
+      // Board rail line group shows the stop notice ONCE.
+      const task4Ready = task4 as ReadyWorkItem;
+      const boardHtml = renderToStaticMarkup(
+        <BoardM8ReadyLineGroup
+          entries={[
+            { item: makeBoardReady(task3), liveWorkItem: task3, features: [] },
+            { item: makeBoardReady(task4Ready), liveWorkItem: task4Ready, features: [] },
+          ]}
+          boardLocale={locale}
+          mutationBusy={false}
+          onLandLine={noopCardCallbacks.onLandLine}
+          onDispatchIntent={() => {}}
+          onDispatchM8={async () => ({ ok: true, kind: "opened" })}
+        />,
+      );
+      expect(boardHtml.match(/data-merge-line-stopped="/g)).toHaveLength(1);
+
+      // Task panel Merge tab shows the stop notice ONCE.
+      const detail = await stub.m8.getWorkItemDetail("records", task4.id);
+      const panelHtml = renderToStaticMarkup(
+        <TaskPanel
+          workItem={task4}
+          detail={detail}
+          detailLoading={false}
+          detailError={null}
+          workerEvents={[]}
+          workItems={items}
+          boardScene={null}
+          profiles={[]}
+          agents={[]}
+          activeTab="land"
+          onChangeTab={() => {}}
+          onBoardMode={false}
+          onClose={() => {}}
+          onSendMessage={async () => {}}
+          onCancel={async () => {}}
+          onDiscard={async () => {}}
+          onRebaseRetest={async () => {}}
+          onLand={noopCardCallbacks.onLandTask}
+          onLandLine={noopCardCallbacks.onLandLine}
+          cardCallbacks={noopCardCallbacks}
+        />,
+      );
+      expect(panelHtml.match(/data-merge-line-stopped="/g)).toHaveLength(1);
+    },
+  );
+
+  it.each(["en", "zh"] as const)(
+    "5.6: supports Escape and outside-click dismissal, overflow cue detection, narrow-row layout, and readable open-button hover contrast (%s)",
+    locale => {
+      setUiLocale(locale);
+      const strings = locale === "zh" ? STRINGS_ZH : STRINGS_EN;
+      expect(strings.chain.mergeLineMoreBelow.length).toBeGreaterThan(0);
+      if (locale === "zh") expect(strings.chain.mergeLineMoreBelow).not.toContain("说");
+
+      // Escape & outside-click rules
+      expect(shouldDismissMergeLineOnKeyDown({ key: "Escape" })).toBe(true);
+      expect(shouldDismissMergeLineOnKeyDown({ key: "Escape", isComposing: true })).toBe(false);
+      expect(shouldDismissMergeLineOnKeyDown({ key: "Escape", busy: true })).toBe(false);
+      expect(shouldDismissMergeLineOnKeyDown({ key: "Enter" })).toBe(false);
+
+      expect(
+        shouldDismissMergeLineOnOutsideTarget({ insideList: false, insideOpenTrigger: false }),
+      ).toBe(true);
+      expect(
+        shouldDismissMergeLineOnOutsideTarget({ insideList: true, insideOpenTrigger: false }),
+      ).toBe(false);
+      expect(
+        shouldDismissMergeLineOnOutsideTarget({ insideList: false, insideOpenTrigger: true }),
+      ).toBe(false);
+      expect(
+        shouldDismissMergeLineOnOutsideTarget({
+          busy: true,
+          insideList: false,
+          insideOpenTrigger: false,
+        }),
+      ).toBe(false);
+
+      // Overflow cue detection for narrow rails
+      expect(
+        hasMergeLineOverflowBelow({ scrollTop: 0, clientHeight: 240, scrollHeight: 420 }),
+      ).toBe(true);
+      expect(
+        hasMergeLineOverflowBelow({ scrollTop: 180, clientHeight: 240, scrollHeight: 420 }),
+      ).toBe(false);
+      expect(
+        hasMergeLineOverflowBelow({ scrollTop: 0, clientHeight: 360, scrollHeight: 260 }),
+      ).toBe(false);
+
+      // CSS guards: narrow row overflow clipping + progressive hiding, compact inline items, readable hover contrast.
+      const shellCss = readFileSync(
+        new URL("../views/M8Shell.css", import.meta.url),
+        "utf8",
+      );
+      expect(shellCss).toMatch(/\.m8-live-task-row-btn\s*\{[^}]*overflow:\s*hidden;/);
+      expect(shellCss).toContain(
+        '.m8-live-task-row-wrap[data-task-state="ready"] .m8-live-task-elapsed',
+      );
+      expect(shellCss).toContain(
+        '.m8-live-task-row-wrap[data-task-state="ready"] .m8-chain-on-top',
+      );
+      expect(shellCss).toMatch(
+        /\.btn-primary\.m8-merge-line-btn\.is-open:hover:not\(:disabled\)\s*\{[^}]*background:\s*var\(--accent-hover\);[^}]*color:\s*var\(--accent-text\);/,
+      );
+      expect(shellCss).toMatch(
+        /\.m8-merge-line-list\.is-compact\s+\.m8-merge-line-item\s*\{[^}]*flex-direction:\s*row;[^}]*flex-wrap:\s*wrap;/,
+      );
+    },
+  );
 });

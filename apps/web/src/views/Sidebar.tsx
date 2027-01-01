@@ -10,6 +10,8 @@ import { waitingCount } from "../state/waiting.js";
 export type SidebarProps = {
   projects: readonly Project[];
   selectedProjectId: string | null;
+  /** Live `needsYou + ready` count for the selected project, keeping the project badge aligned with the shared Needs-you function. */
+  selectedProjectWaitingCount?: number;
   taskGroups: TaskSidebarGroups;
   conversationEntries?: readonly ConversationEntry[];
   /** From `reviewLimitText`: shown for a Task whose review waits for the usage limit. */
@@ -34,6 +36,7 @@ export type SidebarProps = {
 
 function TaskGroupList({
   title,
+  count,
   items,
   conversationEntries,
   reviewLimit,
@@ -42,6 +45,7 @@ function TaskGroupList({
   onSelectTask,
 }: {
   title: string;
+  count?: number;
   items: readonly WorkItem[];
   conversationEntries?: readonly ConversationEntry[];
   reviewLimit?: string | null;
@@ -54,7 +58,7 @@ function TaskGroupList({
     <div className="m8-sidebar-group">
       <div className="m8-sidebar-group-header">
         <span>{title}</span>
-        <span className="m8-sidebar-count">{items.length}</span>
+        <span className="m8-sidebar-count">{count ?? items.length}</span>
       </div>
       <ul className="m8-sidebar-list">
         {items.map(item => {
@@ -88,6 +92,7 @@ function TaskGroupList({
 export function SidebarContent({
   projects,
   selectedProjectId,
+  selectedProjectWaitingCount,
   taskGroups,
   conversationEntries,
   reviewLimit,
@@ -182,7 +187,12 @@ export function SidebarContent({
             <ul className="m8-sidebar-list">
               {projects.map(project => {
                 const active = project.id === selectedProjectId;
-                const waiting = project.waiting ? waitingCount(project.waiting) : 0;
+                const waiting =
+                  active && selectedProjectWaitingCount !== undefined
+                    ? selectedProjectWaitingCount
+                    : project.waiting
+                      ? waitingCount(project.waiting)
+                      : 0;
                 return (
                   <li key={project.id}>
                     <button
@@ -233,6 +243,7 @@ export function SidebarContent({
             <div className="m8-sidebar-task-groups">
               <TaskGroupList
                 title={STRINGS.sidebar.groups.needs_you}
+                count={taskGroups.attentionCount}
                 items={taskGroups.needsYou}
                 conversationEntries={conversationEntries}
                 selectedTaskId={selectedTaskId}
@@ -458,10 +469,23 @@ export function SidebarView(props: SidebarViewProps) {
           )}
         </button>
 
-        {props.projects.some(project => project.waiting && waitingCount(project.waiting) > 0) && (
+        {props.projects.some(project => {
+          const waiting =
+            project.id === props.selectedProjectId && props.selectedProjectWaitingCount !== undefined
+              ? props.selectedProjectWaitingCount
+              : project.waiting
+                ? waitingCount(project.waiting)
+                : 0;
+          return waiting > 0;
+        }) && (
         <div className="m8-rail-projects">
           {props.projects.map(project => {
-            const waiting = project.waiting ? waitingCount(project.waiting) : 0;
+            const waiting =
+              project.id === props.selectedProjectId && props.selectedProjectWaitingCount !== undefined
+                ? props.selectedProjectWaitingCount
+                : project.waiting
+                  ? waitingCount(project.waiting)
+                  : 0;
             if (waiting === 0) return null;
             const label = `${project.name} · ${STRINGS.waiting.project(waiting)}`;
             return (

@@ -35,7 +35,7 @@ One group at a time, in order. Each ends with the affected server suites and the
 - [x] 5.4 Demo with a line of four, one of them waiting; tests: Success Condition 8
 
 - [x] 5.5 From the review: in the Ready bar a line is one group. Its first row names the line ("3 个任务，按顺序合并") and holds the main button, "Merge #2 to #4"; below it each Task takes one compact row (number, title, subject, its own Merge or "Merge #n first"), and a note before Merge is one line that opens on a click. The list before the click opens right there. Nobody has to scroll in the bar to find the line's button, at 1440 and at 900 px, with five Tasks that all have notes. A Task outside a line looks as before
-- [ ] 5.6 From the demo run (`acceptance/report-demo.md`): at 900 px with the panel open no text of a Ready row lies under its buttons and the title stays readable; the list before "Merge #2 to #6" shows all five Tasks with their notes or makes it obvious that it goes on, and its button stays in reach; readable text on the open button; Escape and a click outside close the list; a line that stopped says so once in each place
+- [x] 5.6 From the demo run (`acceptance/report-demo.md`): at 900 px with the panel open no text of a Ready row lies under its buttons and the title stays readable; the list before "Merge #2 to #6" shows all five Tasks with their notes or makes it obvious that it goes on, and its button stays in reach; readable text on the open button; Escape and a click outside close the list; a line that stopped says so once in each place
 
 ## 6. Claude: review and acceptance
 

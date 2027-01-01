@@ -1553,6 +1553,16 @@ export function L1FeatureRail({
                             </span>
                           )}
                         </div>
+                        {liveItem &&
+                          (liveItem.state === "interrupted" || liveItem.state === "failed") &&
+                          liveItem.coordinatorHandles && (
+                            <div
+                              className="board-m8-working-activity"
+                              data-coordinator-handles="true"
+                            >
+                              {boardStrings.task.status.coordinatorHandling}
+                            </div>
+                          )}
                         {activityLabel && (
                           <div
                             className="board-m8-working-activity"
