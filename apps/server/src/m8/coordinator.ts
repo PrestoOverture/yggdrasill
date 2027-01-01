@@ -485,6 +485,9 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     ];
     return [
       `Server candidate review for Task #${item.number}.${review.nudge ? " A verdict is still pending after the previous review wake." : ""}`,
+      ...(item.buildsOn ? [
+        `This Task builds on Task #${item.buildsOn.taskNumber} at ${item.buildsOn.candidateSha}. Review this Task's changes against that candidate. Checks cover the whole tree.`,
+      ] : []),
       "Call get_task_diff({ workItemId }) to inspect the exact candidate against the amended Task brief. Call approve_candidate with a one-line summary or request_rework with actionable findings. Both tools require the exact workItemId, candidateSha and attempt below.",
       `To look further than the supplied diff, use inspect, for example with git show ${review.candidateSha}:path. ${inspectFirst}`,
       personLanguage, personWords, blockingDecision, mergeNoteGuidance,

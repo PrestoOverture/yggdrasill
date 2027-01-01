@@ -7,6 +7,7 @@ import {
   taskRoutedCardSchema,
 } from "./project-conversation.js";
 import { commitIdentitySchema, gitShaSchema, taskOutcomeSchema, workItemCommitMessageSchema, workItemMessageSchema, workItemReviewVerdictSchema, workItemSchema } from "./work-items.js";
+import { MAX_UNMERGED_LINE, mergeLineResultSchema, taskCandidateRefSchema } from "./work-items.js";
 
 const id = z.string().min(1);
 const messageText = z.string().refine(text => text.trim().length > 0, "Enter a message");
@@ -122,6 +123,8 @@ export const workItemDetailResponseSchema = z.object({
   messages: z.array(workItemMessageSchema),
   cards: z.array(conversationCardEntrySchema),
   diff: z.string().nullable(),
+  /** Cumulative patch from the lowest unmerged Task's tested branch commit to this candidate. */
+  lineDiff: z.object({ baseSha: gitShaSchema, candidateSha: gitShaSchema, diff: z.string() }).optional(),
 });
 
 export const messageWorkItemRequestSchema = z.strictObject({ text: boundedMessageText });
@@ -142,6 +145,21 @@ export const landWorkItemRequestSchema = rebaseWorkItemRequestSchema.extend({
   confirmUnreviewed: z.literal(true).optional(),
   confirmAcceptanceFailed: z.literal(true).optional(),
 });
+
+/** 409 on single Merge or rebase and retest while the recorded prerequisite is outstanding. */
+export const mergeFirstRefusedSchema = apiErrorSchema.extend({
+  code: z.literal("merge_first"), buildsOn: taskCandidateRefSchema,
+});
+export type MergeFirstRefused = z.infer<typeof mergeFirstRefusedSchema>;
+
+/** POST /tasks/:taskId/land-line. The last entry names :taskId. No confirmation or substitute SHAs. */
+export const landLineRequestSchema = z.strictObject({
+  candidates: z.array(z.strictObject({ workItemId: id, candidateSha: gitShaSchema })).min(2).max(MAX_UNMERGED_LINE)
+    .refine(line => new Set(line.map(entry => entry.workItemId)).size === line.length, "Duplicate Task in line"),
+});
+export const landLineResponseSchema = mergeLineResultSchema;
+export type LandLineRequest = z.infer<typeof landLineRequestSchema>;
+export type LandLineResponse = z.infer<typeof landLineResponseSchema>;
 
 /** Refuses POST /tasks/:taskId/land/take-back with 409. The request has no body and returns the Task. */
 export const takeBackMergeRefusedSchema = apiErrorSchema.extend({ code: z.enum(["merge_started", "no_pending_merge"]) });

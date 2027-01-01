@@ -1,13 +1,14 @@
-import type { WorkItem } from "@ygg/protocol";
+import type { TaskCandidateRef, WorkItem } from "@ygg/protocol";
 import { gitLine, repositoryEnv, withGitProcess } from "../board/git.js";
 import { optionalTip } from "../board/ref.js";
 
 type Build = {
   task: string; attempt: string; tree: string; targetSha: string; tipSha: string; boardRefSha: string;
+  buildsOn?: TaskCandidateRef;
 };
 
-const metadata = ({ task, attempt, tree, targetSha, tipSha, boardRefSha }: Build) =>
-  JSON.stringify({ task, attempt, tree, targetSha, tipSha, boardRefSha });
+const metadata = ({ task, attempt, tree, targetSha, tipSha, boardRefSha, buildsOn }: Build) =>
+  JSON.stringify({ task, attempt, tree, targetSha, tipSha, boardRefSha, buildsOn });
 
 export const candidateRecordRef = (sha: string) => `refs/yggdrasill/integrations/${sha}`;
 const options = ["--no-replace-objects", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"];
@@ -76,6 +77,6 @@ export async function verifiedCandidate(root: string, item: Extract<WorkItem, { 
     gitLine(root, "--no-replace-objects", "show", "--no-show-signature", "-s", `--format=${format}`, sha);
   const [tree, parents] = (await show(candidateSha, "%T%n%P")).split("\n");
   if (parents !== targetSha) return false;
-  const expected: Build = { task, attempt, tree, targetSha, tipSha, boardRefSha };
+  const expected: Build = { task, attempt, tree, targetSha, tipSha, boardRefSha, buildsOn: item.buildsOn };
   return await show(recordSha, "%T%n%P%n%B") === `${tree}\n${candidateSha} ${tipSha}\n${metadata(expected)}\n`;
 }

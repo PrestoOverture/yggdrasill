@@ -4,6 +4,7 @@ import {
   agentQuotaErrorSchema, answerQuestionCardRequestSchema, approvalCardSchema, boardSceneSchema, boardViewSchema,
   checksUnavailableConfirmationRequiredSchema, clientMessageSchema, conversationCardEntrySchema,
   conversationEntrySchema, conversationHistoryQuerySchema, coordinatorConfigurationChangedSchema, createWorkItemRequestSchema,
+  landLineRequestSchema, landLineResponseSchema, mergeLineSchema, mergeFirstRefusedSchema,
   landWorkItemRequestSchema, m8ClientMessageSchema, m8InvalidRequestBodySchema,
   m8ServerMessageSchema, messageWorkItemRequestSchema, partialChecksConfirmationRequiredSchema,
   parseTaskAddress, presetSchema, projectConversationResponseSchema, projectConversationSchema,
@@ -14,7 +15,7 @@ import {
   selectCoordinatorResponseSchema, sendConversationMessageRequestSchema, serverMessageSchema,
   startCoordinatorRefusedSchema, startCoordinatorResponseSchema, type ServerMessage, updateProjectSettingsRequestSchema, workItemCandidateChangedSchema,
   workItemCandidateSchema, workItemCheckSchema, workItemDetailResponseSchema, workItemListResponseSchema,
-  workItemHostCheckSchema, workItemMessageSchema, workItemSchema,
+  workItemHostCheckSchema, workItemMessageSchema, workItemSchema, type WorkItem,
   workItemStateSchema, workItemWaitReasonSchema,
 } from "../src/index.js";
 
@@ -29,6 +30,28 @@ test("only a leading Task address with a message routes", () => {
 });
 
 const golden = await Bun.file(new URL("../fixtures/m8/project.json", import.meta.url)).json();
+
+test("a line lists the offered commits and accepts only explicit, distinct Task selections", () => {
+  const first = { workItemId: "one", taskNumber: 1, candidateSha: "a".repeat(40) };
+  const second = { workItemId: "two", taskNumber: 2, candidateSha: "b".repeat(40) };
+  const offer = mergeLineSchema.parse({ enabled: true, candidates: [
+    { ...first, title: "First", subject: "Add data", mergeNote: "Back up first" },
+    { ...second, title: "Second", subject: "Add UI" },
+  ] });
+  const candidates = [first, second].map(({ workItemId, candidateSha }) => ({ workItemId, candidateSha }));
+  expect(landLineRequestSchema.parse({ candidates })).toEqual({ candidates });
+  for (const invalid of [[first, second], [candidates[0]], [...candidates, candidates[0]], [{ workItemId: "one" }, candidates[1]]]) {
+    expect(landLineRequestSchema.safeParse({ candidates: invalid }).success).toBeFalse();
+  }
+  expect(landLineRequestSchema.safeParse({ candidates, confirmUnreviewed: true }).success).toBeFalse();
+  const result = { merged: [first], at: new Date().toISOString(),
+    stopped: { ...second, code: "land_refused", reason: "Local edit", refusal: { kind: "local_changes" } } };
+  expect(landLineResponseSchema.parse(result)).toEqual(result);
+  const workItem = { ...golden.workItems.find((item: WorkItem) => item.state === "ready"),
+    buildsOn: first, mergeFirst: 1, mergeLine: offer, mergeLineResult: result };
+  expect(workItemSchema.parse(workItem)).toEqual(workItem);
+  expect(mergeFirstRefusedSchema.parse({ error: "Merge #1 first", code: "merge_first", buildsOn: first }).buildsOn).toEqual(first);
+});
 
 const goldenSchema = z.object({
   revision: z.int().nonnegative(),

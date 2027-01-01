@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { MAX_CHANGED_TEST_FILES, workItemCandidateSchema, workItemCommitMessageSchema } from "@ygg/protocol";
 import type {
   AgentEvent, BoardM8TaskContext, BoardRun, CreateWorkItemRequest, LandRefusalDetails, LandWorkItemRequest, MergeFallback, Project, SessionMode, TaskFailure, TaskOutcomeCaughtBy,
-  ReassignWorkItemResponse, UpdateWorkItemCommitMessageRequest, WorkItemCommitMessage, WorkItem, WorkItemCandidate, WorkItemCheck, WorkItemMessage, WorkItemReviewVerdict, WorkItemWait,
+  ReassignWorkItemResponse, TaskCandidateRef, UpdateWorkItemCommitMessageRequest, WorkItemCommitMessage, WorkItem, WorkItemCandidate, WorkItemCheck, WorkItemMessage, WorkItemReviewVerdict, WorkItemWait,
 } from "@ygg/protocol";
 import { changedBindingRev, makeAcceptanceLand } from "../acceptance/board-evidence.js";
 import { exposesPackage, type createAcceptancePackages, type PackageVersion } from "../acceptance/packages.js";
@@ -36,6 +36,7 @@ import {
   targetBranch, taskDiff, taskDiffLimit, taskRef, validateFeatureIds, verifyTaskBase,
 } from "./task-git.js";
 import { openWorkerMerge, WorkerCheckoutError } from "./worker-merge.js";
+import { passedCandidate, recordedLine, taskLines, type DependencyPlan } from "./task-lines.js";
 
 export type TaskSignal = (tx: ProjectStateWrite, record: TaskRecord, detail: string, report?: string, readyCandidateSha?: string) => void;
 export const readyToLandDetail = "Worker finished. Integration is ready to merge";
@@ -66,6 +67,16 @@ export function checkSummary(check: WorkItemCheck | undefined, candidateSha: str
     failureKind: "failureKind" in check ? check.failureKind : undefined,
     setupOutcome: check.setup?.outcome,
   };
+}
+
+class MergeFirstError extends ApiError {
+  constructor(readonly buildsOn: TaskCandidateRef) {
+    super(409, `Merge #${buildsOn.taskNumber} first`, undefined, "merge_first");
+  }
+
+  override toResponse() {
+    return Response.json({ error: this.message, code: this.code, buildsOn: this.buildsOn }, { status: this.status });
+  }
 }
 
 class CandidateActionError extends ApiError {
@@ -213,27 +224,28 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       .sort((a, b) => a.mergeClick!.order - b.mergeClick!.order)[0]?.item;
   }
 
-  function dependencyWait(projectId: string, dependsOn: readonly string[]): WorkItemWait | undefined {
-    const pending = dependsOn.map(id => check(projectId, id)).filter(({ item }) => item.state !== "landed");
-    for (const { item, integrationBlocked } of pending) {
-      const state = item.state === "interrupted" && integrationBlocked ? "failed" : item.state;
-      if (state === "failed" || state === "cancelled" || state === "discarded") {
-        return {
-          ...waiting("dependency", `Waiting for #${item.number} to merge. Prerequisite #${item.number} ${state}`, { kind: "coordinator" }),
-          blocker: { workItemId: item.id, taskNumber: item.number, state },
-        };
-      }
-    }
-    const dependency = pending[0]?.item;
-    if (dependency) {
-      return waiting("dependency", `Waiting for #${dependency.number} to merge`, { kind: "work_item", workItemId: dependency.id });
-    }
+  function lines(projectId: string, tasks = records(projectId)) {
+    const decisions = new Set(db.pendingDecisionCards(projectId).map(({ card }) => card.workItemId));
+    return taskLines(tasks, record => {
+      const id = record.item.id;
+      return decisions.has(id) || stopping.has(id) || hostChecks.has(id) || !!queuedMessages(projectId, id).length;
+    });
+  }
+
+  function dependencyWait(plan: DependencyPlan): WorkItemWait | undefined {
+    const hold = plan.wait;
+    if (!hold) return;
+    const owner = hold.blocker ? { kind: "coordinator" as const } :
+      hold.dependency.code === "project_full" ? { kind: "server" as const } :
+      { kind: "work_item" as const, workItemId: hold.dependency.workItemId };
+    return { ...waiting("dependency", hold.detail, owner), ...hold };
   }
 
   function refreshDependency(tx: ProjectStateWrite, record: TaskRecord, wait: WorkItemWait) {
     const { item } = record;
     if (item.state !== "waiting" || item.wait.reason !== "dependency" ||
-        (item.wait.detail === wait.detail && item.wait.owner.kind === wait.owner.kind)) return;
+        (item.wait.detail === wait.detail && item.wait.dependency?.code === wait.dependency?.code &&
+          item.wait.dependency?.workItemId === wait.dependency?.workItemId)) return;
     clearStalls(tx, item);
     tx.task(update(record, { wait }));
     if (wait.blocker) wake(tx, record, wait.detail);
@@ -242,10 +254,46 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   function refreshDependents(tx: ProjectStateWrite, prerequisite: WorkItem) {
     for (const record of records(prerequisite.projectId)) {
       const { item } = record;
-      if (item.state !== "waiting" || item.wait.reason !== "dependency" || !item.dependsOn.includes(prerequisite.id)) continue;
-      const wait = dependencyWait(item.projectId, item.dependsOn);
+      if (item.buildsOn || item.state !== "waiting" || item.wait.reason !== "dependency" || !item.dependsOn.includes(prerequisite.id)) continue;
+      const wait = dependencyWait(lines(item.projectId).plan(item.targetBranch, item.dependsOn));
       if (wait) refreshDependency(tx, record, wait);
     }
+  }
+
+  function changedBelow(item: WorkItem) {
+    const { below, changed } = recordedLine(item, id => db.tasks.get(item.projectId, id));
+    if (changed) return changed;
+    // An in-flight Merge of the exact commit can finish or be refused without changing any proof.
+    const dirty = below.reverse().find(lower => lower.item.state !== "landing" &&
+      (!passedCandidate(lower) || queuedMessages(item.projectId, lower.item.id).length));
+    return dirty && cardFields(dirty.item);
+  }
+
+  /** Keep the checkout and the pin. Never turn a previously dispatched Task back into a new dependency selection. */
+  function checkBase(record: TaskRecord) {
+    const { item } = record;
+    if (!item.buildsOn || closedStates.has(item.state) || item.state === "interrupted" ||
+        (item.state === "waiting" && item.wait.reason !== "dependency")) return record;
+    const changed = changedBelow(item);
+    if (changed) {
+      if (item.state === "waiting") return record;
+      const detail = `Task #${changed.taskNumber} changed. Waiting for a rebuild on the updated work.`;
+      const wait: WorkItemWait = {
+        ...waiting("dependency", detail, { kind: "work_item", workItemId: changed.workItemId }),
+        dependency: { code: "changed", workItemId: changed.workItemId, taskNumber: changed.taskNumber },
+      };
+      integrations.get(item.id)?.controller.abort();
+      const paused = update({ ...record, review: undefined }, { state: "waiting", wait, detail });
+      projectState.write(item.projectId, tx => { clearStalls(tx, item); tx.task(paused); });
+      return paused;
+    }
+    if (item.state === "waiting" && item.wait.dependency?.code === "changed") {
+      // A queued message can be withdrawn. Only the identical underlying commits reach this path.
+      const state = record.readyAt && item.reviewVerdict ? "ready" : record.workerFinished || record.pendingFinish ? "working" : "queued";
+      record = update(record, { state, detail: undefined });
+      projectState.write(item.projectId, tx => tx.task(record));
+    }
+    return record;
   }
 
   async function prepare(project: Project, request: CreateWorkItemRequest, original = request) {
@@ -254,23 +302,25 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const [branch, { overlaps, featureIds: boardFeatureIds }] = await Promise.all([targetBranch(project), boardOverlap(project)]);
     const featureIds = validateFeatureIds(request.featureIds, boardFeatureIds);
     const id = project.id;
-    const baseSha = request.acceptancePackageId && await dispatchBase(project, branch);
-    const attachment = () => {
+    const dependsOn = [...new Set(request.dependsOn)];
+    for (const dependency of dependsOn) check(id, dependency);
+    const branchTip = request.acceptancePackageId && await dispatchBase(project, branch);
+    const attachment = (plan: DependencyPlan) => {
+      const baseSha = plan.buildsOn?.candidateSha ?? branchTip;
       const attached = request.acceptancePackageId && baseSha ? acceptance.attach(id, request.acceptancePackageId, baseSha) : undefined;
       acceptance.guard(id, attached, [original.title, original.brief, request.title, request.brief,
         request.profileId, ...(request.model ? [request.model] : []), ...(request.featureIds ?? []), ...(request.dependsOn ?? [])]);
       return attached;
     };
-    attachment();
-    const dependsOn = [...new Set(request.dependsOn)];
-    for (const dependency of dependsOn) check(id, dependency);
+    attachment(lines(id).plan(branch, dependsOn));
     return (tx: ProjectStateWrite, chainId: string, relatedChainIds?: string[], confirmationId?: string): WorkItem => {
       sessions.agents.worker(tx.project.settings, request, true);
       const others = records(id);
       const overlapping = others.filter(({ item }) =>
         !closedStates.has(item.state) && overlaps(featureIds, item.featureIds));
       const taskId = randomUUID();
-      const wait = dependencyWait(id, dependsOn);
+      const plan = lines(id, others).plan(branch, dependsOn);
+      const wait = dependencyWait(plan);
       const base = {
         id: taskId, projectId: id, number: (others.at(-1)?.item.number ?? 0) + 1,
         title: request.title, brief: request.brief, profileId: request.profileId, model: request.model, branch: `ygg/${taskId}`,
@@ -279,7 +329,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       };
       const item: WorkItem = wait ? { ...base, state: "waiting", wait } : { ...base, state: "queued" };
       const turn = confirmationId ? undefined : tx.project.turn;
-      const record = update({ item, chainId, relatedChainIds, acceptance: attachment(),
+      const record = update({ item, chainId, relatedChainIds, acceptance: attachment(plan),
         createdByTurnId: turn?.id,
         creationMessageId: confirmationId ?? turn?.conversationMessageId ?? turn?.carried?.messageIds[0],
       }, {});
@@ -538,18 +588,32 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     try {
       sessions.agents.worker(db.project(id).settings, record.item, true);
       if (!record.item.baseSha) {
-        const baseSha = await dispatchBase(project, record.item.targetBranch);
+        // Re-read after the queue selected this worker. Reserve the unmerged slot in the
+        // same synchronous turn as the check, before checkout or another dispatch can run.
+        const plan = lines(id).plan(record.item.targetBranch, record.item.dependsOn);
+        const wait = dependencyWait(plan);
+        if (wait) {
+          projectState.write(id, tx => {
+            tx.task(update(record, { state: "waiting", wait }));
+            if (wait.blocker) wake(tx, record, wait.detail);
+          });
+          return;
+        }
+        const { buildsOn } = plan;
+        const baseSha = buildsOn?.candidateSha ?? await dispatchBase(project, record.item.targetBranch);
         if (!allowed()) return;
         if (record.acceptance && record.acceptance.baseSha !== baseSha) {
-          throw new ApiError(409, "The target branch moved before dispatch. Create a Task for the new base");
+          throw new ApiError(409, buildsOn ? "The prerequisite candidate changed before dispatch. Create a Task for the new base" :
+            "The target branch moved before dispatch. Create a Task for the new base");
         }
-        record = update(current(), { baseSha, ...(!followUp && { state: "working", lastActivityAt: date() }) });
+        record = update(current(), { baseSha, buildsOn, mergeFirst: buildsOn?.taskNumber, ...(!followUp && { state: "working", lastActivityAt: date() }) });
         projectState.write(id, tx => tx.task(record));
       }
       const tree = await ensureTaskWorktree(project, record.item);
       await verifyTaskBase(project, current().item);
       if (!allowed()) return;
       record = current();
+      if (changedBelow(record.item) && !record.pendingFinish) return;
       if (followUp && !hasFollowUp(record)) return;
       if (!followUp || record.item.worktreeId !== tree.id) {
         record = update(record, { worktreeId: tree.id, ...(!followUp && { state: "working", lastActivityAt: date(), detail: undefined }) });
@@ -603,7 +667,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         // Reassignment or a new message can race startup. Change the candidate only after revalidating the delivery.
         const latest = current();
         const queued = waitingMessages(id, taskId);
-        if (queued.length !== waiting.length || queued.some((message, index) => message.id !== waiting[index].id) ||
+        if (changedBelow(latest.item) || queued.length !== waiting.length || queued.some((message, index) => message.id !== waiting[index].id) ||
             (followUp && !hasFollowUp(latest))) {
           throw new ApiError(409, "Queued delivery changed");
         }
@@ -677,7 +741,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const { signal } = controller;
     const attempt = randomUUID();
     const current = () => check(id, taskId);
-    const allowed = () => !stopped && !signal.aborted && current().workerFinished && current().item.state === "working";
+    const allowed = () => !stopped && !signal.aborted && current().workerFinished && current().item.state === "working" &&
+      !changedBelow(current().item);
 
     function integrationFailed(caughtBy: TaskOutcomeCaughtBy, detail: string, evidence?: Partial<WorkItem>,
       canRepair = true, failure?: TaskFailure, conflict?: { targetSha: string; prompt: string }) {
@@ -754,8 +819,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         let results: JUnitCase[] | undefined;
         const checks = await checkCandidate(project, candidate, dataDir, attempt, signal, date,
           text => sessionId ? sessions.redact(sessionId, text) : text, cases => { results = cases; });
-        if (results) db.checkResults.save(checking, candidate.evidence.candidateSha, attempt, "confined", results);
         if (!allowed()) return;
+        if (results) db.checkResults.save(checking, candidate.evidence.candidateSha, attempt, "confined", results);
         if (checks.outcome !== "passed" && checks.outcome !== "partial" && checks.outcome !== "unavailable") {
           const canRepair = checks.failureKind === "tests" ||
             (checks.failureKind === "setup" && candidate.evidence.diffFlags.dependencyFilesChanged);
@@ -946,9 +1011,13 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const candidates = attached.filter(record =>
       !active.has(record.item.id) && !stopping.has(record.item.id) && canStageRevision(record));
     if (!candidates.length) return;
-    return projectState.stage(project.id, tx => {
+    const staged = projectState.stage(project.id, tx => {
       for (const record of candidates) queueRevision(tx, record, version);
-    }).publish;
+    });
+    return () => {
+      staged.publish();
+      pump(project);
+    };
   }
 
   function decideAcceptance(project: Project, taskId: string, sha: string, attempt: number, decision: "rerun" | "keep") {
@@ -1015,7 +1084,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const { signal } = controller;
     const current = () => check(project.id, id);
     const allowed = () => !stopped && !signal.aborted && current().item.state === "working" &&
-      current().integrationId === integrationId && current().pendingAcceptance !== undefined;
+      current().integrationId === integrationId && current().pendingAcceptance !== undefined && !changedBelow(current().item);
     const restoreReview = pendingAcceptance.revision !== undefined && !replacement && record.acceptanceResult !== undefined;
     if (replacement || (pendingAcceptance.revision !== undefined && !restoreReview)) {
       record = { ...record, acceptance: { ...attachment, version: version.version }, acceptanceResult: undefined,
@@ -1065,7 +1134,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
 
   function reviewCandidate(project: Project, taskId: string, candidateSha: string, attempt: number) {
     const record = check(project.id, taskId);
-    if (record.item.state !== "reviewing" || !record.review ||
+    if (record.item.state !== "reviewing" || !record.review || changedBelow(record.item) ||
         record.review.sessionId !== db.project(project.id).conversation.coordinator?.sessionId) {
       throw new ApiError(409, "The Task is no longer reviewing this candidate");
     }
@@ -1126,7 +1195,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const { signal } = controller;
     const current = () => check(projectId, id);
     const allowed = () => !stopped && !signal.aborted && current().item.state === "working" &&
-      current().integrationId === integrationId && current().pendingReady !== undefined;
+      current().integrationId === integrationId && current().pendingReady !== undefined && !changedBelow(current().item);
     const done = Promise.resolve().then(async () => {
       if (!allowed()) return;
       const candidate = workItemCandidateSchema.parse(record.item);
@@ -1222,6 +1291,15 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const record = check(project.id, taskId, host
       ? "The host check did not start because this Task could not be found. Open a Task from the project and try again."
       : undefined);
+    // Check the durable pin before any confirmation, refusal card, remembered click or moved-target rebuild.
+    const { buildsOn, targetBranch } = record.item;
+    if (buildsOn && (action === "land" || action === "rebase")) {
+      const lower = db.tasks.get(project.id, buildsOn.workItemId)?.item;
+      if (lower?.state !== "landed") throw new MergeFirstError(buildsOn);
+      if (lower.candidateSha !== buildsOn.candidateSha || lower.targetBranch !== targetBranch) {
+        throw new ApiError(409, `Task #${buildsOn.taskNumber} merged a different candidate. This Task needs a rebuild.`);
+      }
+    }
     if (record.item.candidateSha !== sha) {
       throw new CandidateActionError(host
         ? "The candidate changed before the host check could start. Open the Task, review the current candidate, and try again."
@@ -1350,6 +1428,14 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         baseBehindBy: undefined,
       });
       tx.task(landed);
+      // Unlock direct children in the same transaction as the landing, even during worker turns or review.
+      // Keep buildsOn for the checked attempt. A replacement commit cannot unlock children of the old one.
+      for (const child of db.tasks.byField(project.id, "$.item.buildsOn.workItemId", item.id)) {
+        if (child.item.buildsOn?.candidateSha === item.candidateSha && child.item.targetBranch === item.targetBranch &&
+            child.item.mergeFirst && !terminalStates.has(child.item.state)) {
+          tx.task(update(child, { mergeFirst: undefined }));
+        }
+      }
       if (upkeep) coordinator.upkeepWake(landed, upkeep);
       const override = record.landOverride ?? (record.review ? "unreviewed" : undefined);
       db.outcomes.append(landed, date(), "landed", override === "acceptance_failed" ? "acceptance" : undefined, override);
@@ -1590,9 +1676,16 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const tasks = records(id);
     const max = db.project(id).settings.maxConcurrentTasks;
     let slots = max - occupied(id);
-    for (let record of tasks) {
+    const schedule = lines(id, tasks);
+    let buildingOnUnmerged = tasks.some(record => schedule.stacked(record) && integrations.has(record.item.id));
+    for (let record of schedule.queue()) {
       const taskId = record.item.id;
-      if (active.has(taskId) || stopping.has(taskId) || landings.has(taskId)) continue;
+      if (stopping.has(taskId) || landings.has(taskId)) continue;
+      if (active.has(taskId)) {
+        if (record.item.state === "ready") checkBase(record);
+        continue;
+      }
+      record = checkBase(record);
       const gating = record.item.state === "working" && !record.recoveryBlocked && record.pendingAcceptance?.revision === undefined
         ? record.pendingAcceptance : undefined;
       const replacement = record.acceptance && (gating || canStageRevision(record))
@@ -1614,6 +1707,9 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         continue;
       }
       if (item.state === "working" && record.workerFinished && !record.recoveryBlocked && !hasFollowUp(record)) {
+        // Confined checks, acceptance and revert controls all share the project's one build slot for a line.
+        const stacked = schedule.stacked(record);
+        if (stacked && buildingOnUnmerged) continue;
         if (record.pendingAcceptance) startAcceptance(project, record);
         else if (record.pendingReady) startReady(project, record);
         else {
@@ -1626,18 +1722,26 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
             }, { detail: `Waiting for #${ahead.number} to merge first` })));
           }
         }
+        if (stacked && integrations.has(taskId)) buildingOnUnmerged = true;
         continue;
       }
-      if (item.state === "waiting" && item.wait.reason === "dependency") {
-        const wait = dependencyWait(id, item.dependsOn);
+      if (!item.baseSha && (item.state === "queued" || (item.state === "waiting" && item.wait.reason === "dependency"))) {
+        const wait = dependencyWait(schedule.plan(item.targetBranch, item.dependsOn));
         if (wait) {
-          if (item.wait.detail !== wait.detail || item.wait.owner.kind !== wait.owner.kind) {
+          if (item.state === "queued") {
+            projectState.write(id, tx => {
+              tx.task(update(record, { state: "waiting", wait }));
+              if (wait.blocker) wake(tx, record, wait.detail);
+            });
+          } else if (item.state === "waiting" && (item.wait.detail !== wait.detail || item.wait.dependency?.code !== wait.dependency?.code)) {
             projectState.write(id, tx => refreshDependency(tx, record, wait));
           }
           continue;
         }
-        record = update(record, { state: "queued" });
-        projectState.write(id, tx => { clearStalls(tx, item); tx.task(record); });
+        if (item.state === "waiting") {
+          record = update(record, { state: "queued" });
+          projectState.write(id, tx => { clearStalls(tx, item); tx.task(record); });
+        }
       }
       if (slots <= 0 || (!followUp && record.item.state !== "queued" && !(record.item.state === "working" && record.pendingFinish))) continue;
       const session = item.sessionId && store.getSession(item.sessionId);
@@ -1726,6 +1830,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       return discarded;
     } finally {
       stopping.delete(taskId);
+      pump(project);
     }
   }
 
@@ -1997,7 +2102,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     return {
       ...(item.stall?.reason === "ready_overdue" && { readyOverdueSince: item.stall.since }),
       ...(acceptanceFailed(record) && { acceptanceFailed: true }),
-      ...((hasFollowUp(record) || (record.acceptanceRebuild && !record.acceptanceRebuild.decision) ||
+      ...((item.mergeFirst || hasFollowUp(record) || (record.acceptanceRebuild && !record.acceptanceRebuild.decision) ||
         stopping.has(item.id) || landings.has(item.id)) && { mergeBlocked: true }),
     };
   }
@@ -2025,7 +2130,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         }
       }
       return {
-        workItemId: taskId, candidateSha, targetSha, attempt: integrationAttempt ?? 1, attemptId: integrationId ?? null,
+        workItemId: taskId, candidateSha, targetSha, buildsOn: item.buildsOn, attempt: integrationAttempt ?? 1, attemptId: integrationId ?? null,
         ...taskDiffLimit, ...await candidatePatch(project, targetSha, candidateSha, sessions.redactTaskPatch),
         diffFlags: diffFlags ?? null,
         checks: checkSummary(checks, candidateSha), caseFailureKinds,
@@ -2041,9 +2146,14 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       const { item: workItem } = check(id, taskId);
       const cards = projectState.cards(id, taskId);
       const thread = messages(id, taskId);
+      const { below, changed } = recordedLine(workItem, taskId => db.tasks.get(id, taskId));
+      const baseSha = !changed && below.at(-1)?.item.targetSha;
       const diff = await taskDiff(project, workItem, sessions.redactTaskPatch);
+      const candidateSha = workItem.candidateSha;
+      const cumulative = baseSha && candidateSha ? await taskDiff(project, { ...workItem, targetSha: baseSha }, sessions.redactTaskPatch) : null;
       const legacy = await legacyHistory(project, workItem, sessions.redactTaskPatch).catch(() => undefined);
-      return { revision, workItem, cards, messages: thread, diff, ...legacy };
+      return { revision, workItem, cards, messages: thread, diff, ...legacy,
+        ...(baseSha && candidateSha && cumulative !== null && { lineDiff: { baseSha, candidateSha, diff: cumulative } }) };
     },
     resume(project: Project, record: TaskRecord) {
       if (record.item.state !== "interrupted") throw new ApiError(409, "Task is not interrupted");

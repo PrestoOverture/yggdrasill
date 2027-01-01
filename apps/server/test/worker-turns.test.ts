@@ -183,6 +183,8 @@ mergeTest("a lock left in the worker's checkout stops the repair with its name, 
 }, conflictFiles);
 
 mergeTest("messages sent before the worker starts are part of its first prompt, once, also after a restart", async h => {
+  // A partial pass keeps the dependent waiting for the person's Merge.
+  await h.skipCases(1);
   await h.finished("Add one", { "one.txt": "one\n" });
   await h.worker(`printf %s "$PROMPT" > prompt.txt; echo started; case "$PROMPT" in *"more"*) ;; *) await finish ;; esac`);
   const first = h.record(1).item.id;
@@ -196,7 +198,7 @@ mergeTest("messages sent before the worker starts are part of its first prompt, 
   expect((await server.task(2)).state).toBe("waiting");
   await server.kill();
   server = await h.start();
-  await server.click(1);
+  await server.click(1, { confirmPartialChecks: true });
   await until("the worker to start", async () => (await server.output(2).catch(() => "")).includes("started") || undefined);
   const [prompt, ...more] = await server.prompts(2);
   expect(more).toEqual([]);
