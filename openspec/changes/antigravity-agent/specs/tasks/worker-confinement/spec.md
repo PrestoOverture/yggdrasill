@@ -5,6 +5,10 @@
 ### Requirement: Antigravity sessions
 Yggdrasill SHALL start the unmodified Antigravity CLI and SHALL NOT read, copy or pass on its sign-in. Its coordinators and workers SHALL start without the person's own MCP servers, hooks and rules, and leave the person's Antigravity settings unchanged.
 
+#### Scenario: Free session on an account
+- **WHEN** a free session on a separate Antigravity account tries to write personal Antigravity settings
+- **THEN** the system denies the write and the built-in entry's free sessions keep their existing permissions
+
 #### Scenario: Person has own MCP servers
 - **WHEN** the person configured MCP servers in Antigravity and a worker starts
 - **THEN** the worker has only the tools Yggdrasill gives it

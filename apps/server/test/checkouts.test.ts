@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { within } from "../src/board/files.js";
@@ -165,3 +165,26 @@ for (const earlier of [true, false]) {
     expect(await h.git("show", "main:done.txt")).toBe("done");
   });
 }
+
+mergeTest("after a move a resumed Task uses its own checkout even if the old path links to a different Task", async h => {
+  await h.worker('echo "in $(pwd)"; if ! test -f "$TEST_DIR/again"; then echo started; await never; fi; echo mine > resumed.txt');
+  const id = h.queued("Move", "Work");
+  const other = await h.finished("Other", { "other.txt": "other\n" });
+  let server = await h.start();
+  await until("the worker to start", async () => (await server.output(1).catch(() => "")).includes("started") || undefined);
+  await server.kill();
+  const old = h.worktree(id);
+  const moved = join(await checkoutsRoot(), "renamed", id);
+  await mkdir(dirname(moved));
+  await h.git("worktree", "move", old, moved);
+  await symlink(other, old);
+  await h.signal("again");
+  server = await h.start();
+  await server.state(1, "interrupted");
+  await server.message(1, "Continue");
+  await until("the resumed worker", async () => (await server.output(1)).split("in /").length === 3 || undefined);
+  expect(await server.output(1)).toContain(`in ${moved}\n`);
+  await server.state(1, "ready");
+  expect(await exists(join(other, "resumed.txt"))).toBeFalse();
+  expect(await exists(join(moved, "resumed.txt"))).toBeTrue();
+});

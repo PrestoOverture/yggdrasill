@@ -17,7 +17,7 @@
 - [ ] 2.4 The probe with an account folder, and the result in `design.md`. The probe accepts such a profile (tested with the fake agent) and passes for the built-in one. Left for the lead, after the person signs in: `YGG_NO_FOLDER_PICKER=1 bun run probe:worker -- --profile <account profile ID> --data-dir <the server's data dir>`
 - [x] 2.4b From `acceptance/report-1.md`: the CLI's own reads of its tool descriptions don't appear as tool calls, and a tool of Yggdrasill is shown by its name instead of "MCP Tool …" (finding 4)
 - [x] 2.5 Run the server and protocol checks; all green
-- [ ] 2.6 From Codex's review of groups 1 and 2, each with a test that fails first:
+- [x] 2.6 From Codex's review of groups 1 and 2, each with a test that fails first:
   - The probe never removes or changes the state of sessions in the data folder it is given (its empty database made the startup sweep delete all of them)
   - Whoever signs in to an account again starts without the earlier sign-in's processes and conversations, however that sign-in ended, and nothing prompts on a signed-out account
   - A sign-in that was cancelled, expired or cut off by a crash leaves nothing that a later check accepts; only a check that confirms the sign-in makes it a success

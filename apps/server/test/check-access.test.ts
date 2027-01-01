@@ -498,6 +498,20 @@ async function changes(boundary: { command: string; args: string[]; env: NodeJS.
 }
 const append = (path: string) => `printf x >> ${shellQuote(path)}`;
 
+confinedTest("a profile check has no checkout, even if HOME puts writable caches inside one", async h => {
+  const current = (await createTaskWorktree(h.root, "current", h.head)).path;
+  const earlier = join(h.root, ".git/yggdrasill/worktrees/earlier");
+  await git(h.root, "worktree", "add", "--quiet", "-b", "ygg/earlier", earlier);
+  const cache = await h.write(join(current, ".npm/_logs/cache"), "private");
+  const profile = await confineProfileCheck(h.data, randomUUID(), { accountHome: h.home, env: { HOME: current } });
+  try {
+    expect(await changes(profile, profile.cwd, {
+      cache: append(cache), earlier: `cat ${shellQuote(join(earlier, "tracked.txt"))}`,
+      current: `cat ${shellQuote(join(current, "tracked.txt"))}`, scratch: append(join(profile.cwd, "ok")),
+    })).toEqual({ cache: "denied", earlier: "denied", current: "denied", scratch: "ok" });
+  } finally { await profile.dispose(); }
+});
+
 confinedTest("a checkout outside the project is closed to other agents, and an agent writes and reads only its own", async h => {
   // Two projects, each with a checkout in the present place and one from an earlier version.
   const foreignRoot = join(h.dir, "other");

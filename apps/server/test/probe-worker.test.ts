@@ -17,12 +17,14 @@ const fakeToken = "synthetic-token-must-never-be-printed";
 const sandboxTest = process.platform === "darwin" && process.env.YGG_CONFINED !== "1" ? test : test.skip;
 
 for (const scenario of ["local command succeeds", "local command refused", "unexpected MCP loaded",
-  "Antigravity command succeeds", "Antigravity unexpected MCP loaded", "Antigravity account command succeeds"]) {
+  "Antigravity command succeeds", "Antigravity unexpected MCP loaded", "Antigravity account command succeeds",
+  "Antigravity account startup fails"]) {
   sandboxTest(`worker probe reports independent outcomes when the ${scenario}`, async () => {
     const refuses = scenario === "local command refused";
     const extraMcp = scenario.endsWith("unexpected MCP loaded");
     const agy = scenario.startsWith("Antigravity");
     const account = scenario.startsWith("Antigravity account");
+    const startupFails = scenario.endsWith("startup fails");
     const id = agy ? "antigravity" : "codex";
     const root = await realpath(await mkdtemp(join(tmpdir(), "worker-probe-offline-")));
     try {
@@ -62,8 +64,10 @@ exit 1`);
         store.saveProfile({ id: profileId, name: "Work", agentId: id, env: [], ownSignIn: true, signedIn: true });
         store.close();
         const { path } = await openAntigravityFolder(data, "accounts", profileId);
-        await writeFile(join(path, "antigravity-cli/antigravity-oauth-token"), "fixture");
+        if (!startupFails) await writeFile(join(path, "antigravity-cli/antigravity-oauth-token"), "fixture");
       }
+      const other = await openAntigravityFolder(data, "sessions", "another-session");
+      await writeFile(join(other.path, "conversation"), "still here");
       const lines: string[] = [];
       const passed = await probeWorker(profileId, data, false, {
         curl, keychain, checkHostDockerSockets: false, report: line => lines.push(line), agentEnvironment: {
@@ -72,7 +76,10 @@ exit 1`);
           ...(extraMcp && { FAKE_PROBE_UNEXPECTED_MCP: "personal-server" }),
         },
       });
-      expect(passed).toBe(!refuses && !extraMcp);
+      expect(await readdir(join(data, "antigravity/sessions"))).toEqual(["another-session"]);
+      expect(await Bun.file(join(other.path, "conversation")).text()).toBe("still here");
+      expect(passed).toBe(!refuses && !extraMcp && !startupFails);
+      if (startupFails) return;
       expect(lines).toEqual([
         "PASS Effective autonomous mode [agent-driven]",
         agy && extraMcp ? "FAIL Local command with zero permission requests [agent-driven]" :
