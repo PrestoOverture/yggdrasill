@@ -131,6 +131,26 @@ export const DEMO_MERGE_NOTE = {
 } as const;
 
 export const DEMO_LONG_QUESTION_ID = "question-long-plan-1";
+export const DEMO_CJK_EMPHASIS_MSG_ID = "msg-cjk-emphasis-1";
+
+export function buildDemoCjkEmphasisReply(locale: UiLocale = getUiLocale()): string {
+  if (locale === "zh") {
+    return [
+      "已完成导出入口检查，详情如下：",
+      "",
+      "- 点击**「导出全部 CSV」**按钮会导出完整记录，*「按月导出」*仅包含当前月份，~~「旧版导出」~~入口已移除。",
+      "- 支持括号与书名号相邻格式：**（自动汇总）**说明、**《账本说明》**文档、**导出：**直接下载。",
+      "- 行内代码保持原样：`**「导出全部 CSV」**按钮`，外部链接正常渲染：[查看**「导出格式」**说明](https://example.com/csv-guide)。",
+    ].join("\n");
+  }
+  return [
+    "Checked the export controls and CJK formatting:",
+    "",
+    "- Click **「导出全部 CSV」**按钮 for all records, *「按月导出」*按钮 for the current month, and ~~「旧版导出」~~入口 has been removed.",
+    "- Adjacent punctuation works in both directions: **（Summary）**note, **《Guide》**doc, and **Export：**direct download.",
+    "- Inline code stays literal: `**「导出全部 CSV」**按钮`, and external links stay active: [Read **「CSV Guide」**docs](https://example.com/csv-guide).",
+  ].join("\n");
+}
 
 export function buildDemoLongQuestionProposal(locale: UiLocale = getUiLocale()): string {
   if (locale === "zh") {
@@ -250,6 +270,20 @@ function localizeDemoWorkItem(item: WorkItem): WorkItem {
 }
 
 function localizeDemoEntry(entry: ConversationEntry): ConversationEntry {
+  if (entry.kind === "message") {
+    if (entry.id === DEMO_CJK_EMPHASIS_MSG_ID && entry.message.role === "coordinator") {
+      const localizedText = buildDemoCjkEmphasisReply(getUiLocale());
+      if (entry.message.text === localizedText) return entry;
+      return {
+        ...entry,
+        message: {
+          ...entry.message,
+          text: localizedText,
+        },
+      };
+    }
+    return entry;
+  }
   if (entry.kind !== "card") return entry;
   if (entry.card.kind === "question" && entry.id === DEMO_LONG_QUESTION_ID) {
     const localizedText = buildDemoLongQuestionProposal(getUiLocale());
@@ -5548,6 +5582,128 @@ function buildRichDemoDiff(): string {
         };
       }
     }
+  }
+
+  if (boardOptions.tasks === "review-clock") {
+    const recordsConv = conversationsByProject.get("records");
+    if (recordsConv) {
+      recordsConv.acceptanceChecks = undefined;
+      if (recordsConv.coordinator) {
+        recordsConv.coordinator = {
+          profileId: recordsConv.coordinator.profileId,
+          model: recordsConv.coordinator.model,
+          sessionId: recordsConv.coordinator.sessionId,
+          status: "running",
+          activeTurnId: "turn-review-clock-1",
+          activity: {
+            kind: "thinking",
+            turnStartedAt: new Date(demoNow - 45_000).toISOString(),
+            lastStep: { kind: "looked", at: new Date(demoNow - 6_000).toISOString() },
+          },
+        };
+      }
+    }
+    const items = workItemsByProject.get("records") ?? [];
+    const keepIds = new Set(["task-24", "task-25", "task-26"]);
+    const nextItems = items
+      .filter(item => keepIds.has(item.id) || item.state === "landed")
+      .map(item => {
+        if (item.id === "task-24" && item.state === "reviewing") {
+          const { blockedBy: _b, reviewStopped: _rs, ...rest24 } = item;
+          return workItemSchema.parse({
+            ...rest24,
+            workStartedAt: new Date(demoNow - 161_000).toISOString(),
+            updatedAt: new Date(demoNow - 120_000).toISOString(),
+          });
+        }
+        if (item.id === "task-25" && item.state === "ready") {
+          return workItemSchema.parse({
+            ...item,
+            readyAt: new Date(demoNow - 180_000).toISOString(),
+          });
+        }
+        if (item.id === "task-26" && item.state === "ready") {
+          return workItemSchema.parse({
+            ...item,
+            readyAt: new Date(demoNow - 120_000).toISOString(),
+            checks: {
+              outcome: "passed",
+              candidateSha: item.candidateSha,
+              command: "bun test",
+              cwd: ".",
+              timeoutSec: 900,
+              exitCode: 0,
+              finishedAt: new Date(demoNow - 125_000).toISOString(),
+              counts: { passed: 18, failed: 0, skipped: 0 },
+            },
+            reviewVerdict: {
+              outcome: "approved",
+              summary: "Clean implementation with passing tests.",
+            },
+          });
+        }
+        return item;
+      });
+    workItemsByProject.set("records", nextItems);
+
+    const baseEntries = (entriesByProject.get("records") ?? []).filter(
+      entry =>
+        entry.id !== "approval-review-24" &&
+        (entry.kind !== "card" ||
+          ((entry.card.kind !== "approval" && entry.card.kind !== "question") ||
+            entry.card.resolution !== null)) &&
+        (entry.kind !== "card" ||
+          !("workItemId" in entry.card) ||
+          !entry.card.workItemId ||
+          keepIds.has(entry.card.workItemId)),
+    );
+    let nextSeq = (baseEntries.at(-1)?.seq ?? 0) + 1;
+    const fillerPairs: ConversationEntry[] = [];
+    for (let i = 1; i <= 5; i += 1) {
+      fillerPairs.push(
+        conversationEntrySchema.parse({
+          id: `msg-review-clock-user-${i}`,
+          projectId: "records",
+          seq: nextSeq++,
+          createdAt: new Date(demoNow - (300 - i * 25) * 1000).toISOString(),
+          kind: "message",
+          message: {
+            role: "user",
+            text: `Follow-up check ${i}: keep existing record ordering and confirm export tests stay green.`,
+            anchors: [],
+          },
+        }),
+        conversationEntrySchema.parse({
+          id: `msg-review-clock-coord-${i}`,
+          projectId: "records",
+          seq: nextSeq++,
+          createdAt: new Date(demoNow - (295 - i * 25) * 1000).toISOString(),
+          kind: "message",
+          message: {
+            role: "coordinator",
+            sessionId: "coordinator-records",
+            status: "complete",
+            text: `Noted for check ${i}. Existing record ordering is preserved and the export suite passes.`,
+          },
+        }),
+      );
+    }
+    fillerPairs.push(
+      conversationEntrySchema.parse({
+        id: DEMO_CJK_EMPHASIS_MSG_ID,
+        projectId: "records",
+        seq: nextSeq++,
+        createdAt: new Date(demoNow - 125_000).toISOString(),
+        kind: "message",
+        message: {
+          role: "coordinator",
+          sessionId: "coordinator-records",
+          status: "complete",
+          text: buildDemoCjkEmphasisReply(getUiLocale()),
+        },
+      }),
+    );
+    entriesByProject.set("records", [...baseEntries, ...fillerPairs]);
   }
 
   if (boardOptions.tasks === "stopped-review") {

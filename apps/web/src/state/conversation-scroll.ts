@@ -33,6 +33,21 @@ export type ConversationScrollState = {
   lastScrollTop: number;
 };
 
+export type TranscriptItemBox = {
+  id: string;
+  /** Item top relative to the scroll viewport's top (`itemRect.top - containerRect.top`). */
+  viewportTop: number;
+  /** Item bottom relative to the scroll viewport's top (`itemRect.bottom - containerRect.top`). */
+  viewportBottom: number;
+};
+
+export type TranscriptReadingAnchor = {
+  itemId: string;
+  /** Item top relative to the scroll viewport's top at capture time. */
+  viewportTop: number;
+  scrollTop: number;
+};
+
 export function createConversationScrollState(): ConversationScrollState {
   return {
     stickToBottom: true,
@@ -142,9 +157,31 @@ export function reduceTranscriptScroll(
 }
 
 /**
+ * Returns true when the transcript viewport dimensions changed or content shrank
+ * compared to the previous measurement (e.g. Task panel opened/widened/closed,
+ * Ready tray or live bar changed height, or a merged Task row got shorter).
+ * In all of those cases, any downward `scrollTop` clamping is layout-driven rather
+ * than a person scrolling up.
+ */
+export function hasTranscriptLayoutShift(
+  prevDimensions: ViewportDimensions,
+  metrics: ResizeMetrics,
+): boolean {
+  const widthChanged =
+    prevDimensions.clientWidth > 0 && prevDimensions.clientWidth !== metrics.clientWidth;
+  const heightChanged =
+    prevDimensions.clientHeight > 0 && prevDimensions.clientHeight !== metrics.clientHeight;
+  const contentShrank =
+    prevDimensions.scrollHeight > 0 && metrics.scrollHeight < prevDimensions.scrollHeight;
+  return widthChanged || heightChanged || contentShrank;
+}
+
+/**
  * Handles keyboard/focus scrolling when focus moves into a descendant of the transcript.
- * If the focused element sits above the bottom band, unsticks immediately even if `lastScrollTop`
- * was still 0 before layout settled.
+ * If focus actually moved the viewport above the bottom band (or landed at the top when
+ * `lastScrollTop` was still 0 before layout settled), unsticks immediately.
+ * Focus events that did not move `scrollTop` (for example `focus({ preventScroll: true })`
+ * or clicking a button while content grew/reflowed) do not unstick.
  */
 export function reduceTranscriptFocusScroll(
   state: ConversationScrollState,
@@ -153,10 +190,15 @@ export function reduceTranscriptFocusScroll(
 ): ConversationScrollState {
   const threshold = options?.restickThresholdPx ?? CONVERSATION_BOTTOM_THRESHOLD_PX;
   if (!isNearBottom(metrics, threshold)) {
-    return {
-      stickToBottom: false,
-      lastScrollTop: metrics.scrollTop,
-    };
+    const scrollTopMoved = Math.abs(metrics.scrollTop - state.lastScrollTop) > 1;
+    const landedAtTopFromUnsettled = state.lastScrollTop === 0 && metrics.scrollTop === 0;
+    if (!state.stickToBottom || scrollTopMoved || landedAtTopFromUnsettled) {
+      return {
+        stickToBottom: false,
+        lastScrollTop: metrics.scrollTop,
+      };
+    }
+    return state;
   }
   return {
     ...state,
@@ -166,16 +208,18 @@ export function reduceTranscriptFocusScroll(
 
 /**
  * Reconciles scroll-follow state when the transcript's container or content resizes
- * (e.g. Task panel opened/widened, window resized, or bottom bar grew/shrank).
+ * (e.g. Task panel opened/widened/closed, window resized, bottom bar grew/shrank,
+ * or a merged Task row got shorter).
  *
  * - If the person had already scrolled up (`stickToBottom: false`), stays unstuck so
- *   opening/widening the panel or a bar height change never pulls them away from what
- *   they are reading.
+ *   opening/widening the panel or a Merge / bar height change never pulls them away
+ *   from what they are reading.
  * - If the person was at the end (`stickToBottom: true`) and the transcript viewport's
- *   width or height changed, stays stuck even if reflow or browser clamping nudged
- *   `scrollTop`, so the newest message stays fully in view above the bar.
- * - When only `scrollHeight` changed at steady viewport dimensions, still reconciles via
- *   `reduceTranscriptScroll` in case keyboard/focus scrolling moved the viewport.
+ *   width or height changed or content shrank, stays stuck even if reflow or browser
+ *   clamping nudged `scrollTop`, so the newest message stays fully in view above the bar.
+ * - When only `scrollHeight` grew or stayed steady at unchanged viewport dimensions,
+ *   still reconciles via `reduceTranscriptScroll` in case keyboard/focus scrolling moved
+ *   the viewport.
  */
 export function reduceTranscriptResize(
   state: ConversationScrollState,
@@ -192,17 +236,52 @@ export function reduceTranscriptResize(
       lastScrollTop: metrics.scrollTop,
     };
   }
-  const widthChanged =
-    prevDimensions.clientWidth > 0 && prevDimensions.clientWidth !== metrics.clientWidth;
-  const heightChanged =
-    prevDimensions.clientHeight > 0 && prevDimensions.clientHeight !== metrics.clientHeight;
-  if (widthChanged || heightChanged || prevDimensions.scrollHeight <= 0) {
+  if (hasTranscriptLayoutShift(prevDimensions, metrics) || prevDimensions.scrollHeight <= 0) {
     return {
       stickToBottom: true,
       lastScrollTop: metrics.scrollTop,
     };
   }
   return reduceTranscriptScroll(state, metrics, options);
+}
+
+/**
+ * Captures the topmost visible timeline item in the transcript viewport so that
+ * when the person is scrolled up (`stickToBottom: false`) and an item above changes
+ * height (for example a merged Task row losing its note, commit line, and buttons
+ * while `overflow-anchor: none` is active), the line they read stays stationary.
+ */
+export function captureTranscriptReadingAnchor(
+  items: readonly TranscriptItemBox[],
+  scrollTop: number,
+  visibilityMarginPx = 4,
+): TranscriptReadingAnchor | null {
+  for (const item of items) {
+    if (item.viewportBottom > visibilityMarginPx) {
+      return {
+        itemId: item.id,
+        viewportTop: item.viewportTop,
+        scrollTop,
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Computes the clamped `scrollTop` that keeps the anchored item at its captured
+ * viewport offset after a DOM height change. Returns `null` if the anchor item is
+ * no longer present or has not shifted by more than 1 px.
+ */
+export function resolveAnchoredScrollTop(
+  anchor: TranscriptReadingAnchor | null,
+  nextItemViewportTop: number | null,
+  metrics: ScrollMetrics,
+): number | null {
+  if (!anchor || nextItemViewportTop === null) return null;
+  const delta = nextItemViewportTop - anchor.viewportTop;
+  if (Math.abs(delta) <= 1) return null;
+  return Math.max(0, Math.min(maxScrollTop(metrics), metrics.scrollTop + delta));
 }
 
 /**

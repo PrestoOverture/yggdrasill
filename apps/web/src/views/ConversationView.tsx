@@ -82,15 +82,20 @@ import {
 } from "../state/merge-line.js";
 import {
   adjustScrollTopAfterPrepend,
+  captureTranscriptReadingAnchor,
   createConversationScrollState,
   distanceFromBottom,
+  hasTranscriptLayoutShift,
   isEarlierPagePrepended,
   pinScrollOnSend,
   recordProgrammaticScrollToBottom,
   reduceTranscriptFocusScroll,
   reduceTranscriptResize,
   reduceTranscriptScroll,
+  resolveAnchoredScrollTop,
   type ConversationScrollState,
+  type TranscriptItemBox,
+  type TranscriptReadingAnchor,
 } from "../state/conversation-scroll.js";
 import { ReadyTaskLines } from "./ReadyTaskLines.js";
 import { ConfirmChangedCoordinator, useCoordinatorConfirm } from "./ConfirmChangedCoordinator.js";
@@ -258,6 +263,55 @@ function StoppedNote() {
   return <div className="m8-msg-stopped" data-message-stopped="true">{STRINGS.conversation.stoppedMessage}</div>;
 }
 
+function getTranscriptItemAnchorId(node: Element): string | null {
+  const explicit = node.getAttribute("data-transcript-item");
+  if (explicit) return explicit;
+  const taskRow = node.getAttribute("data-task-row");
+  if (taskRow) return `task-row:${taskRow}`;
+  const qaLine = node.getAttribute("data-qa-line");
+  if (qaLine) return `qa:${qaLine}`;
+  const routed = node.getAttribute("data-routed-entry");
+  if (routed) return `routed:${routed}`;
+  const card = node.getAttribute("data-card-id");
+  if (card) return `card:${card}`;
+  return null;
+}
+
+function readTranscriptItemBoxes(
+  container: HTMLDivElement,
+  itemsRoot: HTMLDivElement | null,
+): TranscriptItemBox[] {
+  if (!itemsRoot) return [];
+  const containerTop = container.getBoundingClientRect().top;
+  const boxes: TranscriptItemBox[] = [];
+  for (const child of Array.from(itemsRoot.children)) {
+    const id = getTranscriptItemAnchorId(child);
+    if (!id) continue;
+    const rect = child.getBoundingClientRect();
+    boxes.push({
+      id,
+      viewportTop: rect.top - containerTop,
+      viewportBottom: rect.bottom - containerTop,
+    });
+  }
+  return boxes;
+}
+
+function findTranscriptItemViewportTop(
+  container: HTMLDivElement,
+  itemsRoot: HTMLDivElement | null,
+  itemId: string,
+): number | null {
+  if (!itemsRoot) return null;
+  const containerTop = container.getBoundingClientRect().top;
+  for (const child of Array.from(itemsRoot.children)) {
+    if (getTranscriptItemAnchorId(child) === itemId) {
+      return child.getBoundingClientRect().top - containerTop;
+    }
+  }
+  return null;
+}
+
 type ConversationViewProps = {
   conversation: ProjectConversation | null;
   effectiveCoordinator?: AgentChoice | null;
@@ -302,7 +356,9 @@ type ConversationViewProps = {
   /** Keeps the half-typed message of `draftProjectId`. */
   draftStore?: DraftStore;
   draftProjectId?: string;
-  /** Real clock; injectable so tests can drive the (demo) timers. */
+  /** Shared live clock timestamp supplied by App so Sidebar, rows, and live bar tick together. */
+  nowMs?: number;
+  /** Real clock; injectable so tests can drive the (demo) timers when `nowMs` is omitted. */
   now?: () => number;
 };
 
@@ -345,6 +401,7 @@ export function ConversationView({
   cardCallbacks,
   draftStore,
   draftProjectId,
+  nowMs: propNowMs,
   now = Date.now,
 }: ConversationViewProps) {
   const [stopping, setStopping] = useState(false);
@@ -365,6 +422,7 @@ export function ConversationView({
   const itemsRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const scrollStateRef = useRef<ConversationScrollState>(createConversationScrollState());
+  const readingAnchorRef = useRef<TranscriptReadingAnchor | null>(null);
   const prevEntriesBoundsRef = useRef<{
     projectId: string | null;
     firstSeq: number | null;
@@ -384,9 +442,35 @@ export function ConversationView({
   });
   const resizeFollowRafRef = useRef<number | null>(null);
 
+  const captureReadingAnchor = useCallback((el: HTMLDivElement) => {
+    readingAnchorRef.current = captureTranscriptReadingAnchor(
+      readTranscriptItemBoxes(el, itemsRef.current),
+      el.scrollTop,
+    );
+  }, []);
+
+  const restoreReadingAnchor = useCallback((el: HTMLDivElement) => {
+    const anchor = readingAnchorRef.current;
+    if (!anchor) return;
+    const nextViewportTop = findTranscriptItemViewportTop(el, itemsRef.current, anchor.itemId);
+    const nextScrollTop = resolveAnchoredScrollTop(anchor, nextViewportTop, {
+      scrollTop: el.scrollTop,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    });
+    if (nextScrollTop !== null) {
+      el.scrollTop = nextScrollTop;
+      scrollStateRef.current = {
+        stickToBottom: false,
+        lastScrollTop: el.scrollTop,
+      };
+    }
+  }, []);
+
   const scrollToBottom = useCallback(() => {
     const el = streamRef.current;
     if (!el) return;
+    readingAnchorRef.current = null;
     el.scrollTop = el.scrollHeight;
     scrollStateRef.current = recordProgrammaticScrollToBottom({
       scrollTop: el.scrollTop,
@@ -460,6 +544,7 @@ export function ConversationView({
 
   useEffect(() => {
     scrollStateRef.current = createConversationScrollState();
+    readingAnchorRef.current = null;
     prevEntriesBoundsRef.current = {
       projectId,
       firstSeq: null,
@@ -486,25 +571,28 @@ export function ConversationView({
     [entries],
   );
 
-  // Single shared clock: 1s while any live timer is < 1m, 15s for longer live timers,
-  // 30s while finished rows show relative completion times, and off when idle with no timed rows.
-  // In demo mode the clock ticks too (see demo-clock.ts); `now` is injectable for tests.
-  const [clockMs, setClockMs] = useState(() => now());
+  // Single shared clock: when `propNowMs` is supplied by App, reuse that exact tick so
+  // Sidebar, Task rows, and the live bar never drift apart. When rendered standalone (tests),
+  // fall back to a local interval driven by `now`.
+  const [clockMs, setClockMs] = useState(() => propNowMs ?? now());
   const clockIntervalMs = useMemo(
     () =>
-      isDemoMode
-        ? DEMO_CLOCK_TICK_MS
-        : disconnected
+      propNowMs !== undefined
         ? null
-        : resolveTaskRowClockIntervalMs({
-            workItems,
-            pendingDecisions,
-            acceptanceChecks: conversation?.acceptanceChecks,
-            coordinator: conversation?.coordinator ?? null,
-            taskActivities,
-            nowMs: clockMs,
-          }),
+        : isDemoMode
+          ? DEMO_CLOCK_TICK_MS
+          : disconnected
+            ? null
+            : resolveTaskRowClockIntervalMs({
+                workItems,
+                pendingDecisions,
+                acceptanceChecks: conversation?.acceptanceChecks,
+                coordinator: conversation?.coordinator ?? null,
+                taskActivities,
+                nowMs: clockMs,
+              }),
     [
+      propNowMs,
       disconnected,
       isDemoMode,
       workItems,
@@ -526,27 +614,32 @@ export function ConversationView({
   const [demoClockAnchor, setDemoClockAnchor] = useState<ScopedDemoClockAnchor | null>(null);
   const stableDemoMs = useMemo(
     () =>
-      isDemoMode
-        ? resolveDemoClockMs(workItems, entries, clockMs, conversation?.acceptanceChecks)
-        : clockMs,
-    [isDemoMode, workItems, entries, clockMs, conversation?.acceptanceChecks],
+      propNowMs !== undefined
+        ? propNowMs
+        : isDemoMode
+          ? resolveDemoClockMs(workItems, entries, clockMs, conversation?.acceptanceChecks)
+          : clockMs,
+    [propNowMs, isDemoMode, workItems, entries, clockMs, conversation?.acceptanceChecks],
   );
   const demoClockStep = useMemo(
     () =>
-      advanceScopedDemoClock(demoClockAnchor, {
-        enabled: isDemoMode,
-        scopeKey: projectId,
-        stableDemoMs,
-        realNowMs: clockMs,
-      }),
-    [demoClockAnchor, isDemoMode, projectId, stableDemoMs, clockMs],
+      propNowMs !== undefined
+        ? { anchor: null, nowMs: propNowMs }
+        : advanceScopedDemoClock(demoClockAnchor, {
+            enabled: isDemoMode,
+            scopeKey: projectId,
+            stableDemoMs,
+            realNowMs: clockMs,
+          }),
+    [propNowMs, demoClockAnchor, isDemoMode, projectId, stableDemoMs, clockMs],
   );
   useEffect(() => {
+    if (propNowMs !== undefined) return;
     if (!demoClockAnchorEquals(demoClockAnchor, demoClockStep.anchor)) {
       setDemoClockAnchor(demoClockStep.anchor);
     }
-  }, [demoClockAnchor, demoClockStep.anchor]);
-  const effectiveNowMs = demoClockStep.nowMs;
+  }, [propNowMs, demoClockAnchor, demoClockStep.anchor]);
+  const effectiveNowMs = propNowMs ?? demoClockStep.nowMs;
 
   const uiLocale = useUiLocale();
   const cachedModelNames = useMemo(
@@ -672,19 +765,34 @@ export function ConversationView({
         stickToBottom: false,
         lastScrollTop: el.scrollTop,
       };
+      captureReadingAnchor(el);
     } else if (scrollStateRef.current.stickToBottom) {
       if (!isInitialMountForProject) {
-        // Reconcile live scroll position in case keyboard/focus scrolling moved the viewport
-        // before React committed an incoming update (e.g. m8_work_item).
-        scrollStateRef.current = reduceTranscriptScroll(scrollStateRef.current, {
-          scrollTop: el.scrollTop,
-          scrollHeight: el.scrollHeight,
-          clientHeight: el.clientHeight,
-        });
+        // Reconcile live scroll position while respecting layout-driven height/width shifts
+        // (such as a merged Task row or Ready tray shrinking in the same commit).
+        scrollStateRef.current = reduceTranscriptResize(
+          scrollStateRef.current,
+          {
+            clientWidth: prev.clientWidth,
+            clientHeight: prev.clientHeight,
+            scrollHeight: prev.scrollHeight,
+          },
+          {
+            clientWidth: el.clientWidth,
+            clientHeight: el.clientHeight,
+            scrollTop: el.scrollTop,
+            scrollHeight: el.scrollHeight,
+          },
+        );
       }
       if (scrollStateRef.current.stickToBottom) {
         scrollToBottom();
+      } else {
+        captureReadingAnchor(el);
       }
+    } else {
+      restoreReadingAnchor(el);
+      captureReadingAnchor(el);
     }
     prevEntriesBoundsRef.current = {
       projectId,
@@ -702,6 +810,9 @@ export function ConversationView({
     entries,
     workItems,
     pendingDecisions,
+    landBusyTaskId,
+    landOrigin,
+    pendingLandConfirm,
     visibleLandConfirm,
     landError,
     stopNotice,
@@ -711,33 +822,42 @@ export function ConversationView({
     liveBar.visible,
     liveBar.runningTasks.length,
     liveBar.runningTasksOverflow,
+    captureReadingAnchor,
+    restoreReadingAnchor,
     scrollToBottom,
   ]);
 
   // Keep the newest message above growing bottom bars (Ready bar, decisions tray, live bar)
   // and follow width/height changes (panel opened/widened, window resized) or streaming growth,
-  // without moving when scrolled up.
+  // while keeping the reading anchor stationary when scrolled up.
   useEffect(() => {
     const el = streamRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       const prev = prevEntriesBoundsRef.current;
-      scrollStateRef.current = reduceTranscriptResize(
-        scrollStateRef.current,
-        {
-          clientWidth: prev.clientWidth,
-          clientHeight: prev.clientHeight,
-          scrollHeight: prev.scrollHeight,
-        },
-        {
-          clientWidth: el.clientWidth,
-          clientHeight: el.clientHeight,
-          scrollTop: el.scrollTop,
-          scrollHeight: el.scrollHeight,
-        },
-      );
       if (scrollStateRef.current.stickToBottom) {
-        scheduleScrollToBottomSettled();
+        scrollStateRef.current = reduceTranscriptResize(
+          scrollStateRef.current,
+          {
+            clientWidth: prev.clientWidth,
+            clientHeight: prev.clientHeight,
+            scrollHeight: prev.scrollHeight,
+          },
+          {
+            clientWidth: el.clientWidth,
+            clientHeight: el.clientHeight,
+            scrollTop: el.scrollTop,
+            scrollHeight: el.scrollHeight,
+          },
+        );
+        if (scrollStateRef.current.stickToBottom) {
+          scheduleScrollToBottomSettled();
+        } else {
+          captureReadingAnchor(el);
+        }
+      } else {
+        restoreReadingAnchor(el);
+        captureReadingAnchor(el);
       }
       prevEntriesBoundsRef.current = {
         ...prevEntriesBoundsRef.current,
@@ -752,7 +872,7 @@ export function ConversationView({
       observer.observe(itemsRef.current);
     }
     return () => observer.disconnect();
-  }, [hasTimelineItems, scheduleScrollToBottomSettled]);
+  }, [hasTimelineItems, captureReadingAnchor, restoreReadingAnchor, scheduleScrollToBottomSettled]);
 
   function jumpToCard(cardId: string) {
     if (onShowApproval) {
@@ -881,11 +1001,21 @@ export function ConversationView({
         onFocus={() => {
           const el = streamRef.current;
           if (!el) return;
-          scrollStateRef.current = reduceTranscriptFocusScroll(scrollStateRef.current, {
+          const prev = prevEntriesBoundsRef.current;
+          const metrics = {
+            clientWidth: el.clientWidth,
+            clientHeight: el.clientHeight,
             scrollTop: el.scrollTop,
             scrollHeight: el.scrollHeight,
-            clientHeight: el.clientHeight,
-          });
+          };
+          if (hasTranscriptLayoutShift(prev, metrics) && scrollStateRef.current.stickToBottom) {
+            scheduleScrollToBottomSettled();
+          } else {
+            scrollStateRef.current = reduceTranscriptFocusScroll(scrollStateRef.current, metrics);
+            if (!scrollStateRef.current.stickToBottom) {
+              captureReadingAnchor(el);
+            }
+          }
           prevEntriesBoundsRef.current = {
             ...prevEntriesBoundsRef.current,
             clientWidth: el.clientWidth,
@@ -898,17 +1028,21 @@ export function ConversationView({
           const el = streamRef.current;
           if (!el) return;
           const prev = prevEntriesBoundsRef.current;
-          const viewportResized =
-            (prev.clientWidth > 0 && prev.clientWidth !== el.clientWidth) ||
-            (prev.clientHeight > 0 && prev.clientHeight !== el.clientHeight);
-          if (viewportResized && scrollStateRef.current.stickToBottom) {
+          const metrics = {
+            clientWidth: el.clientWidth,
+            clientHeight: el.clientHeight,
+            scrollTop: el.scrollTop,
+            scrollHeight: el.scrollHeight,
+          };
+          if (hasTranscriptLayoutShift(prev, metrics) && scrollStateRef.current.stickToBottom) {
             scheduleScrollToBottomSettled();
           } else {
-            scrollStateRef.current = reduceTranscriptScroll(scrollStateRef.current, {
-              scrollTop: el.scrollTop,
-              scrollHeight: el.scrollHeight,
-              clientHeight: el.clientHeight,
-            });
+            scrollStateRef.current = reduceTranscriptScroll(scrollStateRef.current, metrics);
+          }
+          if (scrollStateRef.current.stickToBottom) {
+            readingAnchorRef.current = null;
+          } else {
+            captureReadingAnchor(el);
           }
           prevEntriesBoundsRef.current = {
             ...prevEntriesBoundsRef.current,
@@ -1069,7 +1203,11 @@ export function ConversationView({
               const { message } = entry;
               if (message.role === "user") {
                 return (
-                  <div key={entry.id} className="msg msg-user m8-msg-user">
+                  <div
+                    key={entry.id}
+                    className="msg msg-user m8-msg-user"
+                    data-transcript-item={entry.id}
+                  >
                     <div className="m8-msg-header">
                       <span className="msg-label">{STRINGS.conversation.youLabel}</span>
                       {(() => {
@@ -1171,6 +1309,7 @@ export function ConversationView({
                   <div
                     key={entry.id}
                     className="m8-failure-line"
+                    data-transcript-item={entry.id}
                     data-message-failure="true"
                     title={formatLocalizedDateTime(entry.createdAt) ?? undefined}
                   >
@@ -1184,6 +1323,7 @@ export function ConversationView({
               return (
                 <div
                   key={entry.id}
+                  data-transcript-item={entry.id}
                   className={`msg msg-agent m8-msg-coordinator ${
                     message.status === "streaming" && !disconnected ? "is-streaming" : ""
                   }`}
@@ -1258,6 +1398,7 @@ export function ConversationView({
         onBeforeSend={() => {
           setStopNotice(null);
           setStopError(null);
+          readingAnchorRef.current = null;
           scrollStateRef.current = pinScrollOnSend(scrollStateRef.current);
           scrollToBottom();
         }}
