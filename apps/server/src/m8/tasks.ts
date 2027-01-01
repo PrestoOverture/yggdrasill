@@ -1297,7 +1297,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       const lower = db.tasks.get(project.id, buildsOn.workItemId)?.item;
       if (lower?.state !== "landed") throw new MergeFirstError(buildsOn);
       if (lower.candidateSha !== buildsOn.candidateSha || lower.targetBranch !== targetBranch) {
-        throw new ApiError(409, `Task #${buildsOn.taskNumber} merged with a different base. This Task needs a rebuild.`);
+        throw new ApiError(409, `Task #${buildsOn.taskNumber} merged a different candidate. This Task needs a rebuild.`);
       }
     }
     if (record.item.candidateSha !== sha) {
@@ -1429,7 +1429,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       });
       tx.task(landed);
       // Unlock direct children in the same transaction as the landing, even during worker turns or review.
-      // Keep buildsOn for the checked attempt. A replacement commit never unlocks its predecessors' children.
+      // Keep buildsOn for the checked attempt. A replacement commit cannot unlock children of the old one.
       for (const child of db.tasks.byField(project.id, "$.item.buildsOn.workItemId", item.id)) {
         if (child.item.buildsOn?.candidateSha === item.candidateSha && child.item.targetBranch === item.targetBranch &&
             child.item.mergeFirst && !terminalStates.has(child.item.state)) {
@@ -1707,24 +1707,22 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         continue;
       }
       if (item.state === "working" && record.workerFinished && !record.recoveryBlocked && !hasFollowUp(record)) {
+        // Confined checks, acceptance and revert controls all share the project's one build slot for a line.
+        const stacked = schedule.stacked(record);
+        if (stacked && buildingOnUnmerged) continue;
         if (record.pendingAcceptance) startAcceptance(project, record);
         else if (record.pendingReady) startReady(project, record);
         else {
           // Rebuild only once the clicks before this one are settled, so that each merge costs the others one rebuild.
           const ahead = record.mergeClick?.remembered && clickAhead(record);
-          if (!ahead) {
-            if (schedule.stacked(record)) {
-              if (buildingOnUnmerged) continue;
-              buildingOnUnmerged = true;
-            }
-            startIntegration(project, item.id);
-          }
+          if (!ahead) startIntegration(project, item.id);
           else if (record.mergeClick!.afterTaskNumber !== ahead.number) {
             projectState.write(id, tx => tx.task(update({
               ...record, mergeClick: { ...record.mergeClick!, afterTaskNumber: ahead.number },
             }, { detail: `Waiting for #${ahead.number} to merge first` })));
           }
         }
+        if (stacked && integrations.has(taskId)) buildingOnUnmerged = true;
         continue;
       }
       if (!item.baseSha && (item.state === "queued" || (item.state === "waiting" && item.wait.reason === "dependency"))) {

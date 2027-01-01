@@ -2469,6 +2469,81 @@ sandboxTest("a sixth in line and a seventh building on unmerged work wait separa
   } finally { await h.close(); }
 }, 90_000);
 
+sandboxTest("only one candidate builds on unmerged work at a time, without taking a worker slot", async () => {
+  const h = await harness();
+  const release = join(h.dir, "release-first-check");
+  try {
+    await h.configureChecks(`if test -f first.txt; then while ! test -f ${shellQuote(release)}; do sleep 0.05; done; fi`, ".", 30);
+    await h.select();
+    await h.api("PATCH", `${h.base}/settings`, 200, { maxConcurrentTasks: 1 });
+    await h.create({ title: "Lower", brief: "file:lower.txt" });
+    const lower = await h.ready(1);
+    await h.create({ title: "First", brief: "file:first.txt", dependsOn: [lower.id] });
+    await h.item(2, item => item.phase === "checking");
+    await h.create({ title: "Second", brief: "file:second.txt", dependsOn: [lower.id] });
+    const second = await h.item(3, item => item.phase === "integrating" && !!item.tipSha);
+    h.advance(1000);
+    expect(h.store.m8.tasks.get(h.project.id, second.id)?.integrationId).toBeUndefined();
+    await writeFile(release, "");
+    await h.ready(2);
+    expect((await h.ready(3)).targetSha).toBe(lower.candidateSha);
+  } finally {
+    await writeFile(release, "");
+    await h.close();
+  }
+}, 40_000);
+
+sandboxTest("a queued message freezes the whole line until it is reassigned, without rebuilding", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks("true");
+    await h.select();
+    await h.api("PATCH", `${h.base}/settings`, 200, { maxConcurrentTasks: 1 });
+    await queueLine(h, 3);
+    const lower = await h.ready(1);
+    const middle = await h.ready(2);
+    const upper = await h.ready(3);
+    await h.create({ title: "Busy", brief: "hold" });
+    const busy = await h.item(4, item => !!item.sessionId);
+    const sent = await h.send("#1 A follow-up for the busy Task");
+    const route = await h.card("task_routed", card => card.kind === "task_routed" && card.messageId === sent.id);
+    for (const task of [middle, upper]) {
+      expect(await h.item(task.number)).toMatchObject({
+        state: "waiting", wait: { dependency: { code: "changed", taskNumber: 1 } },
+      });
+    }
+    await h.api("POST", `${h.taskPath(lower)}/reassign`, 200, { routeCardId: route.id, targetWorkItemId: busy.id });
+    for (const task of [middle, upper]) {
+      expect(await h.ready(task.number)).toMatchObject({ candidateSha: task.candidateSha, readyAt: task.readyAt });
+      expect(h.store.m8.tasks.get(h.project.id, task.id)?.integrationAttempt).toBe(1);
+    }
+  } finally { await h.close(); }
+}, 40_000);
+
+sandboxTest("side-by-side prerequisites wait for one to land and the other to include it", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks("true");
+    await h.select();
+    await h.create({ title: "First", brief: "file:first.txt" });
+    const first = await h.ready(1);
+    await h.create({ title: "Second", brief: "file:second.txt" });
+    const second = await h.ready(2);
+    await h.create({ title: "Needs both", brief: "file:both.txt", dependsOn: [second.id, first.id] });
+    expect(await h.item(3)).toMatchObject({ state: "waiting", wait: { dependency: { code: "merge" } } });
+    await h.land(first);
+    await h.item(1, item => item.state === "landed");
+    const held = await h.item(3, item => item.state === "waiting" && item.wait.dependency?.code === "changed");
+    expect(held.baseSha).toBeUndefined();
+    await h.api("POST", `${h.taskPath(second)}/rebase-retest`, 202, { candidateSha: second.candidateSha });
+    const rebuilt = await h.ready(2, item => item.targetSha === first.candidateSha);
+    const upper = await h.ready(3);
+    expect(upper.baseSha).toBe(rebuilt.candidateSha);
+    expect(await gitLine(h.root, "ls-tree", "--name-only", upper.tipSha, "--", "first.txt", "second.txt"))
+      .toBe("first.txt\nsecond.txt");
+  } finally { await h.close(); }
+}, 40_000);
+
 sandboxTest("Merge and rebase of an upper Task refuse every confirmation until the exact lower candidate lands", async () => {
   const h = await harness({ reviewMode: "scripted" });
   try {
@@ -6237,6 +6312,31 @@ async function freezeForTask(h: ReviewHarness, options: {
   }, 15_000);
   return packageId;
 }
+
+sandboxTest("a queued hidden package is refused before checkout when its lower candidate changes", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks("true");
+    await h.select();
+    await h.api("PATCH", `${h.base}/settings`, 200, { maxConcurrentTasks: 1 });
+    await h.create({ title: "Lower", brief: "file:lower.txt" });
+    const lower = await h.ready(1);
+    const packageId = await freezeForTask(h, { baseSha: lower.candidateSha });
+    await h.create({ title: "Busy", brief: "hold" });
+    const busy = await h.item(2, item => !!item.sessionId);
+    await h.call({ name: "create_task", args: {
+      profileId: h.workerProfileId, title: "Upper", brief: "file:upper.txt", dependsOn: [lower.id], acceptancePackageId: packageId,
+    } });
+    expect((await h.item(3)).state).toBe("queued");
+    await h.api("POST", `${h.taskPath(lower)}/commit-message`, 202, { candidateSha: lower.candidateSha, subject: "Revised" });
+    await h.ready(1, task => task.candidateSha !== lower.candidateSha);
+    await h.api("POST", `${h.taskPath(busy)}/cancel`, 200);
+    const failed = await h.item(3, task => task.state === "failed");
+    expect(failed.detail).toContain("new base");
+    expect(failed.worktreeId).toBeUndefined();
+    expect(failed.sessionId).toBeUndefined();
+  } finally { await h.close(); }
+}, 40_000);
 
 sandboxTest("an upper Task needs a hidden package frozen on the lower commit, and its revert control keeps that commit", async () => {
   const engine = new FakePackageEngine();
