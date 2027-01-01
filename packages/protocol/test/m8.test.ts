@@ -587,3 +587,14 @@ test("conversation messages take the optional marks, and entries without them st
     expect(conversationEntrySchema.safeParse({ ...entry, message }).success).toBeFalse();
   }
 });
+
+test("a stopped review, the reason for no review and for a later attempt are optional, so stored Tasks still parse", () => {
+  const ready = golden.workItems.find((item: WorkItem) => item.state === "ready");
+  const stored = { ...ready, reviewVerdict: { outcome: "not_reviewed", summary: "no coordinator" } };
+  expect(workItemSchema.parse(stored)).toEqual(stored);
+  const coded = { ...stored, attemptReason: "base", reviewVerdict: { ...stored.reviewVerdict, code: "no_coordinator" } };
+  expect(workItemSchema.parse(coded)).toEqual(coded);
+  const stopped = { ...ready, state: "reviewing", readyAt: undefined, reviewStopped: true };
+  expect(workItemSchema.parse(stopped)).toMatchObject({ reviewStopped: true });
+  expect(workItemSchema.safeParse({ ...stored, reviewVerdict: { ...stored.reviewVerdict, code: "other" } }).success).toBeFalse();
+});

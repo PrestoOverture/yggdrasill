@@ -10,7 +10,7 @@ Undelivered reviews SHALL wait through coordinator startup or restart recovery. 
 ## ADDED Requirements
 
 ### Requirement: Review the person stopped
-When the person stops the coordinator during a review, the candidate SHALL stay in review and say that it waits because of the Stop, also after a restart. It doesn't start the coordinator by itself. The coordinator's next start, for whatever reason, reviews the same candidate. The person can merge it meanwhile without a review after confirming.
+When the person stops the coordinator during a review, the candidate SHALL stay in review and say that it waits because of the Stop, also after a restart. A review that waited behind the stopped turn waits with it. It doesn't start the coordinator by itself. The coordinator's next start, for whatever reason, reviews the same candidate. The person can merge it meanwhile without a review after confirming.
 
 #### Scenario: Stop during a review
 - **WHEN** the person presses Stop while the coordinator reviews #2, and then asks what is left

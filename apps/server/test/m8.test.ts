@@ -3694,6 +3694,8 @@ sandboxTest("setup failure pauses unless the candidate changed dependencies and 
       { workItemId: changed.id, event: "failed", attempt: 2, caughtBy: "setup", candidateSha: changed.candidateSha },
     ]);
     expect((await candidateDiffFlags(h.root, changed.targetSha!, changed.candidateSha!)).dependencyFilesChanged).toBeTrue();
+    // The server's repair turn keeps the reason of its failure.
+    expect([unchanged.attemptReason, changed.attemptReason]).toEqual(["checks", "checks"]);
     const prompts = h.store.replayEvents(0, changed.sessionId!).filter(({ event }) => event.kind === "user_message");
     expect(prompts).toHaveLength(2);
     expect(prompts[1].event).toMatchObject({ text: expect.stringContaining("Dependency setup with bun exited with code 23") });
@@ -4012,6 +4014,7 @@ sandboxTest("conflict repair gives the worker and coordinator the exact target a
     await writeFile(h.root + ".release", "");
     const parked = await h.item(1, item => item.state === "interrupted");
     expect(parked.candidateSha).toBeUndefined();
+    expect(parked.attemptReason).toBe("checks");
     const detail = await h.detail(parked);
     expect(detail.cards.some(entry => entry.card.kind === "task_ready")).toBeFalse();
     expect(await h.outcomes()).toMatchObject(["merge_conflict", "conflict_markers"].map((caughtBy, index) =>
@@ -4489,6 +4492,7 @@ sandboxTest("Land on a moved target posts one rebuild notice and requires confir
       detail: "The target branch moved. Rebuilding and retesting on the new target.",
     });
     const fresh = await h.ready(1, task => task.candidateSha !== original.candidateSha);
+    expect(fresh.attemptReason).toBe("base");
     const { cards } = await h.detail(fresh);
     expect(cards).toContainEqual(moved);
     const { entries } = await h.history();
@@ -6579,7 +6583,7 @@ sandboxTest("M10 re-reviews three changed candidates and logs each set of findin
       const [response] = await h.scriptReview(reviewing, { name: "request_rework", args: { ...target, findings } });
       expect(response.isError).toBeUndefined();
       reviewing = await h.item(1, item => item.state === "reviewing" && item.candidateSha !== target.candidateSha);
-      expect(reviewing.reworkCount).toBe(index + 1);
+      expect(reviewing).toMatchObject({ reworkCount: index + 1, attemptReason: "review" });
       expect(reviewing.falsification).toBeUndefined();
     }
     const verdict = await approveReview(h, reviewing);
@@ -6673,11 +6677,11 @@ sandboxTest("M10 verdict tools reject stale SHAs, stale attempts, and candidates
   } finally { await h.close(); }
 }, testTimeout);
 
-for (const [mode, reason] of [
-  ["exit", /unavailable|errored/],
-  ["error", /errored/],
-  ["idle", /no verdict after a reminder/],
-  ["stall", /stopped reporting activity/],
+for (const [mode, reason, code] of [
+  ["exit", /unavailable|errored/, /^coordinator_(unavailable|failed)$/],
+  ["error", /errored/, /^coordinator_failed$/],
+  ["idle", /no verdict after a reminder/, /^no_verdict$/],
+  ["stall", /stopped reporting activity/, /^no_activity$/],
 ] as const) {
   sandboxTest(`M10 coordinator liveness recovers a review when the coordinator is ${mode}`, async () => {
     const h = await harness({ reviewMode: mode });
@@ -6694,7 +6698,7 @@ for (const [mode, reason] of [
         h.advance(3 * 60_000 + 1);
       }
       const ready = await h.ready(1);
-      expect(ready.reviewVerdict).toMatchObject({ outcome: "not_reviewed", summary: expect.stringMatching(reason) });
+      expect(ready.reviewVerdict).toMatchObject({ outcome: "not_reviewed", summary: expect.stringMatching(reason), code: expect.stringMatching(code) });
       const turns = reviewTurns(h, ready);
       expect(turns.map(turn => turn.review!.nudge)).toEqual(mode === "idle" || mode === "stall" ? [false, true] : [false]);
       if (mode === "idle") expect(turns.map(turn => turn.state)).toEqual(["complete", "complete"]);
@@ -6715,7 +6719,7 @@ sandboxTest("M10 restart reconciles an interrupted review for the same checked S
     await h.restart();
     const ready = await h.ready(1);
     expect(reviewTarget(h, ready)).toEqual(target);
-    expect(ready.reviewVerdict).toEqual({ outcome: "not_reviewed", summary: "the coordinator was interrupted" });
+    expect(ready.reviewVerdict).toEqual({ outcome: "not_reviewed", code: "coordinator_interrupted", summary: "the coordinator was interrupted" });
     expect(reviewTurns(h, ready).map(turn => turn.state)).toEqual(["interrupted"]);
   } finally { await h.close(); }
 }, testTimeout);
@@ -6784,7 +6788,7 @@ sandboxTest("M11 releases a review due after restart when the replacement coordi
     const ready = await h.ready(task.number);
     expect(ready).toMatchObject({
       candidateSha: candidate.candidateSha,
-      reviewVerdict: { outcome: "not_reviewed", summary: "the coordinator errored or could not start a turn" },
+      reviewVerdict: { outcome: "not_reviewed", code: "coordinator_failed", summary: "the coordinator errored or could not start a turn" },
     });
     expect((await h.history()).conversation.coordinator?.status).toBe("error");
     expect(reviewTurns(h, ready).some(turn => turn.state === "running")).toBeFalse();
@@ -6806,7 +6810,7 @@ sandboxTest("M10 releases the candidate when the coordinator cannot start the re
     await writeFile(h.root + ".release", "");
     const ready = await h.ready(1);
     expect(ready.reviewVerdict).toMatchObject({
-      outcome: "not_reviewed", summary: expect.stringContaining("could not start a turn"),
+      outcome: "not_reviewed", code: "coordinator_failed", summary: expect.stringContaining("could not start a turn"),
     });
     expect(h.store.replayEvents(0, coordinator.conversation.coordinator!.sessionId!).some(({ event }) =>
       event.kind === "user_message" && event.text.startsWith("Server candidate review"))).toBeFalse();
@@ -6825,7 +6829,7 @@ sandboxTest("M10 checks pass with no coordinator and the task goes straight to R
     await writeFile(h.root + ".release", "");
     const ready = await h.ready(1);
     expect(ready.checks.outcome).toBe("passed");
-    expect(ready.reviewVerdict).toEqual({ outcome: "not_reviewed", summary: "no coordinator" });
+    expect(ready.reviewVerdict).toEqual({ outcome: "not_reviewed", code: "no_coordinator", summary: "no coordinator" });
     expect(reviewTurns(h, working)).toHaveLength(0);
   } finally { await h.close(); }
 }, testTimeout);
@@ -6873,6 +6877,7 @@ sandboxTest("M10 a person's routed message reaches the worker and voids the pend
     const instruction = "#1 Continue with the person's change";
     const sent = await h.send(instruction);
     const fresh = await h.item(1, item => item.state === "reviewing" && item.candidateSha !== target.candidateSha);
+    expect([reviewing.attemptReason, fresh.attemptReason]).toEqual([undefined, "message"]);
     expect((await h.detail(fresh)).messages).toMatchObject([
       { text: "#1 Continue with the person's change", source: "user", delivery: "delivered" },
     ]);

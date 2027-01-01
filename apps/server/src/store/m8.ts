@@ -28,7 +28,8 @@ export type CoordinatorTurn = {
   /** A failed turn had taken part of this update. Unlike `failed`, it stays until the update is delivered. */
   redelivered?: true;
   conversationMessageId?: string;
-  // A briefing that delivered unanswered person messages in place of their queued user turns.
+  // The turn delivers several person messages in place of their queued user turns: a briefing, or a user turn for those
+  // that waited together. Newest first.
   carried?: { messageIds: string[]; throughSeq: number };
   signals?: { taskNumber: number; detail: string; report?: string; readyCandidateSha?: string }[];
   acceptanceSignals?: PackageWake[];
@@ -44,6 +45,8 @@ export type PendingReview = {
   turnId: string;
   tree: string;
   nudged: boolean;
+  /** The person's Stop. It waits, whatever becomes of the coordinator, until a turn takes it. */
+  stopped?: true;
 };
 
 export type ProjectState = {
