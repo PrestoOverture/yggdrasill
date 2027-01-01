@@ -66,7 +66,8 @@ import {
 import { ConversationTaskRow } from "./ConversationTaskRow.js";
 import { candidateFrozenBindingRev } from "../state/board-truth.js";
 import { ConversationLiveBar, PendingDecisionsTray } from "./PendingDecisionsTray.js";
-import { CopyMarkdownButton, MarkdownText, UserMessageText } from "./MarkdownText.js";
+import { CopyMarkdownButton, InlineMarkdownText, MarkdownText, UserMessageText } from "./MarkdownText.js";
+import { localizeDraftServerMessage } from "../state/board-draft.js";
 import { CoordinatorNotice } from "./CoordinatorNotice.js";
 import type { CoordinatorStartStore } from "../state/coordinator-trouble.js";
 import { isCoordinatorChanged } from "../state/coordinator-confirm.js";
@@ -277,6 +278,7 @@ type ConversationViewProps = {
   coordinatorStarts?: CoordinatorStartStore;
   onLoadEarlier: () => Promise<void>;
   onSendMessage: SendConversationMessageFn;
+  onMessageTask?: (taskId: string, text: string) => Promise<void>;
   onStopCoordinatorTurn?: (turnId: string) => Promise<StopCoordinatorTurnResponse>;
   onRemoveAnchor: (anchor: { featureId: string; sampleId?: string }) => void;
   onOpenBoardAnchor: (target: { featureId: string; sampleId?: string }) => void;
@@ -318,6 +320,7 @@ export function ConversationView({
   coordinatorStarts,
   onLoadEarlier,
   onSendMessage,
+  onMessageTask,
   onStopCoordinatorTurn,
   onRemoveAnchor,
   onOpenBoardAnchor,
@@ -662,7 +665,11 @@ export function ConversationView({
         pendingConfirmation ? { workItemId: workItem.id, confirmation: pendingConfirmation } : null,
       );
     } catch (err) {
-      setLandError(err instanceof Error ? err.message : "Action failed");
+      setLandError(
+        err instanceof Error && err.message.trim()
+          ? localizeDraftServerMessage(err.message.trim(), uiLocale)
+          : STRINGS.conversation.sendFailedGeneric,
+      );
     } finally {
       setLandBusyTaskId(prev => (prev === workItem.id ? null : prev));
     }
@@ -686,7 +693,11 @@ export function ConversationView({
         pendingConfirmation ? { workItemId: workItem.id, confirmation: pendingConfirmation } : null,
       );
     } catch (err) {
-      setLandError(err instanceof Error ? err.message : "Action failed");
+      setLandError(
+        err instanceof Error && err.message.trim()
+          ? localizeDraftServerMessage(err.message.trim(), uiLocale)
+          : STRINGS.conversation.sendFailedGeneric,
+      );
     } finally {
       setLandBusyTaskId(prev => (prev === workItem.id ? null : prev));
     }
@@ -812,6 +823,7 @@ export function ConversationView({
                     workItem={workItem}
                     frozenBindingRev={candidateFrozenBindingRev(workItem, workItem?.candidateSha, boardScene)}
                     disconnected={disconnected}
+                    connectionStatus={connectionStatus}
                     landBusy={landBusyTaskId === item.row.workItemId}
                     mergeBlockedByCommitEdit={Boolean(unsavedCommitTaskIds?.has(item.row.workItemId))}
                     landConfirmation={
@@ -821,6 +833,7 @@ export function ConversationView({
                     }
                     onOpenTask={cardCallbacks.onOpenTask}
                     onShowApproval={onShowApproval}
+                    onContinueTask={onMessageTask}
                     onLandClick={wi => void handleLandRowClick(wi, "row")}
                     onConfirmLand={(confirm, wi) => void handleConfirmRowLand(confirm, wi)}
                     onCancelLand={() => setPendingLandConfirm(null)}
@@ -830,21 +843,12 @@ export function ConversationView({
               }
 
               if (item.kind === "qa_line") {
-                const summary =
+                const answerText =
                   item.status === "answered"
-                    ? STRINGS.legibility.decisionsTray.qaLine(
-                        item.questionText,
-                        item.answerText ?? STRINGS.cards.questionAnswered,
-                      )
+                    ? (item.answerText ?? STRINGS.cards.questionAnswered)
                     : item.cancelledByUserMessage
-                      ? STRINGS.legibility.decisionsTray.qaLine(
-                          item.questionText,
-                          STRINGS.cards.questionSuperseded,
-                        )
-                      : STRINGS.legibility.decisionsTray.qaLine(
-                          item.questionText,
-                          STRINGS.cards.questionCancelled,
-                        );
+                      ? STRINGS.cards.questionSuperseded
+                      : STRINGS.cards.questionCancelled;
                 return (
                   <div
                     key={item.id}
@@ -864,7 +868,10 @@ export function ConversationView({
                       <span className="m8-qa-origin">{item.originLabel}</span>
                     )}
                     <span className="m8-qa-text">
-                      {summary}
+                      {STRINGS.legibility.decisionsTray.qaQuestionPrefix}
+                      <InlineMarkdownText text={item.questionText} />
+                      {STRINGS.legibility.decisionsTray.qaAnswerSeparator}
+                      <InlineMarkdownText text={answerText} />
                       {item.stopped && <StoppedNote />}
                     </span>
                   </div>
@@ -1005,7 +1012,7 @@ export function ConversationView({
                     data-message-failure="true"
                     title={formatLocalizedDateTime(entry.createdAt) ?? undefined}
                   >
-                    {message.text.trim().replace(/\s+/g, " ")}
+                    {localizeDraftServerMessage(message.text.trim().replace(/\s+/g, " "), uiLocale)}
                   </div>
                 );
               }

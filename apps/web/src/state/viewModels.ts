@@ -5,7 +5,14 @@ import type {
   SessionInfo,
   SessionStatus,
 } from "@ygg/protocol";
-import { STRINGS, type StringsCatalog } from "../i18n/strings.js";
+import {
+  getUiLocale,
+  STRINGS,
+  STRINGS_EN,
+  STRINGS_ZH,
+  type StringsCatalog,
+  type UiLocale,
+} from "../i18n/strings.js";
 import { localizeDraftServerMessage } from "./board-draft.js";
 import type { WorkspaceState } from "./workspace.js";
 
@@ -196,21 +203,39 @@ export function formatModeNote(
   return strings.codedNotices.modeNote(mode);
 }
 
+function localeForStrings(strings: StringsCatalog): UiLocale {
+  if (strings === STRINGS_ZH) return "zh";
+  if (strings === STRINGS_EN) return "en";
+  return getUiLocale();
+}
+
 /**
- * Localizes only the `"Effective agent mode is …"` segment of a status detail so compound
- * notices like `"Context could not be restored. Effective agent mode is …"` keep both parts.
+ * Localizes known server status notes (such as `"Context could not be restored."`) and
+ * the `"Effective agent mode is …"` segment of a status detail so compound notices keep both parts.
  */
 export function formatStatusDetailWithModeNote(
   detail: string,
   note: { code: string; mode: string } | undefined,
   strings: StringsCatalog = STRINGS,
 ): string {
+  const locale = localeForStrings(strings);
   const formatted = formatModeNote(note, strings);
-  if (!formatted) return detail;
-  if (EFFECTIVE_MODE_DETAIL_SEGMENT_RE.test(detail)) {
-    return detail.replace(EFFECTIVE_MODE_DETAIL_SEGMENT_RE, formatted);
+  if (!formatted) {
+    return localizeDraftServerMessage(detail, locale);
   }
-  return detail.trim() ? `${detail} ${formatted}` : formatted;
+  const match = EFFECTIVE_MODE_DETAIL_SEGMENT_RE.exec(detail);
+  if (match) {
+    const before = detail.slice(0, match.index).trim();
+    const after = detail.slice(match.index + match[0].length).trim();
+    const parts = [
+      before ? localizeDraftServerMessage(before, locale) : "",
+      formatted,
+      after ? localizeDraftServerMessage(after, locale) : "",
+    ].filter(Boolean);
+    return parts.join(" ");
+  }
+  const localizedDetail = detail.trim() ? localizeDraftServerMessage(detail, locale) : "";
+  return localizedDetail ? `${localizedDetail} ${formatted}` : formatted;
 }
 
 export function deriveSessionStatus(

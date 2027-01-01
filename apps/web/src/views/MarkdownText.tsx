@@ -354,6 +354,94 @@ export const MarkdownText = memo(function MarkdownText({
   );
 });
 
+function renderInlineFlattenedBlocks(blocks: readonly MarkdownBlockNode[]): ReactNode[] {
+  const parts: ReactNode[] = [];
+  blocks.forEach((block, index) => {
+    if (index > 0) {
+      parts.push(<Fragment key={`sep-${index}`}> </Fragment>);
+    }
+    switch (block.kind) {
+      case "paragraph":
+      case "inline_group":
+      case "heading":
+        parts.push(
+          <Fragment key={index}>{renderInlineNodes(block.children, false, false)}</Fragment>,
+        );
+        break;
+      case "code":
+        parts.push(
+          <code key={index} className="md-codespan">
+            {block.text}
+          </code>,
+        );
+        break;
+      case "blockquote":
+        parts.push(
+          <Fragment key={index}>{renderInlineFlattenedBlocks(block.children)}</Fragment>,
+        );
+        break;
+      case "list":
+        parts.push(
+          <Fragment key={index}>
+            {block.items.map((item, itemIndex) => (
+              <Fragment key={itemIndex}>
+                {itemIndex > 0 ? "; " : ""}
+                {renderInlineFlattenedBlocks(item.children)}
+              </Fragment>
+            ))}
+          </Fragment>,
+        );
+        break;
+      case "table": {
+        const allRows = [block.header, ...block.rows];
+        parts.push(
+          <Fragment key={index}>
+            {allRows.map((row, rowIndex) => (
+              <Fragment key={rowIndex}>
+                {rowIndex > 0 ? " | " : ""}
+                {row.map((cell, cellIndex) => (
+                  <Fragment key={cellIndex}>
+                    {cellIndex > 0 ? " · " : ""}
+                    {renderInlineNodes(cell.children, false, false)}
+                  </Fragment>
+                ))}
+              </Fragment>
+            ))}
+          </Fragment>,
+        );
+        break;
+      }
+      case "hr":
+        parts.push(<Fragment key={index}>—</Fragment>);
+        break;
+      case "html_text":
+        parts.push(<Fragment key={index}>{block.text}</Fragment>);
+        break;
+    }
+  });
+  return parts;
+}
+
+/**
+ * Renders safe Markdown inline (for compact one-line summaries such as collapsed Q&A lines).
+ * Uses the same safe parser as `MarkdownText`: never interprets raw HTML.
+ */
+export const InlineMarkdownText = memo(function InlineMarkdownText({
+  text: rawText,
+}: {
+  text: string;
+}) {
+  const text = useMemo(() => stripControlCodes(rawText), [rawText]);
+  const doc = useMemo(() => parseMarkdownDocument(text), [text]);
+  if (doc.kind === "plain") {
+    return <>{doc.text}</>;
+  }
+  if (doc.blocks.length === 0) {
+    return null;
+  }
+  return <>{renderInlineFlattenedBlocks(doc.blocks)}</>;
+});
+
 function renderUserPlainText(text: string): ReactNode {
   const inlineNodes = parseUserInlineNodes(text);
   if (!inlineNodes) {

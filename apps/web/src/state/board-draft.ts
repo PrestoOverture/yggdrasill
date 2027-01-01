@@ -159,10 +159,45 @@ export function localizeDraftServerMessage(
       return s.promptFailed;
     case "Could not start the coordinator: the agent refused the selected model.":
       return s.refusedSelectedModel;
+    case "Coordinator is busy":
+    case "Coordinator is busy.":
+      return s.coordinatorBusy;
+    case "Worker turn interrupted by a server restart":
+    case "Worker turn interrupted by a server restart.":
+      return s.workerTurnInterruptedRestart;
+    case "Context could not be restored.":
+    case "Context could not be restored":
+    case "context not restored":
+      return s.contextNotRestored;
+    case "Send a message to continue the interrupted worker turn":
+    case "Send a message to continue the interrupted worker turn.":
+      return s.sendMessageToContinue;
+    case "Task worktree verified. Resume or send a message to continue":
+    case "Task worktree verified. Resume or send a message to continue.":
+      return s.worktreeVerifiedContinue;
+    case "Task worktree or Git evidence could not be verified after restart":
+    case "Task worktree or Git evidence could not be verified after restart.":
+      return s.worktreeVerifyFailedRestart;
+    case "The server restarted before saving a host check result. The Task is still ready. Review the candidate and run the host check again.":
+      return s.hostCheckRestartedReady;
+    case "Antigravity stopped when switched to Ask. Continue to start it with approvals.":
+      return s.antigravitySwitchedToAsk;
+    case "Antigravity quota exhausted. Choose another model in the profile.":
+      return s.antigravityQuotaExhausted;
+    case "Sign in with agy in a terminal, then check this profile again.":
+      return s.antigravityLoginRequired;
+    case "Unknown Antigravity model. Check the profile and choose an available model.":
+      return s.antigravityUnknownModel;
+    case "Antigravity could not start. Check the profile and agy installation.":
+      return s.antigravityStartFailed;
+    case "Antigravity could not complete the prompt.":
+      return s.antigravityPromptFailed;
     default:
       return cleaned;
   }
 }
+
+export const localizeServerMessage = localizeDraftServerMessage;
 
 export function formatDraftAgentAndModel(params: {
   profileId?: string | null;

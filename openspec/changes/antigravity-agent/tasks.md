@@ -25,11 +25,11 @@
 
 ## 3a. Gemini: findings of the first live run (`acceptance/report-1.md`; can start now)
 
-- [ ] 3a.1 An interrupted Task offers **Continue**, in all places that show it, with a text in the interface's language (finding 2)
-- [ ] 3a.2 Changing coordinator and worker in one save keeps the worker's model (finding 9): reproduce it first
-- [ ] 3a.3 English in the Chinese interface: the Profiles tab, "Coordinator is busy", the interrupted and lost-context notes, Antigravity's mode name; long model names readable; the candidate SHA inside its card (findings 4, 5, 6, 7)
-- [ ] 3a.4 Simple Markdown in question cards (finding 10)
-- [ ] 3a.5 Run the web checks; all green
+- [x] 3a.1 An interrupted Task offers **Continue**, in all places that show it, with a text in the interface's language (finding 2)
+- [x] 3a.2 Changing coordinator and worker in one save keeps the worker's model (finding 9): reproduce it first
+- [x] 3a.3 English in the Chinese interface: the Profiles tab, "Coordinator is busy", the interrupted and lost-context notes, Antigravity's mode name; long model names readable; the candidate SHA inside its card (findings 4, 5, 6, 7)
+- [x] 3a.4 Simple Markdown in question cards (finding 10)
+- [x] 3a.5 Run the web checks; all green
 
 ## 4. Claude: review and acceptance
 

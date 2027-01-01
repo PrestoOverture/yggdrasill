@@ -2,6 +2,7 @@ import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { STRINGS } from "../i18n/strings.js";
 import {
   filterModelComboboxOptions,
+  resolveHighlightedModelOptionIndex,
   resolveModelComboboxDisplay,
   type ModelComboboxOption,
 } from "../state/agent-settings.js";
@@ -141,10 +142,11 @@ export function ModelCombobox({
           onBlur={() => closeMenu()}
           onChange={event => {
             const nextText = event.target.value;
+            const nextVisible = filterModelComboboxOptions(options, nextText, true);
             setOpen(true);
             setHasTyped(true);
             setTypingText(nextText);
-            setHighlightedIndex(0);
+            setHighlightedIndex(resolveHighlightedModelOptionIndex(nextVisible, nextText, true));
             onChange(nextText);
           }}
           onKeyDown={handleKeyDown}

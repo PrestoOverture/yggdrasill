@@ -578,6 +578,15 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       autonomousWorkerEligible: true,
     },
     {
+      id: "antigravity",
+      name: "Antigravity",
+      command: "agy",
+      available: true,
+      version: "1.4.0",
+      mcpSupported: true,
+      autonomousWorkerEligible: true,
+    },
+    {
       id: "qwen",
       name: "Qwen Code",
       command: "qwen",
@@ -620,6 +629,7 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
   let profiles: (Profile | PublicProfile)[] = [
     { id: "default:claude", name: "Claude Code · default", agentId: "claude", env: [] },
     { id: "default:codex", name: "Codex · default", agentId: "codex", env: [] },
+    { id: "default:antigravity", name: "Antigravity · default", agentId: "antigravity", env: [] },
     { id: "default:qwen", name: "Qwen Code · default", agentId: "qwen", env: [] },
     { id: "default:kimi", name: "Kimi Code · default", agentId: "kimi", env: [] },
     { id: "default:opencode", name: "OpenCode · default", agentId: "opencode", env: [] },
@@ -664,6 +674,21 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
           { id: "gpt-5.4-mini", name: "GPT-5.4 Mini" },
         ],
         currentModel: "gpt-5.4",
+        checkedAt: seedCheckedAt,
+      }),
+    ],
+    [
+      "default:antigravity",
+      profileCheckResultSchema.parse({
+        profileId: "default:antigravity",
+        auth: "authenticated",
+        mcp: true,
+        models: [
+          { id: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
+          { id: "gemini-4-neon-high", name: "Gemini Neon (High)" },
+          { id: "gemini-4-carbon-medium", name: "Gemini Carbon (Medium)" },
+        ],
+        currentModel: "gemini-4-neon-high",
         checkedAt: seedCheckedAt,
       }),
     ],
@@ -1208,7 +1233,8 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       number: 10,
       title: "Add a sort option",
       brief: "Support ascending and descending sort flags in record lookup.",
-      profileId: "default:codex",
+      profileId: "default:antigravity",
+      model: "gemini-4-neon-high",
       branch: "ygg/task-10",
       targetBranch: "main",
       featureIds: ["lookup"],
@@ -1218,10 +1244,24 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       updatedAt: "2026-12-03T09:05:00.000Z",
       state: "interrupted",
       sessionId: "worker-10",
+      effectiveMode: {
+        id: "--dangerously-skip-permissions",
+        name: "Autonomous (Antigravity)",
+      },
       worktreeId: "tree-10",
       baseSha: SHA_A,
+      candidateSha: SHA_4,
       lastActivityAt: "2026-12-03T09:00:00.000Z",
-      detail: "Server restarted during the worker turn.",
+      detail: "Worker turn interrupted by a server restart",
+      checks: {
+        outcome: "unavailable",
+        candidateSha: SHA_4,
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 900,
+        detail: "Checks did not run before the server restarted.",
+        finishedAt: "2026-12-03T09:05:00.000Z",
+      },
     },
     {
       id: "task-11",
@@ -2696,7 +2736,7 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       card: {
         kind: "question",
         sessionId: "coordinator-1",
-        text: "Start a third Task for the fixture?",
+        text: "Start a **third Task** for the `fixture`?",
         resolution: {
           status: "answered",
           messageId: "answer",
@@ -3751,7 +3791,7 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       card: {
         kind: "question",
         sessionId: "coordinator-1",
-        text: "Should export headers include UTC timestamps?",
+        text: "Should **export headers** include `UTC` timestamps?",
         resolution: null,
       },
     }),
@@ -4369,6 +4409,13 @@ function buildRichDemoDiff(): string {
     });
     sessionEvents.set(sessionId, list);
   }
+
+  seedWorkerEvent("worker-10", {
+    kind: "status",
+    status: "idle",
+    detail: 'Context could not be restored. Effective agent mode is "--dangerously-skip-permissions".',
+    modeNote: { code: "effective_mode", mode: "--dangerously-skip-permissions" },
+  });
 
   seedWorkerEvent("coordinator-1", {
     kind: "user_message",
@@ -5664,6 +5711,22 @@ function buildRichDemoDiff(): string {
           baseBehindBy: _bb,
           landRefusal: _lr,
           personInstructionCount: _pic,
+          ...rest
+        } = task;
+        updateWorkItem(
+          workItemSchema.parse({
+            ...rest,
+            state: "working",
+            updatedAt: now,
+            lastActivityAt: now,
+          }),
+          rev,
+        );
+      } else if (task.state === "interrupted") {
+        const {
+          candidateSha: _c,
+          checks: _chk,
+          detail: _det,
           ...rest
         } = task;
         updateWorkItem(

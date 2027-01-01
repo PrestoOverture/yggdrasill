@@ -21,6 +21,7 @@ import {
   type WorkItemCandidateChanged,
 } from "@ygg/protocol";
 import { isCoordinatorChanged } from "./coordinator-confirm.js";
+import { localizeDraftServerMessage } from "./board-draft.js";
 import { getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
 import {
   ApiClientError,
@@ -835,6 +836,96 @@ export function buildL1WaitingForYou(
     decisions,
     ready,
   };
+}
+
+export type BoardInterruptedTaskViewModel = {
+  workItemId: string;
+  number: number;
+  label: string;
+  title: string;
+  detail: string | null;
+  features: readonly BoardFeatureLinkViewModel[];
+  openIntent: BoardM8Intent;
+};
+
+/**
+ * Collects interrupted Tasks that need the person to continue them on the Board
+ * (at L0 across the project, or at L1 for a specific feature), merging live `workItems`
+ * and `scene.m8.problems` (`parked_task`) without duplicates.
+ */
+export function buildBoardInterruptedTasks(params: {
+  scene: BoardScene | null;
+  workItemsById?: ReadonlyMap<string, WorkItem>;
+  featureId?: string;
+  locale?: UiLocale;
+}): readonly BoardInterruptedTaskViewModel[] {
+  const { scene, workItemsById, featureId, locale = getUiLocale() } = params;
+  const strings = getStrings(locale);
+  const byId = new Map<
+    string,
+    {
+      workItemId: string;
+      number: number;
+      title: string;
+      detail?: string;
+      featureIds: string[];
+      openIntent: BoardM8Intent;
+    }
+  >();
+
+  if (workItemsById) {
+    for (const item of workItemsById.values()) {
+      if (item.state !== "interrupted" || item.hostCheckRunning) continue;
+      byId.set(item.id, {
+        workItemId: item.id,
+        number: item.number,
+        title: item.title,
+        ...(item.detail ? { detail: item.detail } : {}),
+        featureIds: [...item.featureIds],
+        openIntent: {
+          code: "open_task",
+          params: { workItemId: item.id },
+          enabled: true,
+          disabledReason: null,
+        },
+      });
+    }
+  }
+
+  for (const problem of scene?.m8?.problems ?? []) {
+    if (problem.kind !== "parked_task" || !problem.task) continue;
+    const id = problem.task.workItemId;
+    const live = workItemsById?.get(id);
+    if (live && live.state !== "interrupted") continue;
+    const existing = byId.get(id);
+    if (existing) {
+      for (const fid of problem.featureIds) {
+        if (!existing.featureIds.includes(fid)) existing.featureIds.push(fid);
+      }
+      existing.openIntent = problem.task.openIntent;
+    } else {
+      byId.set(id, {
+        workItemId: id,
+        number: problem.task.number,
+        title: problem.task.title,
+        featureIds: [...problem.featureIds],
+        openIntent: problem.task.openIntent,
+      });
+    }
+  }
+
+  return [...byId.values()]
+    .filter(entry => (!featureId ? true : entry.featureIds.includes(featureId)))
+    .sort((a, b) => a.number - b.number)
+    .map(entry => ({
+      workItemId: entry.workItemId,
+      number: entry.number,
+      label: strings.boardEvidence.taskRef(entry.number),
+      title: entry.title,
+      detail: entry.detail ? localizeDraftServerMessage(entry.detail, locale) : null,
+      features: scene ? resolveBoardFeatureLinks(scene, entry.featureIds, featureId) : [],
+      openIntent: entry.openIntent,
+    }));
 }
 
 /** Resolve L1 "Coming up" work-item references against `scene.m8.upcoming`. */

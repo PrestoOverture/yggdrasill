@@ -1,8 +1,11 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { WorkItem } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import type { TaskRowViewModel } from "../state/m8-legibility.js";
 import type { PendingLandConfirmation } from "../state/m8-checks.js";
+import { executeTaskContinue } from "../state/m8-tasks.js";
+import type { ConnectionStatus } from "../state/reconnect.js";
+import { useUiLocale } from "./LanguageSwitcher.js";
 import {
   resolveWorkerTooltipPlacement,
   type WorkerTooltipPlacement,
@@ -160,11 +163,13 @@ export type ConversationTaskRowProps = {
   /** Set when the Ready candidate was checked with an older binding. */
   frozenBindingRev?: number;
   disconnected: boolean;
+  connectionStatus?: ConnectionStatus;
   landBusy: boolean;
   mergeBlockedByCommitEdit?: boolean;
   landConfirmation: PendingLandConfirmation | null;
   onOpenTask: (workItemId: string, tab?: "thread" | "diff" | "checks" | "land") => void;
   onShowApproval?: (cardId: string) => void;
+  onContinueTask?: (taskId: string, text: string) => Promise<void>;
   onLandClick: (workItem: WorkItem) => void;
   onConfirmLand: (confirmation: PendingLandConfirmation, workItem: WorkItem) => void;
   onCancelLand: () => void;
@@ -176,16 +181,47 @@ export function ConversationTaskRow({
   workItem,
   frozenBindingRev,
   disconnected,
+  connectionStatus,
   landBusy,
   mergeBlockedByCommitEdit = false,
   landConfirmation,
   onOpenTask,
   onShowApproval,
+  onContinueTask,
   onLandClick,
   onConfirmLand,
   onCancelLand,
   onTakeBack,
 }: ConversationTaskRowProps) {
+  const uiLocale = useUiLocale();
+  const [continueBusy, setContinueBusy] = useState(false);
+  const [continueError, setContinueError] = useState<string | null>(null);
+  const continueInFlightRef = useRef(false);
+
+  useEffect(() => {
+    setContinueError(null);
+  }, [row.workItemId, row.state]);
+
+  async function handleContinue() {
+    if (!workItem || !onContinueTask || disconnected || continueInFlightRef.current) return;
+    setContinueBusy(true);
+    setContinueError(null);
+    try {
+      const result = await executeTaskContinue({
+        taskId: workItem.id,
+        disconnected,
+        inFlight: continueInFlightRef,
+        onSendMessage: onContinueTask,
+        connectionStatus,
+        locale: uiLocale,
+      });
+      if (!result.ok && !result.skipped) {
+        setContinueError(result.error);
+      }
+    } finally {
+      setContinueBusy(false);
+    }
+  }
   const showConfirmation = landConfirmation !== null && workItem !== undefined;
   const displayAttempt = row.showAttempt && row.attemptLabel ? row.attemptLabel : null;
   const visibleMergeRefusal = !landBusy && !row.isMerging ? row.mergeRefusal : null;
@@ -312,6 +348,23 @@ export function ConversationTaskRow({
           )}
         </button>
 
+        {row.canContinue && workItem && onContinueTask && (
+          <div className="m8-live-task-actions">
+            <button
+              type="button"
+              className="btn btn-xs btn-primary m8-live-task-continue-btn"
+              data-action="continue-task"
+              disabled={disconnected || continueBusy}
+              onClick={event => {
+                event.stopPropagation();
+                void handleContinue();
+              }}
+            >
+              {continueBusy ? STRINGS.task.actions.continuing : STRINGS.task.actions.continue}
+            </button>
+          </div>
+        )}
+
         {(row.canMerge || row.isMerging) && workItem && (
           <div className="m8-live-task-actions">
             {row.canMerge && (
@@ -362,6 +415,16 @@ export function ConversationTaskRow({
           </div>
         )}
       </div>
+
+      {continueError && (
+        <div
+          className="inline-error m8-live-task-continue-error"
+          role="alert"
+          onClick={event => event.stopPropagation()}
+        >
+          {continueError}
+        </div>
+      )}
 
       {mergeNote && (
         <div

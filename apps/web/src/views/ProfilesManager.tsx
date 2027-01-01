@@ -6,6 +6,8 @@ import type {
   UpdateProfileRequest,
 } from "@ygg/protocol";
 import type { AgentCatalogEntry } from "../state/catalog.js";
+import { STRINGS } from "../i18n/strings.js";
+import { localizeDraftServerMessage } from "../state/board-draft.js";
 import { useUiLocale } from "./LanguageSwitcher.js";
 import {
   ANTHROPIC_COMPATIBLE_EXAMPLES,
@@ -15,6 +17,7 @@ import {
   buildUpdateProfilePayload,
   createEmptyProfileDraft,
   createEnvRow,
+  formatProfileListName,
   isDefaultProfile,
   profileToDraft,
   setProfileEnvRowKey,
@@ -89,7 +92,7 @@ export function ProfilesManager({
 
   const uiLocale = useUiLocale();
   const validationErrors = useMemo(
-    () => (isReadOnly ? [] : validateProfileDraft(draft, agents)),
+    () => (isReadOnly ? [] : validateProfileDraft(draft, agents, uiLocale)),
     [draft, agents, isReadOnly, uiLocale],
   );
 
@@ -115,12 +118,14 @@ export function ProfilesManager({
   function handleApplyAnthropicTemplate() {
     if (isReadOnly) {
       setSelectedId("new");
-      setDraft(applyAnthropicCompatibleTemplate(createEmptyProfileDraft("claude"), nextRowId));
+      setDraft(
+        applyAnthropicCompatibleTemplate(createEmptyProfileDraft("claude"), nextRowId, uiLocale),
+      );
     } else {
-      setDraft(prev => applyAnthropicCompatibleTemplate(prev, nextRowId));
+      setDraft(prev => applyAnthropicCompatibleTemplate(prev, nextRowId, uiLocale));
     }
     setError(null);
-    setNotice("Template applied. Fill in your endpoint base URL and secret token.");
+    setNotice(STRINGS.profiles.templateAppliedNotice);
   }
 
   function handlePickExampleUrl(baseUrl: string, label: string, modelHint: string) {
@@ -177,17 +182,21 @@ export function ProfilesManager({
         const created = await onCreate(buildCreateProfilePayload(draft));
         setSelectedId(created.id);
         setDraft(profileToDraft(created));
-        setNotice(`Created profile "${created.name}".`);
+        setNotice(STRINGS.profiles.createdNotice(created.name));
       } else {
         const updated = await onUpdate(
           selectedId,
           buildUpdateProfilePayload(draft, selectedProfile),
         );
         setDraft(profileToDraft(updated));
-        setNotice(`Saved changes to "${updated.name}".`);
+        setNotice(STRINGS.profiles.savedNotice(updated.name));
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save profile");
+      setError(
+        err instanceof Error
+          ? localizeDraftServerMessage(err.message, uiLocale)
+          : STRINGS.profiles.saveFailedFallback,
+      );
     } finally {
       setSaving(false);
     }
@@ -201,9 +210,13 @@ export function ProfilesManager({
     try {
       await onDelete(selectedProfile.id);
       startNewProfile();
-      setNotice(`Deleted profile "${selectedProfile.name}".`);
+      setNotice(STRINGS.profiles.deletedNotice(selectedProfile.name));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete profile");
+      setError(
+        err instanceof Error
+          ? localizeDraftServerMessage(err.message, uiLocale)
+          : STRINGS.profiles.deleteFailedFallback,
+      );
     } finally {
       setDeleting(false);
     }
@@ -212,47 +225,48 @@ export function ProfilesManager({
   const hasAnthropicBaseUrlRow = draft.env.some(
     row => row.key.trim() === "ANTHROPIC_BASE_URL",
   );
+  const selectedProfileDisplayName = selectedProfile
+    ? formatProfileListName(selectedProfile, uiLocale)
+    : undefined;
 
   return (
     <div className="m8-profiles-manager">
       <div className="m8-profiles-topbar">
-        <p className="muted-note">
-          Configure agent × endpoint/env × model profiles. Secret values are write-only.
-        </p>
+        <p className="muted-note">{STRINGS.profiles.intro}</p>
         <button
           type="button"
           className="btn btn-sm btn-subtle"
           onClick={onRefresh}
           disabled={loading}
         >
-          {loading ? "Loading…" : "Refresh"}
+          {loading ? STRINGS.profiles.loading : STRINGS.profiles.refresh}
         </button>
       </div>
 
       {(loadError || profilesUnavailable || agentsUnavailable) && (
         <div className="modal-banner">
-          {loadError && <div className="inline-error">{loadError}</div>}
+          {loadError && (
+            <div className="inline-error">{localizeDraftServerMessage(loadError, uiLocale)}</div>
+          )}
           {(profilesUnavailable || agentsUnavailable) && (
-            <p className="muted-note">
-              Some server endpoints (/api/profiles or /api/agents) are not available yet.
-            </p>
+            <p className="muted-note">{STRINGS.profiles.endpointsUnavailable}</p>
           )}
         </div>
       )}
 
       <div className="profiles-layout">
-        <aside className="profiles-sidebar" aria-label="Saved profiles">
+        <aside className="profiles-sidebar" aria-label={STRINGS.profiles.savedProfilesAriaLabel}>
           <button
             type="button"
             className={`btn btn-primary profiles-new-btn ${selectedId === "new" ? "is-selected" : ""}`}
             onClick={startNewProfile}
           >
-            + New profile
+            {STRINGS.profiles.newProfileButton}
           </button>
 
           {profiles.length === 0 ? (
             <p className="empty-list-note">
-              {loading ? "Loading profiles…" : "No profiles yet."}
+              {loading ? STRINGS.profiles.loadingProfiles : STRINGS.profiles.noProfiles}
             </p>
           ) : (
             <ul className="profiles-nav-list">
@@ -266,13 +280,17 @@ export function ProfilesManager({
                       className={`profiles-nav-item ${isActive ? "is-active" : ""}`}
                       onClick={() => selectProfile(profile)}
                     >
-                      <div className="profiles-nav-name">{profile.name}</div>
+                      <div className="profiles-nav-name">
+                        {formatProfileListName(profile, uiLocale)}
+                      </div>
                       <div className="profiles-nav-meta">
                         <span className="meta-pill">
                           {agentNames.get(profile.agentId) ?? profile.agentId}
                         </span>
                         {profile.model && <span className="meta-pill">{profile.model}</span>}
-                        {isDefault && <span className="meta-pill">Default</span>}
+                        {isDefault && (
+                          <span className="meta-pill">{STRINGS.profiles.defaultBadge}</span>
+                        )}
                       </div>
                     </button>
                   </li>
@@ -286,31 +304,30 @@ export function ProfilesManager({
           <div className="profiles-editor-header">
             <h3>
               {selectedId === "new"
-                ? "New profile"
+                ? STRINGS.profiles.newProfileHeading
                 : isReadOnly
-                  ? `${selectedProfile?.name ?? "Default profile"} (read-only)`
-                  : `Edit ${selectedProfile?.name ?? "profile"}`}
+                  ? STRINGS.profiles.readOnlyHeading(
+                      selectedProfileDisplayName ?? STRINGS.profiles.defaultProfileFallback,
+                    )
+                  : STRINGS.profiles.editProfileHeading(
+                      selectedProfileDisplayName ?? STRINGS.profiles.profileFallback,
+                    )}
             </h3>
             <button
               type="button"
               className="btn btn-sm btn-subtle"
               onClick={handleApplyAnthropicTemplate}
-              title="Pre-fill ANTHROPIC_BASE_URL and secret ANTHROPIC_AUTH_TOKEN for the Claude agent"
+              title={STRINGS.profiles.anthropicTemplateTitle}
             >
-              Template: Anthropic-compatible endpoint
+              {STRINGS.profiles.anthropicTemplateButton}
             </button>
           </div>
 
-          {isReadOnly && (
-            <p className="muted-note">
-              Default profiles are managed by the agent registry. Click "+ New profile" or use a
-              template to create a custom profile.
-            </p>
-          )}
+          {isReadOnly && <p className="muted-note">{STRINGS.profiles.readOnlyNote}</p>}
 
           <div className="form-grid-2">
             <div className="field">
-              <label htmlFor="profile-name">Name</label>
+              <label htmlFor="profile-name">{STRINGS.profiles.nameLabel}</label>
               <input
                 id="profile-name"
                 type="text"
@@ -318,12 +335,12 @@ export function ProfilesManager({
                 value={draft.name}
                 disabled={isReadOnly}
                 onChange={event => setDraft(prev => ({ ...prev, name: event.target.value }))}
-                placeholder="e.g. Claude Code · DeepSeek"
+                placeholder={STRINGS.profiles.namePlaceholder}
               />
             </div>
 
             <div className="field">
-              <label htmlFor="profile-agent">Agent</label>
+              <label htmlFor="profile-agent">{STRINGS.profiles.agentLabel}</label>
               <select
                 id="profile-agent"
                 className="select select-full"
@@ -332,13 +349,13 @@ export function ProfilesManager({
                 onChange={event => setDraft(prev => ({ ...prev, agentId: event.target.value }))}
               >
                 <option value="" disabled>
-                  Select an agent…
+                  {STRINGS.profiles.selectAgentPlaceholder}
                 </option>
                 {agents.map(agent => (
                   <option key={agent.id} value={agent.id} disabled={!agent.available}>
                     {agent.name}
                     {!agent.available
-                      ? ` (unavailable${agent.reason ? `: ${agent.reason}` : ""})`
+                      ? STRINGS.profiles.agentUnavailableSuffix(agent.reason)
                       : ""}
                   </option>
                 ))}
@@ -348,7 +365,7 @@ export function ProfilesManager({
               </select>
               {draft.agentId === "claude" && claudeAgent && !claudeAgent.available && (
                 <span className="field-warn">
-                  Claude agent unavailable{claudeAgent.reason ? `: ${claudeAgent.reason}` : ""}
+                  {STRINGS.profiles.claudeUnavailableWarn(claudeAgent.reason)}
                 </span>
               )}
             </div>
@@ -356,7 +373,7 @@ export function ProfilesManager({
 
           <div className="form-grid-2">
             <div className="field">
-              <label htmlFor="profile-model">Model (optional)</label>
+              <label htmlFor="profile-model">{STRINGS.profiles.modelLabel}</label>
               <input
                 id="profile-model"
                 type="text"
@@ -364,12 +381,12 @@ export function ProfilesManager({
                 value={draft.model}
                 disabled={isReadOnly}
                 onChange={event => setDraft(prev => ({ ...prev, model: event.target.value }))}
-                placeholder="e.g. deepseek-chat, glm-4.7"
+                placeholder={STRINGS.profiles.modelPlaceholder}
               />
             </div>
 
             <div className="field">
-              <label htmlFor="profile-default-mode">Default permission mode (optional)</label>
+              <label htmlFor="profile-default-mode">{STRINGS.profiles.defaultModeLabel}</label>
               <input
                 id="profile-default-mode"
                 type="text"
@@ -379,28 +396,30 @@ export function ProfilesManager({
                 onChange={event =>
                   setDraft(prev => ({ ...prev, defaultMode: event.target.value }))
                 }
-                placeholder="Agent mode ID"
+                placeholder={STRINGS.profiles.defaultModePlaceholder}
               />
             </div>
           </div>
 
           <div className="field">
             <div className="field-header">
-              <span>Environment variables</span>
+              <span>{STRINGS.profiles.envHeading}</span>
               {!isReadOnly && (
                 <button
                   type="button"
                   className="btn btn-sm btn-subtle"
                   onClick={handleAddEnvRow}
                 >
-                  + Add row
+                  {STRINGS.profiles.addEnvRow}
                 </button>
               )}
             </div>
 
             {hasAnthropicBaseUrlRow && !isReadOnly && (
               <div className="template-examples">
-                <span className="template-examples-label">Example base URLs (no tokens):</span>
+                <span className="template-examples-label">
+                  {STRINGS.profiles.exampleBaseUrlsLabel}
+                </span>
                 <div className="template-example-chips">
                   {ANTHROPIC_COMPATIBLE_EXAMPLES.map(example => (
                     <button
@@ -420,15 +439,15 @@ export function ProfilesManager({
             )}
 
             {draft.env.length === 0 ? (
-              <p className="muted-note">No custom environment variables.</p>
+              <p className="muted-note">{STRINGS.profiles.noEnvVars}</p>
             ) : (
               <div className="env-table">
                 {draft.env.map(row => {
                   const valuePlaceholder = row.secret
                     ? row.hasStoredValue
-                      ? `${SECRET_MASK} (saved — leave blank to keep)`
-                      : (row.placeholder ?? "Enter secret value (write-only)")
-                    : (row.placeholder ?? "Value");
+                      ? STRINGS.profiles.envSecretSavedPlaceholder(SECRET_MASK)
+                      : (row.placeholder ?? STRINGS.profiles.envSecretPlaceholder)
+                    : (row.placeholder ?? STRINGS.profiles.envValuePlaceholder);
 
                   return (
                     <div key={row.rowId} className="env-row">
@@ -442,8 +461,8 @@ export function ProfilesManager({
                             setProfileEnvRowKey(prev, row.rowId, event.target.value),
                           )
                         }
-                        placeholder="KEY"
-                        aria-label="Environment key"
+                        placeholder={STRINGS.profiles.envKeyPlaceholder}
+                        aria-label={STRINGS.profiles.envKeyAriaLabel}
                       />
                       <div className="env-val-wrap">
                         <input
@@ -458,10 +477,13 @@ export function ProfilesManager({
                             )
                           }
                           placeholder={valuePlaceholder}
-                          aria-label={`Value for ${row.key || "env variable"}`}
+                          aria-label={STRINGS.profiles.envValueAriaLabel(row.key)}
                         />
                         {row.secret && row.hasStoredValue && !row.userEditedValue && (
-                          <span className="secret-pill" title="Stored securely on server">
+                          <span
+                            className="secret-pill"
+                            title={STRINGS.profiles.secretStoredTitle}
+                          >
                             {SECRET_MASK}
                           </span>
                         )}
@@ -477,15 +499,15 @@ export function ProfilesManager({
                             )
                           }
                         />
-                        <span>Secret</span>
+                        <span>{STRINGS.profiles.secretCheckboxLabel}</span>
                       </label>
                       {!isReadOnly && (
                         <button
                           type="button"
                           className="btn-icon"
                           onClick={() => handleRemoveEnvRow(row.rowId)}
-                          title="Remove row"
-                          aria-label={`Remove ${row.key || "row"}`}
+                          title={STRINGS.profiles.removeRowTitle}
+                          aria-label={STRINGS.profiles.removeRowAriaLabel(row.key)}
                         >
                           ×
                         </button>
@@ -525,7 +547,7 @@ export function ProfilesManager({
                   disabled={deleting || saving}
                   onClick={() => void handleDelete()}
                 >
-                  {deleting ? "Deleting…" : "Delete profile"}
+                  {deleting ? STRINGS.profiles.deleting : STRINGS.profiles.deleteProfile}
                 </button>
               )}
             </div>
@@ -537,10 +559,10 @@ export function ProfilesManager({
                   disabled={saving || validationErrors.length > 0}
                 >
                   {saving
-                    ? "Saving…"
+                    ? STRINGS.profiles.saving
                     : selectedId === "new"
-                      ? "Create profile"
-                      : "Save changes"}
+                      ? STRINGS.profiles.createProfile
+                      : STRINGS.profiles.saveChanges}
                 </button>
               )}
             </div>

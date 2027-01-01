@@ -932,6 +932,23 @@
   overflow-wrap: break-word;
 }
 
+.m8-question-text .md-question .md-body,
+.board-m8-question-text .md-question .md-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.m8-question-text .md-question .md-p,
+.board-m8-question-text .md-question .md-p {
+  margin: 0;
+}
+
+.m8-live-task-continue-error {
+  margin: 2px 10px 4px 34px;
+  font-size: 12px;
+}
+
 .m8-card-error-text {
   font-size: 12.5px;
   color: var(--danger);
@@ -2300,11 +2317,19 @@
   justify-content: space-between;
   gap: 8px;
   font-size: 12px;
+  min-width: 0;
 }
 
 .m8-kv-row > span:first-child {
   color: var(--text-muted);
   flex-shrink: 0;
+}
+
+.m8-kv-row > code,
+.m8-kv-row > strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .m8-full-sha {
@@ -2848,13 +2873,14 @@
 
 .m8-model-option {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 5px 8px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 6px 8px;
   border-radius: 3px;
   cursor: pointer;
   font-size: 12px;
+  min-width: 0;
 }
 
 .m8-model-option.is-highlighted,
@@ -2869,16 +2895,21 @@
 }
 
 .m8-model-option-label {
+  width: 100%;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
 }
 
 .m8-model-option-detail {
+  width: 100%;
+  min-width: 0;
   font-size: 10.5px;
   color: var(--text-muted);
-  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .m8-agents-disclosure {

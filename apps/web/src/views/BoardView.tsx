@@ -163,11 +163,13 @@ import { derivePendingDecisionsFromEntries } from "../state/m8-store.js";
 import {
   BoardM8ComingUpSection,
   BoardM8DecisionCard,
+  BoardM8InterruptedCard,
   BoardM8ReadyCard,
   BoardM8RebuildingCard,
   TaskConfirmationsContext,
   type BoardM8DispatchFn,
 } from "./BoardM8Cards.js";
+import { buildBoardInterruptedTasks } from "../state/board-m8.js";
 import { taskConfirmationsByCardId } from "../state/task-confirmation.js";
 import { MergeRebuildNotice } from "./CheckEvidence.js";
 import { ConcernIcon, ConcernMarker, SampleDotGlyph, SampleTooltipContent, StatusIcon, StatusTokenBadge, TreeStatusGlyph } from "./BoardNodeContent.js";
@@ -237,6 +239,7 @@ type BoardViewProps = {
   connectionStatus?: ConnectionStatus;
   isDemoMode?: boolean;
   onSendMessage?: SendConversationMessageFn;
+  onMessageTask?: (taskId: string, text: string) => Promise<void>;
   onRemoveAnchor?: (anchor: { featureId: string; sampleId?: string }) => void;
   onOpenConversation?: () => void;
 };
@@ -531,7 +534,9 @@ export function L0AttentionRail({
   onDispatchM8,
   onOpenTask,
   onShowApproval,
+  onMessageTask,
   disconnected = false,
+  connectionStatus,
   onTakeBack,
   unsavedCommitTaskIds,
   reviewLimit,
@@ -539,7 +544,9 @@ export function L0AttentionRail({
   reviewLimit?: string | null;
   onOpenTask?: (taskId: string, tab?: TaskPanelTab) => void;
   onShowApproval?: (cardId: string) => void;
+  onMessageTask?: (taskId: string, text: string) => Promise<void>;
   disconnected?: boolean;
+  connectionStatus?: ConnectionStatus;
   onTakeBack?: TakeBackMergeFn;
   unsavedCommitTaskIds?: ReadonlySet<string>;
   rail: L0RailViewModel;
@@ -556,6 +563,15 @@ export function L0AttentionRail({
     (async () => ({ ok: false, error: boardStrings.board.m8.actionFailedFallback }));
   const readyWorkItemIds = new Set(rail.readyToMerge?.items.map(item => item.workItemId) ?? []);
   const readyItems = splitWaitingReady(rail.readyToMerge?.items ?? [], workItemsById);
+  const interruptedTasks = useMemo(
+    () =>
+      buildBoardInterruptedTasks({
+        scene: truth?.scene ?? null,
+        workItemsById,
+        locale: rail.boardLocale,
+      }),
+    [truth?.scene, workItemsById, rail.boardLocale],
+  );
   const withoutFeatureTasks = truth?.scene.m8?.withoutFeature ?? rail.withoutFeature;
   const withoutFeatureIds = new Set(withoutFeatureTasks.map(task => task.workItemId));
   const waitingMerges = waitingMergeItems(workItemsById, item => !withoutFeatureIds.has(item.id));
@@ -570,7 +586,8 @@ export function L0AttentionRail({
         .sort((a, b) => a.workItem.number - b.workItem.number)
     : [];
   const hasReadyItems = readyItems.length > 0 || extraRebuildingItems.length > 0;
-  const hasEntries = rail.attentionEntries.length > 0 || hasReadyItems;
+  const hasEntries =
+    rail.attentionEntries.length > 0 || interruptedTasks.length > 0 || hasReadyItems;
   const summarized = Boolean(truth?.scene.m8?.decisionSummary);
 
   return (
@@ -603,8 +620,25 @@ export function L0AttentionRail({
           </div>
         ) : (
           <>
-            {rail.attentionEntries.length > 0 && (
+            {(rail.attentionEntries.length > 0 || interruptedTasks.length > 0) && (
               <ul className="board-attention-list">
+                {interruptedTasks.map(task => (
+                  <li key={`interrupted-${task.workItemId}`} className="board-m8-attention-item">
+                    <BoardM8InterruptedCard
+                      task={task}
+                      needsYouTitle={rail.m8Titles?.needsYou}
+                      projectWideTitle={rail.m8Titles?.projectWide}
+                      boardLocale={rail.boardLocale}
+                      showUnscoped={true}
+                      disconnected={disconnected}
+                      connectionStatus={connectionStatus}
+                      mutationBusy={mutationBusy}
+                      onDispatchIntent={onDispatchIntent}
+                      onDispatchM8={dispatchM8}
+                      onContinueTask={onMessageTask}
+                    />
+                  </li>
+                ))}
                 {rail.attentionEntries.map((entry, idx) =>
                   entry.kind === "decision" ? (
                     <li key={`decision-${entry.decision.cardId}`} className="board-m8-attention-item">
@@ -917,9 +951,12 @@ export function L1FeatureRail({
   onJumpToSession,
   onOpenTask,
   onShowApproval,
+  onMessageTask,
   onTakeBack,
   unsavedCommitTaskIds,
   disconnected = false,
+  connectionStatus,
+  scene,
   unbound = null,
   ask,
   reviewLimit,
@@ -929,6 +966,8 @@ export function L1FeatureRail({
   onTakeBack?: TakeBackMergeFn;
   unsavedCommitTaskIds?: ReadonlySet<string>;
   disconnected?: boolean;
+  connectionStatus?: ConnectionStatus;
+  scene?: BoardScene | null;
   unbound?: UnboundTestsView | null;
   ask?: CoordinatorAsk;
   rail: L1RailViewModel;
@@ -940,6 +979,7 @@ export function L1FeatureRail({
   onJumpToSession: (sessionId: string) => void;
   onOpenTask?: (taskId: string, tab?: TaskPanelTab) => void;
   onShowApproval?: (cardId: string) => void;
+  onMessageTask?: (taskId: string, text: string) => Promise<void>;
 }) {
   const boardStrings = getStrings(rail.boardLocale);
   const dispatchM8: BoardM8DispatchFn =
@@ -952,6 +992,16 @@ export function L1FeatureRail({
   const waitingForYou = rail.waitingForYou?.items.filter(
     entry => entry.kind !== "ready" || !workItemsById?.get(entry.ready.workItemId)?.pendingMerge,
   ) ?? [];
+  const interruptedTasks = useMemo(
+    () =>
+      buildBoardInterruptedTasks({
+        scene: scene ?? null,
+        workItemsById,
+        featureId: rail.featureId,
+        locale: rail.boardLocale,
+      }),
+    [scene, workItemsById, rail.featureId, rail.boardLocale],
+  );
   const workingIds = new Set(rail.workingTasks.map(entry => entry.task.workItemId));
   const readyIds = new Set(
     rail.waitingForYou?.items.flatMap(entry => entry.kind === "ready" ? [entry.ready.workItemId] : []) ?? [],
@@ -1066,13 +1116,30 @@ export function L1FeatureRail({
       </div>
 
       <div className="board-rail-scroll">
-        {rail.waitingForYou && waitingForYou.length > 0 && (
+        {(waitingForYou.length > 0 || interruptedTasks.length > 0) && (
           <section
             className="board-rail-section board-m8-waiting-section"
             data-board-section="waiting-for-you"
           >
-            <h3 className="board-rail-section-title">{rail.waitingForYou.title}</h3>
+            <h3 className="board-rail-section-title">
+              {rail.waitingForYou?.title ?? boardStrings.board.m8.titles.waitingForYou}
+            </h3>
             <div className="board-m8-waiting-list">
+              {interruptedTasks.map(task => (
+                <BoardM8InterruptedCard
+                  key={`interrupted-${task.workItemId}`}
+                  task={task}
+                  featurePrefix={rail.waitingForYou?.alsoAffectsTitle ?? boardStrings.board.m8.titles.alsoAffects}
+                  needsYouTitle={rail.waitingForYou?.needsYouTitle ?? boardStrings.board.m8.titles.needsYou}
+                  boardLocale={rail.boardLocale}
+                  disconnected={disconnected}
+                  connectionStatus={connectionStatus}
+                  mutationBusy={mutationBusy}
+                  onDispatchIntent={onDispatchIntent}
+                  onDispatchM8={dispatchM8}
+                  onContinueTask={onMessageTask}
+                />
+              ))}
               {waitingForYou.map(entry =>
                 entry.kind === "decision" ? (
                   <BoardM8DecisionCard
@@ -1895,6 +1962,7 @@ export function hasEmptyBoardWaitingContent({
         item.state === "landing" ||
         item.state === "queued" ||
         item.state === "waiting" ||
+        item.state === "interrupted" ||
         Boolean(item.pendingMerge) ||
         isCheckedAgain(item),
     )
@@ -1914,11 +1982,13 @@ export function EmptyBoardWaitingRail({
   conversation,
   coordinatorStarts,
   disconnected = false,
+  connectionStatus,
   mutationBusy = false,
   reviewLimit,
   onDispatchM8,
   onOpenTask,
   onShowApproval,
+  onMessageTask,
   onTakeBack,
   unsavedCommitTaskIds,
   onOpenAgentSettings,
@@ -1929,11 +1999,13 @@ export function EmptyBoardWaitingRail({
   conversation?: ProjectConversation | null;
   coordinatorStarts?: CoordinatorStartStore;
   disconnected?: boolean;
+  connectionStatus?: ConnectionStatus;
   mutationBusy?: boolean;
   reviewLimit?: string | null;
   onDispatchM8?: BoardM8DispatchFn;
   onOpenTask?: (taskId: string, tab?: TaskPanelTab) => void;
   onShowApproval?: (cardId: string) => void;
+  onMessageTask?: (taskId: string, text: string) => Promise<void>;
   onTakeBack?: TakeBackMergeFn;
   unsavedCommitTaskIds?: ReadonlySet<string>;
   onOpenAgentSettings?: () => void;
@@ -1950,6 +2022,10 @@ export function EmptyBoardWaitingRail({
   const workItemsById = useMemo(
     () => new Map(workItems.map(item => [item.id, item] as const)),
     [workItems],
+  );
+  const interruptedTasks = useMemo(
+    () => buildBoardInterruptedTasks({ scene: null, workItemsById, locale: uiLocale }),
+    [workItemsById, uiLocale],
   );
   const readyWorkItemIds = new Set(emptyM8.ready.map(item => item.workItemId));
   const readyItems = splitWaitingReady(emptyM8.ready, workItemsById);
@@ -1983,8 +2059,25 @@ export function EmptyBoardWaitingRail({
           locale={uiLocale}
         />
 
-        {emptyM8.decisions.length > 0 && (
+        {(emptyM8.decisions.length > 0 || interruptedTasks.length > 0) && (
           <ul className="board-attention-list">
+            {interruptedTasks.map(task => (
+              <li key={`interrupted-${task.workItemId}`} className="board-m8-attention-item">
+                <BoardM8InterruptedCard
+                  task={task}
+                  needsYouTitle={emptyM8.needsYouTitle}
+                  projectWideTitle={emptyM8.projectWideTitle}
+                  boardLocale={emptyM8.boardLocale}
+                  showUnscoped={true}
+                  disconnected={disconnected}
+                  connectionStatus={connectionStatus}
+                  mutationBusy={mutationBusy}
+                  onDispatchIntent={noopIntent}
+                  onDispatchM8={dispatchM8}
+                  onContinueTask={onMessageTask}
+                />
+              </li>
+            ))}
             {emptyM8.decisions.map(decision => (
               <li key={`decision-${decision.cardId}`} className="board-m8-attention-item">
                 <BoardM8DecisionCard
@@ -2129,6 +2222,7 @@ export function BoardView({
   connectionStatus = "Connected",
   isDemoMode = false,
   onSendMessage,
+  onMessageTask,
   onRemoveAnchor,
   onOpenConversation,
 }: BoardViewProps) {
@@ -3242,11 +3336,13 @@ export function BoardView({
                     conversation={conversation}
                     coordinatorStarts={coordinatorStarts}
                     disconnected={disconnected}
+                    connectionStatus={connectionStatus}
                     mutationBusy={actionBusy}
                     reviewLimit={emptyReviewLimit}
                     onDispatchM8={handleDispatchM8Intent}
                     onOpenTask={onOpenTask}
                     onShowApproval={onShowApproval}
+                    onMessageTask={onMessageTask}
                     onTakeBack={onTakeBackMerge}
                     unsavedCommitTaskIds={unsavedCommitTaskIds}
                     onOpenAgentSettings={onOpenAgentSettings}
@@ -4127,7 +4223,9 @@ export function BoardView({
                 onDispatchM8={handleDispatchM8Intent}
                 onOpenTask={onOpenTask}
                 onShowApproval={onShowApproval}
+                onMessageTask={onMessageTask}
                 disconnected={disconnected}
+                connectionStatus={connectionStatus}
                 onTakeBack={onTakeBackMerge}
                 unsavedCommitTaskIds={unsavedCommitTaskIds}
               />
@@ -4153,7 +4251,9 @@ export function BoardView({
                 onDispatchM8={handleDispatchM8Intent}
                 onOpenTask={onOpenTask}
                 onShowApproval={onShowApproval}
+                onMessageTask={onMessageTask}
                 disconnected={disconnected}
+                connectionStatus={connectionStatus}
                 onTakeBack={onTakeBackMerge}
                 unsavedCommitTaskIds={unsavedCommitTaskIds}
               />
@@ -4172,9 +4272,12 @@ export function BoardView({
                 onJumpToSession={onJumpToSession}
                 onOpenTask={onOpenTask}
                 onShowApproval={onShowApproval}
+                onMessageTask={onMessageTask}
                 onTakeBack={onTakeBackMerge}
                 unsavedCommitTaskIds={unsavedCommitTaskIds}
                 disconnected={disconnected}
+                connectionStatus={connectionStatus}
+                scene={scene}
                 unbound={l1Unbound}
                 ask={ask}
               />
@@ -4192,7 +4295,9 @@ export function BoardView({
                 onDispatchM8={handleDispatchM8Intent}
                 onOpenTask={onOpenTask}
                 onShowApproval={onShowApproval}
+                onMessageTask={onMessageTask}
                 disconnected={disconnected}
+                connectionStatus={connectionStatus}
                 onTakeBack={onTakeBackMerge}
                 unsavedCommitTaskIds={unsavedCommitTaskIds}
               />
