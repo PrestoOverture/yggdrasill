@@ -91,6 +91,8 @@ const treeFields = {
 };
 
 export const DEFAULT_TEST_TIMEOUT_SEC = 900;
+export const MAX_JUNIT_REPORTS = 100;
+export const MAX_JUNIT_DEPTH = 6;
 export const MIN_TEST_TIMEOUT_SEC = 10;
 export const MAX_TEST_TIMEOUT_SEC = 3600;
 
@@ -139,6 +141,7 @@ export type UnlocatedResult = z.infer<typeof unlocatedResultSchema>;
 export const reportProblemSchema = z.object({
   /** `unlocated` is decided when the Board is read, so runs and checks never store it. */
   kind: z.enum(["missing", "empty", "invalid", "unmatched", "unlocated"]), text: z.string(),
+  omissions: z.array(z.enum(["count", "depth", "folder", "single", "entry", "xml"])).optional(),
 });
 export type ReportProblem = z.infer<typeof reportProblemSchema>;
 export const checkHealthSchema = z.discriminatedUnion("state", [

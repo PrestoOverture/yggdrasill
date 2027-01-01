@@ -82,7 +82,7 @@ export function isTurnActivity(event: AgentEvent) {
 
 export function checkSummary(check: WorkItemCheck | undefined, candidateSha: string) {
   if (check?.candidateSha !== candidateSha) return null;
-  if (check.outcome === "unavailable") return { outcome: check.outcome };
+  if (check.outcome === "unavailable" && !check.reportProblem) return { outcome: check.outcome };
   return {
     outcome: check.outcome, reportProblem: check.reportProblem, counts: check.counts, finishedAt: check.finishedAt,
     failureKind: "failureKind" in check ? check.failureKind : undefined,
@@ -1740,7 +1740,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     });
     if (!board && !version) return;
     const cases = integrationId && db.checkResults.get(id, candidateSha, integrationId);
-    const run: BoardRun | undefined = integrationId && checks.outcome !== "unavailable" && (cases || checks.reportProblem) ? {
+    const run: BoardRun | undefined = integrationId && checks.exitCode !== undefined && (cases || checks.reportProblem) ? {
       id: `land-${integrationId}`, commit: candidateSha, source: "land", dirty: false,
       startedAt: record.acceptance ? item.updatedAt : new Date().toISOString(),
       exitCode: checks.exitCode, reportProblem: checks.reportProblem, ...recordedResults(cases || []),

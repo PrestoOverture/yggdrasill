@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import {
-  MAX_SCENE_UNMAPPED_FILES, reportProblem, resolveGraphPlaces, type Board, type BoardState, type BoardView, type FeatureView, type RunningBoardRun, type RunningBoardVerify,
+  MAX_SCENE_UNMAPPED_FILES, incompleteReports, reportProblem, resolveGraphPlaces, type Board, type BoardState, type BoardView, type FeatureView, type RunningBoardRun, type RunningBoardVerify,
   type Sample, type SampleStatus, type SampleView, type TestResult, type UnlocatedResult,
 } from "@ygg/protocol";
 import { acceptanceLandHistory, withAcceptanceSamples } from "../acceptance/board-evidence.js";
@@ -253,7 +253,7 @@ export async function createBoardView(
   const kind = stored && stored.kind !== "unmatched" ? stored.kind : unmatched ? "unmatched" : reportedUnlocated.size ? "unlocated" : undefined;
   // Every result of a reported name counts, so that the text can say how many of them failed.
   const reportedNames = new Set([...reportedUnlocated].map(result => result.name));
-  const problem = kind && reportProblem(kind, board.language,
+  const problem = stored?.omissions ? incompleteReports(stored.omissions, board.language) : kind && reportProblem(kind, board.language,
     kind === "unmatched" ? unlocated : unlocated.filter(result => reportedNames.has(result.name)));
   // A run's error can repeat its report problem. Results that match no sample are no error, also in older runs.
   const runError = !stored || run?.error !== stored.text ? run?.error : stored.kind === "unmatched" ? undefined : problem?.text;

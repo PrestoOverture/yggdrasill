@@ -1,16 +1,17 @@
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import {
-  reportProblem, type BoardRun, type TestIdentity, type TestResult, type UnlocatedResult, type WorkItemCheckCounts,
+  incompleteReports, reportProblem, type BoardRun, type TestIdentity, type TestResult, type UnlocatedResult, type WorkItemCheckCounts,
 } from "@ygg/protocol";
 import { SaxesParser } from "saxes";
 import { testDeclaration } from "./body-hash.js";
 import { readTestSource, reportFile, within } from "./files.js";
 import { locateNodeCases, type UnlocatedCase } from "./node-results.js";
-import type { Report } from "./reports.js";
+import type { Reports } from "./reports.js";
 
 export type ParseJUnitOptions = {
   testCwd?: string;
+  packageReport?: boolean;
   sampleFiles?: readonly string[];
 };
 
@@ -59,6 +60,7 @@ export function parseJUnitReport(xml: string, root: string, options: ParseJUnitO
   function existsInRepo(repoRelPath: string): boolean {
     const cached = existenceCache.get(repoRelPath);
     if (cached !== undefined) return cached;
+    if (options.packageReport && !within(cwd, resolve(root, repoRelPath))) return false;
     let exists = false;
     try {
       exists = statSync(resolve(root, repoRelPath)).isFile();
@@ -79,10 +81,11 @@ export function parseJUnitReport(xml: string, root: string, options: ParseJUnitO
     }
     if (sampleFiles.length > 0) {
       const suffix = reportFile(root, rawFile, root) ?? candidate;
-      const matches = sampleFiles.filter(sample => sample === suffix || sample.endsWith(`/${suffix}`));
+      const matches = sampleFiles.filter(sample => (sample === suffix || sample.endsWith(`/${suffix}`)) &&
+        (!options.packageReport || existsInRepo(sample)));
       if (matches.length === 1) return matches[0];
     }
-    return candidate;
+    return options.packageReport ? undefined : candidate;
   }
 
   const cases: JUnitCase[] = [];
@@ -253,31 +256,36 @@ export function recordedResults(cases: readonly JUnitCase[]): Pick<BoardRun, "re
 }
 
 /** A suite can pass as a command while providing no evidence for any Board sample. */
-export async function validateReport(read: () => Promise<string | Report[] | undefined>, root: string,
+export async function validateReport(read: () => Promise<string | Reports | undefined>, root: string,
   testCwd: string | undefined, bindings: TestIdentity[], language?: string): Promise<{
     report?: { counts: WorkItemCheckCounts; cases: JUnitCase[] };
     problem?: ReturnType<typeof reportProblem>;
   }> {
+  const report: { counts: WorkItemCheckCounts; cases: JUnitCase[] } = { counts: { passed: 0, failed: 0, skipped: 0 }, cases: [] };
   try {
     const found = await read();
-    const reports = typeof found === "string" ? [{ xml: found, testCwd }] : found ?? [];
-    if (!reports.length) return { problem: reportProblem("missing", language) };
+    const { reports, omissions }: Reports = typeof found === "object" ? found :
+      { reports: found === undefined ? [] : [{ xml: found, testCwd }], omissions: new Set() };
+    if (!reports.length && !omissions.size) return { problem: reportProblem("missing", language) };
     const written = reports.filter(({ xml }) => xml.trim());
-    if (!written.length) return { problem: reportProblem("empty", language) };
+    if (!written.length && reports.length === 1 && !omissions.size) return { problem: reportProblem("empty", language) };
     // A report that can't be read must not take the cases of the others with it.
-    let broken = false;
-    const report: { counts: WorkItemCheckCounts; cases: JUnitCase[] } = { counts: { passed: 0, failed: 0, skipped: 0 }, cases: [] };
-    for (const { xml, testCwd } of written) {
+    let broken = written.length !== reports.length;
+    const sampleFiles = bindings.map(test => test.file);
+    for (const { xml, testCwd, packageReport } of written) {
       try {
-        const { unlocated, counts, cases } = parseJUnitReport(xml, root, { testCwd, sampleFiles: bindings.map(test => test.file) });
-        await locateNodeCases(root, testCwd, unlocated);
+        const { unlocated, counts, cases } = parseJUnitReport(xml, root, { testCwd, packageReport, sampleFiles });
         for (const status of ["passed", "failed", "skipped"] as const) report.counts[status] += counts[status];
         for (const result of cases) report.cases.push(result);
+        await locateNodeCases(root, testCwd, unlocated);
       } catch {
         broken = true;
       }
     }
-    if (broken) return { ...(report.cases.length && { report }), problem: reportProblem("invalid", language) };
+    // Preserve the single-report diagnostic. An incomplete collection cannot establish a pass.
+    if (broken && (reports.length > 1 || omissions.size || report.cases.length)) omissions.add("xml");
+    if (omissions.size) return { ...(report.cases.length && { report }), problem: incompleteReports([...omissions], language) };
+    if (broken) return { problem: reportProblem("invalid", language) };
     if (!report.cases.length) return { report, problem: reportProblem("empty", language) };
     // Before the first test is linked, no result can match and there is nothing to repair.
     if (!bindings.length) return { report };
@@ -291,6 +299,6 @@ export async function validateReport(read: () => Promise<string | Report[] | und
     }
     return { report, problem: reportProblem("unmatched", language, unlocatedResults) };
   } catch {
-    return { problem: reportProblem("invalid", language) };
+    return { ...(report.cases.length && { report }), problem: incompleteReports(["entry"], language) };
   }
 }

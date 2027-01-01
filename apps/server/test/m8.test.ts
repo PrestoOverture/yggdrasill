@@ -3772,6 +3772,64 @@ sandboxTest("coordinator message_task continues an interrupted integration retry
   } finally { await h.close(); }
 }, testTimeout);
 
+const passXml = '<testsuite><testcase name="green"/></testsuite>';
+const failXml = '<testsuite><testcase name="red case"><failure/></testcase></testsuite>';
+for (const [reason, command, passed] of [
+  ["100", `i=0; while [ "$i" -lt 100 ]; do echo '${passXml}' > "$YGG_JUNIT_DIR/$i.xml"; i=$((i+1)); done
+    echo '${failXml}' > "$YGG_JUNIT_DIR/z.xml"`, 100],
+  ["depth", `deep="$YGG_JUNIT_DIR/a/b/c/d/e/f/g"; mkdir -p "$deep"; echo '${failXml}' > "$deep/report.xml"`, 0],
+  ["replaced by a link", `mkdir old; echo '${passXml}' > old/old.xml; rmdir "$YGG_JUNIT_DIR"; ln -s "$PWD/old" "$YGG_JUNIT_DIR"`, 0],
+  ["replaced by a folder", `mkdir old; echo '${passXml}' > old/old.xml; rmdir "$YGG_JUNIT_DIR"; mv old "$YGG_JUNIT_DIR"`, 0],
+  ["unreadable", 'mkdir "$YGG_JUNIT_PATH"', 0],
+] as const) sandboxTest(`incomplete reports require confirmation: ${reason}`, async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks(command);
+    const coordinator = (await h.select()).conversation.coordinator!.sessionId!;
+    await h.create({ title: "Incomplete", brief: "file:one.txt" });
+    const ready = await h.ready(1);
+    const expected = { outcome: "unavailable", exitCode: 0, reportProblem: { kind: "invalid",
+      text: expect.stringContaining(reason.split(" ")[0]) } };
+    expect(ready.checks).toMatchObject(expected);
+    expect(("counts" in ready.checks && ready.checks.counts?.passed) || 0).toBe(passed);
+    expect((await h.boardScene()).scene.m8?.ready[0].checks).toMatchObject({ code: "unavailable", reportProblem: expected.reportProblem });
+    expect(coordinatorPrompts(h, coordinator).some(({ text }) => text.includes('"reportProblem"'))).toBeTrue();
+    const request = { candidateSha: ready.candidateSha };
+    expect(await h.api("POST", `${h.taskPath(ready)}/land`, 409, request)).toMatchObject({ code: "checks_unavailable_confirmation_required" });
+    if (passed) {
+      await h.api("POST", `${h.taskPath(ready)}/host-check`, 202, request);
+      expect((await h.ready(1, item => !!item.hostCheck)).hostCheck).toMatchObject(expected);
+    }
+    await h.land(ready, true);
+    await h.item(1, item => item.state === "landed");
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("an unreadable single report cannot hide a failing case in another report", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks(`mkdir "$YGG_JUNIT_PATH"; echo '${failXml}' > "$YGG_JUNIT_DIR/failure.xml"`);
+    await h.select();
+    await h.create({ title: "Broken worker", brief: "quick" });
+    const task = await h.item(1, item => item.state === "ready" || item.state === "interrupted");
+    expect(task.checks).toMatchObject({ outcome: "failed", failureKind: "tests", exitCode: 0, counts: { failed: 1 },
+      detail: expect.stringContaining("red case"), reportProblem: { kind: "invalid" } });
+    const attempt = h.store.m8.tasks.get(h.project.id, task.id)!.integrationId!;
+    expect(h.store.m8.checkResults.get(task.id, task.candidateSha!, attempt)).toMatchObject([{ status: "failed", name: "red case" }]);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("hard links within the reports folder and to the single report count once per file", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks(`echo '${passXml}' > "$YGG_JUNIT_PATH"; ln "$YGG_JUNIT_PATH" "$YGG_JUNIT_DIR/first.xml"
+      cp "$YGG_JUNIT_PATH" "$YGG_JUNIT_DIR/other.xml"; ln "$YGG_JUNIT_DIR/other.xml" "$YGG_JUNIT_DIR/last.xml"`);
+    await h.select();
+    await h.create({ title: "Hard links", brief: "quick" });
+    expect((await h.ready(1)).checks).toMatchObject({ outcome: "passed", counts: { passed: 2 } });
+  } finally { await h.close(); }
+}, testTimeout);
+
 sandboxTest("a test failure sends one repair turn with the output tail and candidate evidence", async () => {
   const h = await harness();
   try {
