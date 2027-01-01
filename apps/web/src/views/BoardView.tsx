@@ -556,7 +556,8 @@ export function L0AttentionRail({
     (async () => ({ ok: false, error: boardStrings.board.m8.actionFailedFallback }));
   const readyWorkItemIds = new Set(rail.readyToMerge?.items.map(item => item.workItemId) ?? []);
   const readyItems = splitWaitingReady(rail.readyToMerge?.items ?? [], workItemsById);
-  const withoutFeatureIds = new Set(truth?.scene.m8?.withoutFeature?.map(task => task.workItemId) ?? []);
+  const withoutFeatureTasks = truth?.scene.m8?.withoutFeature ?? rail.withoutFeature;
+  const withoutFeatureIds = new Set(withoutFeatureTasks.map(task => task.workItemId));
   const waitingMerges = waitingMergeItems(workItemsById, item => !withoutFeatureIds.has(item.id));
   const extraRebuildingItems = workItemsById
     ? [...workItemsById.values()]
@@ -620,6 +621,76 @@ export function L0AttentionRail({
                         onDispatchM8={dispatchM8}
                       />
                     </li>
+                  ) : entry.kind === "working_task" ? (
+                    (() => {
+                      const { task } = entry;
+                      const limit = task.stateCode === "reviewing" && !task.blockedBy ? reviewLimit : null;
+                      const executing = task.executing && !limit && !disconnected;
+                      const featuresLine =
+                        task.visibleFeatures.length > 0
+                          ? `${task.visibleFeatures.map(f => f.label).join(" · ")}${
+                              task.moreFeaturesCount > 0 ? ` +${task.moreFeaturesCount}` : ""
+                            }`
+                          : null;
+                      return (
+                        <li
+                          key={`working-task-${task.workItemId}`}
+                          className="board-working-task-item"
+                          data-working-task={task.workItemId}
+                        >
+                          <button
+                            type="button"
+                            className="board-attention-link board-working-task-entry"
+                            data-attention-code="active"
+                            data-executing={executing ? "true" : "false"}
+                            disabled={!task.openIntent.enabled}
+                            title={task.openIntent.disabledReason ?? `${task.label} · ${task.title}`}
+                            onClick={() => void dispatchM8({ intent: task.openIntent })}
+                          >
+                            <div className="board-working-task-head">
+                              <span
+                                className="board-attention-tag"
+                                data-attention-code="active"
+                              >
+                                <span
+                                  className="board-pulse-dot board-working-task-dot"
+                                  data-executing={executing ? "true" : "false"}
+                                  aria-hidden="true"
+                                />
+                                {task.stateText}
+                              </span>
+                              <span className="board-m8-task-number">#{task.number}</span>
+                              <span className="board-working-task-title">{task.title}</span>
+                            </div>
+                            {featuresLine && (
+                              <span className="board-working-task-features" data-working-task-features="true">
+                                {featuresLine}
+                              </span>
+                            )}
+                          </button>
+                          {task.blockedBy?.kind === "coordinator_approval" && (
+                            <div className="board-m8-review-blocked-row">
+                              <button
+                                type="button"
+                                className="board-m8-review-blocked"
+                                data-review-blocked-by={task.blockedBy.cardId}
+                                onClick={() => task.blockedBy && onShowApproval?.(task.blockedBy.cardId)}
+                              >
+                                <span>{boardStrings.approvalContext.reviewWaitingForApproval}</span>
+                                <span className="board-m8-review-blocked-link">
+                                  {boardStrings.approvalContext.showApproval}
+                                </span>
+                              </button>
+                            </div>
+                          )}
+                          {limit && (
+                            <div className="board-m8-coming-up-blocker board-m8-review-blocked-row" data-review-limit="true">
+                              {limit}
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })()
                   ) : (
                     <li key={`${entry.item.code}-${idx}`}>
                       <button
@@ -711,7 +782,7 @@ export function L0AttentionRail({
           locale={rail.boardLocale}
         />
         <WithoutFeatureSection
-          tasks={(truth?.scene.m8?.withoutFeature ?? []).filter(task => !isCheckedAgain(workItemsById?.get(task.workItemId)))}
+          tasks={withoutFeatureTasks.filter(task => !isCheckedAgain(workItemsById?.get(task.workItemId)))}
           reviewLimit={reviewLimit}
           workItemsById={workItemsById}
           onTakeBack={onTakeBack}
@@ -3394,7 +3465,10 @@ export function BoardView({
         </div>
 
         <div className="board-header-row board-header-hud-row">
-          <div className="board-counts" role="group" aria-label="Board filters">
+          <div className="board-counts" role="group" aria-label={STRINGS.boardFilters.groupLabel}>
+            <span className="board-counts-label" data-board-filter-unit="true">
+              {STRINGS.boardFilters.featuresPrefix}
+            </span>
             {hudVm.primaryFilters.map(pill => {
               const reason = pill.key === "verified" && pill.count === 0 ? scene.hud.verifiedReason : undefined;
               const button = (
@@ -3966,6 +4040,7 @@ export function BoardView({
                         key={feature.featureId}
                         feature={feature}
                         positioned={positioned}
+                        canvasWidthPx={layout.canvas.widthPx}
                         selected={selected}
                         highlighted={highlighted}
                         leaderHighlighted={leaderHighlighted}

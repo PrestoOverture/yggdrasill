@@ -1,6 +1,75 @@
-import type { ConversationEntry } from "@ygg/protocol";
+import type { ConversationEntry, ProjectConversation } from "@ygg/protocol";
+import { getStrings, type UiLocale } from "../i18n/strings.js";
+import { buildCoordinatorTrouble } from "./coordinator-trouble.js";
 
 export const BOARD_REPLY_PREVIEW_MAX_CHARS = 220;
+
+export type BoardComposerSentTarget =
+  | { kind: "coordinator" }
+  | { kind: "task"; taskNumber: number };
+
+export type BoardComposerStatusLine = {
+  kind: "waiting" | "sent";
+  tone: "positive" | "active" | "warning" | "danger" | "neutral";
+  text: string;
+};
+
+/**
+ * Resolves the status line shown above the Board composer when there is no coordinator reply preview.
+ * Never shows a green "sent" status while messages wait for a coordinator that isn't running.
+ */
+export function resolveBoardComposerStatus(params: {
+  conversation: Pick<ProjectConversation, "coordinator" | "waitingMessageIds"> | null | undefined;
+  sentTarget: BoardComposerSentTarget | null;
+  coordinatorActivity: { label: string; tone: "active" | "warning" } | null;
+  disconnected: boolean;
+  locale?: UiLocale;
+}): BoardComposerStatusLine | null {
+  const { conversation, sentTarget, coordinatorActivity, disconnected, locale } = params;
+  const strings = getStrings(locale);
+
+  if (sentTarget?.kind === "task") {
+    return {
+      kind: "sent",
+      tone: "positive",
+      text: strings.board.composer.sentToTask(sentTarget.taskNumber),
+    };
+  }
+
+  const trouble = disconnected ? null : buildCoordinatorTrouble(conversation);
+  if (trouble && (trouble.waiting > 0 || sentTarget?.kind === "coordinator")) {
+    const count = Math.max(1, trouble.waiting);
+    return {
+      kind: "waiting",
+      tone: trouble.kind === "waiting" ? "warning" : "danger",
+      text: strings.board.composer.waitingForCoordinator(count),
+    };
+  }
+
+  const status = conversation?.coordinator?.status;
+  if (
+    !disconnected &&
+    sentTarget?.kind === "coordinator" &&
+    (status === "closed" || status === "interrupted")
+  ) {
+    return {
+      kind: "waiting",
+      tone: "warning",
+      text: strings.board.composer.waitingForCoordinator(1),
+    };
+  }
+
+  if (sentTarget?.kind === "coordinator") {
+    const base = strings.board.composer.sentToCoordinator;
+    return {
+      kind: "sent",
+      tone: coordinatorActivity ? coordinatorActivity.tone : "positive",
+      text: coordinatorActivity ? `${base} · ${coordinatorActivity.label}` : base,
+    };
+  }
+
+  return null;
+}
 
 export type BoardCoordinatorReplyPreview = {
   entryId: string;

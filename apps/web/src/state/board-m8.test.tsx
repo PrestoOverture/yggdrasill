@@ -1985,7 +1985,7 @@ describe("M12 Board rail UI fixes (m1–m3)", () => {
         />,
       );
       expect(enBranchZhHtml).toContain("← 看板");
-      expect(enBranchZhHtml).toContain("项");
+      expect(enBranchZhHtml).toContain("个功能");
       expect(enBranchZhHtml).not.toContain("← Board");
 
       const hudZh = buildHudViewModel(enScene, "all");

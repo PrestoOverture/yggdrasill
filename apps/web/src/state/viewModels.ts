@@ -177,9 +177,9 @@ export function classifyEffectiveModeId(modeId: string): "autonomous" | "ask" | 
 const EFFECTIVE_MODE_DETAIL_SEGMENT_RE = /Effective agent mode is "(?:[^"\\]|\\.)*"\.?/;
 
 /**
- * Localized text for a status event's coded mode note. Ask mode is only "Ask", Autonomous keeps the
- * raw id next to its label, and unknown modes show the raw id. Unknown codes return null so the caller keeps
- * the server's English `detail`.
+ * Localized text for a status event's coded mode note. Known modes show only their translated
+ * autonomy label without the raw adapter ID; unknown modes show the raw id. Unknown codes return
+ * null so the caller keeps the server's English `detail`.
  */
 export function formatModeNote(
   note: { code: string; mode: string } | undefined,
@@ -189,10 +189,10 @@ export function formatModeNote(
   const mode = note.mode.trim();
   const autonomy = classifyEffectiveModeId(mode);
   if (autonomy === "ask") return strings.codedNotices.modeNote(strings.settings.workerAutonomyAskLabel);
-  return strings.codedNotices.modeNote(
-    mode,
-    autonomy === "autonomous" ? strings.settings.workerAutonomyAutonomousLabel : null,
-  );
+  if (autonomy === "autonomous") {
+    return strings.codedNotices.modeNote(strings.settings.workerAutonomyAutonomousLabel);
+  }
+  return strings.codedNotices.modeNote(mode);
 }
 
 /**

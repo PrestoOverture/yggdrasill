@@ -35,6 +35,11 @@ export function WithoutFeatureSection({
           const live = workItemsById?.get(task.workItemId);
           const limit = (live?.state ?? task.state.code) === "reviewing" && !task.blockedBy ? reviewLimit : null;
           const pendingMerge = live ? live.pendingMerge : task.pendingMerge;
+          const taskLabel = strings.boardEvidence.taskRef(task.number);
+          const stateText =
+            task.state.code === "queued" || task.state.code === "waiting"
+              ? strings.board.m8.upcomingState[task.state.code]
+              : strings.task.status[task.state.code];
           return (
             <li key={task.workItemId} className="board-m8-coming-up-item" data-without-feature={task.workItemId}>
               <div className="board-m8-coming-up-row">
@@ -52,10 +57,10 @@ export function WithoutFeatureSection({
                       aria-hidden="true"
                     />
                   )}
-                  <span className="board-m8-task-number">{task.label}</span>
+                  <span className="board-m8-task-number">{taskLabel}</span>
                   <span className="board-m8-task-title">{task.title}</span>
                 </button>
-                {!limit && <span className="board-m8-state-pill">{task.state.text}</span>}
+                {!limit && <span className="board-m8-state-pill">{stateText}</span>}
               </div>
               {pendingMerge && (
                 <WaitingMergeLine

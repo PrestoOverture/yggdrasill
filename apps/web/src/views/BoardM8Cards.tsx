@@ -22,6 +22,7 @@ import {
   type L1ComingUpViewModel,
 } from "../state/board-m8.js";
 import { decodeBasicHtmlEntities } from "../state/markdown.js";
+import { formatDiffStat } from "../state/diff-stat.js";
 import { normalizeMergeNote } from "../state/merge-note.js";
 import type { ActiveMergeRebuild, ActiveMergeRefusal } from "../state/m8-tasks.js";
 import {
@@ -428,7 +429,9 @@ export function BoardM8ReadyCard({
           <span className="board-m8-task-number">{item.label}</span>
           <span className="board-m8-task-title">{item.title}</span>
         </button>
-        {item.diffStat && <span className="board-m8-diff-stat">{item.diffStat}</span>}
+        {item.diffStat && (
+          <span className="board-m8-diff-stat">{formatDiffStat(item.diffStat, boardLocale)}</span>
+        )}
       </div>
       <BoardWaitingRow since={item.since} locale={boardLocale} />
 

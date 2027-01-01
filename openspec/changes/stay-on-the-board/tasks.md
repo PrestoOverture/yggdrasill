@@ -24,11 +24,11 @@
 
 ## 3b. Gemini: rework after the live acceptance (`acceptance/report.md`)
 
-- [ ] 3b.1 One entry per working Task in the rail, and a unit for the filter pills; tests (finding 2)
-- [ ] 3b.2 After a failed start the line above the composer doesn't show a green "sent" (finding 1, second half); test
-- [ ] 3b.3 English in the Chinese interface: the change summary on Ready cards and the Merge tab, "WORKER", "主 AGENT", the mode name in the Task log, the path example; one word for the diff everywhere (findings 4 and 8)
-- [ ] 3b.4 Units in "6 项 · 10 项未验证"; feature names cut off although there is room; the selection box of a branch with two lines; in the Merge tab the note and the button visible without scrolling at 1440×900 (findings 6 and 7)
-- [ ] 3b.5 Run the full checks; all green
+- [x] 3b.1 One entry per working Task in the rail, and a unit for the filter pills; tests (finding 2)
+- [x] 3b.2 After a failed start the line above the composer doesn't show a green "sent" (finding 1, second half); test
+- [x] 3b.3 English in the Chinese interface: the change summary on Ready cards and the Merge tab, "WORKER", "主 AGENT", the mode name in the Task log, the path example; one word for the diff everywhere (findings 4 and 8)
+- [x] 3b.4 Units in "6 项 · 10 项未验证"; feature names cut off although there is room; the selection box of a branch with two lines; in the Merge tab the note and the button visible without scrolling at 1440×900 (findings 6 and 7)
+- [x] 3b.5 Run the full checks; all green
 
 ## 4. Claude: review and acceptance
 

@@ -19,6 +19,7 @@ import { canEditCommitMessage, resolveReadyCommitSubject } from "../state/commit
 import { resolveReadyCardMergeNote } from "../state/merge-note.js";
 import { stripCheckOutput } from "../state/terminal-text.js";
 import { STRINGS } from "../i18n/strings.js";
+import { formatDiffStat } from "../state/diff-stat.js";
 import { WaitingTime } from "./WaitingTime.js";
 import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
 import {
@@ -537,7 +538,7 @@ export function ConversationCardView({
             compact
           />
           {card.candidate.diffStat && (
-            <pre className="m8-diffstat-box">{card.candidate.diffStat}</pre>
+            <pre className="m8-diffstat-box">{formatDiffStat(card.candidate.diffStat)}</pre>
           )}
           {actions.disabledReason && (
             <div className="muted-note">{actions.disabledReason}</div>
@@ -1036,7 +1037,7 @@ export function ConversationCardView({
           <div className="m8-card-meta-row">
             <code className="board-sha" title={card.tipSha}>{formatShortSha(card.tipSha)}</code>
           </div>
-          <pre className="m8-diffstat-box">{card.diffStat}</pre>
+          <pre className="m8-diffstat-box">{formatDiffStat(card.diffStat)}</pre>
           <div className="m8-card-actions">
             <button
               type="button"

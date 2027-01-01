@@ -13,6 +13,7 @@ import {
 } from "../state/board-graph.js";
 import {
   localizeBoardDisabledReason,
+  resolveFeatureDisplayName,
   type BoardLens,
   type BoardPoint,
   type BoardSceneNavState,
@@ -282,7 +283,11 @@ export function BoardGraph({
               >
                 <span className="board-graph-node-name-line">
                   <BoardEvidenceMark mark={node.nodeMarks.evidenceMark} />
-                  <FeatureName name={node.name} className="board-graph-node-name" />
+                  <FeatureName
+                    name={resolveFeatureDisplayName(node.name, node.title)}
+                    fullTitle={node.title}
+                    className="board-graph-node-name"
+                  />
                   <BoardNodeMarkers nodeMarks={node.nodeMarks} />
                 </span>
                 {node.signal &&

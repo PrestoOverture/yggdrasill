@@ -57,6 +57,8 @@
  *   waiting=arrive                              "conduit" asks for an approval and then a question, ten
  *                                               seconds in: time to hide the tab for a notification
  *   tasks=loose                                 two Tasks without a feature run and nothing waits
+ *   tasks=six                                   one working Task on all six features (overview rail
+ *                                               dedup + feature-unit filter pills)
  *
  * A remembered Merge (merge-in-one-click); Merge on Task #19 also leads there without the URL:
  *
@@ -103,7 +105,7 @@ export type DemoBoardOptions = {
   verified?: "none" | "off";
   merged?: "clone";
   waiting?: "projects" | "arrive";
-  tasks?: "loose";
+  tasks?: "loose" | "six";
   merge?: "waiting" | "taken-back";
   agents?: "unchecked";
   add?: "empty" | "no-commits" | "manual";
@@ -122,7 +124,7 @@ const CHOICES = {
   verified: ["none", "off"],
   merged: ["clone"],
   waiting: ["projects", "arrive"],
-  tasks: ["loose"],
+  tasks: ["loose", "six"],
   merge: ["waiting", "taken-back"],
   agents: ["unchecked"],
   add: ["empty", "no-commits", "manual"],
@@ -181,6 +183,18 @@ export function applyDemoBoard(view: BoardView, options: DemoBoardOptions): void
   // Nothing in these states works on a feature.
   if (options.tasks === "loose" || options.merged === "clone") {
     for (const feature of view.features) feature.active = false;
+  }
+  if (options.tasks === "six") {
+    for (const feature of view.features) {
+      feature.active = true;
+      feature.activeBy = [
+        { sessionId: "worker-2", title: "Task #2: Auto-fetch titles, add tags, and export Markdown" },
+      ];
+      if (feature.id === "csv") {
+        feature.title = "Export filtered records to Markdown";
+        delete feature.shortName;
+      }
+    }
   }
   if (options.checks === "missing") view.hasTestCommand = false;
   if (options.checks === "report" && view.lastRun) {

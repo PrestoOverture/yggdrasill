@@ -4,6 +4,7 @@ import {
   type BoardIntent,
   type BoardM8Intent,
   type BoardM8Merged,
+  type BoardM8WithoutFeature,
   type BoardM8Working,
   type BoardPosition,
   type BoardSampleScene,
@@ -55,6 +56,7 @@ import {
   buildL0ReadyGroup,
   buildL1ComingUp,
   buildL1WaitingForYou,
+  dedupeWorkingTasks,
   localizeBoardDisabledReason,
   type BoardFeatureMarkersViewModel,
   type L0AttentionEntry,
@@ -448,6 +450,7 @@ export type L0RailViewModel = {
   attention: Readonly<BoardScene["rail"]["attention"]>;
   attentionEntries: readonly L0AttentionEntry[];
   readyToMerge: L0ReadyGroupViewModel | null;
+  withoutFeature: readonly BoardM8WithoutFeature[];
   empty: { text: string; lastRunLine: string } | null;
 };
 
@@ -1081,6 +1084,53 @@ export function localizeBoardStatusText(
 
 export function localizeBranchName(branchId: string, name: string, locale: UiLocale = getUiLocale()): string {
   return branchId === "_unsorted" ? getStrings(locale).board.unsortedBranch : name;
+}
+
+/**
+ * Avoids server-side character-count truncation (ending with "…") when the full title is known,
+ * so CSS only truncates a feature or branch name when its rendered box truly has no room.
+ */
+export function resolveFeatureDisplayName(mapName: string, fullTitle: string): string {
+  const trimmedFull = fullTitle.trim();
+  if (!trimmedFull) return mapName;
+  return mapName.endsWith("…") ? trimmedFull : mapName;
+}
+
+/**
+ * Computes inline box sizing for a positioned Tree feature node.
+ * When sample twigs/dots are not shown to its right, the node may grow into the open canvas space
+ * to the right instead of clipping long titles inside `FEATURE_W`.
+ */
+export function resolveFeatureNodeBox(
+  pxRect: BoardPxRect,
+  options: { canvasWidthPx?: number; constrainWidth: boolean },
+): {
+  left: number;
+  top: number;
+  height: number;
+  width?: number;
+  minWidth?: number;
+  maxWidth?: number;
+} {
+  if (options.constrainWidth) {
+    return {
+      left: pxRect.left,
+      top: pxRect.top,
+      width: pxRect.width,
+      height: pxRect.height,
+    };
+  }
+  const available =
+    options.canvasWidthPx !== undefined
+      ? Math.max(pxRect.width, options.canvasWidthPx - pxRect.left - BOARD_MAP_PADDING_X_PX)
+      : undefined;
+  return {
+    left: pxRect.left,
+    top: pxRect.top,
+    height: pxRect.height,
+    minWidth: pxRect.width,
+    ...(available !== undefined ? { maxWidth: available } : {}),
+  };
 }
 
 function formatLocalizedBranchStatusLine(
@@ -1763,6 +1813,7 @@ export function buildL0RailViewModel(
     attention: scene.rail.attention,
     attentionEntries: buildL0AttentionEntries(scene, uiLocale, workItemsById),
     readyToMerge: buildL0ReadyGroup(scene, uiLocale),
+    withoutFeature: scene.m8?.withoutFeature ?? [],
     empty: scene.rail.empty
       ? {
           text: strings.board.railEmpty.nothingNeedsYou,
@@ -1977,26 +2028,36 @@ export function buildL1RailViewModel(
     })),
   });
 
-  const workingTasks = (scene.m8?.working?.filter(
-    entry => entry.featureId === featureId && isWorkingRefRunning(entry, workItemsById),
-  ) ?? []).map(
-    entry => ({
-      ...entry,
-      task: { ...entry.task, label: strings.boardEvidence.taskRef(entry.task.number) },
-    }),
-  );
+  const workingTasks = dedupeWorkingTasks(
+    scene.m8?.working?.filter(
+      entry => entry.featureId === featureId && isWorkingRefRunning(entry, workItemsById),
+    ) ?? [],
+  ).map(entry => ({
+    ...entry,
+    task: { ...entry.task, label: strings.boardEvidence.taskRef(entry.task.number) },
+  }));
+  const seenSessions = new Set<string>();
   const workingNow =
     scene.m8?.working !== undefined
       ? []
       : isFeatureActivelyWorking(scene, featureId, workItemsById)
-        ? feature.workingNow
+        ? feature.workingNow.filter(s => {
+            if (seenSessions.has(s.sessionId)) return false;
+            seenSessions.add(s.sessionId);
+            return true;
+          })
         : [];
-  const mergedTasks = (scene.m8?.merged?.filter(entry => entry.featureId === featureId) ?? []).map(
-    entry => ({
+  const seenMergedIds = new Set<string>();
+  const mergedTasks = (scene.m8?.merged?.filter(entry => entry.featureId === featureId) ?? [])
+    .filter(entry => {
+      if (seenMergedIds.has(entry.task.workItemId)) return false;
+      seenMergedIds.add(entry.task.workItemId);
+      return true;
+    })
+    .map(entry => ({
       ...entry,
       task: { ...entry.task, label: strings.boardEvidence.taskRef(entry.task.number) },
-    }),
-  );
+    }));
 
   return {
     level: "L1",
@@ -2982,6 +3043,10 @@ export function collectRenderedControlIntents(
     for (const entry of rail.attentionEntries) {
       if (entry.kind === "attention") {
         intents.push(entry.item.intent);
+        continue;
+      }
+      if (entry.kind === "working_task") {
+        intents.push(entry.task.openIntent);
         continue;
       }
       if (entry.decision.task) intents.push(entry.decision.task.openIntent);

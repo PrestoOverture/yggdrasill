@@ -100,8 +100,8 @@ test.each(["en", "zh"] as UiLocale[])("a branch with verified and unverified pas
   const branch = buildBranchNodeViewModels(scene, "all").find(entry => entry.branchId === "records")!;
   const rail = buildBranchRailViewModel(scene, "records")!;
   for (const value of [branch.statusLine, branch.ariaLabel, rail.statusLine]) {
-    expect(value).toContain(locale === "en" ? "1 verified" : "1 项已验证");
-    expect(value).toContain(locale === "en" ? "3 unverified" : "3 项未验证");
+    expect(value).toContain(locale === "en" ? "1 verified sample" : "1 个样例已验证");
+    expect(value).toContain(locale === "en" ? "3 unverified samples" : "3 个样例未验证");
     expect(value).not.toMatch(/unfalsified|未证伪/i);
   }
 });

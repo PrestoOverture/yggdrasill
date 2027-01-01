@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
@@ -13,7 +14,10 @@ import {
   type WorkItem,
 } from "@ygg/protocol";
 import { createM8StubRuntime, DEMO_MERGE_NOTE, parseDemoConfig } from "../api/m8-stub.js";
-import { getStrings, setUiLocale, type UiLocale } from "../i18n/strings.js";
+import { getStrings, setUiLocale, STRINGS_EN, STRINGS_ZH, type UiLocale } from "../i18n/strings.js";
+import { AddProjectDialogView } from "../views/AddProjectDialog.js";
+import { BoardM8ReadyCard } from "../views/BoardM8Cards.js";
+import { BranchNode } from "../views/BoardTreeNodes.js";
 import {
   BoardView,
   EmptyBoardWaitingRail,
@@ -33,18 +37,26 @@ import { ReadyTaskLines } from "../views/ReadyTaskLines.js";
 import { SidebarContent } from "../views/Sidebar.js";
 import { TaskPanel } from "../views/TaskPanel.js";
 import {
+  buildBranchNodeViewModels,
   buildBranchRailViewModel,
   buildEmptyBoardM8,
   buildFeatureNodeViewModels,
   buildL0RailViewModel,
+  buildL0WorkingTasks,
   buildL1RailViewModel,
   createBoardSceneM8State,
   createBoardSceneSyncController,
+  dedupeWorkingTasks,
   dispatchBoardIntent,
+  layoutBoardScene,
+  resolveFeatureDisplayName,
+  resolveFeatureNodeBox,
   type BoardAnchorSelection,
 } from "./board.js";
 import { buildGraphViewModel } from "./board-graph.js";
+import { resolveBoardComposerStatus } from "./board-reply.js";
 import { createCoordinatorStartStore } from "./coordinator-trouble.js";
+import { formatDiffStat, parseGitShortStat } from "./diff-stat.js";
 import { createDraftStore } from "./draft-store.js";
 import { addComposerAnchor, buildConversationMessagePayload } from "./m8-anchors.js";
 import {
@@ -66,6 +78,7 @@ import { shouldCouldNotCheckStartOpen } from "./agent-settings.js";
 import { classifyWorkItemGroup, groupWorkItemsForSidebar } from "./m8-tasks.js";
 import { setProjectMode, getProjectMode, type UiPreferences } from "./preferences.js";
 import { createUnreadRepliesStore, latestCoordinatorReplySeq } from "./unread-replies.js";
+import { formatModeNote } from "./viewModels.js";
 import { tabTitle, totalWaiting, waitingCount } from "./waiting.js";
 
 afterEach(() => setUiLocale("en"));
@@ -1475,6 +1488,466 @@ describe("3.1 Note before Merge in all places (SC7b)", () => {
         />,
       );
       expect(card26Html).not.toContain('data-merge-note="true"');
+    });
+  }
+});
+
+describe("3b.1 One entry per working Task in the rail, and filter pill unit", () => {
+  test("demo URL params support tasks=six (one Task on six features)", () => {
+    expect(parseDemoConfig("?demo=m8&view=board&tasks=six")).toEqual({
+      mode: "m8",
+      projectId: undefined,
+      taskId: undefined,
+      view: "board",
+      board: { tasks: "six" },
+    });
+  });
+
+  for (const locale of ["en", "zh"] as const satisfies readonly UiLocale[]) {
+    test(`one Task working on six features appears once in L0 rail with first 3 names + '+3', keeps map marks, and labels filter pills (${locale})`, async () => {
+      setUiLocale(locale);
+      const strings = getStrings(locale);
+      const stub = createM8StubRuntime({ tasks: "six" });
+      const sceneRes = await stub.api.getBoardScene("records");
+      expect(sceneRes.status).toBe("ok");
+      if (sceneRes.status !== "ok") return;
+      const itemsRes = await stub.m8.listWorkItems("records");
+      const workItemsById = new Map(itemsRes.workItems.map(item => [item.id, item] as const));
+
+      // Sidebar counts 1 working Task
+      const groups = groupWorkItemsForSidebar(itemsRes.workItems);
+      expect(groups.working).toHaveLength(1);
+
+      // Overview rail has exactly ONE working_task entry with 3 visible features + '+3'
+      const workingTasks = buildL0WorkingTasks(sceneRes.scene, locale, workItemsById);
+      expect(workingTasks).toHaveLength(1);
+      expect(workingTasks[0]!.number).toBe(2);
+      expect(workingTasks[0]!.features).toHaveLength(6);
+      expect(workingTasks[0]!.visibleFeatures).toHaveLength(3);
+      expect(workingTasks[0]!.moreFeaturesCount).toBe(3);
+
+      const l0Vm = buildL0RailViewModel(sceneRes.scene, undefined, workItemsById);
+      const workingEntries = l0Vm.attentionEntries.filter(e => e.kind === "working_task");
+      expect(workingEntries).toHaveLength(1);
+      // No per-feature active attention entries remain
+      expect(l0Vm.attentionEntries.filter(e => e.kind === "attention" && e.item.code === "active")).toHaveLength(0);
+
+      const l0Html = markup(
+        <L0AttentionRail
+          rail={l0Vm}
+          workItemsById={workItemsById}
+          onDispatchIntent={() => {}}
+          onDispatchM8={async () => ({ ok: true, kind: "opened" })}
+        />,
+      );
+      expect([...l0Html.matchAll(/data-working-task=/g)]).toHaveLength(1);
+      expect(l0Html).toContain("#2");
+      expect(l0Html).toContain(strings.task.status.working);
+      expect(l0Html).toContain("Auto-fetch titles, add tags, and export Markdown");
+      expect(l0Html).toContain("+3");
+
+      // Map still marks all 6 features as working
+      const featureNodes = buildFeatureNodeViewModels(
+        sceneRes.scene,
+        "all",
+        null,
+        false,
+        undefined,
+        workItemsById,
+      );
+      expect(featureNodes.filter(f => f.nodeMarks.workMark?.kind === "working")).toHaveLength(6);
+
+      // Filter pills keep feature count (6) and put Features / 功能 before the row
+      expect(sceneRes.scene.m8?.filterCounts?.working).toBe(6);
+      expect(strings.boardFilters.featuresPrefix).toBe(locale === "zh" ? "功能" : "Features");
+    });
+
+    test(`a Task without a feature also gets its entry in the overview rail (${locale})`, async () => {
+      setUiLocale(locale);
+      const strings = getStrings(locale);
+      const stub = createM8StubRuntime({ tasks: "loose" });
+      const sceneRes = await stub.api.getBoardScene("records");
+      expect(sceneRes.status).toBe("ok");
+      if (sceneRes.status !== "ok") return;
+
+      const l0Vm = buildL0RailViewModel(sceneRes.scene);
+      expect(l0Vm.withoutFeature).toHaveLength(2);
+      const l0Html = markup(
+        <L0AttentionRail
+          rail={l0Vm}
+          onDispatchIntent={() => {}}
+          onDispatchM8={async () => ({ ok: true, kind: "opened" })}
+        />,
+      );
+      expect(l0Html).toContain('data-without-feature="loose-1"');
+      expect(l0Html).toContain(strings.boardEvidence.taskRef(41));
+      expect(l0Html).toContain("Rewrite the README");
+      expect(l0Html).toContain(strings.task.status.working);
+    });
+  }
+
+  test("L1 feature rail deduplicates repeated working Tasks for the same feature", async () => {
+    const stub = createM8StubRuntime({ tasks: "six" });
+    const sceneRes = await stub.api.getBoardScene("records");
+    expect(sceneRes.status).toBe("ok");
+    if (sceneRes.status !== "ok") return;
+    const duplicated = structuredClone(sceneRes.scene);
+    const lookupEntry = duplicated.m8!.working!.find(e => e.featureId === "lookup")!;
+    duplicated.m8!.working!.push({ ...lookupEntry, declared: false, observed: true });
+
+    const deduped = dedupeWorkingTasks(
+      duplicated.m8!.working!.filter(e => e.featureId === "lookup"),
+    );
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0]!.declared).toBe(true);
+    expect(deduped[0]!.observed).toBe(true);
+
+    const l1Vm = buildL1RailViewModel(duplicated, "lookup")!;
+    expect(l1Vm.workingTasks).toHaveLength(1);
+  });
+});
+
+describe("3b.2 Composer status after a failed coordinator start", () => {
+  for (const locale of ["en", "zh"] as const satisfies readonly UiLocale[]) {
+    test(`failed coordinator start with a waiting message shows waiting status without green (${locale})`, async () => {
+      setUiLocale(locale);
+      const strings = getStrings(locale);
+      const stub = createM8StubRuntime({ empty: "error" });
+      const convRes = await stub.m8.getConversation("empty-repo");
+      expect(convRes.conversation.coordinator?.status).toBe("error");
+      expect(convRes.conversation.waitingMessageIds).toEqual(["empty-msg-1"]);
+
+      const status = resolveBoardComposerStatus({
+        conversation: convRes.conversation,
+        sentTarget: { kind: "coordinator" },
+        coordinatorActivity: null,
+        disconnected: false,
+        locale,
+      });
+      expect(status).toEqual({
+        kind: "waiting",
+        tone: "danger",
+        text: strings.board.composer.waitingForCoordinator(1),
+      });
+      expect(status?.tone).not.toBe("positive");
+      expect(status?.text).not.toContain(strings.board.composer.sentToCoordinator);
+
+      // Even without an in-session sentTarget (e.g. reload / demo load), waiting messages still show waiting without green.
+      const html = markup(
+        <ConversationComposer
+          variant="board"
+          conversation={convRes.conversation}
+          entries={convRes.entries}
+          workItems={[]}
+          composerAnchors={[]}
+          onSendMessage={async () => {}}
+          onRemoveAnchor={() => {}}
+        />,
+      );
+      expect(html).toContain('data-board-composer-status="true"');
+      expect(html).toContain('data-status-kind="waiting"');
+      expect(html).toContain('data-tone="danger"');
+      expect(html).not.toContain('data-tone="positive"');
+      expect(html).toContain(strings.board.composer.waitingForCoordinator(1));
+      expect(html).not.toContain(strings.board.composer.sentToCoordinator);
+
+      // Stopped/interrupted coordinator with a waiting message uses amber warning, never green.
+      const stoppedStatus = resolveBoardComposerStatus({
+        conversation: {
+          coordinator: { profileId: "default:claude", sessionId: null, status: "interrupted" },
+          waitingMessageIds: ["m1", "m2"],
+        },
+        sentTarget: { kind: "coordinator" },
+        coordinatorActivity: null,
+        disconnected: false,
+        locale,
+      });
+      expect(stoppedStatus).toEqual({
+        kind: "waiting",
+        tone: "warning",
+        text: strings.board.composer.waitingForCoordinator(2),
+      });
+
+      // Idle coordinator with no waiting messages still shows green sent after sending.
+      const okStatus = resolveBoardComposerStatus({
+        conversation: {
+          coordinator: { profileId: "default:claude", sessionId: "c1", status: "idle" },
+          waitingMessageIds: [],
+        },
+        sentTarget: { kind: "coordinator" },
+        coordinatorActivity: null,
+        disconnected: false,
+        locale,
+      });
+      expect(okStatus).toEqual({
+        kind: "sent",
+        tone: "positive",
+        text: strings.board.composer.sentToCoordinator,
+      });
+    });
+  }
+});
+
+describe("3b.3 Diff stat formatting, Chinese copy, CSS casing, mode IDs, and one word for diff", () => {
+  test("parseGitShortStat and formatDiffStat localize Git change summaries and keep unparseable text verbatim", () => {
+    expect(parseGitShortStat("4 files changed, 116 insertions(+), 29 deletions(-)")).toEqual({
+      files: 4,
+      insertions: 116,
+      deletions: 29,
+    });
+    expect(parseGitShortStat("1 file changed, 5 insertions(+)")).toEqual({
+      files: 1,
+      insertions: 5,
+    });
+    expect(parseGitShortStat("2 files changed, 1 deletion(-)")).toEqual({
+      files: 2,
+      deletions: 1,
+    });
+    expect(parseGitShortStat("3 files changed")).toEqual({ files: 3 });
+    expect(parseGitShortStat("not a git stat")).toBeNull();
+
+    expect(formatDiffStat("4 files changed, 116 insertions(+), 29 deletions(-)", "zh")).toBe(
+      "4 个文件 · +116 −29",
+    );
+    expect(formatDiffStat("4 files changed, 116 insertions(+), 29 deletions(-)", "en")).toBe(
+      "4 files · +116 −29",
+    );
+    expect(formatDiffStat("1 file changed, 5 insertions(+)", "zh")).toBe("1 个文件 · +5");
+    expect(formatDiffStat("1 file changed, 5 insertions(+)", "en")).toBe("1 file · +5");
+    expect(formatDiffStat("2 files changed, 7 deletions(-)", "zh")).toBe("2 个文件 · −7");
+    expect(formatDiffStat("1 file changed", "zh")).toBe("1 个文件");
+    expect(formatDiffStat("1 file changed", "en")).toBe("1 file");
+    expect(formatDiffStat("custom summary", "zh")).toBe("custom summary");
+
+    // Multi-line stat output translates only the summary line.
+    expect(
+      formatDiffStat(" src/a.ts | 3 ++-\n 1 file changed, 2 insertions(+), 1 deletion(-)", "zh"),
+    ).toBe(" src/a.ts | 3 ++-\n1 个文件 · +2 −1");
+  });
+
+  test("Ready cards, task_worker_finished cards, and Merge/Diff views render localized diffStat", async () => {
+    setUiLocale("zh");
+    const stub = createM8StubRuntime();
+    const sceneRes = await stub.api.getBoardScene("records");
+    expect(sceneRes.status).toBe("ok");
+    if (sceneRes.status !== "ok") return;
+    const readyItem = {
+      ...sceneRes.scene.m8!.ready[0]!,
+      diffStat: "4 files changed, 116 insertions(+), 29 deletions(-)",
+    };
+    const boardCardHtml = markup(
+      <BoardM8ReadyCard
+        item={readyItem}
+        features={[]}
+        boardLocale="zh"
+        mutationBusy={false}
+        onDispatchIntent={() => {}}
+        onDispatchM8={async () => ({ ok: true, kind: "opened" })}
+      />,
+    );
+    expect(boardCardHtml).toContain("4 个文件 · +116 −29");
+    expect(boardCardHtml).not.toContain("files changed");
+
+    const finishedEntry: ConversationCardEntry = {
+      id: "wf-1",
+      projectId: "records",
+      seq: 99,
+      createdAt: "2026-12-03T09:10:00.000Z",
+      kind: "card",
+      card: {
+        kind: "task_worker_finished",
+        workItemId: "task-25",
+        taskNumber: 25,
+        baseSha: "b".repeat(40),
+        tipSha: "a".repeat(40),
+        diffStat: "4 files changed, 116 insertions(+), 29 deletions(-)",
+      },
+    };
+    const finishedHtml = markup(
+      <ConversationCardView
+        entry={finishedEntry}
+        workItemsById={new Map()}
+        callbacks={{
+          onOpenTask: () => {},
+          onResolveApproval: async () => {},
+          onAnswerQuestion: async () => {},
+          onReassignRoute: async () => {},
+          onLandTask: async () => ({ status: "accepted" }),
+          onRebaseRetestTask: async () => {},
+          onRunHostCheckTask: async () => {},
+          onDiscardTask: async () => {},
+          onCancelTask: async () => {},
+        }}
+      />,
+    );
+    expect(finishedHtml).toContain("执行 Agent 已完成 · 等待集成");
+    expect(finishedHtml).not.toContain("Worker 已完成");
+    expect(finishedHtml).toContain("4 个文件 · +116 −29");
+    expect(finishedHtml).not.toContain("files changed");
+  });
+
+  test("CSS does not uppercase msg-label or m8-card-kind-label; modeNote omits raw mode IDs; ZH uses 改动 everywhere and Chinese path example", () => {
+    const stylesCss = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+    const m8Css = readFileSync(new URL("../views/M8Shell.css", import.meta.url), "utf8");
+    const msgLabelBlock = stylesCss.match(/\.msg-label\s*\{[^}]*\}/)?.[0] ?? "";
+    const cardKindBlock = m8Css.match(/\.m8-card-kind-label\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(msgLabelBlock).not.toContain("text-transform: uppercase");
+    expect(cardKindBlock).not.toContain("text-transform: uppercase");
+
+    expect(formatModeNote({ code: "effective_mode", mode: "bypassPermissions" }, STRINGS_ZH)).toBe(
+      "有效模式：自主",
+    );
+    expect(formatModeNote({ code: "effective_mode", mode: "bypassPermissions" }, STRINGS_EN)).toBe(
+      "Effective mode: Autonomous",
+    );
+
+    // One consistent word for diff in Chinese: 改动 (no 差异)
+    expect(STRINGS_ZH.board.m8.diffLinkLabel).toBe("改动");
+    expect(STRINGS_ZH.cards.diffButton).toBe("改动");
+    expect(STRINGS_ZH.task.tabs.diff).toBe("改动");
+    expect(STRINGS_ZH.checks.hostCheckReviewDiff).toBe("查看改动");
+    expect(STRINGS_ZH.task.diffEmpty).not.toContain("差异");
+    expect(STRINGS_ZH.task.diffPatchHeading).not.toContain("差异");
+    expect(STRINGS_ZH.checks.hostCheckConfirmBody("abc1234")).not.toContain("差异");
+
+    // Add project dialog uses a Chinese example path in ZH
+    setUiLocale("zh");
+    const dialogHtml = markup(
+      <AddProjectDialogView
+        state={{ path: "", submitting: false, error: null, offer: null }}
+        onPathChange={() => {}}
+        onSubmit={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(dialogHtml).toContain(`placeholder="${STRINGS_ZH.addProject.pathPlaceholder}"`);
+    expect(STRINGS_ZH.addProject.pathPlaceholder).not.toBe("/path/to/your/project");
+    expect(STRINGS_ZH.addProject.pathPlaceholder.startsWith("/")).toBe(true);
+    expect(STRINGS_EN.addProject.pathPlaceholder).toBe("/path/to/your/project");
+
+    // Chinese strings avoid the word 说
+    expect(STRINGS_ZH.board.composer.waitingForCoordinator(1)).not.toContain("说");
+    expect(STRINGS_ZH.boardFilters.featuresPrefix).not.toContain("说");
+  });
+});
+
+describe("3b.4 Branch counter units, feature name truncation, branch selection box, and Merge tab layout", () => {
+  test("branch status lines name feature and sample units separately in EN and ZH", () => {
+    expect(STRINGS_ZH.board.featureCount(6)).toBe("6 个功能");
+    expect(STRINGS_ZH.board.branchStatusCount(10, "passed_unfalsified")).toBe("10 个样例未验证");
+    expect(STRINGS_ZH.board.branchStatusCount(2, "passed_verified")).toBe("2 个样例已验证");
+    expect(STRINGS_EN.board.featureCount(6)).toBe("6 features");
+    expect(STRINGS_EN.board.branchStatusCount(10, "passed_unfalsified")).toBe("10 unverified samples");
+    expect(STRINGS_EN.board.branchStatusCount(1, "passed_verified")).toBe("1 verified sample");
+  });
+
+  test("server-truncated feature names restore fullTitle and expand into empty canvas room when samples are hidden", () => {
+    expect(resolveFeatureDisplayName("导出 Ma…", "导出 Markdown")).toBe("导出 Markdown");
+    expect(resolveFeatureDisplayName("Record lookup", "Search by record ID")).toBe("Record lookup");
+
+    const pxRect = { left: 320, top: 40, width: 160, height: 42 };
+    const expanded = resolveFeatureNodeBox(pxRect, { canvasWidthPx: 880, constrainWidth: false });
+    expect(expanded.width).toBeUndefined();
+    expect(expanded.minWidth).toBe(160);
+    expect(expanded.maxWidth).toBe(880 - 320 - 12);
+
+    const constrained = resolveFeatureNodeBox(pxRect, { canvasWidthPx: 880, constrainWidth: true });
+    expect(constrained.width).toBe(160);
+  });
+
+  test("branch node uses min-height + normal-flow subtitle so its selection box contains a two-line subtitle", async () => {
+    const stub = createM8StubRuntime();
+    const sceneRes = await stub.api.getBoardScene("records");
+    expect(sceneRes.status).toBe("ok");
+    if (sceneRes.status !== "ok") return;
+    const layout = layoutBoardScene(sceneRes.scene, 1220, "L0", "all");
+    const branchVm = buildBranchNodeViewModels(sceneRes.scene, "all")[0]!;
+    const positioned = layout.branches[0]!;
+
+    const html = markup(
+      <BranchNode
+        branch={branchVm}
+        positioned={positioned}
+        selected={true}
+        highlighted={true}
+        leaderHighlighted={false}
+        tabIndex={0}
+        setNodeRef={() => {}}
+        onDispatchIntent={() => {}}
+        onKeyDown={() => {}}
+        onMouseEnter={() => {}}
+        onMouseLeave={() => {}}
+        onFocus={() => {}}
+      />,
+    );
+    expect(html).toContain("min-height:");
+    expect(html).not.toMatch(/style="[^"]*;height:/);
+    expect(html).toContain("is-selected");
+
+    const stylesCss = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+    const statusRule = stylesCss.match(/\.board-tree-branch-status\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(statusRule).not.toContain("position: absolute");
+  });
+
+  for (const locale of ["en", "zh"] as const satisfies readonly UiLocale[]) {
+    test(`Task panel Merge tab places MergeNote and Merge button before the commit details and full SHA (${locale})`, async () => {
+      setUiLocale(locale);
+      const stub = createM8StubRuntime();
+      const itemsRes = await stub.m8.listWorkItems("records");
+      const task25 = itemsRes.workItems.find(item => item.id === "task-25")!;
+      const detail = await stub.m8.getWorkItemDetail("records", task25.id);
+      const taskWithLongCommit: WorkItem = {
+        ...task25,
+        commit: {
+          subject: "Add full-text search index for saved records",
+          body: Array.from({ length: 12 }, (_, i) => `Detail line ${i + 1} explaining schema migration.`).join("\n"),
+          author: { name: "Alex", email: "alex@example.com" },
+          committer: { name: "Alex", email: "alex@example.com" },
+          identityFallback: false,
+          signingRequested: false,
+        },
+      };
+
+      const html = markup(
+        <TaskPanel
+          workItem={taskWithLongCommit}
+          detail={{ ...detail, workItem: taskWithLongCommit }}
+          detailLoading={false}
+          detailError={null}
+          workerEvents={[]}
+          workItems={[taskWithLongCommit]}
+          activeTab="land"
+          onChangeTab={() => {}}
+          onBoardMode={false}
+          onClose={() => {}}
+          onSendMessage={async () => {}}
+          onCancel={async () => {}}
+          onDiscard={async () => {}}
+          onRebaseRetest={async () => {}}
+          onLand={async () => ({ status: "accepted" })}
+          cardCallbacks={{
+            onOpenTask: () => {},
+            onResolveApproval: async () => {},
+            onAnswerQuestion: async () => {},
+            onReassignRoute: async () => {},
+            onLandTask: async () => ({ status: "accepted" }),
+            onRebaseRetestTask: async () => {},
+            onRunHostCheckTask: async () => {},
+            onDiscardTask: async () => {},
+            onCancelTask: async () => {},
+          }}
+        />,
+      );
+
+      const noteIdx = html.indexOf('data-merge-note="true"');
+      const actionsIdx = html.indexOf('class="m8-land-actions"');
+      const commitIdx = html.indexOf('data-commit-preview="single"');
+      const fullShaIdx = html.indexOf('class="m8-full-sha"');
+
+      expect(noteIdx).toBeGreaterThan(-1);
+      expect(actionsIdx).toBeGreaterThan(noteIdx);
+      expect(commitIdx).toBeGreaterThan(actionsIdx);
+      expect(fullShaIdx).toBeGreaterThan(actionsIdx);
     });
   }
 });

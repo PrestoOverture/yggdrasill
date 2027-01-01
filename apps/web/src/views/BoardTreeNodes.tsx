@@ -3,6 +3,8 @@ import type { BoardIntent } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import {
   localizeBoardDisabledReason,
+  resolveFeatureDisplayName,
+  resolveFeatureNodeBox,
   type BoardPxRect,
   type BranchNodeViewModel,
   type FeatureNodeViewModel,
@@ -11,10 +13,36 @@ import {
 } from "../state/board.js";
 import { BoardNodeMarkers, ConcernIcon, FeatureName, FeatureSignal, TreeStatusGlyph } from "./BoardNodeContent.js";
 
-function mapPosition(positioned: { pxRect: BoardPxRect } | undefined): CSSProperties | undefined {
+function branchMapStyle(positioned: { pxRect: BoardPxRect } | undefined): CSSProperties | undefined {
   if (!positioned) return undefined;
   const { left, top, width, height } = positioned.pxRect;
-  return { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` };
+  // Keep line-1 vertically centred on the incoming/outgoing edge (top + height / 2)
+  // while letting the button grow downward so the selection outline wraps a 2-line subtitle.
+  const line1HalfHeightPx = 8;
+  const paddingTop = Math.max(2, Math.round(height / 2 - line1HalfHeightPx));
+  return {
+    left: `${left}px`,
+    top: `${top}px`,
+    width: `${width}px`,
+    minHeight: `${height}px`,
+    paddingTop: `${paddingTop}px`,
+  };
+}
+
+function featureMapStyle(
+  positioned: { pxRect: BoardPxRect } | undefined,
+  options: { canvasWidthPx?: number; constrainWidth: boolean },
+): CSSProperties | undefined {
+  if (!positioned) return undefined;
+  const box = resolveFeatureNodeBox(positioned.pxRect, options);
+  return {
+    left: `${box.left}px`,
+    top: `${box.top}px`,
+    height: `${box.height}px`,
+    ...(box.width !== undefined ? { width: `${box.width}px` } : { width: "max-content" }),
+    ...(box.minWidth !== undefined ? { minWidth: `${box.minWidth}px` } : {}),
+    ...(box.maxWidth !== undefined ? { maxWidth: `${box.maxWidth}px` } : {}),
+  };
 }
 
 export function BranchNode({
@@ -67,7 +95,7 @@ export function BranchNode({
       title={branch.selectIntent?.disabledReason ?? `${branch.fullName} · ${branch.statusLine}`}
       aria-label={branch.ariaLabel}
       aria-selected={selected}
-      style={mapPosition(positioned)}
+      style={branchMapStyle(positioned)}
       onClick={() => {
         if (branch.selectIntent) onDispatchIntent(branch.selectIntent);
       }}
@@ -81,7 +109,7 @@ export function BranchNode({
           <TreeStatusGlyph visual={branch.status.dotVisual} />
         </span>
         <span className="board-tree-branch-name" title={branch.fullName}>
-          {positioned ? branch.name : branch.fullName}
+          {positioned ? resolveFeatureDisplayName(branch.name, branch.fullName) : branch.fullName}
         </span>
         {positioned && branch.hasOutgoingEdges && (
           <span
@@ -109,6 +137,7 @@ export function BranchNode({
 export function FeatureNode({
   feature,
   positioned,
+  canvasWidthPx,
   selected,
   highlighted,
   leaderHighlighted,
@@ -131,6 +160,7 @@ export function FeatureNode({
   feature: FeatureNodeViewModel;
   /** Its place on the map. Without one the feature is a row of the one-column Tree and can't be dragged. */
   positioned?: PositionedFeature;
+  canvasWidthPx?: number;
   selected: boolean;
   highlighted: boolean;
   leaderHighlighted: boolean;
@@ -182,7 +212,10 @@ export function FeatureNode({
       data-verified={feature.workStatus.isVerified ? "true" : undefined}
       data-filter-dimmed={feature.filterDimmed ? "true" : undefined}
       data-filter-match={feature.filterMatch ? "true" : undefined}
-      style={mapPosition(positioned)}
+      style={featureMapStyle(positioned, {
+        canvasWidthPx,
+        constrainWidth: Boolean(feature.nodeMarks.showSamples && feature.hasOutgoingTwig),
+      })}
       draggable={canDrag}
       onDragStart={onDragStart}
       onDragOver={onDragOver}
@@ -234,7 +267,11 @@ export function FeatureNode({
                 <TreeStatusGlyph visual={feature.nodeMarks.evidenceMark.dotVisual} />
               </span>
             )}
-            <FeatureName className="board-tree-feature-name" fullTitle={feature.fullTitle} name={positioned ? line1.title : feature.fullTitle} />
+            <FeatureName
+              className="board-tree-feature-name"
+              fullTitle={feature.fullTitle}
+              name={positioned ? resolveFeatureDisplayName(line1.title, feature.fullTitle) : feature.fullTitle}
+            />
             <BoardNodeMarkers nodeMarks={feature.nodeMarks} />
             {positioned && feature.hasOutgoingTwig && feature.nodeMarks.showSamples && (
               <span

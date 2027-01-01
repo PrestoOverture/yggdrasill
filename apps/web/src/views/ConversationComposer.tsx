@@ -20,7 +20,9 @@ import { getStrings, STRINGS } from "../i18n/strings.js";
 import { resolveEffectiveCoordinatorChoice } from "../state/agent-settings.js";
 import {
   maxConversationSeq,
+  resolveBoardComposerStatus,
   selectBoardCoordinatorReply,
+  type BoardComposerSentTarget,
 } from "../state/board-reply.js";
 import type { DraftStore } from "../state/draft-store.js";
 import type { ComposerAnchorChip } from "../state/m8-anchors.js";
@@ -288,7 +290,7 @@ export function ConversationComposer({
   });
   const [sending, setSending] = useState(false);
   const [focused, setFocused] = useState(false);
-  const [sentNotice, setSentNotice] = useState<string | null>(null);
+  const [sentTarget, setSentTarget] = useState<BoardComposerSentTarget | null>(null);
   const [localBoardReplyAfterSeq, setLocalBoardReplyAfterSeq] = useState<number | null>(null);
 
   const effectiveBoardReplyAfterSeq =
@@ -362,7 +364,7 @@ export function ConversationComposer({
       pendingClosedTaskOffer: null,
       changedRefusal: undefined,
     }));
-    setSentNotice(null);
+    setSentTarget(null);
     if (boardReplyAfterSeq === undefined) {
       setLocalBoardReplyAfterSeq(null);
     }
@@ -418,7 +420,7 @@ export function ConversationComposer({
     const preSendSeq = maxConversationSeq(entries);
     composerConfirm?.clear();
     setSending(true);
-    setSentNotice(null);
+    setSentTarget(null);
     if (isBoard) {
       updateBoardReplyAfterSeq(null);
     }
@@ -460,10 +462,10 @@ export function ConversationComposer({
       });
       if (result.status === "sent" && isBoard) {
         const routedTask = opts.route === "coordinator" ? null : extractExplicitTaskNumber(text);
-        setSentNotice(
+        setSentTarget(
           routedTask !== null
-            ? strings.board.composer.sentToTask(routedTask)
-            : strings.board.composer.sentToCoordinator,
+            ? { kind: "task", taskNumber: routedTask }
+            : { kind: "coordinator" },
         );
         updateBoardReplyAfterSeq(routedTask === null ? preSendSeq : null);
       }
@@ -524,6 +526,19 @@ export function ConversationComposer({
   const boardReply = useMemo(
     () => (isBoard ? selectBoardCoordinatorReply(entries, effectiveBoardReplyAfterSeq) : null),
     [isBoard, entries, effectiveBoardReplyAfterSeq],
+  );
+  const boardStatusLine = useMemo(
+    () =>
+      isBoard && !boardReply
+        ? resolveBoardComposerStatus({
+            conversation,
+            sentTarget,
+            coordinatorActivity,
+            disconnected,
+            locale: uiLocale,
+          })
+        : null,
+    [isBoard, boardReply, conversation, sentTarget, coordinatorActivity, disconnected, uiLocale],
   );
 
   const hasDraft = composer.draft.length > 0 || composerAnchors.length > 0;
@@ -742,7 +757,7 @@ export function ConversationComposer({
               data-action="open-conversation"
               onClick={() => {
                 updateBoardReplyAfterSeq(null);
-                setSentNotice(null);
+                setSentTarget(null);
                 onOpenConversation();
               }}
             >
@@ -750,16 +765,19 @@ export function ConversationComposer({
             </button>
           )}
         </div>
-      ) : isBoard && sentNotice ? (
-        <div className="board-composer-status" role="status" data-board-composer-status="true">
+      ) : boardStatusLine ? (
+        <div
+          className="board-composer-status"
+          role="status"
+          data-board-composer-status="true"
+          data-status-kind={boardStatusLine.kind}
+        >
           <span
             className="m8-tone-dot"
-            data-tone={coordinatorActivity ? coordinatorActivity.tone : "positive"}
+            data-tone={boardStatusLine.tone}
             aria-hidden="true"
           />
-          <span>
-            {coordinatorActivity ? `${sentNotice} · ${coordinatorActivity.label}` : sentNotice}
-          </span>
+          <span>{boardStatusLine.text}</span>
         </div>
       ) : null}
 
@@ -790,7 +808,7 @@ export function ConversationComposer({
           title={needsCoordinator ? strings.agents.composerDisabledReason : undefined}
           onChange={event => {
             const nextDraft = event.target.value;
-            if (nextDraft && sentNotice) setSentNotice(null);
+            if (nextDraft && sentTarget) setSentTarget(null);
             const next = updateComposerDraft(composer, nextDraft);
             kept?.store.setText(kept.projectId, next.draft, next.routeOverride);
             setComposer(prev => updateComposerDraft(prev, nextDraft));
