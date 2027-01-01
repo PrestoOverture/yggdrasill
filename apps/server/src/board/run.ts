@@ -10,6 +10,7 @@ import { noBrowserEnv } from "../no-browser.js";
 import { boardDir, boardPath, isMissing } from "./files.js";
 import { BoardError, git, gitLine, parsePorcelainDirtyFiles, repositoryEnv, type Repository } from "./git.js";
 import { recordedResults, validateReport } from "./junit.js";
+import { createReportFolder, readReports } from "./reports.js";
 import { appendBoardRun, boardStatePath } from "./state.js";
 
 export class BoardRunConflictError extends BoardError {
@@ -56,10 +57,12 @@ type CommandOptions = {
   signal?: AbortSignal;
   env?: NodeJS.ProcessEnv;
   launcher?: { command: string; args: string[]; stopSandbox?: () => Promise<void> };
+  /** Where the command can write several reports. */
+  reportDir?: string;
 };
 
 export function runCommand(command: string | readonly [string, ...string[]], cwd: string, junitPath: string | undefined, timeoutMs: number,
-  { output, signal, env, launcher }: CommandOptions = {}): Promise<CommandOutcome> {
+  { output, signal, env, launcher, reportDir }: CommandOptions = {}): Promise<CommandOutcome> {
   return new Promise((resolve, reject) => {
     const grouped = process.platform !== "win32";
     const [executable, ...args] = typeof command === "string"
@@ -68,7 +71,10 @@ export function runCommand(command: string | readonly [string, ...string[]], cwd
     const child = spawn(launcher?.command ?? executable, launcher ? [...launcher.args, executable, ...args] : args, {
       shell: !launcher && typeof command === "string", cwd, detached: grouped,
       stdio: output ? ["ignore", "pipe", "pipe"] : "ignore",
-      env: { ...(env ?? repositoryEnv()), ...noBrowserEnv, ...(junitPath !== undefined && { YGG_JUNIT_PATH: junitPath }) },
+      env: {
+        ...(env ?? repositoryEnv()), ...noBrowserEnv, ...(junitPath !== undefined && { YGG_JUNIT_PATH: junitPath }),
+        ...(reportDir !== undefined && { YGG_JUNIT_DIR: reportDir }),
+      },
     });
     if (output) {
       child.stdout?.on("data", output);
@@ -199,31 +205,27 @@ export async function startBoardTestRun(
     let temporaryDir: string | undefined;
     let recordedRun: BoardRun | undefined;
     try {
-      let report: string;
-      if (configuredReport !== undefined) {
-        report = configuredReport;
-      } else {
-        const directory = dirname(statePath);
-        await mkdir(directory, { recursive: true, mode: 0o700 });
-        temporaryDir = await mkdtemp(join(directory, "junit-"));
-        report = join(temporaryDir, "report.xml");
-      }
+      const directory = dirname(statePath);
+      await mkdir(directory, { recursive: true, mode: 0o700 });
+      temporaryDir = await mkdtemp(join(directory, "junit-"));
+      const report = configuredReport ?? join(temporaryDir, "report.xml");
+      const reportDir = await createReportFolder(join(temporaryDir, "reports"));
       const before = await reportStamp(report);
       const [commit, status] = await Promise.all([
         gitLine(root, "rev-parse", "--verify", "HEAD"),
         git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all"),
       ]);
       const dirtyFiles = parsePorcelainDirtyFiles(status);
-      const outcome = await runCommand(testCommand, cwd, report, timeoutMs);
+      const outcome = await runCommand(testCommand, cwd, report, timeoutMs, { reportDir });
       const headAfter = await gitLine(root, "rev-parse", "--verify", "HEAD").catch(() => commit);
       const headChanged = commit !== headAfter;
       const dirty = dirtyFiles.length > 0 || headChanged;
-      const { report: junit, problem } = await validateReport(async () => {
+      const { report: junit, problem } = await validateReport(() => readReports(root, board.testCwd, reportDir, async () => {
         const safeReport = board.junitPath === undefined
           ? await boardPath(repo.commonDir, relative(repo.commonDir, report))
           : await boardPath(repo.root, board.junitPath);
         return readChangedReport(safeReport, before);
-      }, root, board.testCwd, bindings, board.language);
+      }), root, board.testCwd, bindings, board.language);
       // Results that match no sample don't make a passing command a failed run.
       const reportError = problem?.kind === "unmatched" ? undefined : problem?.text;
       const error = outcome.timedOut ? undefined : outcome.error ?? reportError;

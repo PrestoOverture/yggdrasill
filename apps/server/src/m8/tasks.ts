@@ -21,6 +21,7 @@ import type { Store } from "../store/index.js";
 import type { TaskRecord } from "../store/m8.js";
 import { commitGuidance, commitText } from "./commit-messages.js";
 import { verifiedCandidate } from "./candidate-record.js";
+import { unfinishedDiff } from "./checkout-changes.js";
 import { isTestPath } from "./diff-flags.js";
 import {
   buildCandidate, changedPaths, checkCandidate, checkHostCandidate, IntegrationConflict, IntegrationConflictMarkers,
@@ -2148,11 +2149,13 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       const thread = messages(id, taskId);
       const { below, changed } = recordedLine(workItem, taskId => db.tasks.get(id, taskId));
       const baseSha = !changed && below.at(-1)?.item.targetSha;
-      const diff = await taskDiff(project, workItem, sessions.redactTaskPatch);
+      const unfinished = await unfinishedDiff(project, check(id, taskId), sessions.redactTaskPatch);
+      const diff = unfinished?.patch ?? await taskDiff(project, workItem, sessions.redactTaskPatch);
       const candidateSha = workItem.candidateSha;
       const cumulative = baseSha && candidateSha ? await taskDiff(project, { ...workItem, targetSha: baseSha }, sessions.redactTaskPatch) : null;
       const legacy = await legacyHistory(project, workItem, sessions.redactTaskPatch).catch(() => undefined);
       return { revision, workItem, cards, messages: thread, diff, ...legacy,
+        ...(unfinished && { unfinished: true as const, ...(unfinished.truncated && { diffTruncated: true as const }) }),
         ...(baseSha && candidateSha && cumulative !== null && { lineDiff: { baseSha, candidateSha, diff: cumulative } }) };
     },
     resume(project: Project, record: TaskRecord) {

@@ -27,9 +27,22 @@ export const projectSettingsSchema = z.object({
   acceptance: acceptanceSettingsSchema.optional(),
 });
 
+/** What the coordinator finished: looked at the project, changed the Board, created or changed a Task, reviewed, asked. */
+export const coordinatorStepSchema = z.strictObject({
+  kind: z.enum(["looked", "board", "task", "reviewed", "asked"]),
+  at: z.iso.datetime(),
+});
+
+const coordinatorTurnFields = {
+  /** When this turn's prompt was sent. */
+  turnStartedAt: z.iso.datetime().optional(),
+  /** The last step of this turn. Missing before the first one. Never text or tool input. */
+  lastStep: coordinatorStepSchema.optional(),
+};
+
 export const projectCoordinatorActivitySchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("thinking") }),
-  z.strictObject({ kind: z.literal("tool"), toolKind: toolKindSchema.optional() }),
+  z.strictObject({ kind: z.literal("thinking"), ...coordinatorTurnFields }),
+  z.strictObject({ kind: z.literal("tool"), toolKind: toolKindSchema.optional(), ...coordinatorTurnFields }),
 ]);
 
 /**
@@ -271,6 +284,7 @@ export const conversationEntrySchema = z.discriminatedUnion("kind", [
 
 export type ProjectSettings = z.infer<typeof projectSettingsSchema>;
 export type ProjectCoordinatorActivity = z.infer<typeof projectCoordinatorActivitySchema>;
+export type CoordinatorStep = z.infer<typeof coordinatorStepSchema>;
 export type CoordinatorConfigurationChange = z.infer<typeof coordinatorConfigurationChangeSchema>;
 export type ProjectCoordinator = z.infer<typeof projectCoordinatorSchema>;
 export type ProjectConversation = z.infer<typeof projectConversationSchema>;

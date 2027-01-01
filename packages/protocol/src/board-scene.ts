@@ -174,6 +174,8 @@ export const boardSceneSchema = z.object({
       failed: z.number(), stale: z.number(), untested: z.number(),
       passed: z.number(), changed: z.number(), active: z.number(),
       passed_verified: z.number().optional(), passed_unfalsified: z.number().optional(),
+      /** Features that were put off. They are in no other count, so with them the counts add up to the map. */
+      deferred: z.number().optional(),
     }),
     head: z.string(), lastRun: lastRunSchema.nullable(), running: z.boolean(),
     runningVerify: runningBoardVerifySchema.optional(),
@@ -311,6 +313,8 @@ const TEXT = {
     featureCount: (count: number) => `${count} ${count === 1 ? "feature" : "features"}`,
     statusCount: (count: number, status: SampleStatus) =>
       `${count} ${status === "passed_verified" ? "verified" : status === "passed_unfalsified" ? "unverified" : status}`,
+    passedCount: (count: number) => `${count} passed`,
+    verifiedCount: (count: number) => `${count} verified`,
     noSamples: "No samples yet.",
     statusSentence: (count: number, total: number, status: SampleStatus, explanation?: string) => {
       const phrase = status === "passed_unfalsified" ? "passed without independent acceptance proof"
@@ -385,6 +389,8 @@ const TEXT = {
     featureCount: (count: number) => `${count} 项`,
     statusCount: (count: number, status: SampleStatus) =>
       `${count} 项${({ failed: "失败", stale: "已过期", untested: "没测", passed_unfalsified: "通过但无独立验收证明", passed_verified: "已验证" })[status]}`,
+    passedCount: (count: number) => `${count} 个样例通过`,
+    verifiedCount: (count: number) => `${count} 个样例有独立验收证明`,
     noSamples: "暂无样例。",
     statusSentence: (count: number, total: number, status: SampleStatus, explanation?: string) => {
       const outcome = ({ failed: "失败", stale: "已过期", untested: "没测", passed_unfalsified: "通过但无独立验收证明", passed_verified: "通过且已验证" })[status];
@@ -630,12 +636,26 @@ function mapTree(view: BoardView, rowSpans: Record<string, number[]>, byBranch: 
       ? ordered.reduce((sum, feature) => sum + (detailsById.get(feature.featureId)!.sampleCounts[status] ?? 0), 0)
       : counts[status];
     const verified = passedCount("passed_verified"), unverified = passedCount("passed_unfalsified");
+    // The live line says how many samples passed, with proof or without. Which lack it is told where one is opened.
+    const samplesPassed = { passed_verified: 0, passed_unfalsified: 0 };
+    for (const { featureId, scope } of legacy ? [] : ordered) {
+      if (scope?.state === "deferred") continue;
+      const { sampleCounts } = detailsById.get(featureId)!;
+      samplesPassed.passed_verified += sampleCounts.passed_verified ?? 0;
+      samplesPassed.passed_unfalsified += sampleCounts.passed_unfalsified ?? 0;
+    }
+    const passed = samplesPassed.passed_verified + samplesPassed.passed_unfalsified;
     const statusLine = [
       text.featureCount(ordered.length),
       ...(["failed", "stale", "untested"] as const).flatMap(status =>
         counts[status] ? [text.statusCount(counts[status], status)] : []),
-      ...(verified ? [text.statusCount(verified, "passed_verified")] : []),
-      ...(verified && unverified ? [text.statusCount(unverified, "passed_unfalsified")] : []),
+      ...(legacy ? [
+        ...(verified ? [text.statusCount(verified, "passed_verified")] : []),
+        ...(verified && unverified ? [text.statusCount(unverified, "passed_unfalsified")] : []),
+      ] : [
+        ...(passed ? [text.passedCount(passed)] : []),
+        ...(samplesPassed.passed_verified ? [text.verifiedCount(samplesPassed.passed_verified)] : []),
+      ]),
     ].join(" · ");
     const content = { branchId, name, statusLine, status: statusToken(worst, text) };
     branches.push({ ...content, name: nodeName(name, 8, 24),
@@ -839,6 +859,7 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
       ? `${count} unfalsified` : current.statusCount(count, status),
   };
   const counts = { failed: 0, stale: 0, untested: 0, passed: 0, passed_verified: 0, passed_unfalsified: 0, changed: 0, active: 0 };
+  let deferredFeatures = 0;
   const lastRun = view.lastRun ? lastRunSchema.parse({
     ...view.lastRun,
     text: text.lastRun(view.lastRun) + (view.lastRun.error ? ` · ${oneLine(view.lastRun.error)}` : ""),
@@ -919,7 +940,8 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
       counts.changed++;
       changed.push({ code: "changed_since_seen", text: `${title} · ${changedText}`, commitCount: commits.length, intent: zoom });
     }
-    if (!deferred) counts[status]++;
+    if (deferred) deferredFeatures++;
+    else counts[status]++;
     if (status === "passed_unfalsified" || status === "passed_verified") counts.passed++;
 
     const signal: Signal | null = statusChanges.some(({ now }) => now.code === "failed")
@@ -994,7 +1016,7 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
     version: 4,
     language,
     hud: {
-      counts, head: view.head, lastRun, running, coverageGap: view.coverageGap.count,
+      counts: { ...counts, ...(deferredFeatures && { deferred: deferredFeatures }) }, head: view.head, lastRun, running, coverageGap: view.coverageGap.count,
       ...(view.coverageGap.paths.length && { unmappedFiles: view.coverageGap.paths.slice(0, MAX_SCENE_UNMAPPED_FILES) }),
       ...(view.boardSync && { boardSync: view.boardSync, boardSyncIntents: syncIntents(view) }),
       ...(checkHealth && { checkHealth }),

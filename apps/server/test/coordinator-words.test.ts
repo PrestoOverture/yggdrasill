@@ -8,7 +8,7 @@ isolateServerTemp();
 test("the button names the coordinator is given are the ones the web shows", async () => {
   const strings = await Bun.file(new URL("../../web/src/i18n/strings.ts", import.meta.url)).text();
   const keys: Record<keyof typeof chineseButtons, string> = {
-    Merge: "landButton", Diff: "diffButton", "Rebase & retest": "rebaseRetestButton", Discard: "discardButton",
+    Merge: "landButton", Diff: "diffButton", Discard: "discardButton",
     Continue: "continue", "Run tests": "runTests",
   };
   for (const [english, key] of Object.entries(keys) as [keyof typeof chineseButtons, string][]) {
@@ -20,6 +20,7 @@ test("the button names the coordinator is given are the ones the web shows", asy
 sandboxTest("every kind of coordinator prompt carries the person's button names and keeps tool notes from them", async () => {
   expect(personWords).toContain('Merge is "合并"');
   expect(personWords).toContain('Diff is "改动"');
+  expect(personWords).not.toContain("变基重测");
   expect(personWords).toContain("Never tell the person about your own tool calls");
   const h = await harness();
   try {

@@ -9,6 +9,7 @@ import { boardDir, boardPath, committedBoard, within } from "../board/files.js";
 import { boardFile, boardPosition, boardRef, optionalTip } from "../board/ref.js";
 import { BoardError, git, gitFields, gitLine, openRepository, repositoryEnv } from "../board/git.js";
 import { validateReport, type JUnitCase } from "../board/junit.js";
+import { createReportFolder, readReports } from "../board/reports.js";
 import { readChangedReport, reportStamp, runCommand } from "../board/run.js";
 import { ApiError } from "../http/errors.js";
 import { createIntegrationWorktree, discardSnapshotWorktree } from "../orchestration/worktrees.js";
@@ -543,12 +544,14 @@ async function runCandidateCheck(path: string, candidateSha: string, check: Retu
     const reportName = junitPath ?? "report.xml";
     const report = await boardPath(reportRoot, reportName);
     const before = await reportStamp(report).catch(() => undefined);
+    const reportDir = await createReportFolder(join(runtime.env.TMPDIR, "reports"));
     signal.throwIfAborted();
     const result = await runCommand(command, directory, report, timeoutSec * 1000, {
-      env, launcher: runtime.launcher, signal, output,
+      env, launcher: runtime.launcher, signal, output, reportDir,
     });
-    const { report: junit, problem } = await validateReport(async () =>
-      readChangedReport(await boardPath(reportRoot, reportName), before), path, relative(path, directory), check.bindings, check.language);
+    const testCwd = relative(path, directory);
+    const { report: junit, problem } = await validateReport(() => readReports(path, testCwd, reportDir,
+      async () => readChangedReport(await boardPath(reportRoot, reportName), before)), path, testCwd, check.bindings, check.language);
     if (junit) onReport?.(junit.cases);
     const counts = junit?.counts;
     const finished = { ...fields, finishedAt: date(), setup: setupEvidence, ...(problem && { reportProblem: problem }), ...(counts && { counts }) };

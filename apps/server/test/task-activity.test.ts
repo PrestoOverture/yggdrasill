@@ -64,7 +64,7 @@ sandboxTest("a Task says what kind of thing its worker does, without any content
     const sent = signals(h);
     expect(sent.at(-1)).toEqual({ type: "m8_task_activity", projectId: h.project.id, workItemId: task.item.id, activity: null });
     for (const signal of sent) {
-      expect(Object.keys(signal).sort()).toEqual(["activity", "projectId", "type", "workItemId"]);
+      expect(["activity", "changedFiles", "lastStep", "projectId", "type", "workItemId"]).toEqual(expect.arrayContaining(Object.keys(signal)));
     }
     expect(JSON.stringify(sent)).not.toContain(secret);
     // Older pages don't know the message, and it writes nothing: no revision, nothing on the Task.
@@ -118,7 +118,7 @@ sandboxTest("the activity reaches a page that connects during the turn and ends 
 
 test("quick changes are sent at most once per interval, with the latest kind, and the end at once", async () => {
   const sent: (TaskActivity | null)[] = [];
-  const activity = createTaskActivity(signal => sent.push(signal.activity), 40);
+  const activity = createTaskActivity(signal => sent.push(signal.activity), { intervalMs: 40 });
   const call = (toolCallId: string, toolKind: string, status: "in_progress" | "completed" = "in_progress") =>
     activity.event("p", "t", { kind: "tool_call", toolCallId, toolKind, status, title: secret });
   call("early", "read");

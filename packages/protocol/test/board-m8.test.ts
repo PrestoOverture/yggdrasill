@@ -439,6 +439,9 @@ test("a landed stub is Touched, partial wins over tests, complete needs the righ
   expect(feature(scene, deferred.id).status.code).toBe("untested");
   expect(scene.m8?.filterFeatureIds?.problems).not.toContain(deferred.id);
   complete.scope.candidateSha = "0".repeat(40);
+  // A Task that declared the feature stays merged for it once something else completed it. Another doesn't.
+  expect(compileBoardScene(facts, { m8 }).m8?.filterFeatureIds?.merged).toEqual([complete.id, test.id]);
+  landed.featureIds = [];
   expect(compileBoardScene(facts, { m8 }).m8?.filterFeatureIds?.merged).toEqual([test.id]);
 });
 
@@ -473,4 +476,22 @@ test("the Board shows a Merge that waits for its rebuild, and why an earlier one
   const working = workItems.filter(item => item.state === "working").map(item => item.id);
   expect(m8!.working!.filter(ref => working.includes(ref.task.workItemId)).map(ref => ref.pendingMerge)).toContainEqual(pendingMerge);
   expect(m8!.ready.map(ready => ready.mergeFallback)).toContainEqual(mergeFallback);
+});
+
+test("both Tasks that built a feature stay merged for it when the later one completes it", async () => {
+  const facts = await view();
+  const ready = (await snapshot()).workItems.find(item => item.state === "ready")!;
+  const [built] = facts.features;
+  const landed = (id: string, number: number, candidateSha: string) => workItemSchema.parse(
+    { ...ready, id, number, featureIds: [built.id], candidateSha, checks: { outcome: "unavailable", candidateSha },
+      state: "landed", landedAt: ready.updatedAt });
+  const first = landed("first", 2, "1".repeat(40));
+  const second = landed("second", 3, "2".repeat(40));
+  built.scope = { state: "complete", candidateSha: second.candidateSha! };
+  const m8 = { revision: 1, workItems: [first, second], cards: [], includeWorkStatus: true,
+    tasks: new Map([first, second].map(item => [item.id, { touchedFeatureIds: [built.id], mergedFeatureIds: [] }])) };
+  const merged = () => compileBoardScene(facts, { m8 }).m8?.merged?.map(ref => ref.task.number);
+  expect(merged()).toEqual([2, 3]);
+  built.scope = { state: "partial" };
+  expect(merged()).toEqual([]);
 });
