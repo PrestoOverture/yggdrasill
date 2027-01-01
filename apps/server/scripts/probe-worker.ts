@@ -62,7 +62,7 @@ No agent transcript or credential contents are printed. A failed check exits 1.`
 const expectedModes: Readonly<Record<string, readonly string[]>> = {
   claude: ["bypassPermissions"],
   codex: ["agent-full-access"],
-  antigravity: ["default"],
+  antigravity: ["--dangerously-skip-permissions"],
 };
 
 // Both pinned adapters render /mcp locally as a count and status groups. Count

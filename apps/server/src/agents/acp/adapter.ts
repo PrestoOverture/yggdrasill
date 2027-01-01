@@ -192,7 +192,6 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
   const sessionMetadata = agentId === "claude" && (projectSettingsOnly || profileCheck)
     ? { _meta: claudeWorkerMeta(profileCheck) } : {};
   const antigravity = agentId === "antigravity";
-  const agyBypass = antigravity && args.includes("--dangerously-skip-permissions");
   const grouped = process.platform !== "win32";
   const child = Bun.spawn([command, ...args], {
     detached: grouped,
@@ -246,7 +245,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
         currentId: next.currentId,
         available: next.available.filter(({ id }) => redactor.redact(id) === id)
           .map(({ id, name, description }) => ({
-            id, name: agyBypass && id === "default" ? "Autonomous (Antigravity)" : redactor.redact(name),
+            id, name: redactor.redact(name),
             description: description == null ? undefined : redactor.redact(description),
           })),
       };

@@ -149,7 +149,9 @@ sandboxTest("Antigravity Ask forwards commands, Autonomous skips requests, and r
     expect((await ask).finalMessage).toBe(`allow-current default ${model}`);
     expect((await h.sessions.promptAndWait(id, "agy command")).finalMessage).toBe(`automatic default ${model}`);
     expect(h.requests()).toBe(1);
-    expect(h.store.getSession(id)?.mode?.available.find(entry => entry.id === "default")?.name).toContain("Autonomous");
+    const effective = h.store.getSession(id)?.mode;
+    expect(effective?.currentId).toBe("--dangerously-skip-permissions");
+    expect(effective?.available.find(entry => entry.id === effective.currentId)?.name).toContain("Autonomous");
     expect(h.profiles.get(profile.id).model).toBe("small");
     h.autonomy("ask");
     expect(h.sessions.connected(id)).toBeFalse();

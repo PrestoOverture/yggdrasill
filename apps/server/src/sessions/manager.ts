@@ -7,7 +7,7 @@ import {
   type ResolveApprovalRequest, type SessionInfo, type SessionStatus, type WorkerAutonomy,
 } from "@ygg/protocol";
 import { isProviderVariable, looksLikeCredential, looksLikeProviderSetting, type ProviderParts } from "../agents/provider-environment.js";
-import { antigravityLaunch, antigravityLogin, antigravityUnknownModel } from "../agents/antigravity.js";
+import { antigravityBypass, antigravityEffectiveMode, antigravityLaunch, antigravityLogin, antigravityUnknownModel } from "../agents/antigravity.js";
 import { isQuotaFailure, quotaReset, spawnAcp } from "../agents/acp/adapter.js";
 import { createRedactor } from "../agents/acp/updates.js";
 import { PROMPT_ERROR_PREFIX, readableFailure } from "../agents/failure-text.js";
@@ -515,6 +515,8 @@ export function createSessionManager({
           throw new ApiError(409, "Could not apply and verify the requested model. Check the profile and model selection.");
         }
       }
+      const agyBypass = antigravity && args.includes(antigravityBypass);
+      const effectiveMode = (mode: SessionInfo["mode"]) => agyBypass ? antigravityEffectiveMode(mode) : mode;
       let modeNote: string | undefined;
       let requiredMode: string | undefined;
       const autonomousMode = () => autonomousModes.find(mode => connection.mode?.available.some(option => option.id === mode));
@@ -543,7 +545,7 @@ export function createSessionManager({
           const detail = modeMismatch(required, connection.mode);
           throw autonomous ? ineligible(detail) : new ApiError(409, detail);
         }
-        modeNote = `Effective agent mode is ${JSON.stringify(required)}.`;
+        modeNote = `Effective agent mode is ${JSON.stringify(agyBypass ? antigravityBypass : required)}.`;
       } else if (!restored && config.defaultMode && live.get(id) === owned) {
         if (!connection.mode?.available.some(({ id }) => id === config.defaultMode)) {
           modeNote = "Profile default mode is unavailable";
@@ -559,7 +561,7 @@ export function createSessionManager({
       let switchingTo: string | undefined;
       connection.onModeChange(mode => {
         if (live.get(id) !== owned) return;
-        const next = { ...get(id), mode };
+        const next = { ...get(id), mode: effectiveMode(mode) };
         if (switchingTo && mode?.currentId === switchingTo && requiredMode !== switchingTo) {
           requiredMode = switchingTo;
           transition(next, next.status, `Effective agent mode is ${JSON.stringify(requiredMode)}.`, requiredMode);
@@ -629,7 +631,8 @@ export function createSessionManager({
       }
       const contextNote = restoring && !restored ? role ? "Context could not be restored." : "context not restored" : undefined;
       const detail = [contextNote, modeNote].filter(Boolean).join(role ? " " : ". ");
-      return transition({ ...session, agentSessionId, mode: connection.mode }, "idle", detail || undefined, requiredMode);
+      return transition({ ...session, agentSessionId, mode: effectiveMode(connection.mode) }, "idle", detail || undefined,
+        agyBypass ? antigravityBypass : requiredMode);
     } catch (error) {
       mcpAccess?.revoke();
       const failure = error instanceof ApiError ? error : new ApiError(502, exitDetail ?? (runtime

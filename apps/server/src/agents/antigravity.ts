@@ -1,6 +1,20 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { SessionMode } from "@ygg/protocol";
 import { ApiError } from "../http/errors.js";
+
+export const antigravityBypass = "--dangerously-skip-permissions";
+
+// ACP reports default in both Ask and Autonomous. Keep verification on the
+// wire value, but distinguish the verified launch policy in Task history.
+export function antigravityEffectiveMode(mode: SessionMode | undefined): SessionMode | undefined {
+  if (mode?.currentId !== "default") return mode;
+  return {
+    currentId: antigravityBypass,
+    available: mode.available.map(option => option.id === "default"
+      ? { id: antigravityBypass, name: "Autonomous (Antigravity)" } : option),
+  };
+}
 
 // agy keeps both its CLI settings and its conversations under --gemini-dir.
 // Use its normal app-data subdirectory. An absolute --app-data-dir is not a
@@ -25,7 +39,7 @@ export async function antigravityLaunch(args: string[], env: NodeJS.ProcessEnv, 
   }), { flag: "wx", mode: 0o600 });
   return {
     args: [...args, `--gemini-dir=${home}`, "--include-default-customizations=false", "--disable-telemetry",
-      "--log-file=/dev/null", "--sandbox=false", ...(autonomous ? ["--dangerously-skip-permissions"] : [])],
+      "--log-file=/dev/null", "--sandbox=false", ...(autonomous ? [antigravityBypass] : [])],
     // session/load cannot see conversations from a previous scratch directory.
     transient: true,
   };
