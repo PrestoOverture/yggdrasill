@@ -105,6 +105,19 @@ export function isCommitMessageMergeBlocked(
   return canEditCommitMessage(workItem) && isCommitMessageDirty(draft, workItem.commit);
 }
 
+export function getUnsavedCommitMessageTaskIds(
+  workItems: readonly WorkItem[],
+  draftsById: Readonly<Record<string, CommitMessageDraft | null | undefined>>,
+): ReadonlySet<string> {
+  const ids = new Set<string>();
+  for (const item of workItems) {
+    if (isCommitMessageMergeBlocked(item, draftsById[item.id])) {
+      ids.add(item.id);
+    }
+  }
+  return ids;
+}
+
 export function buildCommitMessagePayload(
   candidateSha: string,
   draft: CommitMessageDraft,

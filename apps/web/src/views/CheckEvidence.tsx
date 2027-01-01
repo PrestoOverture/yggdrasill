@@ -878,3 +878,37 @@ export function MergeRebuildNotice({
     </div>
   );
 }
+
+export function UnsavedCommitEditNotice({
+  locale,
+  compact = false,
+  onOpenEdit,
+}: {
+  locale?: UiLocale;
+  compact?: boolean;
+  onOpenEdit?: () => void;
+}) {
+  const strings = getStrings(locale).task.commit;
+  return (
+    <div
+      className={`m8-commit-merge-blocked ${compact ? "is-compact" : ""}`}
+      role="status"
+      data-merge-blocked="unsaved-commit-message"
+    >
+      <span className="m8-commit-merge-blocked-text">{strings.unsavedBlocksMerge}</span>
+      {onOpenEdit && (
+        <button
+          type="button"
+          className="m8-commit-merge-blocked-link"
+          data-action="open-commit-edit"
+          onClick={event => {
+            event.stopPropagation();
+            onOpenEdit();
+          }}
+        >
+          {strings.openEditLink}
+        </button>
+      )}
+    </div>
+  );
+}

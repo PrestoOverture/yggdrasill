@@ -1,12 +1,18 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { BoardScene, WorkItem, WorkItemDetailResponse } from "@ygg/protocol";
+import type { BoardScene, ConversationCardEntry, ConversationEntry, WorkItem, WorkItemDetailResponse } from "@ygg/protocol";
 import { createHttpM8Client } from "../api/m8-client.js";
 import { createM8StubRuntime, parseDemoConfig } from "../api/m8-stub.js";
 import { getStrings, setUiLocale, STRINGS_ZH, type UiLocale } from "../i18n/strings.js";
 import { BoardPublicationBadge, BoardShareMenu } from "../views/BoardTruth.js";
-import type { CardActionCallbacks } from "../views/ConversationCardView.js";
+import { BoardNotFoundState, EmptyBoardWaitingRail, L0AttentionRail, L1FeatureRail } from "../views/BoardView.js";
+import { ConversationCardView, type CardActionCallbacks } from "../views/ConversationCardView.js";
+import { ConversationTaskRow } from "../views/ConversationTaskRow.js";
+import { ReadyTaskLines } from "../views/ReadyTaskLines.js";
 import { TaskPanel } from "../views/TaskPanel.js";
+import { buildL0RailViewModel, buildL1RailViewModel } from "./board-scene.js";
 import {
   buildBoardPublication,
   buildBoardShareAction,
@@ -18,9 +24,11 @@ import {
   buildCommitPreview,
   createCommitMessageDraft,
   formatCommitMessageRefusal,
+  getUnsavedCommitMessageTaskIds,
   isCommitMessageDirty,
   isCommitMessageMergeBlocked,
 } from "./commit-message.js";
+import { deriveTaskRowViewModel } from "./m8-legibility.js";
 
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
@@ -615,6 +623,8 @@ describe("clean-history: Board publication badge and share menu (SC 9)", () => {
       STRINGS_ZH.task.commit.legacyCount(2),
       STRINGS_ZH.task.commit.errors.subjectTooLong(120),
       STRINGS_ZH.task.commit.errors.bodyTooLong(4000),
+      STRINGS_ZH.board.empty.noBoardBody,
+      STRINGS_ZH.board.empty.noBoardHint,
       STRINGS_ZH.boardTruth.boardMenu,
       STRINGS_ZH.boardTruth.localOnlyTitle,
       STRINGS_ZH.boardTruth.localOnlyNote,
@@ -626,5 +636,244 @@ describe("clean-history: Board publication badge and share menu (SC 9)", () => {
     for (const value of texts) {
       expect(value.includes("说"), `ZH string contains 说: ${value}`).toBe(false);
     }
+  });
+});
+
+describe("clean-history: live acceptance fixes (4.1-4.3)", () => {
+  test.each(["en", "zh"] as UiLocale[])(
+    "4.1: unsaved message edit disables Merge with reason and edit link across Merge tab, conversation row/card, ready tray, and Board cards (%s)",
+    async locale => {
+      setUiLocale(locale);
+      const copy = getStrings(locale).task.commit;
+      const runtime = createM8StubRuntime();
+      const [workItemsRes, convRes, boardSceneRes, profilesRes] = await Promise.all([
+        runtime.m8.listWorkItems("records"),
+        runtime.m8.getConversation("records"),
+        runtime.api.getBoardScene("records"),
+        runtime.api.listProfiles(),
+      ]);
+      if (boardSceneRes.status !== "ok") throw new Error("expected board scene");
+
+      const workItems = workItemsRes.workItems;
+      const task1 = workItems.find(w => w.id === "task-1")!;
+      if (task1.state !== "ready") throw new Error("expected task-1 to be ready");
+      expect(task1.commit).toBeDefined();
+
+      const untouched = createCommitMessageDraft(task1.commit!);
+      expect(getUnsavedCommitMessageTaskIds(workItems, { [task1.id]: untouched }).size).toBe(0);
+
+      const edited = { ...untouched, subject: "fix: keep exact ID lookup order" };
+      const blockedIds = getUnsavedCommitMessageTaskIds(workItems, { [task1.id]: edited });
+      expect(blockedIds.has("task-1")).toBe(true);
+      expect(blockedIds.size).toBe(1);
+
+      const workItemsById = new Map(workItems.map(item => [item.id, item] as const));
+      const entries = convRes.entries as ConversationEntry[];
+
+      // 1. Merge tab (TaskPanel)
+      const panelHtml = renderTaskPanel(task1, { activeTab: "land", commitMessageDraft: edited });
+      expect(panelHtml).toContain('data-merge-blocked="unsaved-commit-message"');
+      expect(panelHtml).toContain('data-action="open-commit-edit"');
+      expect(plainText(panelHtml)).toContain(copy.unsavedBlocksMerge);
+      expect(plainText(panelHtml)).toContain(copy.openEditLink);
+      expect(panelHtml).toMatch(/<button[^>]*class="btn btn-primary"[^>]*disabled=""/);
+
+      // 2. Conversation inline row (ConversationTaskRow)
+      const task1Cards = entries
+        .filter(
+          (entry): entry is ConversationCardEntry =>
+            entry.kind === "card" && "workItemId" in entry.card && entry.card.workItemId === "task-1",
+        )
+        .map(entry => entry.card);
+      const task1Row = deriveTaskRowViewModel({
+        workItemId: "task-1",
+        taskNumber: task1.number,
+        item: task1,
+        createdAt: task1.createdAt,
+        lifecycleCards: task1Cards,
+        profiles: profilesRes.data,
+      });
+      expect(task1Row.canMerge).toBe(true);
+
+      const rowBlockedHtml = renderToStaticMarkup(
+        <ConversationTaskRow
+          row={task1Row}
+          workItem={task1}
+          disconnected={false}
+          landBusy={false}
+          mergeBlockedByCommitEdit={true}
+          landConfirmation={null}
+          onOpenTask={() => {}}
+          onLandClick={() => {}}
+          onConfirmLand={() => {}}
+          onCancelLand={() => {}}
+        />,
+      );
+      expect(rowBlockedHtml).toContain('data-merge-blocked="unsaved-commit-message"');
+      expect(rowBlockedHtml).toContain('data-action="open-commit-edit"');
+      expect(plainText(rowBlockedHtml)).toContain(copy.unsavedBlocksMerge);
+      expect(plainText(rowBlockedHtml)).toContain(copy.openEditLink);
+      expect(rowBlockedHtml).toMatch(/<button[^>]*m8-live-task-merge-btn[^>]*disabled=""/);
+
+      const rowClearHtml = renderToStaticMarkup(
+        <ConversationTaskRow
+          row={task1Row}
+          workItem={task1}
+          disconnected={false}
+          landBusy={false}
+          mergeBlockedByCommitEdit={false}
+          landConfirmation={null}
+          onOpenTask={() => {}}
+          onLandClick={() => {}}
+          onConfirmLand={() => {}}
+          onCancelLand={() => {}}
+        />,
+      );
+      expect(rowClearHtml).not.toContain('data-merge-blocked="unsaved-commit-message"');
+      expect(rowClearHtml).not.toMatch(/<button[^>]*m8-live-task-merge-btn[^>]*disabled=""/);
+
+      // 3. Conversation task_ready card (ConversationCardView)
+      const readyCardEntry: ConversationCardEntry = {
+        id: "card-ready-task-1",
+        seq: 999,
+        projectId: "records",
+        createdAt: task1.updatedAt,
+        kind: "card",
+        card: {
+          kind: "task_ready",
+          workItemId: task1.id,
+          taskNumber: task1.number,
+          candidate: {
+            baseSha: task1.baseSha,
+            tipSha: task1.tipSha,
+            targetSha: task1.targetSha,
+            candidateSha: task1.candidateSha,
+            checks: task1.checks,
+            diffStat: task1.diffStat ?? "",
+            diffFlags: task1.diffFlags,
+          },
+        },
+      };
+      const cardHtml = renderToStaticMarkup(
+        <ConversationCardView
+          entry={readyCardEntry}
+          workItemsById={workItemsById}
+          mergeBlockedByCommitEdit={true}
+          callbacks={noopCallbacks}
+        />,
+      );
+      expect(cardHtml).toContain('data-merge-blocked="unsaved-commit-message"');
+      expect(cardHtml).toContain('data-action="open-commit-edit"');
+      expect(plainText(cardHtml)).toContain(copy.unsavedBlocksMerge);
+      expect(plainText(cardHtml)).toContain(copy.openEditLink);
+      expect(cardHtml).toMatch(/<button[^>]*btn-primary[^>]*disabled=""/);
+
+      // 4. Ready tray (ReadyTaskLines)
+      const trayHtml = renderToStaticMarkup(
+        <ReadyTaskLines
+          items={[task1]}
+          entries={entries}
+          disconnected={false}
+          landBusyTaskId={null}
+          unsavedCommitTaskIds={blockedIds}
+          confirmation={null}
+          error={null}
+          onOpenTask={() => {}}
+          onLandClick={() => {}}
+          onConfirmLand={() => {}}
+          onCancelLand={() => {}}
+        />,
+      );
+      expect(trayHtml).toContain('data-merge-blocked="unsaved-commit-message"');
+      expect(trayHtml).toContain('data-action="open-commit-edit"');
+      expect(plainText(trayHtml)).toContain(copy.unsavedBlocksMerge);
+      expect(plainText(trayHtml)).toContain(copy.openEditLink);
+      expect(trayHtml).toMatch(/<button[^>]*m8-tray-merge-btn[^>]*disabled=""/);
+
+      // 5. Board cards (L0, L1, and EmptyBoardWaitingRail)
+      const l0Html = renderToStaticMarkup(
+        <L0AttentionRail
+          rail={buildL0RailViewModel(boardSceneRes.scene)}
+          workItemsById={workItemsById}
+          conversationEntries={entries}
+          unsavedCommitTaskIds={blockedIds}
+          onDispatchIntent={() => {}}
+          onOpenTask={() => {}}
+        />,
+      );
+      expect(l0Html).toContain('data-work-item-id="task-1"');
+      expect(l0Html).toContain('data-merge-blocked="unsaved-commit-message"');
+      expect(l0Html).toContain('data-action="open-commit-edit"');
+      expect(plainText(l0Html)).toContain(copy.unsavedBlocksMerge);
+      expect(plainText(l0Html)).toContain(copy.openEditLink);
+      const task1CardStart = l0Html.indexOf('data-work-item-id="task-1"');
+      const task1CardSlice = l0Html.slice(task1CardStart, l0Html.indexOf("</article>", task1CardStart));
+      expect(task1CardSlice).toMatch(/<button[^>]*btn-primary[^>]*disabled=""/);
+
+      const l1Vm = buildL1RailViewModel(boardSceneRes.scene, "lookup", workItemsById)!;
+      const l1Html = renderToStaticMarkup(
+        <L1FeatureRail
+          rail={l1Vm}
+          mutationBusy={false}
+          workItemsById={workItemsById}
+          conversationEntries={entries}
+          unsavedCommitTaskIds={blockedIds}
+          onDispatchIntent={() => {}}
+          onJumpToSession={() => {}}
+          onOpenTask={() => {}}
+        />,
+      );
+      expect(l1Html).toContain('data-merge-blocked="unsaved-commit-message"');
+      expect(l1Html).toContain('data-action="open-commit-edit"');
+
+      const emptyRailHtml = renderToStaticMarkup(
+        <EmptyBoardWaitingRail
+          workItems={[task1]}
+          pendingDecisions={[]}
+          conversationEntries={entries}
+          unsavedCommitTaskIds={blockedIds}
+          onOpenTask={() => {}}
+        />,
+      );
+      expect(emptyRailHtml).toContain('data-merge-blocked="unsaved-commit-message"');
+      expect(emptyRailHtml).toContain('data-action="open-commit-edit"');
+      expect(emptyRailHtml).toMatch(/<button[^>]*btn-primary[^>]*disabled=""/);
+    },
+  );
+
+  test.each([
+    ["en", "on this computer", "share"],
+    ["zh", "这台电脑上", "共享"],
+  ] as [UiLocale, string, string][])(
+    "4.2: empty Board copy does not mention repository file and explains local-only storage until shared (%s)",
+    (locale, localPhrase, sharePhrase) => {
+      setUiLocale(locale);
+      const html = renderToStaticMarkup(
+        <BoardNotFoundState
+          project={{
+            id: "empty-proj",
+            name: "json-server",
+            path: "/tmp/json-server",
+            addedAt: "2027-01-01T00:00:00.000Z",
+          }}
+          onJumpToSession={() => {}}
+          onDraftBoard={() => {}}
+          onRefresh={() => {}}
+        />,
+      );
+      const text = plainText(html);
+      expect(text).not.toContain(".yggdrasill/board.json");
+      expect(text).not.toContain("/tmp/json-server");
+      expect(text).toContain(localPhrase);
+      expect(text).toContain(sharePhrase);
+    },
+  );
+
+  test("4.3: Merge tab diff summary wraps instead of clipping at narrow panel width", () => {
+    const css = readFileSync(resolve(import.meta.dir, "../views/M8Shell.css"), "utf8");
+    const match = css.match(/\.m8-task-land\s+\.m8-diffstat-box\s*\{([^}]*)\}/);
+    expect(match).not.toBeNull();
+    expect(match![1]).toContain("white-space: pre-wrap");
+    expect(match![1]).toContain("overflow-wrap: anywhere");
   });
 });

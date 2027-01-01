@@ -41,7 +41,10 @@ import {
   createHttpM8Client,
   type UpdateCommitMessageResult,
 } from "./api/m8-client.js";
-import type { CommitMessageDraft } from "./state/commit-message.js";
+import {
+  getUnsavedCommitMessageTaskIds,
+  type CommitMessageDraft,
+} from "./state/commit-message.js";
 import { createM8StubRuntime, type DemoConfig } from "./api/m8-stub.js";
 import {
   connectSocketController,
@@ -827,6 +830,10 @@ export function App({
     () => groupWorkItemsForSidebar(activeM8State?.workItems ?? []),
     [activeM8State?.workItems],
   );
+  const unsavedCommitTaskIds = useMemo(
+    () => getUnsavedCommitMessageTaskIds(activeM8State?.workItems ?? [], commitDraftsById),
+    [activeM8State?.workItems, commitDraftsById],
+  );
 
   // A later run of the same Task is not a recheck of the edited message.
   useEffect(() => {
@@ -950,6 +957,14 @@ export function App({
     if (selectedProjectId) {
       setTaskDetailState(prev => selectTaskDetail(prev, selectedProjectId, taskId));
       void loadTaskDetail(selectedProjectId, taskId, true);
+    }
+    if (tab === "land" && commitDraftsById[taskId]?.editing && typeof window !== "undefined") {
+      window.requestAnimationFrame(() => {
+        const editor = document.querySelector<HTMLElement>('[data-commit-editor="true"]');
+        editor?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        const input = document.querySelector<HTMLInputElement>('[data-commit-input="subject"]');
+        input?.focus();
+      });
     }
   }
 
@@ -2055,6 +2070,7 @@ export function App({
                 onOpenTask={handleOpenTask}
                 onShowApproval={handleShowApproval}
                 onTakeBackMerge={cardCallbacks?.onTakeBackMerge}
+                unsavedCommitTaskIds={unsavedCommitTaskIds}
                 rightPanelOverride={renderRightPanelContent(true)}
                 rightPanelWide={hasOpenRightPanelItem && rightPanelWide}
                 targetAnchor={targetBoardAnchor}
@@ -2185,6 +2201,7 @@ export function App({
                 onShowApproval={handleShowApproval}
                 decisionsTrayShowAll={decisionsTrayShowAll}
                 onDecisionsTrayShowAllChange={setDecisionsTrayShowAll}
+                unsavedCommitTaskIds={unsavedCommitTaskIds}
                 cardCallbacks={cardCallbacks}
               />
             )}

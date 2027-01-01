@@ -274,6 +274,7 @@ type ConversationViewProps = {
   onShowApproval?: (cardId: string) => void;
   decisionsTrayShowAll?: boolean;
   onDecisionsTrayShowAllChange?: (showAll: boolean) => void;
+  unsavedCommitTaskIds?: ReadonlySet<string>;
   cardCallbacks: CardActionCallbacks;
   /** Keeps the half-typed message of `draftProjectId`. */
   draftStore?: DraftStore;
@@ -314,6 +315,7 @@ export function ConversationView({
   onShowApproval,
   decisionsTrayShowAll,
   onDecisionsTrayShowAllChange,
+  unsavedCommitTaskIds,
   cardCallbacks,
   draftStore,
   draftProjectId,
@@ -544,6 +546,7 @@ export function ConversationView({
 
   async function handleLandRowClick(workItem: WorkItem, origin: "row" | "tray" = "row") {
     if (workItem.state !== "ready") return;
+    if (unsavedCommitTaskIds?.has(workItem.id)) return;
     setLandOrigin(origin);
     setLandErrorTaskId(workItem.id);
     setLandBusyTaskId(workItem.id);
@@ -705,6 +708,7 @@ export function ConversationView({
                     frozenBindingRev={candidateFrozenBindingRev(workItem, workItem?.candidateSha, boardScene)}
                     disconnected={disconnected}
                     landBusy={landBusyTaskId === item.row.workItemId}
+                    mergeBlockedByCommitEdit={Boolean(unsavedCommitTaskIds?.has(item.row.workItemId))}
                     landConfirmation={
                       landOrigin === "row" && visibleLandConfirm?.workItemId === item.row.workItemId
                         ? visibleLandConfirm.confirmation
@@ -783,6 +787,10 @@ export function ConversationView({
                     taskOutcomes={taskOutcomes}
                     cardSuperseding={cardSuperseding}
                     boardScene={boardScene}
+                    mergeBlockedByCommitEdit={
+                      item.entry.card.kind === "task_ready" &&
+                      Boolean(unsavedCommitTaskIds?.has(item.entry.card.workItemId))
+                    }
                     callbacks={cardCallbacks}
                   />
                 );
@@ -993,11 +1001,12 @@ export function ConversationView({
                   entries={entries}
                   disconnected={disconnected}
                   landBusyTaskId={landBusyTaskId}
+                  unsavedCommitTaskIds={unsavedCommitTaskIds}
                   confirmation={landOrigin === "tray" ? visibleLandConfirm : null}
                   error={landOrigin === "tray" && landError && landErrorTaskId
                     ? { workItemId: landErrorTaskId, message: landError }
                     : null}
-                  onOpenTask={id => cardCallbacks.onOpenTask(id, "thread")}
+                  onOpenTask={cardCallbacks.onOpenTask}
                   onLandClick={wi => void handleLandRowClick(wi, "tray")}
                   onConfirmLand={(confirm, wi) => void handleConfirmRowLand(confirm, wi)}
                   onCancelLand={() => setPendingLandConfirm(null)}

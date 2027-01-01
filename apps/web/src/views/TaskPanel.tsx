@@ -109,6 +109,7 @@ import {
   LandConfirmationBox,
   MergeRebuildNotice,
   MergeRefusalNotice,
+  UnsavedCommitEditNotice,
   ReviewVerdictLine,
 } from "./CheckEvidence.js";
 import { MergeFallbackLine, WaitingMergeLine } from "./PendingMerge.js";
@@ -412,6 +413,8 @@ export function TaskPanel({
   const [diffFoldOverrides, setDiffFoldOverrides] = useState<Readonly<Record<string, boolean>>>({});
   const [highlightedDiffFileId, setHighlightedDiffFileId] = useState<string | null>(null);
   const diffSectionRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const commitEditorRef = useRef<HTMLDivElement | null>(null);
+  const commitSubjectRef = useRef<HTMLInputElement | null>(null);
   const parsedDiff = useMemo(() => parseUnifiedDiff(detail?.diff), [detail?.diff]);
 
   useEffect(() => {
@@ -674,6 +677,11 @@ export function TaskPanel({
   const showCommitEditor = Boolean(commitDraft?.editing && !isTaskTerminal);
   const commitDirty = isCommitMessageDirty(commitDraft, workItem.commit);
   const mergeBlockedByCommitEdit = isCommitMessageMergeBlocked(workItem, commitDraft);
+
+  function focusCommitEditor() {
+    commitEditorRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    commitSubjectRef.current?.focus();
+  }
 
   async function submitCommitMessage() {
     if (!commitDraft || commitSaving || !workItem.candidateSha || !onUpdateCommitMessage) return;
@@ -1026,6 +1034,7 @@ export function TaskPanel({
                     cardSuperseding={cardSuperseding}
                     openTaskId={workItem.id}
                     boardScene={boardScene}
+                    mergeBlockedByCommitEdit={mergeBlockedByCommitEdit}
                     callbacks={cardCallbacks}
                   />
                 ))}
@@ -1419,10 +1428,11 @@ export function TaskPanel({
                 </div>
 
                 {showCommitEditor && commitDraft ? (
-                  <div className="m8-commit-editor" data-commit-editor="true">
+                  <div ref={commitEditorRef} className="m8-commit-editor" data-commit-editor="true">
                     <label className="m8-commit-field">
                       <span className="m8-commit-field-label">{STRINGS.task.commit.subjectLabel}</span>
                       <input
+                        ref={commitSubjectRef}
                         type="text"
                         className="m8-commit-subject-input"
                         data-commit-input="subject"
@@ -1755,9 +1765,7 @@ export function TaskPanel({
               {actions.canLand && actions.landCandidateSha && (
                 <>
                   {mergeBlockedByCommitEdit && (
-                    <p className="m8-commit-merge-blocked" role="status" data-merge-blocked="unsaved-commit-message">
-                      {STRINGS.task.commit.unsavedBlocksMerge}
-                    </p>
+                    <UnsavedCommitEditNotice onOpenEdit={focusCommitEditor} />
                   )}
                   <div className="m8-land-actions">
                     <button
