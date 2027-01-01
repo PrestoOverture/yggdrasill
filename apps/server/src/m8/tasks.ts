@@ -728,8 +728,9 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         const latest = current();
         const hasQueued = queuedMessages(id, taskId).length > 0;
         const { reworkFrom } = latest;
-        // A committed conflict repair brought the target into the checkout.
-        const replaying = evidence.baseSha === latest.item.baseSha ? latest.replaying : undefined;
+        // A repair can finish a move to the pinned candidate. With no pin the destination is
+        // the branch, even if the repair just committed a former prerequisite as the new base.
+        const replaying = evidence.baseSha === latest.item.buildsOn?.candidateSha ? undefined : latest.replaying;
         if (!hasQueued && !replaying && reworkFrom?.tipSha === evidence.tipSha && !changedBelow(latest.item)) {
           scheduleReady(tx, update({
             ...latest, workerFinished: true, pendingFinish: undefined, conflictRepair: undefined,

@@ -821,6 +821,14 @@ const connection = new AgentApp()
         return { stopReason: "end_turn" };
       }
       if (prompt.text.startsWith("Merge conflicts with the work of Task #")) {
+        if (process.env.FAKE_HOLD_REPAIR) {
+          // Keep the lower Task's version here and move our edit to its own file.
+          await writeFile("tracked.txt", "lower\n");
+          await writeFile("two.txt", "upper\n");
+          await message("Holding the resolved merge");
+          while (!(await Bun.file(`${process.env.FAKE_M8_CHECKOUT}.release`).exists())) await Bun.sleep(10);
+          return { stopReason: "end_turn" };
+        }
         // Resolves a conflict with the Task below in one turn by keeping both sides.
         for (const [, file] of prompt.text.matchAll(/^"([a-z]+\.txt)"$/gm)) {
           const both = await readFile(file, "utf8");

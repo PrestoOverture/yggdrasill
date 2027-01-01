@@ -109,8 +109,8 @@ export type TaskRecord = {
   // The next worker turn resolves this merge in the worker's checkout. Kept until its result is committed.
   conflictRepair?: ConflictRepair;
   /**
-   * The recorded base is not in the target. Every integration transplants baseSha..tipSha with that base named,
-   * until the worker checkout moves or a conflict repair commits the target. A failure in between keeps it.
+   * Transplant baseSha..tipSha onto buildsOn, or onto the branch without a pin. Kept until
+   * the worker checkout moves or a conflict repair commits the pinned candidate.
    */
   replaying?: true;
   /** A restart cut the worker's turn short. Its checkout stays where it is until another turn finishes the work. */

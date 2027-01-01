@@ -3140,6 +3140,36 @@ sandboxTest("a conflict with the changed Task below takes one repair turn, and l
   } finally { await h.close(); }
 }, 60_000);
 
+for (const restart of [false, true]) sandboxTest(`a move during conflict repair leaves discarded work behind (restart: ${restart})`, async () => {
+  const h = await harness({ workerEnv: { FAKE_HOLD_REPAIR: "1" } });
+  try {
+    const head = await h.configureChecks("true");
+    await h.select();
+    await h.create({ title: "Lower", brief: "file:discarded.txt" });
+    const lower = await h.ready(1);
+    await h.create({ title: "Upper", brief: "edit:tracked.txt:upper", dependsOn: [lower.id] });
+    const upper = await h.ready(2);
+    await h.api("POST", `${h.taskPath(lower)}/message`, 202, { text: "edit:tracked.txt:lower" });
+    await until("an open repair", () => h.store.replayEvents(0, upper.sessionId!).some(({ event }) =>
+      event.kind === "agent_message" && event.text.includes("Holding the resolved merge")) || undefined);
+    await h.api("POST", `${h.taskPath(lower)}/discard`, 200);
+    const move = await h.callResults({ name: "move_task_to_branch", args: { workItemId: upper.id } });
+    expect(move.outputs[0].isError).toBeFalsy();
+    if (restart) {
+      await h.restart();
+      await h.select();
+      await h.item(2, item => item.state === "interrupted");
+      await h.api("POST", `${h.taskPath(upper)}/message`, 202, { text: "edit:two.txt:upper" });
+    } else await writeFile(h.root + ".release", "");
+    const moved = await h.ready(2, item => item.candidateSha !== upper.candidateSha);
+    await h.land(moved);
+    await h.item(2, item => item.state === "landed");
+    expect(await gitLine(h.root, "diff", "--name-only", head, "HEAD")).toBe("two.txt");
+    expect(await gitLine(h.root, "show", "HEAD:two.txt")).toBe("upper");
+    expect(moved).toMatchObject({ baseSha: head, targetSha: head, checks: { outcome: "passed" }, reviewVerdict: { outcome: "approved" } });
+  } finally { await h.close(); }
+}, 60_000);
+
 sandboxTest("a discarded lowest Task leaves the work above waiting, wakes once, and moves to the branch on request", async () => {
   const h = await harness();
   try {
