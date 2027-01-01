@@ -1,7 +1,5 @@
 import type {
   BoardScene,
-  Profile,
-  PublicProfile,
   SessionStatus,
 } from "@ygg/protocol";
 import {
@@ -10,7 +8,6 @@ import {
   stepOutBoardNav,
   type BoardSceneNavState,
 } from "./board-scene.js";
-import type { AgentCatalogEntry, ProfileChoice } from "./catalog.js";
 
 export * from "./board-scene.js";
 export * from "./board-tree-list.js";
@@ -139,34 +136,20 @@ export function parseBoardWsMessage(raw: unknown): BoardWsMessage | null {
   };
 }
 
-export function parseDraftBoardResponse(raw: unknown): { sessionId: string } | null {
+export function parseDraftBoardResponse(raw: unknown): {
+  sessionId: string;
+  profileId?: string;
+  agentId?: string;
+  model?: string;
+} | null {
   if (!isRecord(raw)) return null;
   if (typeof raw.sessionId !== "string" || raw.sessionId.trim().length === 0) return null;
-  return { sessionId: raw.sessionId };
-}
-
-/**
- * Returns ONLY profiles whose backing agent is confirmed available in the registry.
- * Unavailable or unregistered agents are excluded from board drafting.
- */
-export function deriveDraftEligibleProfiles(
-  profiles: readonly (Profile | PublicProfile)[],
-  agents: readonly AgentCatalogEntry[],
-): readonly ProfileChoice[] {
-  if (agents.length === 0 || profiles.length === 0) return [];
-  const agentById = new Map(agents.map(agent => [agent.id, agent]));
-
-  const eligible: ProfileChoice[] = [];
-  for (const profile of profiles) {
-    const agent = agentById.get(profile.agentId);
-    if (!agent || !agent.available) continue;
-    eligible.push({
-      profile,
-      agentName: agent.name,
-      available: true,
-    });
-  }
-  return eligible;
+  return {
+    sessionId: raw.sessionId,
+    ...(typeof raw.profileId === "string" && raw.profileId.trim() ? { profileId: raw.profileId } : {}),
+    ...(typeof raw.agentId === "string" && raw.agentId.trim() ? { agentId: raw.agentId } : {}),
+    ...(typeof raw.model === "string" && raw.model.trim() ? { model: raw.model } : {}),
+  };
 }
 
 export type DraftSessionLike = {

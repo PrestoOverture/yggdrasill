@@ -75,7 +75,6 @@ function makeContext(scene: BoardScene, overrides: Partial<BoardIntentContext> =
     setLens: unexpected,
     setView: unexpected,
     confirmGraphRearrange: unexpected,
-    openDraftDialog: unexpected,
     onDraftStarted: unexpected,
     openMoveDialog: unexpected,
     onAskAgent: unexpected,

@@ -1,13 +1,24 @@
+import type { ProjectGitRequired } from "@ygg/protocol";
 import { ApiClientError, type PickDirectoryResult } from "../api/client.js";
-import { getStrings, type StringsCatalog } from "../i18n/strings.js";
+import { getStrings, getUiLocale, type StringsCatalog, type UiLocale } from "../i18n/strings.js";
 
 export type AddProjectPhase = "idle" | "picking" | "adding";
+
+export type AddProjectOptions = {
+  initializeGit?: boolean;
+};
+
+export type PendingGitInitOffer = {
+  path: string;
+  code: ProjectGitRequired["code"];
+};
 
 export type AddProjectFlowState = {
   phase: AddProjectPhase;
   pickerSupported: boolean;
   fallbackDialogOpen: boolean;
   error: string | null;
+  pendingGitInit?: PendingGitInitOffer;
 };
 
 export function createInitialAddProjectFlowState(): AddProjectFlowState {
@@ -31,10 +42,97 @@ export function getAddProjectBusyLabel(
     case "picking":
       return strings.addProject.choosingFolder;
     case "adding":
-      return strings.addProject.adding;
+      return state.pendingGitInit ? strings.addProject.gitInitCreating : strings.addProject.adding;
     case "idle":
       return null;
   }
+}
+
+export function localizeAddProjectServerMessage(
+  message: string,
+  locale: UiLocale = getUiLocale(),
+): string {
+  const trimmed = message.trim();
+  if (!trimmed) return trimmed;
+  if (locale === "en") return trimmed;
+  const s = getStrings(locale).serverMessages;
+  switch (trimmed) {
+    case "Choose an absolute folder path.":
+      return s.chooseAbsolutePath;
+    case "Choose an existing folder.":
+      return s.chooseExistingFolder;
+    case "Choose a folder other than your home folder or its parents.":
+      return s.homeFolderNotAllowed;
+    case "This folder is inside a Git repository. Choose the repository root.":
+      return s.insideGitRepository;
+    case "Choose a Git checkout root.":
+      return s.chooseGitCheckoutRoot;
+    case "This folder has no Git repository.":
+      return s.notGitRepository;
+    case "Cannot initialize a linked .git directory.":
+      return s.linkedGitNotAllowed;
+    case "Choose a Git checkout on a branch.":
+      return s.chooseGitBranch;
+    case "This branch has no commits.":
+      return s.noCommits;
+    case "Cannot open this Git repository. Check the folder and its permissions.":
+      return s.cannotOpenRepository;
+    case "Folder picker is unavailable on this platform":
+      return s.pickerUnavailable;
+    case "Folder picker is already open":
+      return s.pickerAlreadyOpen;
+    case "Could not pick a folder":
+      return s.pickerFailed;
+    default:
+      return trimmed;
+  }
+}
+
+export function extractGitInitOffer(
+  err: unknown,
+  path: string,
+): PendingGitInitOffer | null {
+  if (
+    err instanceof ApiClientError &&
+    err.status === 400 &&
+    (err.code === "not_git_repository" || err.code === "no_commits")
+  ) {
+    return { path, code: err.code };
+  }
+  return null;
+}
+
+export type GitInitOfferCopy = {
+  title: string;
+  body: string;
+  filesNote: string;
+  confirmLabel: string;
+  declineLabel: string;
+  busyLabel: string;
+};
+
+export function getGitInitOfferCopy(
+  code: ProjectGitRequired["code"],
+  strings: StringsCatalog = getStrings(),
+): GitInitOfferCopy {
+  if (code === "no_commits") {
+    return {
+      title: strings.addProject.gitInitFirstCommitTitle,
+      body: strings.addProject.gitInitNoCommits,
+      filesNote: strings.addProject.gitInitStagedSafe,
+      confirmLabel: strings.addProject.gitInitCreateCommit,
+      declineLabel: strings.addProject.gitInitDecline,
+      busyLabel: strings.addProject.gitInitCreating,
+    };
+  }
+  return {
+    title: strings.addProject.gitInitTitle,
+    body: strings.addProject.gitInitMissingRepo,
+    filesNote: strings.addProject.gitInitFilesSafe,
+    confirmLabel: strings.addProject.gitInitCreateRepo,
+    declineLabel: strings.addProject.gitInitDecline,
+    busyLabel: strings.addProject.gitInitCreating,
+  };
 }
 
 export function normalizePickDirectoryError(err: unknown): PickDirectoryResult {
@@ -56,9 +154,10 @@ export function normalizePickDirectoryError(err: unknown): PickDirectoryResult {
 export function formatAddProjectError(
   err: unknown,
   strings: StringsCatalog = getStrings(),
+  locale: UiLocale = getUiLocale(),
 ): string {
   if (err instanceof Error && err.message.trim().length > 0) {
-    return err.message.trim();
+    return localizeAddProjectServerMessage(err.message, locale);
   }
   return strings.addProject.addFailedFallback;
 }
@@ -67,6 +166,7 @@ export function applyPickDirectoryOutcome(
   state: AddProjectFlowState,
   result: PickDirectoryResult,
   strings: StringsCatalog = getStrings(),
+  locale: UiLocale = getUiLocale(),
 ): AddProjectFlowState {
   switch (result.status) {
     case "picked":
@@ -98,7 +198,7 @@ export function applyPickDirectoryOutcome(
     case "error": {
       const message =
         result.message && result.message.trim().length > 0
-          ? result.message.trim()
+          ? localizeAddProjectServerMessage(result.message, locale)
           : strings.addProject.chooserFailedFallback;
       return {
         ...state,
@@ -110,20 +210,29 @@ export function applyPickDirectoryOutcome(
 }
 
 export type AddProjectFlowControllerOptions = {
-  onAdd: (path: string) => Promise<void>;
+  onAdd: (path: string, options?: AddProjectOptions) => Promise<void>;
   onPickDirectory: () => Promise<PickDirectoryResult>;
   onStateChange: (state: AddProjectFlowState) => void;
   getStrings?: () => StringsCatalog;
+  getLocale?: () => UiLocale;
   initialState?: AddProjectFlowState;
 };
 
 export type AddProjectFlowController = {
   getState: () => AddProjectFlowState;
   startAddProject: () => Promise<void>;
+  acceptGitInit: () => Promise<void>;
+  declineGitInit: () => void;
   dismissError: () => void;
   closeFallbackDialog: () => void;
   dispose: () => void;
 };
+
+function clearPendingGitInit(state: AddProjectFlowState): AddProjectFlowState {
+  if (!("pendingGitInit" in state)) return state;
+  const { pendingGitInit: _omitted, ...rest } = state;
+  return rest;
+}
 
 export function createAddProjectFlowController(
   options: AddProjectFlowControllerOptions,
@@ -133,6 +242,7 @@ export function createAddProjectFlowController(
     ? { ...options.initialState }
     : createInitialAddProjectFlowState();
   const resolveStrings = options.getStrings ?? getStrings;
+  const resolveLocale = options.getLocale ?? getUiLocale;
 
   const updateState = (next: AddProjectFlowState) => {
     state = next;
@@ -142,11 +252,13 @@ export function createAddProjectFlowController(
   };
 
   const startAddProject = async (): Promise<void> => {
-    if (!active || state.phase !== "idle" || state.fallbackDialogOpen) return;
+    if (!active || state.phase !== "idle" || state.fallbackDialogOpen || state.pendingGitInit) {
+      return;
+    }
 
     if (!state.pickerSupported) {
       updateState({
-        ...state,
+        ...clearPendingGitInit(state),
         fallbackDialogOpen: true,
         error: null,
       });
@@ -154,7 +266,7 @@ export function createAddProjectFlowController(
     }
 
     updateState({
-      ...state,
+      ...clearPendingGitInit(state),
       phase: "picking",
       error: null,
     });
@@ -168,7 +280,7 @@ export function createAddProjectFlowController(
 
     if (!active) return;
 
-    const afterPick = applyPickDirectoryOutcome(state, result, resolveStrings());
+    const afterPick = applyPickDirectoryOutcome(state, result, resolveStrings(), resolveLocale());
     updateState(afterPick);
 
     if (result.status !== "picked") return;
@@ -177,18 +289,63 @@ export function createAddProjectFlowController(
       await options.onAdd(result.path);
       if (!active) return;
       updateState({
-        ...state,
+        ...clearPendingGitInit(state),
+        phase: "idle",
+        error: null,
+      });
+    } catch (err) {
+      if (!active) return;
+      const offer = extractGitInitOffer(err, result.path);
+      if (offer) {
+        updateState({
+          ...state,
+          phase: "idle",
+          error: null,
+          pendingGitInit: offer,
+        });
+        return;
+      }
+      updateState({
+        ...clearPendingGitInit(state),
+        phase: "idle",
+        error: formatAddProjectError(err, resolveStrings(), resolveLocale()),
+      });
+    }
+  };
+
+  const acceptGitInit = async (): Promise<void> => {
+    if (!active || !state.pendingGitInit || state.phase !== "idle") return;
+    const offer = state.pendingGitInit;
+    updateState({
+      ...state,
+      phase: "adding",
+      error: null,
+    });
+
+    try {
+      await options.onAdd(offer.path, { initializeGit: true });
+      if (!active) return;
+      updateState({
+        ...clearPendingGitInit(state),
         phase: "idle",
         error: null,
       });
     } catch (err) {
       if (!active) return;
       updateState({
-        ...state,
+        ...clearPendingGitInit(state),
         phase: "idle",
-        error: formatAddProjectError(err, resolveStrings()),
+        error: formatAddProjectError(err, resolveStrings(), resolveLocale()),
       });
     }
+  };
+
+  const declineGitInit = () => {
+    if (!active || !state.pendingGitInit || state.phase !== "idle") return;
+    updateState({
+      ...clearPendingGitInit(state),
+      error: null,
+    });
   };
 
   const dismissError = () => {
@@ -214,6 +371,8 @@ export function createAddProjectFlowController(
   return {
     getState: () => state,
     startAddProject,
+    acceptGitInit,
+    declineGitInit,
     dismissError,
     closeFallbackDialog,
     dispose,
@@ -224,6 +383,7 @@ export type FallbackAddProjectDialogState = {
   path: string;
   submitting: boolean;
   error: string | null;
+  offer: PendingGitInitOffer | null;
 };
 
 export function createInitialFallbackAddProjectDialogState(): FallbackAddProjectDialogState {
@@ -231,14 +391,16 @@ export function createInitialFallbackAddProjectDialogState(): FallbackAddProject
     path: "",
     submitting: false,
     error: null,
+    offer: null,
   };
 }
 
 export type FallbackAddProjectDialogControllerOptions = {
-  onAdd: (path: string) => Promise<void>;
+  onAdd: (path: string, options?: AddProjectOptions) => Promise<void>;
   onClose: () => void;
   onStateChange: (state: FallbackAddProjectDialogState) => void;
   getStrings?: () => StringsCatalog;
+  getLocale?: () => UiLocale;
   initialState?: FallbackAddProjectDialogState;
 };
 
@@ -246,6 +408,8 @@ export type FallbackAddProjectDialogController = {
   getState: () => FallbackAddProjectDialogState;
   setPath: (path: string) => void;
   submit: () => Promise<void>;
+  acceptOffer: () => Promise<void>;
+  declineOffer: () => void;
   close: () => void;
   dispose: () => void;
 };
@@ -258,6 +422,7 @@ export function createFallbackAddProjectDialogController(
     ? { ...options.initialState }
     : createInitialFallbackAddProjectDialogState();
   const resolveStrings = options.getStrings ?? getStrings;
+  const resolveLocale = options.getLocale ?? getUiLocale;
 
   const updateState = (next: FallbackAddProjectDialogState) => {
     state = next;
@@ -267,14 +432,19 @@ export function createFallbackAddProjectDialogController(
   };
 
   const setPath = (path: string) => {
-    if (!active) return;
-    updateState({ ...state, path });
+    if (!active || state.submitting) return;
+    const clearOffer = state.offer !== null && path.trim() !== state.offer.path;
+    updateState({
+      ...state,
+      path,
+      ...(clearOffer ? { offer: null, error: null } : {}),
+    });
   };
 
   const submit = async (): Promise<void> => {
     const trimmed = state.path.trim();
     if (!active || !trimmed || state.submitting) return;
-    updateState({ ...state, submitting: true, error: null });
+    updateState({ ...state, submitting: true, error: null, offer: null });
 
     try {
       await options.onAdd(trimmed);
@@ -283,16 +453,54 @@ export function createFallbackAddProjectDialogController(
       options.onClose();
     } catch (err) {
       if (!active) return;
+      const offer = extractGitInitOffer(err, trimmed);
+      if (offer) {
+        updateState({
+          ...state,
+          submitting: false,
+          error: null,
+          offer,
+        });
+        return;
+      }
       updateState({
         ...state,
         submitting: false,
-        error: formatAddProjectError(err, resolveStrings()),
+        offer: null,
+        error: formatAddProjectError(err, resolveStrings(), resolveLocale()),
       });
     }
   };
 
+  const acceptOffer = async (): Promise<void> => {
+    if (!active || !state.offer || state.submitting) return;
+    const offer = state.offer;
+    updateState({ ...state, submitting: true, error: null });
+
+    try {
+      await options.onAdd(offer.path, { initializeGit: true });
+      if (!active) return;
+      active = false;
+      options.onClose();
+    } catch (err) {
+      if (!active) return;
+      updateState({
+        ...state,
+        submitting: false,
+        offer: null,
+        error: formatAddProjectError(err, resolveStrings(), resolveLocale()),
+      });
+    }
+  };
+
+  const declineOffer = () => {
+    if (!active || state.submitting) return;
+    active = false;
+    options.onClose();
+  };
+
   const close = () => {
-    if (!active) return;
+    if (!active || state.submitting) return;
     active = false;
     options.onClose();
   };
@@ -305,6 +513,8 @@ export function createFallbackAddProjectDialogController(
     getState: () => state,
     setPath,
     submit,
+    acceptOffer,
+    declineOffer,
     close,
     dispose,
   };

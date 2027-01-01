@@ -51,9 +51,16 @@ export function describeCoordinatorInactiveState(
  * Resolve localized guidance for an AgentQuotaError from its structured code,
  * falling back to the legacy server hint when code is absent.
  */
-export function formatQuotaHint(quota: Pick<AgentQuotaError, "hint" | "code">): string {
-  if (quota.code === "choose_another_model") {
-    return STRINGS.coordinator.quotaHints.choose_another_model;
+export function formatQuotaHint(
+  quota: Pick<AgentQuotaError, "hint" | "code">,
+  locale: UiLocale = getUiLocale(),
+): string {
+  const s = getStrings(locale);
+  if (
+    quota.code === "choose_another_model" ||
+    quota.hint === "Choose another model in the profile"
+  ) {
+    return s.coordinator.quotaHints.choose_another_model;
   }
   return quota.hint;
 }
