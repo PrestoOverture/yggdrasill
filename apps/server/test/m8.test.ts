@@ -4598,7 +4598,11 @@ test("commit_board refuses overlap with paths, then publishes one commit and pre
     expect(await readFile(file, "utf8")).toBe("do not overwrite");
     expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(h.head);
     await writeFile(file, before);
+    await gitLine(h.root, "config", "user.name", "Repository Person");
+    await gitLine(h.root, "config", "user.email", "local@example.test");
     expect(await publish(200)).toMatchObject({ state: "in_sync", branchHasBoard: true, refRev: 3 });
+    expect(await gitLine(h.root, "show", "-s", "--format=%an <%ae> %cn <%ce>", "HEAD"))
+      .toBe("Repository Person <local@example.test> Repository Person <local@example.test>");
     expect(await gitLine(h.root, "show", "-s", "--format=%B", "HEAD")).not.toContain("Ygg-");
     expect(await gitLine(h.root, "rev-parse", "HEAD^")).toBe(h.head);
     expect(await gitLine(h.root, "diff", "--name-only", h.head, "HEAD")).toBe(checkoutBoard);

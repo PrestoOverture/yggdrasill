@@ -22,6 +22,17 @@ The Board SHALL report whether the branch has a Board file. If it does, it repor
 - **WHEN** a project's branch never had a Board file
 - **THEN** the scene reports a local Board and no divergence
 
+### Requirement: Explicit publication
+A person SHALL be able to publish pending edits in one Board-only commit under their own Git identity for the repository. The server SHALL refuse an unsafe checkout update and identify overlapping local changes. Unrelated staged changes stay staged.
+
+#### Scenario: Unpublished work overlaps
+- **WHEN** the person has uncommitted edits to the tracked Board
+- **THEN** publication reports the blocking path and leaves the local Board pending
+
+#### Scenario: Author of the publication
+- **WHEN** the repository has a Git user name and email and the person shares the Board
+- **THEN** the commit names that person as author and committer
+
 ## REMOVED Requirements
 
 ### Requirement: Publication through Merge

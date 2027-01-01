@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { boardFile, boardPath, isMissing } from "./files.js";
 import { BoardError, repositoryEnv, gitLine, withGitProcess } from "./git.js";
 import { boardPosition, boardRef, checkoutBranch, optionalTip } from "./ref.js";
+import { commitIdentity } from "../m8/candidate-record.js";
 
 const progressMarkers = ["rebase-merge", "rebase-apply", "MERGE_HEAD"];
 
@@ -34,12 +35,13 @@ async function checkBranch(root: string): Promise<string> {
   return branch;
 }
 
-async function plumbing(root: string, args: string[], stdin?: string, index?: string, authorize?: () => void) {
+async function plumbing(root: string, args: string[], stdin?: string, index?: string, authorize?: () => void,
+  identity?: Record<string, string>) {
   return withGitProcess(async () => {
     authorize?.();
     const child = Bun.spawn(["git", "-C", root, "-c", "core.hooksPath=/dev/null",
       "-c", "user.name=Yggdrasill", "-c", "user.email=ygg@localhost", ...args], {
-      env: { ...repositoryEnv(), ...(index && { GIT_INDEX_FILE: index }) },
+      env: { ...repositoryEnv(), ...(index && { GIT_INDEX_FILE: index }), ...identity },
       stdin: stdin === undefined ? "ignore" : new Blob([stdin]), stdout: "pipe", stderr: "ignore",
     });
     const result = await new Response(child.stdout).text();
@@ -98,6 +100,10 @@ export async function saveBoard(write: Write, edit: { source: string; summary: s
 }
 
 export async function publicationCommit({ root, head, position }: Write) {
-  const tree = await withBoard(root, head, position.refBlob);
-  return plumbing(root, ["commit-tree", tree, "-p", head, "-m", "Publish Board edits"]);
+  const [tree, { author, committer }] = await Promise.all([withBoard(root, head, position.refBlob), commitIdentity(root)]);
+  // This commit is public, so it carries the person's identity like a Merge does.
+  return plumbing(root, ["commit-tree", tree, "-p", head, "-m", "Publish Board edits"], undefined, undefined, undefined, {
+    GIT_AUTHOR_NAME: author.name, GIT_AUTHOR_EMAIL: author.email,
+    GIT_COMMITTER_NAME: committer.name, GIT_COMMITTER_EMAIL: committer.email,
+  });
 }
