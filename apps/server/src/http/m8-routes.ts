@@ -3,7 +3,7 @@ import {
   messageWorkItemRequestSchema, reassignWorkItemRequestSchema, rebaseWorkItemRequestSchema,
   resolveApprovalCardRequestSchema, selectCoordinatorRequestSchema, sendConversationMessageRequestSchema,
   runWorkItemHostCheckRequestSchema, stopCoordinatorTurnRequestSchema, taskOutcomesResponseSchema,
-  updateProjectSettingsRequestSchema, type Project,
+  updateProjectSettingsRequestSchema, updateWorkItemCommitMessageRequestSchema, type Project,
 } from "@ygg/protocol";
 import type { M8Engine } from "../m8/index.js";
 import { WorktreeError } from "../orchestration/worktrees.js";
@@ -67,6 +67,11 @@ export function m8Routes(engine: M8Engine) {
       engine.tasks.check(project.id, taskId);
       const { candidateSha } = await readRequestBody(req, rebaseWorkItemRequestSchema);
       return Response.json(engine.tasks.rebaseRetest(project, taskId, candidateSha), { status: 202 });
+    }),
+    route("POST", "/tasks/:taskId/commit-message", async (req, project, taskId) => {
+      engine.tasks.check(project.id, taskId);
+      const request = await readRequestBody(req, updateWorkItemCommitMessageRequestSchema);
+      return Response.json(engine.tasks.updateCommitMessage(project, taskId, request), { status: 202 });
     }),
     route("POST", "/tasks/:taskId/land", async (req, project, taskId) => {
       engine.tasks.check(project.id, taskId);

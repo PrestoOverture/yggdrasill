@@ -39,11 +39,8 @@ export async function boardBlob(root: string, commit: string) {
   return blob;
 }
 
-export const snapshotTrailer = (sha: string) => `Ygg-Board-Snapshot: ${sha}`;
-
-// The last change to the tracked file is the base. A publish or Merge names the
-// exact ref commit it included, so no second ref update or recovery journal is
-// needed when the branch advances while more edits are arriving.
+// Older publications and merges named their exact snapshot in a trailer.
+// Explicit publication now verifies the local ref in the branch transaction.
 export async function boardPosition(root: string, head: string, sha: string) {
   const [change, branchBlob, refBlob, metadata] = await Promise.all([
     head ? gitLine(root, "log", "--first-parent", "-1", "--format=%H%x00%(trailers:key=Ygg-Board-Snapshot,valueonly,unfold)",
@@ -57,6 +54,8 @@ export async function boardPosition(root: string, head: string, sha: string) {
   if (!match) throw new BoardError(409, "Cannot identify the local Board's base");
   const previous = match[1] === "none" ? "" : match[1];
   const pending = Number(match[2]);
+  // A deletion ends sharing. Keep the local ref and offer explicit publication again.
+  if (!branchBlob) return { state: "pending" as const, base, pending: Math.max(1, pending), branchBlob, refBlob };
   if (base === previous) return { state: "pending" as const, base, pending, branchBlob, refBlob };
   const snapshot = published?.trim();
   if (snapshot && isCommitId(snapshot) && pending > 1) {
@@ -72,9 +71,9 @@ export async function boardPosition(root: string, head: string, sha: string) {
 export async function boardSync(root: string, head: string, refRev: number,
   ref?: Awaited<ReturnType<typeof currentBoardRef>>): Promise<BoardSync> {
   const { branch, sha } = ref ?? await currentBoardRef(root);
-  if (!sha) return { state: "in_sync", branch };
+  if (!sha) return { state: "in_sync", branch, branchHasBoard: !!await boardBlob(root, head) };
   const { state, pending, branchBlob } = await boardPosition(root, head, sha);
-  const sync = { state, branch, refSha: sha, refRev };
+  const sync = { state, branch, branchHasBoard: !!branchBlob, refSha: sha, refRev };
   if (state === "in_sync") return sync;
   if (state === "pending") return { ...sync, pendingRevs: pending };
   const raw = branchBlob && await gitLine(root, "cat-file", "blob", branchBlob);

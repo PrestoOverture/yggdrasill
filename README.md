@@ -50,7 +50,9 @@ Switch between Conversation and Board at the top right. Both show the same proje
 | Best for | Asking, following up, answering questions | Understanding what agents did and are doing |
 | What you can do | Send messages, `#n` to a Task, approve and Merge from cards | Instruct right from a feature card; open a Task to approve, reply or Merge |
 
-An agent drafts the Board from your code and tests, and the coordinator keeps it up to date. Test results and Git changes set the colours. Edits stay local to your branch until you merge a Task or choose **Commit to branch**. Merge includes the Board snapshot used for that Task’s checks. Later edits stay pending. Other clones see only the last published `.yggdrasill/board.json`.
+An agent drafts the Board from your code and tests, and the coordinator keeps it up to date. Test results and Git changes set the colours. The Board stays on your machine until you share it from its menu, which commits `.yggdrasill/board.json` to your branch for other clones to see.
+
+A Merge adds one ordinary commit per Task to your branch: your Git name, a message the worker wrote in your repository’s style, and only the Task’s changes. You can edit the message before you merge.
 
 ![Board mode with a Task open: approve, reply and Merge without leaving the map](docs/images/board-with-task.en.png)
 

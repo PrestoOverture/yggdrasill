@@ -110,7 +110,33 @@ export const workItemHostCheckSchema = workItemCheckSchema.and(z.object({
   boundary: z.literal("host"), detail: z.string().optional(),
 }));
 
+export const MAX_COMMIT_SUBJECT_LENGTH = 120;
+export const MAX_COMMIT_BODY_LENGTH = 4000;
+
+const safeCommitText = (value: string) => !/[\p{Cc}\p{Cs}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(value);
+const publicCommitText = (value: string) => !/\bYgg-(?:Task|Integration|Board-Snapshot)\b|\bTask #\d+\b/i.test(value);
+
+export const workItemCommitMessageSchema = z.strictObject({
+  subject: z.string().max(MAX_COMMIT_SUBJECT_LENGTH).refine(safeCommitText, "Use one line without control characters")
+    .refine(publicCommitText, "Remove internal Task identifiers").trim().min(1, "Enter a subject"),
+  body: z.string().max(MAX_COMMIT_BODY_LENGTH)
+    .refine(value => safeCommitText(value.replaceAll("\n", "")), "Remove control characters")
+    .refine(publicCommitText, "Remove internal Task identifiers").trim().optional(),
+});
+export type WorkItemCommitMessage = z.infer<typeof workItemCommitMessageSchema>;
+
+export const commitIdentitySchema = z.object({ name: z.string(), email: z.string() });
+export const workItemCommitSchema = workItemCommitMessageSchema.extend({
+  author: commitIdentitySchema,
+  committer: commitIdentitySchema,
+  identityFallback: z.boolean(),
+  signingRequested: z.boolean(),
+});
+export type WorkItemCommit = z.infer<typeof workItemCommitSchema>;
+
 const candidateFields = {
+  /** One commit on the tested target. Absent for candidates checked before single-parent integration. */
+  commit: workItemCommitSchema.optional(),
   baseSha: gitShaSchema,
   tipSha: gitShaSchema,
   targetSha: gitShaSchema,
@@ -221,6 +247,7 @@ const workItemFields = z.object({
   baseSha: gitShaSchema.optional(),
   tipSha: gitShaSchema.optional(),
   targetSha: gitShaSchema.optional(),
+  commit: candidateFields.commit,
   boardRefSha: candidateFields.boardRefSha,
   boardRev: candidateFields.boardRev,
   frozenBindingRev: candidateFields.frozenBindingRev,

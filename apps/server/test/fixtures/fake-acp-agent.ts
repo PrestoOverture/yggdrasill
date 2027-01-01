@@ -520,6 +520,18 @@ const connection = new AgentApp()
         throw new RequestError(-32000, "Fixture worker failure");
       }
       const brief = /^Task #[0-9]+: [^\n]+\n\n(.*?)\n\nWork only/s.exec(prompt.text)?.[1];
+      if (brief === "commit fixture" || prompt.text === "#1 同时更新测试") {
+        const later = !brief;
+        await writeFile(later ? "delay.test.ts" : "delay.ts", "// change\n");
+        await withMcp(async mcp => {
+          const set = (subject: string, body?: string) => mcp.callTool({ name: "set_commit_message", arguments: { subject, body } });
+          if (!(await set("bad\nsubject")).isError) throw new Error("Accepted a multiline subject");
+          const result = await set(later ? "fix: handle delays and test them" : "fix: handle delays",
+            `Keep the existing default.\n${process.env.FIXTURE_TOKEN}`);
+          if (result.isError) throw new Error("Could not set the message");
+        });
+        return { stopReason: "end_turn" };
+      }
       if (brief === "hold") {
         await message("Holding the worker turn");
         await hold();
