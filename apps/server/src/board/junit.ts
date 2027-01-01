@@ -72,6 +72,7 @@ export function parseJUnitReport(xml: string, root: string, options: ParseJUnitO
   }
 
   function resolveFile(rawFile: string): string | undefined {
+    if (options.packageReport && !options.testCwd) return;
     const candidate = reportFile(root, rawFile, cwd);
     if (!candidate) return undefined;
     if (existsInRepo(candidate)) return candidate;
@@ -277,7 +278,7 @@ export async function validateReport(read: () => Promise<string | Reports | unde
         const { unlocated, counts, cases } = parseJUnitReport(xml, root, { testCwd, packageReport, sampleFiles });
         for (const status of ["passed", "failed", "skipped"] as const) report.counts[status] += counts[status];
         for (const result of cases) report.cases.push(result);
-        await locateNodeCases(root, testCwd, unlocated);
+        if (!packageReport || testCwd) await locateNodeCases(root, testCwd, unlocated, packageReport);
       } catch {
         broken = true;
       }

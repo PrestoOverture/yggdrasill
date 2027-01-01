@@ -46,7 +46,7 @@ export async function readReports(root: string, testCwd: string | undefined, dir
   const seen = new Set<string>();
   let found = 0;
 
-  async function readFile(path: string, source: "single" | "entry", own?: string) {
+  async function readFile(path: string, source: "single" | "entry", scope: Omit<Report, "xml">) {
     // Inspect the opened file and avoid blocking on a FIFO. One inode may have several names.
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(error => {
       if (source !== "single" || !isMissing(error)) throw error;
@@ -65,14 +65,14 @@ export async function readReports(root: string, testCwd: string | undefined, dir
       const xml = await file.readFile("utf8");
       seen.add(id);
       if (source === "entry") found++;
-      reports.push({ xml, testCwd: own || testCwd, packageReport: !!own });
+      reports.push({ xml, ...scope });
     } finally {
       await file.close();
     }
   }
 
   try {
-    await readFile(await single(), "single");
+    await readFile(await single(), "single", { testCwd });
   } catch {
     omissions.add("single");
   }
@@ -80,7 +80,8 @@ export async function readReports(root: string, testCwd: string | undefined, dir
   async function read(folder: string, depth: number) {
     const entries = await readdir(folder, { withFileTypes: true });
     const named = relative(directory.path, folder);
-    const own = named && await boardDir(root, named).then(() => named, () => undefined);
+    // A missing or unsafe package still owns its report. Keep the cases without searching elsewhere.
+    const scope = named ? { packageReport: true, testCwd: await boardDir(root, named).then(() => named, () => undefined) } : { testCwd };
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       const path = join(folder, entry.name);
       if (entry.isDirectory()) {
@@ -88,7 +89,7 @@ export async function readReports(root: string, testCwd: string | undefined, dir
         else await read(path, depth + 1).catch(() => omissions.add("entry"));
       } else if (entry.name.endsWith(".xml") && !omissions.has("count")) {
         if (!entry.isFile()) omissions.add("entry");
-        else await readFile(path, "entry", own).catch(() => omissions.add("entry"));
+        else await readFile(path, "entry", scope).catch(() => omissions.add("entry"));
       }
     }
   }

@@ -139,11 +139,15 @@ test("reports of two packages count together, each bound to its own file, and a 
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test("a backend report cannot credit a deleted test to the frontend", async () => {
+for (const [label, xml] of [
+  ["deleted test", suite("a.test.ts", "works")],
+  ["deleted package", suite("a.test.ts", "works")],
+  ["Node file result", '<testsuites><testcase classname="test" name="../frontend/a.test.ts"/></testsuites>'],
+] as const) test(`a backend report cannot credit a ${label} to the frontend`, async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "ygg-reports-")));
   try {
     await gitLine(root, "init", "--quiet", "--template=", "--initial-branch=main");
-    await mkdir(join(root, "backend"));
+    if (label !== "deleted package") await mkdir(join(root, "backend"));
     await mkdir(join(root, "frontend"));
     await writeFile(join(root, "frontend/a.test.ts"), "");
     await gitLine(root, "add", "-A");
@@ -153,10 +157,10 @@ test("a backend report cannot credit a deleted test to the frontend", async () =
       version: 1, rev: 1, features: [{ id: "f", title: "Feature", paths: [], behaviours: [], samples: [
         { id: "s", text: "works", layer: "intent", test: { file: "frontend/a.test.ts", name: "works" } },
       ] }],
-      testCommand: `mkdir "$YGG_JUNIT_DIR/backend"; echo '${suite("a.test.ts", "works")}' > "$YGG_JUNIT_DIR/backend/a.xml"`,
+      testCommand: `mkdir "$YGG_JUNIT_DIR/backend"; echo '${xml}' > "$YGG_JUNIT_DIR/backend/a.xml"`,
     });
     expect(run.results).toEqual([]);
-    expect(run.unlocatedResults).toMatchObject([{ name: "works", status: "passed" }]);
+    expect(run.unlocatedResults).toMatchObject([{ name: label === "Node file result" ? "../frontend/a.test.ts" : "works", status: "passed" }]);
     expect(run.reportProblem?.kind).toBe("unmatched");
   } finally { await rm(root, { recursive: true, force: true }); }
 });
