@@ -85,7 +85,7 @@
 
 ## 快速开始
 
-环境要求：macOS（Seatbelt 沙箱）、Bun 1.4、Git、`PATH` 中有 `npx`，并登录要用到的 agent CLI（如 `claude`、`codex`）。
+环境要求：macOS（Seatbelt 沙箱）、Bun 1.4、Git、`PATH` 中有 `npx`，并登录要用到的 agent CLI（如 `claude`、`codex`）。Docker 可选：它用来跑隐藏验收测试，也就是不靠干活的 agent、独立证明功能可用；没有 Docker，其他功能照常。
 
 ```sh
 bun install

@@ -5,6 +5,7 @@ import { addProjectRequestSchema, type ProjectGitRequired } from "@ygg/protocol"
 import { isMissing, within } from "../board/files.js";
 import { gitLine, openRepository, type Repository } from "../board/git.js";
 import { checkoutBranch, optionalTip } from "../board/ref.js";
+import { commitIdentity } from "../m8/candidate-record.js";
 import type { Store } from "../store/index.js";
 import { ApiError } from "./errors.js";
 
@@ -55,8 +56,10 @@ async function prepareRepository(root: string, consent: boolean): Promise<Reposi
 
   // Build a root commit without reading or updating the person's index.
   // Disable hooks (including reference-transaction) and require an unborn ref.
+  const { author, committer } = await commitIdentity(root);
   const git = (...args: string[]) => gitLine(root, "-c", "core.hooksPath=/dev/null",
-    "-c", "user.name=Yggdrasill", "-c", "user.email=ygg@localhost", ...args);
+    "-c", `author.name=${author.name}`, "-c", `author.email=${author.email}`,
+    "-c", `committer.name=${committer.name}`, "-c", `committer.email=${committer.email}`, ...args);
   const tree = await git("hash-object", "-w", "-t", "tree", "--no-filters", "/dev/null");
   const commit = await git("commit-tree", tree, "--no-gpg-sign", "-m", "Initial empty commit");
   await git("update-ref", "--no-deref", "refs/heads/" + branch, commit, "0".repeat(commit.length));

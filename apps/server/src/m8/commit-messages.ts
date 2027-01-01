@@ -6,7 +6,7 @@ const titleLine = ({ title }: Named) => title.replace(/\s+/g, " ").trim();
 
 export const workerSubject = (item: Named) => `${titleLine(item)} (Task #${item.number})`;
 
-export const commitGuidance = "At the end of every turn, call set_commit_message with a short subject and optional body explaining the whole change so far, including later instructions. Follow the repository's contribution guide, then the language and style of recent non-merge subjects on the target branch (git log --no-merges). Otherwise use imperative English. Omit Task numbers and internal identifiers.";
+export const commitGuidance = "At the end of every turn, call set_commit_message with a short subject and optional body explaining the whole change so far, including later instructions. Follow the repository's contribution guide, then the language and style of recent non-merge subjects on the target branch (git log --no-merges). Otherwise use imperative English. Describe only the change itself: no merges of the target branch, no Task numbers or internal identifiers.";
 
 export function commitText({ subject, body }: WorkItemCommitMessage) {
   return body ? `${subject}\n\n${body}` : subject;

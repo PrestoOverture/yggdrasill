@@ -1,0 +1,26 @@
+# Tasks
+
+## 1. Codex: protocol and server
+
+- [ ] 1.1 Checkouts outside `.git` and outside the project. First look at how comparable tools place them and what the sandbox, `npx` caches, path lengths and disk boundaries need, and write the choice with its reasons into `design.md`; tests for Success Condition 1
+- [ ] 1.2 Activity of a running Task in the protocol and its updates; tests for Success Condition 3
+- [ ] 1.3 Binding a merged Task's tests; tests for Success Condition 4
+- [ ] 1.4 Coordinator wording; tests for Success Condition 5
+- [ ] 1.5 Run the server and protocol checks; all green
+
+## 2. Gemini: web without protocol changes
+
+- [ ] 2.1 Scrolling and the bars at the bottom; tests for Success Condition 6
+- [ ] 2.2 Commit subject next to every Merge button, the coordinator's reply on the Board, the worker pool before saving; tests for those parts of Success Condition 7
+- [ ] 2.3 Run the full web checks; all green
+
+## 3. Gemini: web on top of group 1
+
+- [ ] 3.1 Activity of a running Task in its row and on the Board, with demo states; tests for that part of Success Condition 7
+- [ ] 3.2 Run the full web checks; all green
+
+## 4. Claude: review and acceptance
+
+- [x] 4.1 Small fixes found in the report: the first commit and the README (Docker is optional), the commit guidance
+- [ ] 4.2 Review each diff and rerun the checks in the worktree and on `main`
+- [ ] 4.3 Live run for Success Condition 2 and the web steps; record it in `acceptance/`

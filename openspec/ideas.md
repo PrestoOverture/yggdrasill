@@ -6,6 +6,8 @@ Not decided and not scheduled. When one is picked, it becomes a change and leave
 
 - **The coordinator can probably reach Docker** and write the shared worker adapter cache. Suspected from the code, not tested.
 
+- **What "unverified" means on the Board without Docker.** In the second trial every green feature carried "11 unverified", and binding more passing tests raised the number. The newcomer read it as a fault (`openspec/changes/second-trial/trial/report-a2.md`, P1). Options: say "19 passed" in the overview and keep the missing proof to the feature's details; or keep it as it is. The rule that solid green needs independent proof stays in both.
+
 ## Found in use, not planned yet
 
 - **Small Board leftovers** are at the end of `openspec/changes/archive/2026-12-25-board-truth-ui/acceptance/report-2.md`.

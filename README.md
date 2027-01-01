@@ -85,7 +85,7 @@ Task panel: full thread, diff, and confined/host check runs when a card is not e
 
 ## Quick start
 
-Requires macOS (Seatbelt sandbox), Bun 1.4, Git, `npx` on `PATH`, and signed-in agent CLIs (`claude`, `codex`, etc.).
+Requires macOS (Seatbelt sandbox), Bun 1.4, Git, `npx` on `PATH`, and signed-in agent CLIs (`claude`, `codex`, etc.). Docker is optional: it runs hidden acceptance tests, which prove a feature independently of the agent that built it. Without Docker, everything else works.
 
 ```sh
 bun install

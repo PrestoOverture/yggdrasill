@@ -61,6 +61,8 @@ test("first commit keeps the existing branch, staged version and unstaged edits 
   const { root, store, post, git, close } = await fixture();
   try {
     await git("init", "--quiet", "--template=", "--initial-branch=trunk");
+    await git("config", "user.name", "Repository Person");
+    await git("config", "user.email", "local@example.test");
     const file = join(root, "keep.txt");
     await writeFile(file, "staged");
     await git("add", "keep.txt");
@@ -78,6 +80,8 @@ test("first commit keeps the existing branch, staged version and unstaged edits 
     expect(await readFile(join(root, ".git", "index"))).toEqual(index);
     expect(await git("branch", "--show-current")).toBe("trunk");
     expect(await git("rev-list", "--count", "HEAD")).toBe("1");
+    expect(await git("show", "-s", "--format=%an <%ae> %cn <%ce>", "HEAD"))
+      .toBe("Repository Person <local@example.test> Repository Person <local@example.test>");
     expect(await git("ls-tree", "-r", "HEAD")).toBe("");
     expect(await git("show", ":keep.txt")).toBe("staged");
     expect(await readFile(file, "utf8")).toBe("edited");
