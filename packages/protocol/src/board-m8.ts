@@ -558,7 +558,9 @@ export function compileBoardSceneM8(
       }
       for (const featureId of visible(touchedIds ?? [])) {
         const { scope } = active.get(featureId)!;
-        const complete = scope?.state === "complete" && scope.candidateSha === item.candidateSha;
+        // A feature that a later Task completed again keeps the earlier Tasks that were made to build it.
+        const complete = scope?.state === "complete" &&
+          (scope.candidateSha === item.candidateSha || item.featureIds.includes(featureId));
         const qualifies = scope?.state !== "partial" && (complete || facts?.mergedFeatureIds?.includes(featureId));
         (qualifies ? merged : touched).push({ featureId, task });
       }

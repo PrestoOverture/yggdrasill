@@ -409,10 +409,10 @@ test("branch verification counts whole features only", () => {
   const { map, rail } = compileBoardScene(facts);
   expect(map.features[0].status.text).toBe("passed · unverified");
   expect(rail.features[0].statusSentence).toContain("without independent acceptance proof");
-  expect(map.branches[0].statusLine).toBe("1 feature");
+  expect(map.branches[0].statusLine).toBe("1 feature · 3 passed");
   expect(rail.branches[0].statusLine).toBe(map.branches[0].statusLine);
   expect(compileBoardScene({ ...facts, language: "zh-CN" }).map.branches[0].statusLine)
-    .toBe("1 项");
+    .toBe("1 项 · 3 个样例通过");
 });
 
 test("the scene lists the first 50 unmapped files next to their count, and a scene without the list still parses", () => {
@@ -464,4 +464,14 @@ test("verified samples roll into counts, quiet salience and branch status, and o
   delete scene.hud.counts.passed_unfalsified;
   scene.rail.features.forEach(feature => delete feature.sampleCounts.passed_verified);
   expect(boardSceneSchema.parse(scene)).toEqual(scene);
+});
+
+test("a live branch line counts passes without proof as passed, and the overview counts deferred features", () => {
+  const passing = (id: string) => feature(id, { status: "passed_unfalsified", samples: [sample(0), sample(1)] });
+  const later = { ...passing("later"), scope: { state: "deferred" as const } };
+  const facts = view([passing("one"), passing("two"), later].map(value => ({ ...value, branchId: "all" })));
+  facts.branches = [{ id: "all", name: "All" }];
+  const scene = compileBoardScene(boardViewSchema.parse(facts), { hasTestCommand: true });
+  expect(scene.map.branches[0].statusLine).toBe("3 features · 4 passed");
+  expect(scene.hud.counts).toMatchObject({ passed: 2, untested: 0, deferred: 1 });
 });
