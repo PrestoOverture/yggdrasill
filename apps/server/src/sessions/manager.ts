@@ -389,7 +389,7 @@ export function createSessionManager({
       if (antigravity) {
         const scratch = boundary?.env.TMPDIR ?? await mkdtemp(join(tmpdir(), "ygg-agy-"));
         if (!boundary) dispose = () => rm(scratch, { recursive: true, force: true });
-        ({ args, transient } = await antigravityLaunch(args, env, scratch, autonomous, role ? mcpAccess?.name : undefined));
+        ({ args, transient } = await antigravityLaunch(args, env, scratch, autonomous));
       }
       if (role === "task-worker" && boundary && beforeWorkerLaunch) {
         const launcher = { command: boundary.command, args: boundary.args };

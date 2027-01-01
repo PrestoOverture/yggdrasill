@@ -61,4 +61,5 @@ None.
 - `agents/connections`: finding an agent outside PATH
 - `agents/settings`: which agents qualify for Autonomous; accounts with their own sign-in
 - `tasks/worker-confinement`: Autonomous mode of Antigravity, and who can read an account's folder
+- `coordinator`: approvals of Yggdrasill's own tools for Antigravity
 - `web/settings`: signing in and out of an account
