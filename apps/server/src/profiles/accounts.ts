@@ -36,8 +36,6 @@ type Flow = {
   /** The `state` of the link that agy printed. */
   linkState?: string;
   send?: (line: string) => void;
-  /** agy kept the sign-in. The person can no longer cancel it. */
-  accepted?: boolean;
   /** The link is there, or the sign-in is over. */
   ready: ReturnType<typeof Promise.withResolvers<void>>;
   done: Promise<void>;
@@ -89,8 +87,8 @@ export function createAccounts({ profiles, checks, launch, sessions, dataDir, fi
     flow.abort.abort();
   }
 
-  const failed = (flow: Flow, reason: ProfileSignInFailure): ProfileSignIn =>
-    ({ state: "failed", signInId: flow.signInId, reason, error: failures[reason] });
+  const failed = (flow: Flow, reason: ProfileSignInFailure, error = failures[reason]): ProfileSignIn =>
+    ({ state: "failed", signInId: flow.signInId, reason, error });
 
   /** agy's own server, in the account's folder, as for a profile check. */
   async function confined(dir: string, profileId: string, id: string, config: Launch) {
@@ -153,8 +151,7 @@ export function createAccounts({ profiles, checks, launch, sessions, dataDir, fi
       await Promise.allSettled([output, errors]);
       flow.abort.signal.removeEventListener("abort", kill);
       if (flow.ended) return;
-      if (code === 0 && flow.state.state === "verifying") flow.accepted = true;
-      else {
+      if (code !== 0 || flow.state.state !== "verifying") {
         flow.ended = failed(flow, flow.state.state === "verifying" && /invalid_grant|invalid_request/i.test(tail)
           ? "code_rejected" : "agent_failed");
       }
@@ -164,23 +161,31 @@ export function createAccounts({ profiles, checks, launch, sessions, dataDir, fi
   }
 
   async function run(dir: string, profileId: string, flow: Flow, config: Launch) {
-    const expiry = setTimeout(() => { if (!flow.accepted) end(flow, failed(flow, "expired")); }, timeoutMs);
+    const expiry = setTimeout(() => end(flow, failed(flow, "expired")), timeoutMs);
     const silent = setTimeout(() => { if (!flow.linkState) end(flow, failed(flow, "agent_failed")); }, linkTimeoutMs);
     try {
-      await login(dir, profileId, flow, config);
-      if (!flow.ended && flow.accepted) {
-        clearTimeout(expiry);
-        checks.invalidate(profileId);
-        const result = await checks.check({ profileId });
-        if (!flow.ended && result.auth === "unauthenticated") flow.ended = failed(flow, "agent_failed");
-        else if (!flow.ended) profiles.setSignedIn(profileId, true);
+      // Keep --gemini-dir stable. Until verification commits signedIn, the folder belongs
+      // exclusively to this attempt. A previous account may have lost its sign-in on a check.
+      await checks.abort(profileId);
+      await sessions.release(profileId);
+      await removeAntigravityFolder(dir, "accounts", profileId);
+      if (!flow.ended) await login(dir, profileId, flow, config);
+      if (!flow.ended && await checks.verifySignIn(profileId, flow.abort.signal)) {
+        flow.state = { state: "succeeded", signInId: flow.signInId };
+      } else {
+        flow.ended ??= failed(flow, "agent_failed",
+          "Antigravity could not confirm the sign-in. Check the connection and sign in again.");
       }
-      flow.state = flow.ended ?? { state: "succeeded", signInId: flow.signInId };
     } catch {
-      flow.state = flow.ended ?? failed(flow, "agent_failed");
+      flow.ended ??= failed(flow, "agent_failed");
     } finally {
       clearTimeout(expiry);
       clearTimeout(silent);
+      if (flow.ended) {
+        await removeAntigravityFolder(dir, "accounts", profileId)
+          .catch(() => console.warn("Could not remove an unconfirmed Antigravity sign-in"));
+        flow.state = flow.ended;
+      }
       flow.linkState = undefined;
       flow.ready.resolve();
     }
@@ -296,8 +301,7 @@ export function createAccounts({ profiles, checks, launch, sessions, dataDir, fi
     async cancel(profileId: string): Promise<void> {
       account(profileId);
       const flow = flows.get(profileId);
-      // A sign-in that agy has accepted finishes. Sign out to undo it.
-      if (!running(flow) || flow.accepted) return;
+      if (!running(flow)) return;
       end(flow, { state: "idle" });
       await flow.done;
     },

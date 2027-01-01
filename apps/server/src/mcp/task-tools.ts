@@ -27,7 +27,7 @@ export function coordinatorProfiles(profiles: Pick<Profiles, "list">, pool?: Age
   const choices = pool ?? all.map(({ id, model }) => ({ profileId: id, model }));
   return choices.flatMap(choice => {
     const profile = byId.get(choice.profileId);
-    if (!profile) return [];
+    if (!profile || (profile.ownSignIn && !profile.signedIn)) return [];
     const { id, name, agentId } = profile;
     const model = choice.model ?? profile.model;
     return [{ id, name, agentId, ...(model && { model }), builtIn: id.startsWith("default:"),

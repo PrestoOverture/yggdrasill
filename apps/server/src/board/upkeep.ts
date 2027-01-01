@@ -3,7 +3,7 @@ import type { Board, BoardView, TestIdentity } from "@ygg/protocol";
 import { inspectTestBinding, testTemplates } from "./body-hash.js";
 import { boardPath, loadBoard } from "./files.js";
 import { createGitReader, gitFields, isBoardMetadataPath, readCommittedSource } from "./git.js";
-import { testTemplateMatcher } from "./junit.js";
+import { boundTestMatcher, testTemplateMatcher } from "./junit.js";
 import { coverageGap } from "./view.js";
 
 // Only literal suggestions cross the prompt boundary. Never interpolate a package script.
@@ -55,23 +55,33 @@ function declared(file: string, source: string, name: string): boolean {
 }
 
 /** The tests that a Merge added and that no sample of the Board uses, in the order of the report. */
-async function addedTests(root: string, targetSha: string, changed: ReadonlySet<string>, tests: TestIdentity[], board: Board) {
-  const used = board.features.flatMap(feature => feature.samples.flatMap(sample => sample.test ? [sample.test] : []));
+async function addedTests(root: string, targetSha: string, candidateSha: string, changed: ReadonlySet<string>,
+  tests: TestIdentity[], board: Board) {
+  const sources = new Map<string, Promise<string | undefined>>();
+  function read(sha: string, file: string) {
+    const key = JSON.stringify([sha, file]);
+    let source = sources.get(key);
+    if (!source) sources.set(key, source = readCommittedSource(root, sha, file));
+    return source;
+  }
+  // As on the Board, the declaration that the Merge left says whether a sample's name is a template, and of which suite.
+  const used = await Promise.all(board.features.flatMap(feature => feature.samples)
+    .flatMap(sample => sample.test && changed.has(sample.test.file) ? [sample.test] : [])
+    .map(async test => ({ ...test, matches: await boundTestMatcher(test, () => read(candidateSha, test.file)) })));
   const unused = tests.filter(({ file, name }) => changed.has(file) && !used.some(test => test.file === file &&
-    (test.name === name || testTemplateMatcher(test.name, test.name)?.({ file, name, status: "passed" }))));
-  const before = new Map<string, Promise<string | undefined>>();
+    (test.name === name || test.matches?.({ file, name, status: "passed" }))));
   const added = await Promise.all(unused.map(async test => {
-    let source = before.get(test.file);
-    if (!source) before.set(test.file, source = readCommittedSource(root, targetSha, test.file));
-    const text = await source;
+    const text = await read(targetSha, test.file);
     return text === undefined || !declared(test.file, text, test.name);
   }));
   return unused.filter((_, index) => added[index]);
 }
 
 export type BoardUpkeep = {
-  /** `newTests` are what that Task added and no sample used, for the coordinator to bind. */
-  merges: { taskNumber: number; candidateSha: string; featureIds?: string[]; newTests?: TestIdentity[] }[];
+  /** `newTests` are what that Task added and no sample used, for the coordinator to bind. Long lists are cut. */
+  merges: {
+    taskNumber: number; candidateSha: string; featureIds?: string[]; newTests?: TestIdentity[]; omittedNewTests?: number;
+  }[];
   changedPaths: string[];
   publicTests: TestIdentity[];
   coverageGap: BoardView["coverageGap"];
@@ -104,7 +114,9 @@ export async function boardUpkeep(root: string, taskNumber: number, targetSha: s
   const changed = new Set(paths);
   const bindable = distinctTests(tests).filter(test => test.name.length <= 500 && test.file.length <= 500);
   const publicTests = [...bindable].sort((a, b) => Number(changed.has(b.file)) - Number(changed.has(a.file))).slice(0, 200);
-  const newTests = (await addedTests(root, targetSha, changed, bindable, board)).slice(0, 100);
+  const added = await addedTests(root, targetSha, candidateSha, changed, bindable, board);
+  const newTests = added.slice(0, 100);
+  const omittedNewTests = added.length - newTests.length;
   // Git paths and JUnit XML cannot contain NUL. Redact the entire batch in one pass.
   const clean = (values: string[]) => values.length ? redact(values.join("\0")).split("\0") : [];
   const cleanTests = (list: TestIdentity[]) => {
@@ -112,7 +124,10 @@ export async function boardUpkeep(root: string, taskNumber: number, targetSha: s
     return list.map((_, i) => ({ file: fields[i * 2], name: fields[i * 2 + 1] }));
   };
   return {
-    merges: [{ taskNumber, candidateSha, ...(newTests.length && { featureIds, newTests: cleanTests(newTests) }) }],
+    merges: [{
+      taskNumber, candidateSha, ...(newTests.length && { featureIds, newTests: cleanTests(newTests) }),
+      ...(omittedNewTests && { omittedNewTests }),
+    }],
     changedPaths: clean(paths.slice(0, 200)),
     publicTests: cleanTests(publicTests),
     coverageGap: { ...gap, paths: clean(gap.paths) }, recipes: await runnerRecipes(root),

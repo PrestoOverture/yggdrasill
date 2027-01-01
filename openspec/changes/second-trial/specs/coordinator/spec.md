@@ -9,6 +9,14 @@ After a Merge, tests that the Task added and that no sample uses SHALL be bound 
 - **WHEN** a merged Task added tests for behaviour that its feature describes
 - **THEN** the samples show these tests and their results without a request by the person
 
+#### Scenario: Parameterised tests
+- **WHEN** a sample is bound to a parameterised test of one suite
+- **THEN** only the results of that declaration count as its tests, and a title that merely holds a `$` or `%` stands for itself
+
+#### Scenario: More new tests than fit
+- **WHEN** a Task added more unused tests than one update lists
+- **THEN** the coordinator is told how many more there are
+
 #### Scenario: Nothing fits
 - **WHEN** an added test fits no sample of the Task's features
 - **THEN** it stays listed as unbound and the person gets no message

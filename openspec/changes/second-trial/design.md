@@ -26,6 +26,8 @@ A server checkout is one that Git lists at `<checkout folder>/*/<id>` or at the 
 
 Nesting inside the Git directory used to protect checkouts for free. Now:
 
+- A checkout's place doesn't say whose it is: Git's list and the Task's ID do. Each start of a worker looks the checkout up by that ID and ignores the path saved with the session, where a link to another checkout could lie by now.
+- A profile check has no project, so it is denied `/yggdrasill/worktrees/` anywhere by name, which is the earlier place of every repository, and the checkout folder for writing.
 - The checkout folder as a whole is write-denied to coordinators, workers and checks, with its parents protected from moving. This covers other projects and checkouts made after a launch. The server creates the folder before any sandbox starts, so nothing confined can put a link there.
 - Workers and checks can't read another checkout: the folder and this project's earlier folder are read-denied except their own, and they can list the folders above it. Before, they could read them.
 - A Claude worker is still denied the instructions and MCP files above the registered checkout, which is no longer above its own.
@@ -77,7 +79,7 @@ The run's data is deleted, so this is from the report, its screenshots and the c
 
 ### Decision
 
-The server works out each Merge's `newTests`: results in files the Merge changed, whose test the file on the target didn't declare, used by no sample. The update carries them with the Task's features and asks the coordinator to bind them in one write. Where a feature describes the behaviour and no sample is free, it adds one (layer `inference`, so it doesn't count as agreed). A test that checks nothing the features describe stays unbound. The coordinator judges the fit; the server doesn't guess it from names.
+The server works out each Merge's `newTests`: results in files the Merge changed, whose test the file on the target didn't declare, used by no sample. A sample's test name is matched as the Board matches it, with the declaration in the merged file, so that a template counts for its own suite alone and a literal `$name` isn't one. An update lists at most 100 for a Merge and counts the rest in `omittedNewTests`. The update carries them with the Task's features and asks the coordinator to bind them in one write. Where a feature describes the behaviour and no sample is free, it adds one (layer `inference`, so it doesn't count as agreed). A test that checks nothing the features describe stays unbound. The coordinator judges the fit; the server doesn't guess it from names.
 
 It goes with the one update that each Merge already queues, so it happens once per Merge.
 

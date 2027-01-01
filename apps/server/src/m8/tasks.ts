@@ -122,7 +122,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     (item.state === "ready" || item.state === "reviewing" || item.state === "interrupted" ||
       (item.state === "working" && workerFinished === true));
   // A parked integration diagnostic alone does not resume an interrupted worker.
-  const hasFollowUp = ({ item, integrationRepairMessageId }: TaskRecord) =>
+  const hasFollowUp = ({ item, integrationRepairMessageId, loadInterrupted }: TaskRecord) => !loadInterrupted &&
     queuedMessages(item.projectId, item.id).some(message => item.state !== "interrupted" || message.id !== integrationRepairMessageId);
 
   function waiting(reason: WorkItemWait["reason"], detail: string, owner: WorkItemWait["owner"]): WorkItemWait {
@@ -332,6 +332,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
 
   /** A message changes what the person agreed to merge, and outdates the reason an earlier click ended. */
   function beforeMessage(record: TaskRecord) {
+    if (record.loadInterrupted) record = { ...record, loadInterrupted: undefined };
     const target = endClick(supersedeReview(record), "new_message", "The Task got a new message after you clicked Merge.");
     const { state, mergeFallback } = record.item;
     return mergeFallback && (state === "ready" || mergeFallback.code === "taken_back") ? update(target, { mergeFallback: undefined }) : target;
@@ -633,6 +634,13 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       if (!allowed()) return;
       if (error instanceof ApiError && ["Queued delivery changed", "Session is not ready for a prompt"].includes(error.message)) {
         if (!followUp) projectState.write(id, tx => tx.task(update(current(), { state: "queued" })));
+        return;
+      }
+      if (error instanceof ApiError && error.code === "conversation_load_failed") {
+        // A terminal failure would close the session and discard the very state needed to retry.
+        projectState.write(id, tx => tx.task(update({ ...current(), loadInterrupted: true }, {
+          state: "interrupted", detail: `Could not load the worker conversation. ${error.message} Continue to retry.`,
+        })));
         return;
       }
       if (error instanceof WorkerCheckoutError) {
@@ -2041,7 +2049,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       if (record.item.state !== "interrupted") throw new ApiError(409, "Task is not interrupted");
       acceptsMessages(record);
       if (record.integrationBlocked) throw new ApiError(409, "Send a message to continue after the integration failure");
-      projectState.write(project.id, tx => tx.task(update({ ...record, workerFinished: false }, { state: "queued", detail: undefined })));
+      projectState.write(project.id, tx => tx.task(update({ ...record, workerFinished: false, loadInterrupted: undefined },
+        { state: "queued", detail: undefined })));
       pump(project);
     },
   };

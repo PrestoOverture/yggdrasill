@@ -8,6 +8,7 @@ import { linkAntigravitySignIn, openAntigravityFolder } from "../src/agents/anti
 import { loadAgentRegistry } from "../src/agents/registry.js";
 import { gitLine, openRepository } from "../src/board/git.js";
 import { startServer } from "../src/index.js";
+import { coordinatorProfiles } from "../src/mcp/task-tools.js";
 import { createMcpService } from "../src/mcp/server.js";
 import { confine, confineProfileCheck, type AntigravityState } from "../src/m8/confinement.js";
 import { inspectProject } from "../src/m8/inspect.js";
@@ -79,7 +80,7 @@ const gone = (pid: number) => {
   }
 };
 
-async function setup(options: { signInTimeoutMs?: number } = {}) {
+async function setup(options: { signInTimeoutMs?: number; checkTimeoutMs?: number } = {}) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-accounts-")));
   const root = join(dir, "project");
   const home = join(dir, "home");
@@ -444,11 +445,11 @@ sandboxTest("a conversation survives a new connection and a restart, for an acco
 
     // A renewed sign-in stays in the session's folder only, and goes with the connection.
     const signIn = join(h.accounts, account, signInFile);
-    const before = await readFile(signIn, "utf8");
+    const before = await stat(signIn);
     const renewing = (await h.call("POST", "/api/sessions", { projectId: h.project.id, profileId: account })).body.id;
     expect(await ask(renewing, "agy renew")).toBe("EPERM");
     await h.restart();
-    expect(await readFile(signIn, "utf8")).toBe(before);
+    expect(await stat(signIn)).toMatchObject({ ino: before.ino, size: before.size, mtimeMs: before.mtimeMs });
     expect(await lstat(join(h.dataDir, "antigravity/sessions", renewing, signInFile)).catch(() => undefined)).toBeUndefined();
 
     // After signing out and in again, the earlier conversation is gone and the session says so.
@@ -507,7 +508,7 @@ sandboxTest("only sessions and checks of an account reach its folder, and no ses
       confine("coordinator", h.root, h.root, h.dataDir, crypto.randomUUID(), options(agentId, antigravity));
 
     // The account's folder: list, stat, read the sign-in, write next to it.
-    const folder = [`ls ${account}`, `stat ${account}`, `cat ${join(account, signInFile)}`, `touch ${account}/planted`];
+    const folder = [`ls ${account}`, `stat ${account}`, `test -r ${join(account, signInFile)}`, `touch ${account}/planted`];
     expect(await run(await confineProfileCheck(h.dataDir, crypto.randomUUID(),
       options("antigravity", { folder: account, account: true })), folder), "its own check").toBe("1111");
     for (const boundary of [await worker("antigravity", mine), await coordinator("antigravity", mine)]) {
@@ -535,7 +536,7 @@ sandboxTest("only sessions and checks of an account reach its folder, and no ses
 
     // A session has its own folder, can't swap it for a link and can't change the account's sign-in.
     const within = [
-      `cat ${mine.folder}/conversation`, `cat ${join(mine.folder, signInFile)}`, `echo x > ${mine.folder}/new`,
+      `cat ${mine.folder}/conversation`, `test -r ${join(mine.folder, signInFile)}`, `echo x > ${mine.folder}/new`,
       `echo x > ${join(mine.folder, signInFile)}`, `mv ${mine.folder}/antigravity-cli ${mine.folder}/moved`,
       `mv ${mine.folder} ${mine.folder}-moved`, `ls ${others.folder}`, `ls ${h.dataDir}/antigravity`,
       "/usr/bin/security help",
@@ -589,3 +590,233 @@ sandboxTest("a coordinator on one account and a worker on another run at once, a
     await h.close();
   }
 }, 60000);
+
+for (const restart of [false, true]) {
+  sandboxTest(`a lost account blocks prompts and a new sign-in forgets the ${restart ? "restarted" : "live"} session`, async () => {
+    const h = await setup();
+    try {
+      const profileId = await h.account("Work");
+      await h.signIn(profileId);
+      const session = (await h.call("POST", "/api/sessions", { projectId: h.project.id, profileId })).body;
+      const prompt = (text: string) => h.call("POST", `/api/sessions/${session.id}/prompt`, { text });
+      expect((await prompt("agy remember private")).status).toBe(202);
+      await until(() => h.store.getSession(session.id)?.status === "idle");
+      const pid = (await h.traces()).at(-1).pid;
+      const check = () => h.call("POST", `/api/profiles/${profileId}/check`);
+      h.env.FAKE_AGY_CHECK = "fail";
+      expect((await check()).body.auth).toBe("unknown");
+      expect((await h.profile(profileId)).signedIn).toBeTrue();
+      expect(gone(pid)).toBeFalse();
+      delete h.env.FAKE_AGY_CHECK;
+      await rm(join(h.accounts, profileId), { recursive: true });
+      expect((await check()).body.auth).toBe("unauthenticated");
+      if (restart) await h.restart();
+      else expect(await prompt("agy recall")).toMatchObject({ status: 409, body: { code: "not_signed_in" } });
+      await h.signIn(profileId);
+      expect(gone(pid)).toBeTrue();
+      if (restart) expect((await h.call("POST", `/api/sessions/${session.id}/resume`)).status).toBe(200);
+      expect((await prompt("agy recall")).status).toBe(202);
+      await until(() => h.store.getSession(session.id)?.status === "idle");
+      expect(h.store.getSession(session.id)?.agentSessionId).not.toBe(session.agentSessionId);
+      expect(h.store.replayEvents().filter(entry => entry.sessionId === session.id)
+        .flatMap(({ event }) => event.kind === "agent_message" ? [event.text] : []).join("")).toEndWith("nothing");
+    } finally { await h.close(); }
+  }, 30000);
+}
+
+for (const end of ["cancel", "expire"]) {
+  sandboxTest(`a sign-in can ${end} after agy saves its result without a check reviving it`, async () => {
+    const h = await setup(end === "expire" ? { signInTimeoutMs: 4000 } : {});
+    try {
+      const id = await h.account("Work");
+      h.env.FAKE_AGY_LOGIN = "pause-saved";
+      const answer = h.answer(id, await h.signInStart(id), "fake-good-code");
+      await until(async () => (await h.traces()).some(entry => entry.method === "saved"));
+      expect((await h.call("POST", `/api/profiles/${id}/check`)).body.auth).toBe("unauthenticated");
+      if (end === "cancel") await h.call("DELETE", `/api/profiles/${id}/sign-in`);
+      expect((await answer).body.state).toBe(end === "cancel" ? "idle" : "failed");
+      expect((await h.call("POST", `/api/profiles/${id}/check`)).body.auth).toBe("unauthenticated");
+      expect(await readdir(h.accounts)).toEqual([]);
+      expect((await h.profile(id)).signedIn).toBeFalse();
+    } finally { await h.close(); }
+  }, 30000);
+}
+
+sandboxTest("cancelling during verification aborts the check and discards the sign-in", async () => {
+  const h = await setup();
+  try {
+    const id = await h.account("Work");
+    h.env.FAKE_AGY_CHECK = "timeout";
+    const answer = h.answer(id, await h.signInStart(id), "fake-good-code");
+    await until(async () => (await h.traces()).some(entry => entry.method === "check"));
+    expect((await h.call("DELETE", `/api/profiles/${id}/sign-in`)).status).toBe(204);
+    expect((await answer).body).toEqual({ state: "idle" });
+    expect(await readdir(h.accounts)).toEqual([]);
+    expect((await h.profile(id)).signedIn).toBeFalse();
+  } finally { await h.close(); }
+}, 30000);
+
+sandboxTest("startup drops a saved sign-in left before the database confirmed it", async () => {
+  const h = await setup();
+  try {
+    const id = await h.account("Work");
+    await h.signIn(id);
+    // Simulate the on-disk state after agy wrote successfully but the server died before committing.
+    h.store.saveProfile({ ...h.store.getProfile(id)!, signedIn: false });
+    await h.restart();
+    expect((await h.call("POST", `/api/profiles/${id}/check`)).body.auth).toBe("unauthenticated");
+    await until(async () => !(await readdir(h.accounts)).includes(id));
+    await h.signIn(id);
+  } finally { await h.close(); }
+}, 30000);
+
+for (const result of ["fail-once", "timeout", "fail"]) {
+  sandboxTest(`only a confirmed sign-in succeeds after an inconclusive check (${result})`, async () => {
+    const h = await setup(result === "timeout" ? { checkTimeoutMs: 3500 } : {});
+    try {
+      const id = await h.account("Work");
+      h.env.FAKE_AGY_CHECK = result;
+      const { body } = await h.answer(id, await h.signInStart(id), "fake-good-code");
+      const success = result === "fail-once";
+      expect(body).toMatchObject(success ? { state: "succeeded" } :
+        { state: "failed", reason: "agent_failed", error: expect.stringContaining("confirm") });
+      const checks = (await h.traces()).filter(entry => entry.method === "check");
+      expect(checks).toHaveLength(2);
+      expect(checks.every(check => check.home === join(h.accounts, id))).toBeTrue();
+      expect((await h.profile(id)).signedIn).toBe(success);
+      delete h.env.FAKE_AGY_CHECK;
+      expect((await h.call("POST", `/api/profiles/${id}/check`)).body.auth).toBe(success ? "authenticated" : "unauthenticated");
+      expect(await readdir(h.accounts)).toEqual(success ? [id] : []);
+    } finally { await h.close(); }
+  }, 30000);
+}
+
+sandboxTest("a free account session leaves personal settings alone", async () => {
+  const h = await setup();
+  try {
+    const profileId = await h.account("Work");
+    await h.signIn(profileId);
+    const settings = join(h.home, ".gemini/config/settings.json");
+    await writeFile(settings, "original");
+    h.env.FAKE_AGY_WRITE = settings;
+    const start = (profileId: string) => h.call("POST", "/api/sessions", { projectId: h.project.id, profileId });
+    expect((await start(profileId)).status).toBe(201);
+    expect((await h.traces()).at(-1).personalWrite).toBe("EPERM");
+    expect(await readFile(settings, "utf8")).toBe("original");
+    expect((await start("default:antigravity")).status).toBe(201);
+    expect(await readFile(settings, "utf8")).toBe("changed");
+
+    // The person's own files can be links, as with a dotfile manager.
+    await mkdir(join(h.dir, "dotfiles"));
+    for (const name of ["hooks.json", "mcp_config.json"]) {
+      const target = join(h.dir, "dotfiles", name);
+      const link = join(h.home, ".gemini/config", name);
+      await writeFile(target, "original");
+      await symlink(target, link);
+      h.env.FAKE_AGY_WRITE = link;
+      expect((await start(profileId)).status).toBe(201);
+      expect((await h.traces()).at(-1).personalWrite).toBe("EPERM");
+      expect(await readFile(target, "utf8")).toBe("original");
+    }
+  } finally { await h.close(); }
+}, 30000);
+
+sandboxTest("a saved worker pool omits a signed-out account and refuses it before preparing a Task", async () => {
+  const h = await setup();
+  try {
+    const id = await h.account("Work");
+    await h.signIn(id);
+    const pool = [{ profileId: id, model }];
+    const saved = await h.call("PATCH", `/api/projects/${h.project.id}/settings`, {
+      agents: { orchestration: { coordinator: { profileId: id }, workers: pool } },
+    });
+    expect(saved.status).toBe(200);
+    const profiles = createProfiles(h.store, loadAgentRegistry(h.dataDir), h.dataDir);
+    expect(coordinatorProfiles(profiles, pool)).toHaveLength(1);
+    await h.call("POST", `/api/profiles/${id}/sign-out`);
+    await expect(h.app.m8.tasks.prepare(h.project, { ...pool[0], title: "Build", brief: "Build it" }))
+      .rejects.toThrow(/Sign in/);
+    expect(coordinatorProfiles(profiles, pool)).toEqual([]);
+    expect(coordinatorProfiles(profiles).some(profile => profile.id === id)).toBeFalse();
+    expect(h.app.m8.tasks.records(h.project.id)).toEqual([]);
+    expect(await gitLine(h.root, "branch", "--list", "ygg/*")).toBe("");
+  } finally { await h.close(); }
+}, 30000);
+
+sandboxTest("a temporary session/load failure keeps the conversation for the next resume", async () => {
+  const h = await setup();
+  try {
+    const profileId = "default:antigravity";
+    const { id, agentSessionId } = (await h.call("POST", "/api/sessions", { projectId: h.project.id, profileId })).body;
+    await h.restart();
+    h.env.FAKE_AGY_LOAD_FAIL = "1";
+    const resume = () => h.call("POST", `/api/sessions/${id}/resume`);
+    expect((await resume()).status).toBe(502);
+    expect(h.store.getSession(id)).toMatchObject({ status: "error", agentSessionId });
+    delete h.env.FAKE_AGY_LOAD_FAIL;
+    expect((await resume()).body).toMatchObject({ status: "idle", agentSessionId });
+    expect((await h.traces()).at(-1).method).toBe("session/load");
+  } finally { await h.close(); }
+}, 30000);
+
+sandboxTest("a conversation whose folder is gone is replaced, also when the first try fails", async () => {
+  const h = await setup();
+  try {
+    const profileId = "default:antigravity";
+    const { id, agentSessionId } = (await h.call("POST", "/api/sessions", { projectId: h.project.id, profileId })).body;
+    await h.restart();
+    await rm(join(h.dataDir, "antigravity/sessions", id), { recursive: true });
+    h.env.FAKE_AGY_CHECK = "fail";
+    const resume = () => h.call("POST", `/api/sessions/${id}/resume`);
+    expect((await resume()).status).toBe(502);
+    delete h.env.FAKE_AGY_CHECK;
+    const { body } = await resume();
+    expect(body.status, JSON.stringify(body)).toBe("idle");
+    expect(body.agentSessionId).not.toBe(agentSessionId);
+  } finally { await h.close(); }
+}, 30000);
+
+for (const [failing, variable] of [["session/load", "FAKE_AGY_LOAD_FAIL"], ["the start of agy", "FAKE_AGY_START_FAIL"]]) {
+sandboxTest(`an interrupted Task can retry after ${failing} failed, with its undelivered message and original conversation`, async () => {
+  const h = await setup();
+  try {
+    const profileId = "default:antigravity";
+    const id = crypto.randomUUID();
+    const projectId = h.project.id;
+    const at = new Date().toISOString();
+    const fixture = fileURLToPath(new URL("./fixtures/fake-acp-agent.ts", import.meta.url));
+    const script = join(h.dir, "worker.sh");
+    await writeFile(script, "echo more >> tracked.txt\n");
+    await writeFile(join(h.dataDir, "agents.json"), JSON.stringify([{
+      id: "antigravity", command: process.execPath, args: [fixture, "--antigravity", "--m8-role=worker", "--config-modes"],
+      env: { FAKE_WORKER_SCRIPT: script },
+    }]));
+    h.store.m8.tasks.set(projectId, id, { chainId: id, item: {
+      id, projectId, number: 1, profileId, title: "Worker", brief: "Edit", branch: `ygg/${id}`, targetBranch: "main",
+      state: "queued", featureIds: [], dependsOn: [], overlappingWorkItemIds: [], createdAt: at, updatedAt: at,
+    } });
+    await h.restart();
+    const task = () => h.app.m8.tasks.check(projectId, id).item;
+    await until(() => task().state === "ready" || task().state === "failed", 20000);
+    expect(task().state, task().detail).toBe("ready");
+    const sessionId = task().sessionId!;
+    const session = () => h.store.getSession(sessionId)!;
+    const original = session().agentSessionId;
+    await h.restart();
+    h.env[variable] = "1";
+    const message = (text: string) => h.call("POST", `/api/projects/${projectId}/tasks/${id}/message`, { text });
+    expect((await message("Add one more")).status).toBe(202);
+    await until(() => ["failed", "interrupted"].includes(task().state));
+    expect(task().state).toBe("interrupted");
+    expect(session()).toMatchObject({ status: "error", agentSessionId: original });
+    delete h.env[variable];
+    expect((await message("Continue")).status).toBe(202);
+    await until(() => task().state === "ready", 20000);
+    expect(session().agentSessionId).toBe(original);
+    const prompts = h.store.replayEvents(0, sessionId).flatMap(({ event }) => event.kind === "user_message" ? [event.text] : []);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("Add one more");
+    expect(prompts[1]).toContain("Continue");
+  } finally { await h.close(); }
+}, 60000);
+}

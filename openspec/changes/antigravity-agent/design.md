@@ -26,10 +26,14 @@
 
 | Folder in the server data, 0700 | Holds | Lives until |
 | --- | --- | --- |
-| `antigravity/accounts/<profile ID>` | the account's sign-in; also what its sign-in, sign-out and check write | sign-out or deletion of the profile |
+| `antigravity/accounts/<profile ID>` | one sign-in attempt, then the confirmed account and its checks | cancellation, failure, expiry, sign-out or deletion |
 | `antigravity/sessions/<session ID>` | one session's conversation and caches | the session is closed (a finished, cancelled or discarded Task, a replaced coordinator, a closed or drafted session) |
 
 The server makes both paths from its own IDs. Sessions don't share a folder, also on one account: a shared one would give a worker the coordinator's MCP token, hidden acceptance files from its conversation and the means to change its settings. A session of an account gets a link to the account's sign-in file. This rests on the CLI's file name; if that changes, account sessions report that they are not signed in.
+
+Only the server with the complete database sweeps these folders at startup. The manual probe borrows the data directory and uses an in-memory database. It closes just its own session, including when startup fails.
+
+A missing state folder or a sign-in change means the conversation is gone. The server then forgets its ID at once, so a start that fails afterwards isn't left asking the new folder for it. In a retained folder we have no verified way to distinguish a missing conversation from a temporary `session/load` error in real agy. So every failure between the start and a loaded conversation, agy not starting included, keeps the ID and is reported, also when loading support disappears. This loses nothing; a conversation that is really gone from a retained folder stays unloadable, and its Task or session has to be discarded. An affected Task waits interrupted with its messages still queued until Continue or a new message. The next attempt loads the same ID. A Task whose worker can't even be launched (agent unavailable, account signed out) still fails, as with every agent.
 
 After every connection, and at startup, the server removes the link or the file agy wrote in its place, without reading it. Folders of sessions that are over go then too. A renewed access token therefore stays with its session; the account's own file is renewed by checks. Sign-out and deletion run `logout` in the account folder, remove that folder even if `logout` fails, and remove the state of the profile's sessions, so no conversation of one account continues on another. Such a session starts fresh and says so.
 
@@ -43,13 +47,15 @@ After every connection, and at startup, the server removes the link or the file 
 
 ### Sign-in
 
-One sign-in per profile, in memory only. The server shows a link only after strict parsing, and accepts a code or the callback address with this link's `state`. agy's output is used only to find the link and to name a failure. Success needs exit 0 and a check that doesn't answer "signed out". It runs in the same sandbox as a profile check, and its process ownership stops it after every end and after a server crash. Not verified: a real successful sign-in, and that a signed-in account session works. The person's sign-in covers both.
+One sign-in per profile, in memory only. The server shows a link only after strict parsing, and accepts a code or the callback address with this link's `state`. agy's output is used only to find the link and to name a failure. The login runs in the profile check sandbox. Its process ownership stops it at the end and after a crash. Success requires exit 0 and an authenticated ACP check. Retry an inconclusive check once within the original deadline. Cancellation and expiry also stop verification.
 
-`signedIn` is stored with the profile and corrected by every check. A profile without it can't be selected, and nothing starts on it.
+Keep `--gemini-dir` at the same path throughout, in case agy records it. Each attempt gets that path empty and exclusively. The database flag `signedIn` commits the attempt after verification. Until then ordinary checks report signed out without opening the folder. Remove unconfirmed folders after failure, cancellation or expiry and on server startup. The fake agent exercised login, both checks, restart and use of the same path. A real login, check, new session and restart with file storage still need the person's live run.
+
+An unauthenticated check clears the flag. An inconclusive one leaves the account and conversations alone. Before another login starts, stop the old idle processes and remove all session state for that profile, including saved IDs. A working session still blocks sign-in and sign-out. Require the flag at prompt acceptance and worker selection, even for a connected session or a saved pool. Keep the saved choices and omit signed-out accounts from the coordinator's list.
 
 ## Sandbox
 
-The exceptions added for accounts and conversations are those above. No service, host, executable or network exception was added. The existing process, browser, Git, Docker, private-data and credential protections stay in effect. Managed Antigravity sessions and checks additionally deny writes to the personal `.gemini` and `.antigravity` roots and reads of personal configuration, MCP and rule files in the account and launch homes, including canonical targets.
+The exceptions added for accounts and conversations are those above. No service, host, executable or network exception was added. The existing process, browser, Git, Docker, private-data and credential protections stay in effect. Managed Antigravity sessions, checks and free sessions on an account additionally deny writes to the personal `.gemini` and `.antigravity` roots and reads of personal configuration, MCP and rule files in the account and launch homes, including canonical targets. `config/mcp_config.json` and `config/hooks.json` are named themselves, so that the target of a link is covered too; a hook is a command that the person's own `agy` would run outside the sandbox. A free session of the built-in entry keeps its usual permissions.
 
 ## Qualification of the built-in profile after the account work, 2027-01-01
 

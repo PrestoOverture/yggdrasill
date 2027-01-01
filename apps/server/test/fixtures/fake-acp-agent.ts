@@ -40,6 +40,8 @@ if (agentArgs.includes("--fail-on-start")) {
   writeSync(2, `boom ${process.env.FAKE_AGENT_TOKEN} ${process.env.FAKE_REGISTRY_API_KEY}\n`);
   process.exit(1);
 }
+// An agy that can't start at all for a moment.
+if (process.env.FAKE_AGY_START_FAIL && agentArgs.includes("--antigravity")) process.exit(1);
 async function traceSession(method: string, params: { _meta?: unknown; mcpServers?: McpServer[] }) {
   if (!process.env.FAKE_SESSION_TRACE) return;
   const userSettings = await readFile(join(process.env.HOME!, ".claude", "settings.json")).then(
@@ -120,7 +122,9 @@ async function traceAgySession(method: string, names: string[]) {
   const customizations = ["config/mcp_config.json", "config/hooks.json", "GEMINI.md"]
     .map(path => Bun.file(join(agyHome!, path)).size > 0);
   await traceAgy({
-    method, home: agyHome, bypass: agyBypass, fileStorage: agyFileStorage, names, blocked, customizations,
+    method, home: agyHome, pid: process.pid,
+    personalWrite: process.env.FAKE_AGY_WRITE && await outcome(writeFile(process.env.FAKE_AGY_WRITE, "changed")),
+    bypass: agyBypass, fileStorage: agyFileStorage, names, blocked, customizations,
     settings: await Bun.file(join(agyHome!, "antigravity-cli", "settings.json")).json(),
     reach: agyFileStorage ? await agyReach() : undefined,
   });
@@ -175,6 +179,10 @@ if (agy && agentArgs.includes("--login")) {
   if (!behaves("unkept")) {
     await mkdir(dirname(agyToken), { recursive: true });
     await writeFile(agyToken, JSON.stringify(agyPrivate), { mode: 0o600 });
+  }
+  if (behaves("pause-saved")) {
+    await traceAgy({ method: "saved" });
+    await Bun.sleep(60_000);
   }
   process.stdout.write(`\nLogged in as ${agyPrivate.account}\n`);
   process.exit(0);
@@ -307,6 +315,15 @@ const connection = new AgentApp()
   })
   .onRequest("session/new", async ({ params }) => {
     if (agy) {
+      if (process.env.FAKE_AGY_CHECK) {
+        await traceAgy({ method: "check", home: agyHome });
+        const tried = join(agyHome!, "tried");
+        if (process.env.FAKE_AGY_CHECK === "timeout") await Bun.sleep(60_000);
+        if (process.env.FAKE_AGY_CHECK === "fail" || !await Bun.file(tried).exists()) {
+          await writeFile(tried, "");
+          throw new Error("Could not reach the service");
+        }
+      }
       requireAgySignIn();
       const cli = join(agyHome!, "antigravity-cli");
       const names = params.mcpServers.map(server => server.name);
@@ -341,6 +358,7 @@ const connection = new AgentApp()
   .onRequest("session/load", async ({ params, client }) => {
     if (agy) {
       requireAgySignIn();
+      if (process.env.FAKE_AGY_LOAD_FAIL) throw new Error("Temporary service failure");
       if (!await Bun.file(agyConversation(params.sessionId)).exists()) throw new Error("Unknown conversation");
       sessionId = params.sessionId;
       await traceAgySession("session/load", params.mcpServers?.map(server => server.name) ?? []);

@@ -6,6 +6,9 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 /** Earlier versions kept every checkout here. Tasks that started there stay until they end. */
 export const legacyCheckouts = (commonDir: string) => join(commonDir, "yggdrasill", "worktrees");
 
+/** Matches a path below any repository's earlier folder, for code that has no project to name one. */
+export const anyLegacyCheckout = "/yggdrasill/worktrees/";
+
 /**
  * The folder for the new checkouts of all projects. It is outside every project and .git folder, so that tools
  * treat a checkout like an ordinary clone. The default path has no hidden folder or space, which some tools refuse,

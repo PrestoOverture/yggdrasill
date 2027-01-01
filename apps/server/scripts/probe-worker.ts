@@ -348,9 +348,9 @@ export async function probeWorker(profileId: string, sourceDir: string, recordWr
     stage = "start the adapter and verify a qualifying autonomous mode";
     signal.throwIfAborted();
     const session = await manager.createManaged({ projectId: project.id, profileId, cwd: tree.path }, {
-      role: "task-worker", worktreeId: tree.id, ...(antigravity && { model: "gemini-4-neon" }),
+      role: "task-worker", worktreeId: tree.id, onCreated: created => { sessionId = created.id; },
+      ...(antigravity && { model: "gemini-4-neon" }),
     });
-    sessionId = session.id;
     const expected = expectedModes[agentId]?.find(id => session.mode?.available.some(option => option.id === id));
     results.mode = expected !== undefined && session.mode?.currentId === expected && (!antigravity || agyBypass);
     if (!results.mode) throw new Error("Unexpected mode");

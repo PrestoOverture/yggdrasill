@@ -28,6 +28,7 @@ import type { McpService } from "../mcp/server.js";
 import type { Profiles } from "../profiles/store.js";
 import type { Store } from "../store/index.js";
 import { createWebSocketHub } from "../ws/hub.js";
+import { findTaskWorktree } from "../orchestration/worktrees.js";
 
 type InboxItem = PermissionRequest & { sessionId: string };
 type RunSession = Pick<SessionInfo, "worktreeId" | "access"> & {
@@ -93,6 +94,7 @@ type Turn = {
 type LiveSession = {
   connection: ReturnType<typeof spawnAcp>;
   profileId: string;
+  ownSignIn: boolean;
   /** Once its processes are gone: removes the Antigravity state of a session that is over, or a sign-in left in it. */
   forget?: () => Promise<void>;
   model: string;
@@ -146,7 +148,7 @@ async function checkedCwd(path: string): Promise<string> {
 }
 
 export function createSessionManager({
-  store, registry, profiles, hub = createWebSocketHub(store), mcp, dataDir, agentEnvironment = process.env,
+  store, registry, profiles, hub = createWebSocketHub(store), mcp, dataDir, ownsDataDir = false, agentEnvironment = process.env,
   workerFixtureHome, checkTimeoutMs, signInTimeoutMs, beforeWorkerLaunch, onPermissionRequest, launchToken,
 }: {
   store: Store;
@@ -155,6 +157,8 @@ export function createSessionManager({
   hub?: ReturnType<typeof createWebSocketHub>;
   mcp?: McpService;
   dataDir?: string;
+  /** Only the server with the complete session database may sweep this directory at startup. */
+  ownsDataDir?: boolean;
   agentEnvironment?: NodeJS.ProcessEnv;
   workerFixtureHome?: string;
   checkTimeoutMs?: number;
@@ -191,8 +195,13 @@ export function createSessionManager({
     await (over ? removeAntigravityFolder(dataDir, "sessions", id) : folder ? dropAntigravitySignIn(folder) : Promise.resolve())
       .catch(() => console.warn("Could not clean up the state folder of an Antigravity session"));
   }
-  const swept = dataDir
-    ? sweepAntigravitySessions(dataDir, id => (store.getSession(id)?.status ?? "closed") === "closed") : undefined;
+  const swept = ownsDataDir && dataDir ? Promise.all([
+    sweepAntigravitySessions(dataDir, id => (store.getSession(id)?.status ?? "closed") === "closed"),
+    // An unconfirmed account folder can be a login interrupted after agy saved its result.
+    ...store.listProfiles().filter(profile => profile.ownSignIn && !profile.signedIn).map(profile =>
+      removeAntigravityFolder(dataDir, "accounts", profile.id)
+        .catch(() => console.warn("Could not remove an unconfirmed Antigravity sign-in"))),
+  ]) : undefined;
 
   function get(id: string): SessionInfo {
     const session = store.getSession(id);
@@ -347,6 +356,7 @@ export function createSessionManager({
         runtime.profileId === profileId && (!!runtime.turn || !!runtime.approvals.size || !!runtime.backgroundTimer ||
           ["starting", "running", "awaiting_approval"].includes(store.getSession(id)?.status ?? "starting"))),
       async release(profileId) {
+        await swept;
         for (const [id, runtime] of live) {
           if (runtime.profileId !== profileId) continue;
           live.delete(id);
@@ -355,7 +365,11 @@ export function createSessionManager({
         }
         await closed(owner => owner.profileId === profileId);
         for (const session of store.listSessions()) {
-          if (session.profileId === profileId) await removeAntigravityFolder(dataDir!, "sessions", session.id);
+          if (session.profileId !== profileId) continue;
+          await removeAntigravityFolder(dataDir!, "sessions", session.id);
+          if (session.status !== "closed" && session.agentSessionId) {
+            store.saveSession({ ...get(session.id), agentSessionId: undefined });
+          }
         }
       },
     },
@@ -395,6 +409,20 @@ export function createSessionManager({
     }
   }
 
+  function requireAccount(profileId: string) {
+    if (accounts.removing(profileId)) {
+      throw new ApiError(409, "This profile is being signed out or deleted", undefined, "profile_busy");
+    }
+    if (!profiles.get(profileId).signedIn) throw new ApiError(409, antigravityAccountLogin, undefined, "not_signed_in");
+  }
+
+  // A saved path can lead to another Task's checkout by now, so Git is asked where this Task's own one is.
+  async function ownCheckout({ projectId, worktreeId }: SessionInfo) {
+    const project = store.getProject(projectId);
+    if (!project || !worktreeId) throw new ApiError(409, "Task worktree or branch changed");
+    return (await findTaskWorktree(project.path, worktreeId, `ygg/${worktreeId}`)).path;
+  }
+
   async function start(session: SessionInfo, config: ReturnType<typeof launch>, restoring: boolean, requireMcp = false, startupSignal?: AbortSignal) {
     const { id } = session;
     const role = managedRole(session);
@@ -412,6 +440,7 @@ export function createSessionManager({
     const antigravity = session.agentId === "antigravity";
     let dispose: LiveSession["dispose"];
     let agentSessionId = session.agentSessionId;
+    let loadingConversation = false;
     let forget: LiveSession["forget"];
     startingProfiles.set(session.profileId, (startingProfiles.get(session.profileId) ?? 0) + 1);
     // MCP sessions are unpublished until initialization succeeds, so close(id)
@@ -425,11 +454,10 @@ export function createSessionManager({
     }
     try {
       startupSignal?.throwIfAborted();
+      // The worker runs in, and may write, this path alone.
+      if (role === "task-worker") session = { ...session, cwd: await ownCheckout(session) };
       if (config.ownSignIn) {
-        if (accounts.removing(session.profileId)) {
-          throw new ApiError(409, "This profile is being signed out or deleted", undefined, "profile_busy");
-        }
-        if (!profiles.get(session.profileId).signedIn) throw new ApiError(409, antigravityAccountLogin, undefined, "not_signed_in");
+        requireAccount(session.profileId);
         if (!dataDir) throw new ApiError(409, "Antigravity accounts require a data directory");
       }
       // Where agy keeps this conversation. `kept` says it may hold an earlier one.
@@ -445,6 +473,18 @@ export function createSessionManager({
         forget = () => forgetState(id, folder.path, requireMcp && !role);
         if (config.ownSignIn) state.signIn = await linkAntigravitySignIn(dataDir, folder.path, session.profileId);
         else await dropAntigravitySignIn(folder.path);
+      }
+      if (restoring && antigravity && agentSessionId) {
+        if (kept) {
+          // agy has no verified "conversation gone" error. Whatever stops this start until the conversation
+          // is loaded may pass, so its ID stays and a Task waits for another try.
+          loadingConversation = true;
+        } else {
+          // Its folder is gone, and the conversation with it. Forget the ID, or a failed start would leave
+          // it to be asked of the new folder from now on.
+          agentSessionId = undefined;
+          store.saveSession({ ...get(id), agentSessionId });
+        }
       }
       if (role && dataDir) boundary = await confine(role, session.cwd, store.getProject(session.projectId)!.path, dataDir, id, {
         agentId: session.agentId, command: config.command, args: config.args, env: config.effectiveEnv, fixtureHome: workerFixtureHome,
@@ -482,7 +522,8 @@ export function createSessionManager({
         signInHint: config.ownSignIn ? antigravityAccountLogin : undefined,
       });
       const owned: LiveSession = {
-        connection, profileId: session.profileId, forget, model: connection.redact(config.selectedModel ?? "agent default"), managedRole: role, secretValues, mcpAccess, approvals: new Map(),
+        connection, profileId: session.profileId, ownSignIn: config.ownSignIn, forget,
+        model: connection.redact(config.selectedModel ?? "agent default"), managedRole: role, secretValues, mcpAccess, approvals: new Map(),
         draft: requireMcp && !role, dispose, launchAutonomy: workerAutonomy,
       };
       runtime = owned;
@@ -573,15 +614,13 @@ export function createSessionManager({
       }
       let restored = false;
       // A new agy folder, such as after signing out, holds nothing to load.
-      if (restoring && (!antigravity || kept) && agentSessionId && connection.capabilities.loadSession && connection.loadSession) {
-        try {
+      if (restoring && (!antigravity || kept) && agentSessionId) {
+        if (connection.capabilities.loadSession && connection.loadSession) {
           await connection.loadSession(agentSessionId, session.cwd, mcpServers);
           restored = true;
-        } catch (error) {
-          // The conversation can be gone, e.g. removed with an earlier sign-in of the account.
-          const message = antigravity ? connection.startupFailure(error) : "";
-          if (!antigravity || live.get(id) !== owned || isQuotaFailure(message) ||
-              message === antigravityLogin || message === antigravityAccountLogin) throw error;
+          loadingConversation = false;
+        } else if (antigravity) {
+          throw new ApiError(502, "Antigravity cannot load this conversation. Check the agy version and try again.");
         }
       }
       if (!restored) ({ agentSessionId } = await connection.newSession({ cwd: session.cwd, mcpServers }));
@@ -739,6 +778,9 @@ export function createSessionManager({
         }
       }
       if (published && !stopping && get(id).status === "closed") throw new ApiError(409, "Session was closed");
+      if (loadingConversation && role === "task-worker") {
+        throw new ApiError(failure.status, failure.message, undefined, "conversation_load_failed");
+      }
       throw failure;
     } finally {
       startupSignal?.removeEventListener("abort", abortStartup);
@@ -852,6 +894,7 @@ export function createSessionManager({
         (existing && (session.status === "running" || session.status === "awaiting_approval"))) {
       throw new ApiError(409, "Session cannot be resumed in its current state");
     }
+    if (existing?.ownSignIn) requireAccount(session.profileId);
     if (existing && session.status === "idle" && existing.launchAutonomy === workerAutonomyFor(session)) return session;
 
     const config = launch(session.profileId, session.model);
@@ -862,7 +905,8 @@ export function createSessionManager({
     existing?.mcpAccess?.revoke();
     try {
       if (existing) await closeRuntime(id, existing);
-      const cwd = await checkedCwd(session.cwd);
+      // A worker's checkout is looked up by its ID at the start. Its saved path may not even exist any more.
+      const cwd = session.role === "task-worker" ? session.cwd : await checkedCwd(session.cwd);
       if (get(id).status !== "starting") throw new ApiError(409, "Session was closed");
       return start({ ...session, cwd, model: config.selectedModel }, config, true);
     } catch (error) {
@@ -893,6 +937,8 @@ export function createSessionManager({
         runtime.launchAutonomy !== workerAutonomyFor(session)) {
       throw new ApiError(409, "Session is not ready for a prompt");
     }
+    // A check can revoke the sign-in while this connection is idle or resuming.
+    if (runtime.ownSignIn) requireAccount(session.profileId);
     const { promise, resolve } = Promise.withResolvers<TurnResult>();
     const turn: Turn = { cancelled: false, hasOutput: false, finalMessage: "", complete: resolve };
     const { envelope, publish } = store.transaction(() => {
