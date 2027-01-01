@@ -8,7 +8,14 @@ import { sessionInfoSchema } from "./sessions.js";
 import { gitShaSchema } from "./work-items.js";
 
 export const apiErrorSchema = z.object({ error: z.string() });
-export const addProjectRequestSchema = projectSchema.pick({ path: true });
+export const addProjectRequestSchema = projectSchema.pick({ path: true }).extend({
+  /** Only after the person accepts the offer to create the repository or first commit. */
+  initializeGit: z.boolean().optional(),
+});
+export const projectGitRequiredSchema = apiErrorSchema.extend({
+  code: z.enum(["not_git_repository", "no_commits"]),
+});
+export type ProjectGitRequired = z.infer<typeof projectGitRequiredSchema>;
 export const pickDirectoryResponseSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("picked"), path: z.string() }),
   z.object({ status: z.literal("cancelled") }),
@@ -25,7 +32,19 @@ export const resolveApprovalRequestSchema = z.object({
 });
 export const sessionEventsQuerySchema = z.object({ after: eventCursorSchema.optional() });
 export const markBoardSeenRequestSchema = boardStateSchema.shape.lastSeen.unwrap().pick({ eventSeq: true, commit: true });
-export const draftBoardRequestSchema = z.object({ profileId: z.string().min(1) });
+/** Omit profileId to draft with the project's effective coordinator and model. */
+export const draftBoardRequestSchema = z.object({ profileId: z.string().min(1).optional() });
+export const draftBoardResponseSchema = sessionInfoSchema.pick({ profileId: true, agentId: true, model: true }).extend({
+  sessionId: sessionInfoSchema.shape.id,
+});
+/** A failed startup has a History link only if the session was published. */
+export const draftBoardErrorSchema = apiErrorSchema.extend({
+  ...draftBoardResponseSchema.partial().shape,
+  code: z.string().optional(),
+});
+export type DraftBoardRequest = z.infer<typeof draftBoardRequestSchema>;
+export type DraftBoardResponse = z.infer<typeof draftBoardResponseSchema>;
+export type DraftBoardError = z.infer<typeof draftBoardErrorSchema>;
 export const boardTestRunResponseSchema = z.object({ runId: z.string().min(1) });
 export const boardVerifyRequestSchema = z.strictObject({
   featureId: z.string().min(1), sampleId: z.string().min(1), baseSha: gitShaSchema.optional(),

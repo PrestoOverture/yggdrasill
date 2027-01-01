@@ -773,7 +773,7 @@ const connection = new AgentApp()
       await message("synthesis.");
       return { stopReason: "end_turn" };
     }
-    switch (prompt.text) {
+    switch (agentArgs.includes("--quota") ? "fail-codex-reset" : prompt.text) {
       case "subagents": {
         await message("Unannounced reply", "unknown-session");
         if (await permission(undefined, true, "unknown-session") !== null) throw new Error("Unknown session was approved");

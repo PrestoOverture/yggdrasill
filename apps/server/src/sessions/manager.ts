@@ -36,6 +36,9 @@ type ManagedSession = {
   onCreated?: (session: SessionInfo) => void;
   confirmedProvider?: { key: string; fingerprint: string };
 };
+type DraftOptions = Pick<ManagedSession, "model" | "confirmedProvider"> & {
+  onLaunch?: (session: SessionInfo) => void;
+};
 /** The provider configuration of a profile. The fingerprint decides whether it changed, the parts say what did. */
 export type ProviderConfiguration = { agentId: string; fingerprint: string; parts: ProviderParts };
 type TurnResult = { stopReason: TurnEnd["stopReason"]; finalMessage: string; error?: string; failedReply?: true };
@@ -52,7 +55,7 @@ export interface SessionManager {
   redact(sessionId: string, text: string): string;
   redactTaskPatch(text: string, truncated: boolean): string;
   failureReason(profileId: string, text: string): string;
-  createWithMcp(request: CreateSessionRequest): Promise<SessionInfo>;
+  createWithMcp(request: CreateSessionRequest, options?: DraftOptions): Promise<SessionInfo>;
   prompt(sessionId: string, text: string): Promise<void>;
   promptAndWait(sessionId: string, text: string, accept?: () => (() => void) | void, transcriptText?: string): Promise<TurnResult>;
   cancel(sessionId: string): Promise<void>;
@@ -678,14 +681,15 @@ export function createSessionManager({
     }
   }
 
-  async function create(request: CreateSessionRequest, run?: RunSession, requireMcp = false, managed?: ManagedSession) {
+  async function create(request: CreateSessionRequest, run?: RunSession, requireMcp = false, options?: ManagedSession | DraftOptions) {
+    const managed = options && "role" in options ? options : undefined;
     const project = store.getProject(request.projectId);
     if (!project) throw new ApiError(404, "Project not found");
     const cwd = await checkedCwd(request.cwd ?? project.path);
     if (stopping) throw new ApiError(409, "Server is stopping");
     run?.signal.throwIfAborted();
-    const config = launch(request.profileId, managed?.model);
-    const confirmed = managed?.confirmedProvider;
+    const config = launch(request.profileId, options?.model);
+    const confirmed = options?.confirmedProvider;
     if (confirmed && fingerprint(launch(request.profileId), confirmed.key) !== confirmed.fingerprint) {
       throw new ApiError(409, "Coordinator profile changed before startup", undefined, COORDINATOR_CONFIGURATION_CHANGED);
     }
@@ -701,6 +705,7 @@ export function createSessionManager({
       ...(managed && { role: managed.role, worktreeId: managed.worktreeId }),
       ...(run && { runId: run.runId, role: run.role, worktreeId: run.worktreeId, access: run.access }),
     };
+    if (options && "onLaunch" in options) options.onLaunch?.(session);
     if (!requireMcp) {
       transition(session, "starting");
       run?.onCreated(session);
@@ -817,7 +822,7 @@ export function createSessionManager({
       const head = reason.slice(0, 200).trimEnd();
       return `${head} … ${reason.slice(head.length + 3 - MAX_FAILURE_REASON_CHARS).trimStart()}`;
     },
-    createWithMcp: request => create(request, undefined, true),
+    createWithMcp: (request, options) => create(request, undefined, true, options),
     async prompt(id, text) {
       await beginPrompt(id, text);
     },

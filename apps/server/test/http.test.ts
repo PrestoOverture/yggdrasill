@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { projectSchema } from "@ygg/protocol";
+import { gitLine } from "../src/board/git.js";
 import { allowsOrigin } from "../src/http/auth.js";
 import { MAX_REQUEST_BODY_BYTES } from "../src/http/errors.js";
 import { createRequestHandler } from "../src/http/handler.js";
@@ -147,7 +148,9 @@ test("POST /api/projects accepts only absolute, existing Git roots and stores th
     await mkdir(child, { recursive: true });
     await mkdir(nonGit);
     await symlink(repository, alias);
-    await Bun.$`git -C ${repository} init --quiet`.quiet();
+    await gitLine(repository, "init", "--quiet", "--template=", "--initial-branch=main");
+    await gitLine(repository, "-c", "user.name=Test", "-c", "user.email=test@example.test",
+      "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "--no-gpg-sign", "-m", "Initial");
 
     const handle = createRequestHandler({ store, token, webRoot: "" });
     const connection = { origin, upgrade: () => false };
