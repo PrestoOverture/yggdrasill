@@ -1,4 +1,4 @@
-import type { BoardScene } from "@ygg/protocol";
+import type { BoardScene, WorkItem } from "@ygg/protocol";
 import { getStrings, getUiLocale } from "../i18n/strings.js";
 import {
   deriveBoardFeatureWorkStatus,
@@ -31,6 +31,7 @@ export type GraphInteraction = {
   focusedFeatureId?: string | null;
   activeFilter?: BoardFilterKey | null;
   disconnected?: boolean;
+  workItemsById?: ReadonlyMap<string, WorkItem>;
 };
 
 export function graphEdgeKey(edge: Pick<GraphEdge, "from" | "to">): string {
@@ -106,12 +107,17 @@ export function buildGraphViewModel(
     const related = neighbours.has(node.featureId);
     const concern = getBoardConcern(scene.rail.attention, node.featureId, node.concern);
     const markers = buildFeatureMarkersViewModel(node.markers, uiLocale);
-    const localizedSignal = localizeBoardSignal(feature.signal, uiLocale);
     const workStatus = deriveBoardFeatureWorkStatus(
       scene,
       node.featureId,
       Boolean(interaction.disconnected),
+      interaction.workItemsById,
     );
+    const rawLocalizedSignal = localizeBoardSignal(feature.signal, uiLocale);
+    const localizedSignal =
+      rawLocalizedSignal?.code === "active" && !workStatus.isWorking
+        ? null
+        : rawLocalizedSignal;
     const dotVisual = getSampleDotVisual(feature.status.code);
     const localizedStatusText = localizeBoardStatusText(feature.status.code, uiLocale);
     const nodeMarks = deriveBoardNodeMarks({
@@ -130,7 +136,9 @@ export function buildGraphViewModel(
     const filterDimmed =
       activeFilter !== null &&
       !doesFeatureMatchBoardFilter(scene, node.featureId, activeFilter);
-    let salience = resolveSalience(feature.salience, lens);
+    const rawSalience: SalienceCode =
+      feature.salience === "active" && !workStatus.isWorking ? "normal" : feature.salience;
+    let salience = resolveSalience(rawSalience, lens);
     if (lens === "attention" && (node.checkNext || concern?.emphasized) && salience === "quiet") {
       salience = "normal";
     }

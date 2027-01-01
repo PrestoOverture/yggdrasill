@@ -1,4 +1,4 @@
-import type { AcceptanceConcern, BoardM8Merged, BoardM8Working, BoardScene } from "@ygg/protocol";
+import type { AcceptanceConcern, BoardM8Merged, BoardM8Working, BoardScene, WorkItem } from "@ygg/protocol";
 import type { StringsCatalog } from "../i18n/strings.js";
 import { STRINGS } from "../i18n/strings.js";
 import type { SampleDotVisual, SceneStatusCode } from "./board-tree.js";
@@ -118,6 +118,42 @@ export function isMoreBoardFilter(key: BoardFilterKey | null): key is BoardMoreF
 }
 
 /**
+ * True when a working entry is still running according to live WorkItems (if available).
+ * Prevents a Task that transitioned to waiting/ready/landed from reading "Working now"
+ * before the next scene refresh lands.
+ */
+export function isWorkingRefRunning(
+  entry: BoardM8Working,
+  workItemsById?: ReadonlyMap<string, WorkItem>,
+): boolean {
+  if (!workItemsById) return true;
+  const live = workItemsById.get(entry.task.workItemId);
+  if (!live) return true;
+  return live.state === "working" || live.state === "reviewing" || live.state === "landing";
+}
+
+/**
+ * True only while a worker, check, or review is actually running for `featureId`.
+ * A feature whose Task is waiting for the person (question or approval) is not actively working.
+ */
+export function isFeatureActivelyWorking(
+  scene: BoardScene,
+  featureId: string,
+  workItemsById?: ReadonlyMap<string, WorkItem>,
+): boolean {
+  if (scene.m8?.working !== undefined) {
+    return scene.m8.working.some(
+      entry => entry.featureId === featureId && isWorkingRefRunning(entry, workItemsById),
+    );
+  }
+  const mapFeature = scene.map.features.find(feature => feature.featureId === featureId);
+  if (mapFeature?.salience !== "active") return false;
+  const hasExplicitDecision =
+    scene.m8?.decisions.some(decision => decision.featureIds.includes(featureId)) ?? false;
+  return !hasExplicitDecision;
+}
+
+/**
  * Derives the live work progress and status flags for a single Board feature node.
  * Degrades cleanly when M8 27.1 `working` / `merged` arrays are absent.
  */
@@ -125,9 +161,12 @@ export function deriveBoardFeatureWorkStatus(
   scene: BoardScene,
   featureId: string,
   disconnected: boolean = false,
+  workItemsById?: ReadonlyMap<string, WorkItem>,
 ): BoardFeatureWorkStatus {
   const mapFeature = scene.map.features.find(feature => feature.featureId === featureId);
-  const workingRefs = scene.m8?.working?.filter(entry => entry.featureId === featureId) ?? [];
+  const workingRefs = (scene.m8?.working?.filter(entry => entry.featureId === featureId) ?? []).filter(
+    entry => isWorkingRefRunning(entry, workItemsById),
+  );
   const mergedRefs = scene.m8?.merged?.filter(entry => entry.featureId === featureId) ?? [];
 
   const hasExplicitDecision =
@@ -139,14 +178,12 @@ export function deriveBoardFeatureWorkStatus(
     hasExplicitDecision ||
     (!hasReadyOnly &&
       Boolean(mapFeature?.markers?.needsYou && mapFeature.markers.needsYou.count > 0));
-  const hasWorkingSignal =
-    scene.m8?.working !== undefined
-      ? workingRefs.length > 0
-      : mapFeature?.salience === "active";
+  const hasWorkingSignal = isFeatureActivelyWorking(scene, featureId, workItemsById);
 
   const isExecuting =
     !disconnected &&
     !hasNeedsYou &&
+    hasWorkingSignal &&
     (scene.m8?.working !== undefined
       ? workingRefs.some(entry => entry.executing)
       : mapFeature?.salience === "active");

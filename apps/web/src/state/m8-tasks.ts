@@ -16,16 +16,18 @@ import {
   hasPassedHostCheck,
 } from "./m8-checks.js";
 
-export type TaskSidebarGroupKey = "needs_you" | "working" | "ready" | "done" | "discarded";
+export type TaskSidebarGroupKey = "needs_you" | "working" | "up_next" | "ready" | "done" | "discarded";
 
 export type TaskSidebarGroups = {
   needsYou: readonly WorkItem[];
   working: readonly WorkItem[];
+  upNext: readonly WorkItem[];
   ready: readonly WorkItem[];
   done: readonly WorkItem[];
   discarded: readonly WorkItem[];
   attentionCount: number;
   activeCount: number;
+  upNextCount: number;
   readyCount: number;
 };
 
@@ -656,11 +658,12 @@ export function classifyWorkItemGroup(item: WorkItem): TaskSidebarGroupKey {
       ) {
         return "needs_you";
       }
-      return "working";
+      return "up_next";
     case "failed":
     case "interrupted":
       return "needs_you";
     case "queued":
+      return "up_next";
     case "working":
     case "reviewing":
     case "landing":
@@ -700,13 +703,13 @@ function workingPriority(item: WorkItem): number {
       return 1;
     case "working":
       return 2;
-    case "queued":
-      return 3;
-    case "waiting":
-      return 4;
     default:
-      return 5;
+      return 3;
   }
+}
+
+function upNextPriority(item: WorkItem): number {
+  return item.state === "queued" ? 0 : 1;
 }
 
 /**
@@ -715,6 +718,7 @@ function workingPriority(item: WorkItem): number {
 export function groupWorkItemsForSidebar(items: readonly WorkItem[]): TaskSidebarGroups {
   const needsYou: WorkItem[] = [];
   const working: WorkItem[] = [];
+  const upNext: WorkItem[] = [];
   const ready: WorkItem[] = [];
   const done: WorkItem[] = [];
   const discarded: WorkItem[] = [];
@@ -726,6 +730,9 @@ export function groupWorkItemsForSidebar(items: readonly WorkItem[]): TaskSideba
         break;
       case "working":
         working.push(item);
+        break;
+      case "up_next":
+        upNext.push(item);
         break;
       case "ready":
         ready.push(item);
@@ -741,6 +748,7 @@ export function groupWorkItemsForSidebar(items: readonly WorkItem[]): TaskSideba
 
   needsYou.sort((a, b) => needsYouPriority(a) - needsYouPriority(b) || a.number - b.number);
   working.sort((a, b) => workingPriority(a) - workingPriority(b) || a.number - b.number);
+  upNext.sort((a, b) => upNextPriority(a) - upNextPriority(b) || a.number - b.number);
   ready.sort((a, b) => a.number - b.number);
   done.sort((a, b) => b.number - a.number);
   discarded.sort((a, b) => b.number - a.number);
@@ -748,11 +756,13 @@ export function groupWorkItemsForSidebar(items: readonly WorkItem[]): TaskSideba
   return {
     needsYou,
     working,
+    upNext,
     ready,
     done,
     discarded,
     attentionCount: needsYou.length,
     activeCount: working.length,
+    upNextCount: upNext.length,
     readyCount: ready.length,
   };
 }

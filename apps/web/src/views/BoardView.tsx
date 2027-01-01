@@ -47,6 +47,7 @@ import {
   buildBranchNodeViewModels,
   buildBranchRailViewModel,
   buildEdgeViewModels,
+  buildEmptyBoardM8,
   buildFeatureNodeViewModels,
   buildL0RailViewModel,
   buildL1RailViewModel,
@@ -90,6 +91,7 @@ import {
   type BoardSlot,
   type BoardViewportMeasurement,
   type BranchRailViewModel,
+  type CachedBoardProjectState,
   type L0RailViewModel,
   type L1RailViewModel,
   type L2RailViewModel,
@@ -151,7 +153,9 @@ import {
   type TakeBackMergeFn,
 } from "./PendingMerge.js";
 import { isCheckedAgain } from "../state/pending-merge.js";
-import { heldMessageIds, type CoordinatorStartStore } from "../state/coordinator-trouble.js";
+import { buildCoordinatorTrouble, heldMessageIds, type CoordinatorStartStore } from "../state/coordinator-trouble.js";
+import { describeCoordinatorActivity } from "../state/m8-coordinator.js";
+import { derivePendingDecisionsFromEntries } from "../state/m8-store.js";
 import {
   BoardM8ComingUpSection,
   BoardM8DecisionCard,
@@ -166,8 +170,13 @@ import { ConcernIcon, ConcernMarker, SampleDotGlyph, SampleTooltipContent, Statu
 import type { TaskPanelTab } from "./ConversationCardView.js";
 import { BoardTreeList } from "./BoardTreeList.js";
 import { BranchNode, FeatureNode } from "./BoardTreeNodes.js";
+import { ConversationComposer } from "./ConversationComposer.js";
 import { useUiLocale } from "./LanguageSwitcher.js";
 import { MoveFeatureDialog } from "./MoveFeatureDialog.js";
+import type { DraftStore } from "../state/draft-store.js";
+import type { ComposerAnchorChip } from "../state/m8-anchors.js";
+import type { SendConversationMessageFn } from "../state/m8-cards.js";
+import type { ConnectionStatus } from "../state/reconnect.js";
 
 export { FeatureNode };
 
@@ -207,6 +216,8 @@ type BoardViewProps = {
   targetNav?: { nav: BoardNavState; nonce: number } | null;
   onNavChange?: (nav: BoardNavState) => void;
   onSceneLoaded?: (scene: BoardScene | null) => void;
+  cachedBoardState?: CachedBoardProjectState | null;
+  onBoardCacheChange?: (projectId: string, state: CachedBoardProjectState) => void;
   m8Handlers?: BoardM8IntentHandlers;
   m8RefreshTick?: number;
   disconnected?: boolean;
@@ -214,6 +225,13 @@ type BoardViewProps = {
   coordinatorStarts?: CoordinatorStartStore;
   conversation?: ProjectConversation | null;
   onOpenAgentSettings?: () => void;
+  draftStore?: DraftStore;
+  composerAnchors?: readonly ComposerAnchorChip[];
+  composerFocusNonce?: number;
+  connectionStatus?: ConnectionStatus;
+  isDemoMode?: boolean;
+  onSendMessage?: SendConversationMessageFn;
+  onRemoveAnchor?: (anchor: { featureId: string; sampleId?: string }) => void;
 };
 
 type SceneLoadState =
@@ -1768,6 +1786,203 @@ export function BoardNotFoundState({
   );
 }
 
+export function hasEmptyBoardWaitingContent({
+  conversation,
+  workItems,
+  pendingDecisions,
+  disconnected = false,
+}: {
+  conversation?: ProjectConversation | null;
+  workItems: readonly WorkItem[];
+  pendingDecisions: readonly PendingDecisionEntry[];
+  disconnected?: boolean;
+}): boolean {
+  if (pendingDecisions.length > 0) return true;
+  if (
+    workItems.some(
+      item =>
+        item.state === "ready" ||
+        item.state === "working" ||
+        item.state === "reviewing" ||
+        item.state === "landing" ||
+        item.state === "queued" ||
+        item.state === "waiting" ||
+        Boolean(item.pendingMerge) ||
+        isCheckedAgain(item),
+    )
+  ) {
+    return true;
+  }
+  const trouble = buildCoordinatorTrouble(conversation);
+  if (trouble && (!disconnected || trouble.kind === "quota")) return true;
+  if (describeCoordinatorActivity(conversation?.coordinator, disconnected)) return true;
+  return false;
+}
+
+export function EmptyBoardWaitingRail({
+  workItems,
+  pendingDecisions,
+  conversationEntries = [],
+  conversation,
+  coordinatorStarts,
+  disconnected = false,
+  mutationBusy = false,
+  reviewLimit,
+  onDispatchM8,
+  onShowApproval,
+  onTakeBack,
+  onOpenAgentSettings,
+}: {
+  workItems: readonly WorkItem[];
+  pendingDecisions: readonly PendingDecisionEntry[];
+  conversationEntries?: readonly ConversationEntry[];
+  conversation?: ProjectConversation | null;
+  coordinatorStarts?: CoordinatorStartStore;
+  disconnected?: boolean;
+  mutationBusy?: boolean;
+  reviewLimit?: string | null;
+  onDispatchM8?: BoardM8DispatchFn;
+  onShowApproval?: (cardId: string) => void;
+  onTakeBack?: TakeBackMergeFn;
+  onOpenAgentSettings?: () => void;
+}) {
+  const uiLocale = useUiLocale();
+  const strings = getStrings(uiLocale);
+  const dispatchM8: BoardM8DispatchFn =
+    onDispatchM8 ??
+    (async () => ({ ok: false, error: strings.board.m8.actionFailedFallback }));
+  const emptyM8 = useMemo(
+    () => buildEmptyBoardM8(workItems, pendingDecisions, uiLocale),
+    [workItems, pendingDecisions, uiLocale],
+  );
+  const workItemsById = useMemo(
+    () => new Map(workItems.map(item => [item.id, item] as const)),
+    [workItems],
+  );
+  const readyWorkItemIds = new Set(emptyM8.ready.map(item => item.workItemId));
+  const readyItems = splitWaitingReady(emptyM8.ready, workItemsById);
+  const withoutFeatureIds = new Set(emptyM8.withoutFeature.map(task => task.workItemId));
+  const waitingMerges = waitingMergeItems(workItemsById, item => !withoutFeatureIds.has(item.id));
+  const extraRebuildingItems = workItems
+    .filter(item => !readyWorkItemIds.has(item.id))
+    .map(item => {
+      const rebuild = getActiveMergeRebuild(item, conversationEntries);
+      return rebuild || isCheckedAgain(item) ? { workItem: item, rebuild } : null;
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+    .sort((a, b) => a.workItem.number - b.workItem.number);
+  const hasReadyItems = readyItems.length > 0 || extraRebuildingItems.length > 0;
+  const noopIntent = () => {};
+
+  return (
+    <div className="board-rail-content" data-rail-level="L0" data-empty-board-rail="true">
+      <div className="board-rail-header">
+        <h2 className="board-rail-title" tabIndex={-1}>{emptyM8.title}</h2>
+      </div>
+
+      <div className="board-rail-scroll">
+        <CoordinatorNotice
+          conversation={conversation}
+          placement="rail"
+          disconnected={disconnected}
+          store={coordinatorStarts}
+          onOpenAgentSettings={() => onOpenAgentSettings?.()}
+          focusTarget=".board-rail-title"
+          locale={uiLocale}
+        />
+
+        {emptyM8.decisions.length > 0 && (
+          <ul className="board-attention-list">
+            {emptyM8.decisions.map(decision => (
+              <li key={`decision-${decision.cardId}`} className="board-m8-attention-item">
+                <BoardM8DecisionCard
+                  decision={decision}
+                  features={[]}
+                  needsYouTitle={emptyM8.needsYouTitle}
+                  projectWideTitle={emptyM8.projectWideTitle}
+                  coordinatorTitle={emptyM8.coordinatorTitle}
+                  boardLocale={emptyM8.boardLocale}
+                  showUnscoped={true}
+                  mutationBusy={mutationBusy}
+                  onDispatchIntent={noopIntent}
+                  onDispatchM8={dispatchM8}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {hasReadyItems && (
+          <section
+            className="board-rail-section board-m8-ready-section"
+            data-board-section="ready-to-merge"
+          >
+            <h3 className="board-rail-section-title">{emptyM8.readyTitle}</h3>
+            <div className="board-m8-ready-list">
+              {readyItems.map(ready => {
+                const liveItem = workItemsById.get(ready.workItemId);
+                const mergeRefusal = liveItem
+                  ? getActiveMergeRefusal(liveItem, conversationEntries, {
+                      candidateSha: ready.candidateSha,
+                    })
+                  : null;
+                const mergeRebuild = liveItem
+                  ? getActiveMergeRebuild(liveItem, conversationEntries)
+                  : null;
+                return (
+                  <BoardM8ReadyCard
+                    key={ready.workItemId}
+                    item={ready}
+                    features={[]}
+                    boardLocale={emptyM8.boardLocale}
+                    mutationBusy={mutationBusy}
+                    mergeRefusal={mergeRefusal}
+                    mergeRebuild={mergeRebuild}
+                    mergeFallback={liveItem ? liveItem.mergeFallback : ready.mergeFallback}
+                    isLanding={liveItem?.state === "landing"}
+                    onDispatchIntent={noopIntent}
+                    onDispatchM8={dispatchM8}
+                  />
+                );
+              })}
+              {extraRebuildingItems.map(({ workItem, rebuild }) => (
+                <BoardM8RebuildingCard
+                  key={`rebuilding-${workItem.id}`}
+                  workItem={workItem}
+                  rebuild={rebuild}
+                  boardLocale={emptyM8.boardLocale}
+                  mutationBusy={mutationBusy}
+                  onDispatchIntent={noopIntent}
+                  onDispatchM8={dispatchM8}
+                />
+              ))}
+            </div>
+          </section>
+        )}
+
+        <WaitingMergeSection
+          items={waitingMerges}
+          onOpenTask={workItemId => void dispatchM8({ intent: openTaskIntent(workItemId) })}
+          onTakeBack={onTakeBack}
+          disabled={disconnected}
+          locale={emptyM8.boardLocale}
+        />
+
+        <WithoutFeatureSection
+          tasks={emptyM8.withoutFeature.filter(task => !isCheckedAgain(workItemsById.get(task.workItemId)))}
+          reviewLimit={reviewLimit}
+          workItemsById={workItemsById}
+          onTakeBack={onTakeBack}
+          disconnected={disconnected}
+          locale={emptyM8.boardLocale}
+          onDispatchM8={dispatchM8}
+          onShowApproval={onShowApproval}
+        />
+      </div>
+    </div>
+  );
+}
+
 export function BoardView({
   api,
   project,
@@ -1800,6 +2015,8 @@ export function BoardView({
   targetNav,
   onNavChange,
   onSceneLoaded,
+  cachedBoardState = null,
+  onBoardCacheChange,
   m8Handlers,
   m8RefreshTick,
   disconnected = false,
@@ -1807,8 +2024,29 @@ export function BoardView({
   coordinatorStarts,
   conversation,
   onOpenAgentSettings,
+  draftStore,
+  composerAnchors = [],
+  composerFocusNonce = 0,
+  connectionStatus = "Connected",
+  isDemoMode = false,
+  onSendMessage,
+  onRemoveAnchor,
 }: BoardViewProps) {
-  const [sceneState, setSceneState] = useState<SceneLoadState>({ kind: "idle" });
+  const [sceneState, setSceneState] = useState<SceneLoadState>(() => {
+    if (project?.id && cachedBoardState?.kind === "ready") {
+      return {
+        kind: "ready",
+        projectId: project.id,
+        scene: cachedBoardState.m8State.scene,
+        m8State: cachedBoardState.m8State,
+        revisionTick: 1,
+      };
+    }
+    if (project?.id && cachedBoardState?.kind === "not_found") {
+      return { kind: "not_found", message: cachedBoardState.message };
+    }
+    return { kind: "idle" };
+  });
   const [sampleState, setSampleState] = useState<SampleLoadState>({ kind: "idle" });
   const [verifySubmittingKey, setVerifySubmittingKey] = useState<string | null>(null);
   const [verifyErrorBySample, setVerifyErrorBySample] = useState<Readonly<Record<string, string>>>({});
@@ -1956,11 +2194,17 @@ export function BoardView({
     return () => observer.disconnect();
   }, [projectId, sceneState.kind, measureViewport]);
 
+  const cachedBoardStateRef = useRef<CachedBoardProjectState | null>(cachedBoardState);
+  cachedBoardStateRef.current = cachedBoardState;
+  const onBoardCacheChangeRef = useRef(onBoardCacheChange);
+  onBoardCacheChangeRef.current = onBoardCacheChange;
+
   const syncController = useMemo(
     () =>
       createBoardSceneSyncController(api, {
         onLoading: () => setSceneState({ kind: "loading" }),
         onState: (id, nextM8State, { baseChanged }) => {
+          onBoardCacheChangeRef.current?.(id, { kind: "ready", m8State: nextM8State });
           setSceneState(prev => ({
             kind: "ready",
             projectId: id,
@@ -1975,7 +2219,8 @@ export function BoardView({
           }));
           dispatchNav({ type: "reconcile", scene: nextM8State.scene });
         },
-        onNotFound: (_id, message) => {
+        onNotFound: (id, message) => {
+          onBoardCacheChangeRef.current?.(id, { kind: "not_found", message });
           setSceneState({ kind: "not_found", message });
           dispatchNav({ type: "go_to_board" });
         },
@@ -2056,13 +2301,35 @@ export function BoardView({
     refetcherRef.current.cancel();
     dispatchNav({ type: "go_to_board" });
 
-    syncController.setActiveProject(projectId);
     if (!projectId) {
+      syncController.setActiveProject(null);
       setSceneState({ kind: "idle" });
       return;
     }
 
-    void fetchScene(projectId, true);
+    const cached = cachedBoardStateRef.current;
+    if (cached?.kind === "ready") {
+      syncController.seedState(projectId, cached.m8State);
+      setSceneState(prev =>
+        prev.kind === "ready" && prev.projectId === projectId
+          ? prev
+          : {
+              kind: "ready",
+              projectId,
+              scene: cached.m8State.scene,
+              m8State: cached.m8State,
+              revisionTick: 1,
+            },
+      );
+      void fetchScene(projectId, false);
+    } else if (cached?.kind === "not_found") {
+      syncController.setActiveProject(projectId);
+      setSceneState({ kind: "not_found", message: cached.message });
+      void fetchScene(projectId, false);
+    } else {
+      syncController.setActiveProject(projectId);
+      void fetchScene(projectId, true);
+    }
     return () => {
       syncController.setActiveProject(null);
     };
@@ -2305,15 +2572,22 @@ export function BoardView({
             activeFilter,
             disconnected,
             revealedSampleFeatureIds,
+            workItemsById,
           )
         : [],
-    [scene, lens, activeFilter, disconnected, revealedSampleFeatureIds, uiLocale],
+    [scene, lens, activeFilter, disconnected, revealedSampleFeatureIds, workItemsById, uiLocale],
   );
   const edgeVms = useMemo(() => (scene ? buildEdgeViewModels(scene, lens) : []), [scene, lens]);
-  const l0RailVm = useMemo(() => (scene ? buildL0RailViewModel(scene) : null), [scene, uiLocale]);
+  const l0RailVm = useMemo(
+    () => (scene ? buildL0RailViewModel(scene, undefined, workItemsById) : null),
+    [scene, workItemsById, uiLocale],
+  );
   const branchRailVm = useMemo(
-    () => (scene && nav.level === "branch" ? buildBranchRailViewModel(scene, nav.branchId) : null),
-    [scene, nav, uiLocale],
+    () =>
+      scene && nav.level === "branch"
+        ? buildBranchRailViewModel(scene, nav.branchId, workItemsById)
+        : null,
+    [scene, nav, workItemsById, uiLocale],
   );
   const taskNumberById = useMemo(
     () => new Map((workItems ?? []).map(item => [item.id, item.number])),
@@ -2326,9 +2600,9 @@ export function BoardView({
   const l1RailVm = useMemo(
     () =>
       scene && (nav.level === "L1" || nav.level === "L2")
-        ? buildL1RailViewModel(scene, nav.featureId)
+        ? buildL1RailViewModel(scene, nav.featureId, workItemsById)
         : null,
-    [scene, nav, uiLocale],
+    [scene, nav, workItemsById, uiLocale],
   );
   const l2RailVm = useMemo(() => {
     if (
@@ -2773,46 +3047,137 @@ export function BoardView({
     );
   }
 
+  const boardComposer = onSendMessage && project ? (
+    <ConversationComposer
+      key={`board-composer:${project.id}`}
+      variant="board"
+      conversation={conversation ?? null}
+      effectiveCoordinator={effectiveCoordinator}
+      entries={conversationEntries}
+      pendingDecisions={pendingDecisions}
+      workItems={workItems ?? []}
+      composerAnchors={composerAnchors}
+      connectionStatus={connectionStatus}
+      isDemoMode={isDemoMode}
+      onOpenAgentSettings={onOpenAgentSettings}
+      coordinatorStarts={coordinatorStarts}
+      onSendMessage={onSendMessage}
+      onRemoveAnchor={onRemoveAnchor ?? (() => {})}
+      onJumpToApprovalCard={onShowApproval}
+      draftStore={draftStore}
+      draftProjectId={project.id}
+      focusNonce={composerFocusNonce}
+    />
+  ) : null;
+
   if (sceneState.kind === "loading" || sceneState.kind === "idle") {
     return (
-      <section className="board-empty" aria-label={STRINGS.shell.modes.board}>
-        <div className="board-empty-card">
-          <h2>{STRINGS.board.empty.loadingTitle}</h2>
-          <p>{STRINGS.board.empty.loadingBody(project.name)}</p>
+      <section className="board-view is-no-board" aria-label={STRINGS.shell.modes.board}>
+        <div className="board-empty">
+          <div className="board-empty-card">
+            <h2>{STRINGS.board.empty.loadingTitle}</h2>
+            <p>{STRINGS.board.empty.loadingBody(project.name)}</p>
+          </div>
         </div>
+        {boardComposer}
       </section>
     );
   }
 
   if (sceneState.kind === "not_found") {
+    const resolvedPending = pendingDecisions ?? derivePendingDecisionsFromEntries(conversationEntries);
+    const resolvedWorkItems = workItems ?? [];
+    const showEmptyRail =
+      Boolean(rightPanelOverride) ||
+      hasEmptyBoardWaitingContent({
+        conversation,
+        workItems: resolvedWorkItems,
+        pendingDecisions: resolvedPending,
+        disconnected,
+      });
+    const emptyReviewLimit = reviewLimitText(conversation?.coordinator, { locale: uiLocale });
     return (
-      <BoardNotFoundState
-        project={project}
-        draft={draftVm}
-        draftBusy={isDraftStarting}
-        onDraftBoard={() => void handleStartDraft()}
-        onOpenAgentSettings={onOpenAgentSettings}
-        onJumpToSession={onJumpToSession}
-        onDismissDraft={handleDismissDraftBanner}
-        onRefresh={() => void fetchScene(project.id, true)}
-      />
+      <section
+        ref={boardViewRef}
+        className="board-view is-no-board"
+        aria-label={`Board for ${project.name}`}
+        data-disconnected={disconnected ? "true" : undefined}
+      >
+        {showEmptyRail ? (
+          <div className="board-body">
+            <div className="board-map-pane">
+              <BoardNotFoundState
+                project={project}
+                draft={draftVm}
+                draftBusy={isDraftStarting}
+                onDraftBoard={() => void handleStartDraft()}
+                onOpenAgentSettings={onOpenAgentSettings}
+                onJumpToSession={onJumpToSession}
+                onDismissDraft={handleDismissDraftBanner}
+                onRefresh={() => void fetchScene(project.id, true)}
+              />
+            </div>
+            <aside
+              className="board-rail-pane"
+              onClickCapture={repeatClickGuard}
+              aria-label="Board detail rail"
+            >
+              <TaskConfirmationsContext.Provider value={taskConfirmations}>
+                {rightPanelOverride ? (
+                  rightPanelOverride
+                ) : (
+                  <EmptyBoardWaitingRail
+                    workItems={resolvedWorkItems}
+                    pendingDecisions={resolvedPending}
+                    conversationEntries={conversationEntries}
+                    conversation={conversation}
+                    coordinatorStarts={coordinatorStarts}
+                    disconnected={disconnected}
+                    mutationBusy={actionBusy}
+                    reviewLimit={emptyReviewLimit}
+                    onDispatchM8={handleDispatchM8Intent}
+                    onShowApproval={onShowApproval}
+                    onTakeBack={onTakeBackMerge}
+                    onOpenAgentSettings={onOpenAgentSettings}
+                  />
+                )}
+              </TaskConfirmationsContext.Provider>
+            </aside>
+          </div>
+        ) : (
+          <BoardNotFoundState
+            project={project}
+            draft={draftVm}
+            draftBusy={isDraftStarting}
+            onDraftBoard={() => void handleStartDraft()}
+            onOpenAgentSettings={onOpenAgentSettings}
+            onJumpToSession={onJumpToSession}
+            onDismissDraft={handleDismissDraftBanner}
+            onRefresh={() => void fetchScene(project.id, true)}
+          />
+        )}
+        {boardComposer}
+      </section>
     );
   }
 
   if (sceneState.kind === "error" || !scene || !headerVm || !hudVm || !l0RailVm || !trunkNodeVm) {
     return (
-      <section className="board-empty" aria-label={STRINGS.shell.modes.board}>
-        <div className="board-empty-card">
-          <h2>{STRINGS.board.empty.loadErrorTitle}</h2>
-          <p>{sceneState.kind === "error" ? sceneState.message : STRINGS.board.empty.unknownError}</p>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => void fetchScene(project.id, true)}
-          >
-            {STRINGS.shell.retry}
-          </button>
+      <section className="board-view is-no-board" aria-label={STRINGS.shell.modes.board}>
+        <div className="board-empty">
+          <div className="board-empty-card">
+            <h2>{STRINGS.board.empty.loadErrorTitle}</h2>
+            <p>{sceneState.kind === "error" ? sceneState.message : STRINGS.board.empty.unknownError}</p>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => void fetchScene(project.id, true)}
+            >
+              {STRINGS.shell.retry}
+            </button>
+          </div>
         </div>
+        {boardComposer}
       </section>
     );
   }
@@ -3174,6 +3539,7 @@ export function BoardView({
               mutationBusy={actionBusy}
               activeFilter={activeFilter}
               disconnected={disconnected}
+              workItemsById={workItemsById}
               onDispatchIntent={dispatchIntent}
             />
           ) : isMapEmpty ? (
@@ -3770,6 +4136,8 @@ export function BoardView({
           </TaskConfirmationsContext.Provider>
         </aside>
       </div>
+
+      {boardComposer}
 
       {moveDialogTarget && moveFeature?.moveIntent && (
         <MoveFeatureDialog

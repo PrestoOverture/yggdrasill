@@ -5097,7 +5097,8 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     const enRunningHeader = renderHeader(runningCoordinator);
     const enRunningConv = renderConversation(runningCoordinator);
     expect(enRunningHeader).toContain('data-tone="active"');
-    expect(enRunningHeader).not.toContain("m8-coordinator-pill-status");
+    expect(enRunningHeader).toContain('data-coordinator-activity="running"');
+    expect(enRunningHeader).not.toContain('data-coordinator-inactive="true"');
     expect(enRunningHeader).not.toContain("Not running");
     expect(enRunningConv).not.toContain("m8-coordinator-inactive-note");
 

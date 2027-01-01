@@ -72,6 +72,12 @@
  *                                               Board draft fails asynchronously with a model error,
  *                                               synchronously with a rejected model, with a usage
  *                                               limit + reset time, or with 503 service unavailable
+ *
+ * Stay on the Board (stay-on-the-board):
+ *
+ *   empty=ready | question | working | error    "New Project (Empty)" has a coordinator and no Board:
+ *                                               ready to send a first request, waiting on an open
+ *                                               question, thinking on a request, or in an error
  */
 import { boardSyncSchema, reportProblem, type BoardSync, type BoardSyncIntent, type BoardView } from "@ygg/protocol";
 import { formatBoardSyncRefusal, type BoardSyncActionResult } from "../state/board-truth.js";
@@ -94,6 +100,7 @@ export type DemoBoardOptions = {
   agents?: "unchecked";
   add?: "empty" | "no-commits" | "manual";
   draft?: "error" | "sync-error" | "quota" | "unavailable";
+  empty?: "ready" | "question" | "working" | "error";
 };
 
 const CHOICES = {
@@ -110,6 +117,7 @@ const CHOICES = {
   agents: ["unchecked"],
   add: ["empty", "no-commits", "manual"],
   draft: ["error", "sync-error", "quota", "unavailable"],
+  empty: ["ready", "question", "working", "error"],
 } as const;
 
 export function parseDemoBoardOptions(params: URLSearchParams): DemoBoardOptions {

@@ -157,6 +157,11 @@ export const STRINGS_EN = {
       rearrange: "Re-arrange",
       askAgent: "Ask an agent",
     },
+    composer: {
+      placeholder: "Message coordinator… (#n for a Task)",
+      sentToCoordinator: "Sent to coordinator",
+      sentToTask: (taskNumber: number) => `Sent to #${taskNumber}`,
+    },
     counts: {
       failed: "Failed",
       stale: "Stale",
@@ -470,6 +475,7 @@ export const STRINGS_EN = {
       conversation: "Conversation",
       board: "Board",
     },
+    unreadReplies: "Unread coordinator replies",
     connection: {
       Connected: "Connected",
       Connecting: "Connecting…",
@@ -509,6 +515,7 @@ export const STRINGS_EN = {
     groups: {
       needs_you: "Needs you",
       working: "Working",
+      up_next: "Up next",
       ready: "Ready",
       done: "Done",
       discarded: "Discarded",
@@ -1722,6 +1729,11 @@ export const STRINGS_ZH: StringsCatalog = {
       rearrange: "重新排列",
       askAgent: "询问 Agent",
     },
+    composer: {
+      placeholder: "向主 Agent 发消息…（#n 发给任务）",
+      sentToCoordinator: "已发给主 Agent",
+      sentToTask: (taskNumber: number) => `已发给 #${taskNumber}`,
+    },
     counts: {
       failed: "失败",
       stale: "已过期",
@@ -2031,6 +2043,7 @@ export const STRINGS_ZH: StringsCatalog = {
       conversation: "对话",
       board: "看板",
     },
+    unreadReplies: "主 Agent 有新回复",
     connection: {
       Connected: "已连接",
       Connecting: "连接中…",
@@ -2070,6 +2083,7 @@ export const STRINGS_ZH: StringsCatalog = {
     groups: {
       needs_you: "需要你",
       working: "进行中",
+      up_next: "接下来",
       ready: "就绪",
       done: "已完成",
       discarded: "已丢弃",
