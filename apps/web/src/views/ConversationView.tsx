@@ -74,13 +74,18 @@ import type { CoordinatorStartStore } from "../state/coordinator-trouble.js";
 import { isCoordinatorChanged } from "../state/coordinator-confirm.js";
 import type { DraftStore } from "../state/draft-store.js";
 import { readyLines } from "../state/waiting.js";
-import { getReadyBarLineButtonTaskIds, isTopOfReadyLine } from "../state/merge-line.js";
+import {
+  getReadyBarLineButtonTaskIds,
+  getReadyBarStopNoticeTaskIds,
+  isTopOfReadyLine,
+} from "../state/merge-line.js";
 import {
   adjustScrollTopAfterPrepend,
   createConversationScrollState,
   isEarlierPagePrepended,
   pinScrollOnSend,
   recordProgrammaticScrollToBottom,
+  reduceTranscriptFocusScroll,
   reduceTranscriptScroll,
   type ConversationScrollState,
 } from "../state/conversation-scroll.js";
@@ -569,6 +574,10 @@ export function ConversationView({
     () => getReadyBarLineButtonTaskIds(ready, Boolean(cardCallbacks.onLandLine)),
     [ready, cardCallbacks.onLandLine],
   );
+  const readyBarStopNoticeTaskIds = useMemo(
+    () => getReadyBarStopNoticeTaskIds(ready),
+    [ready],
+  );
 
   const visibleLandConfirm = useMemo(() => {
     if (!pendingLandConfirm) return null;
@@ -593,6 +602,7 @@ export function ConversationView({
     if (!el) return;
     const prev = prevEntriesBoundsRef.current;
     const sameProject = prev.projectId === projectId;
+    const isInitialMountForProject = !sameProject || prev.scrollHeight === 0;
     if (
       sameProject &&
       isEarlierPagePrepended(prev, { firstSeq: firstEntrySeq, lastSeq: lastEntrySeq })
@@ -603,7 +613,18 @@ export function ConversationView({
         lastScrollTop: el.scrollTop,
       };
     } else if (scrollStateRef.current.stickToBottom) {
-      scrollToBottom();
+      if (!isInitialMountForProject) {
+        // Reconcile live scroll position in case keyboard/focus scrolling moved the viewport
+        // before React committed an incoming update (e.g. m8_work_item).
+        scrollStateRef.current = reduceTranscriptScroll(scrollStateRef.current, {
+          scrollTop: el.scrollTop,
+          scrollHeight: el.scrollHeight,
+          clientHeight: el.clientHeight,
+        });
+      }
+      if (scrollStateRef.current.stickToBottom) {
+        scrollToBottom();
+      }
     }
     prevEntriesBoundsRef.current = {
       projectId,
@@ -636,7 +657,16 @@ export function ConversationView({
     if (!el || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       if (scrollStateRef.current.stickToBottom) {
-        scrollToBottom();
+        if (prevEntriesBoundsRef.current.scrollHeight > 0) {
+          scrollStateRef.current = reduceTranscriptScroll(scrollStateRef.current, {
+            scrollTop: el.scrollTop,
+            scrollHeight: el.scrollHeight,
+            clientHeight: el.clientHeight,
+          });
+        }
+        if (scrollStateRef.current.stickToBottom) {
+          scrollToBottom();
+        }
       }
       prevEntriesBoundsRef.current = {
         ...prevEntriesBoundsRef.current,
@@ -774,6 +804,20 @@ export function ConversationView({
       <div
         ref={streamRef}
         className="m8-transcript"
+        onFocus={() => {
+          const el = streamRef.current;
+          if (!el) return;
+          scrollStateRef.current = reduceTranscriptFocusScroll(scrollStateRef.current, {
+            scrollTop: el.scrollTop,
+            scrollHeight: el.scrollHeight,
+            clientHeight: el.clientHeight,
+          });
+          prevEntriesBoundsRef.current = {
+            ...prevEntriesBoundsRef.current,
+            scrollHeight: el.scrollHeight,
+            scrollTop: el.scrollTop,
+          };
+        }}
         onScroll={() => {
           const el = streamRef.current;
           if (!el) return;
@@ -850,6 +894,7 @@ export function ConversationView({
                     unsavedCommitTaskIds={unsavedCommitTaskIds}
                     isTopOfLine={isTopOfReadyLine(item.row.workItemId, workItems)}
                     hideLineMergeButton={readyBarLineButtonTaskIds.has(item.row.workItemId)}
+                    hideLineStopNotice={readyBarStopNoticeTaskIds.has(item.row.workItemId)}
                     landConfirmation={
                       landOrigin === "row" && visibleLandConfirm?.workItemId === item.row.workItemId
                         ? visibleLandConfirm.confirmation

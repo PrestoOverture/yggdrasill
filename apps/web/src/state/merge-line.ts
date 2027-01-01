@@ -380,6 +380,42 @@ export function getReadyBarLineButtonTaskIds(
 }
 
 /**
+ * Returns the Task IDs whose stopped line-merge notice is currently shown in the Ready bar,
+ * so `ConversationTaskRow` doesn't repeat the same stop notice at the same time.
+ */
+export function getReadyBarStopNoticeTaskIds(
+  readyItems: readonly WorkItem[],
+): ReadonlySet<string> {
+  if (readyItems.length === 0) return new Set();
+  const shown = new Set<string>();
+  const groups = groupReadyEntriesIntoLines(readyItems, item => ({
+    id: item.id,
+    number: item.number,
+    buildsOnWorkItemId: item.buildsOn?.workItemId,
+    mergeFirst: item.mergeFirst,
+  }));
+
+  for (const group of groups) {
+    if (group.kind === "line") {
+      const anyMerging = group.items.some(item => item.state === "landing");
+      if (anyMerging) continue;
+      const hasStop = group.items.some(
+        item => item.state !== "landed" && Boolean(item.mergeLineResult?.stopped),
+      );
+      if (hasStop) {
+        for (const item of group.items) shown.add(item.id);
+      }
+    } else {
+      const item = group.item;
+      if (item.state !== "landing" && item.state !== "landed" && item.mergeLineResult?.stopped) {
+        shown.add(item.id);
+      }
+    }
+  }
+  return shown;
+}
+
+/**
  * Returns true if any Task in an enabled line has an unsaved commit message edit.
  */
 export function hasUnsavedCommitInLine(
@@ -390,4 +426,42 @@ export function hasUnsavedCommitInLine(
     return false;
   }
   return mergeLine.candidates.some(candidate => unsavedCommitTaskIds.has(candidate.workItemId));
+}
+
+/**
+ * Pure Escape-key check for closing an open merge-line preview list.
+ */
+export function shouldDismissMergeLineOnKeyDown(params: {
+  key: string;
+  isComposing?: boolean;
+  busy?: boolean;
+}): boolean {
+  return params.key === "Escape" && !params.isComposing && !params.busy;
+}
+
+/**
+ * Pure outside-click check for closing an open merge-line preview list.
+ * Returns false when busy, when clicking inside the list, or when clicking an open
+ * merge-line trigger button (whose own click handler toggles it closed).
+ */
+export function shouldDismissMergeLineOnOutsideTarget(params: {
+  busy?: boolean;
+  insideList: boolean;
+  insideOpenTrigger: boolean;
+}): boolean {
+  if (params.busy) return false;
+  if (params.insideList || params.insideOpenTrigger) return false;
+  return true;
+}
+
+/**
+ * Pure check for whether the scrollable merge-line preview list has unseen items below the fold.
+ */
+export function hasMergeLineOverflowBelow(metrics: {
+  scrollTop: number;
+  clientHeight: number;
+  scrollHeight: number;
+}): boolean {
+  const remaining = metrics.scrollHeight - metrics.clientHeight - metrics.scrollTop;
+  return metrics.scrollHeight > metrics.clientHeight + 2 && remaining > 2;
 }

@@ -1,9 +1,13 @@
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { MergeLineResult } from "@ygg/protocol";
 import { getStrings, type UiLocale } from "../i18n/strings.js";
 import {
   formatMergeLineButtonLabel,
   formatMergeLineDisabledReason,
   formatMergeLineStopNotice,
+  hasMergeLineOverflowBelow,
+  shouldDismissMergeLineOnKeyDown,
+  shouldDismissMergeLineOnOutsideTarget,
   type BuildsOnDisplay,
   type MergeLineCandidate,
   type MergeLineDisabled,
@@ -118,7 +122,86 @@ export function MergeLinePreviewList({
   onConfirm: () => void;
   onClose: () => void;
 }) {
-  if (candidates.length < 2) return null;
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const itemsRef = useRef<HTMLOListElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const [hasMoreBelow, setHasMoreBelow] = useState(false);
+  const visible = candidates.length >= 2;
+
+  const updateOverflowCue = useCallback(() => {
+    const el = itemsRef.current;
+    if (!el) {
+      setHasMoreBelow(false);
+      return;
+    }
+    setHasMoreBelow(
+      hasMergeLineOverflowBelow({
+        scrollTop: el.scrollTop,
+        clientHeight: el.clientHeight,
+        scrollHeight: el.scrollHeight,
+      }),
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!visible || typeof window === "undefined") return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (
+        !shouldDismissMergeLineOnKeyDown({
+          key: event.key,
+          isComposing: event.isComposing,
+          busy,
+        })
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      onCloseRef.current();
+    }
+    function handleMouseDown(event: MouseEvent) {
+      const target = event.target as Node | null;
+      if (!target) return;
+      const insideList = Boolean(listRef.current?.contains(target));
+      const insideOpenTrigger = Boolean(
+        target instanceof Element &&
+          target.closest('[data-action="open-merge-line"][aria-expanded="true"]'),
+      );
+      if (
+        !shouldDismissMergeLineOnOutsideTarget({
+          busy,
+          insideList,
+          insideOpenTrigger,
+        })
+      ) {
+        return;
+      }
+      onCloseRef.current();
+    }
+    window.addEventListener("keydown", handleKeyDown, true);
+    window.addEventListener("mousedown", handleMouseDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown, true);
+      window.removeEventListener("mousedown", handleMouseDown);
+    };
+  }, [busy, visible]);
+
+  useEffect(() => {
+    if (!visible) {
+      setHasMoreBelow(false);
+      return;
+    }
+    listRef.current?.scrollIntoView?.({ block: "nearest" });
+    updateOverflowCue();
+    const el = itemsRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => updateOverflowCue());
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [candidates.length, updateOverflowCue, visible]);
+
+  if (!visible) return null;
   const strings = getStrings(locale);
   const first = candidates[0]!.taskNumber;
   const last = candidates[candidates.length - 1]!.taskNumber;
@@ -128,6 +211,7 @@ export function MergeLinePreviewList({
 
   return (
     <div
+      ref={listRef}
       className={`m8-merge-line-list ${compact ? "is-compact" : ""}`}
       role="region"
       aria-label={strings.chain.mergeLineHeading(candidates.length)}
@@ -139,7 +223,12 @@ export function MergeLinePreviewList({
           {strings.chain.mergeLineHeading(candidates.length)}
         </span>
       </div>
-      <ol className="m8-merge-line-items">
+      <ol
+        ref={itemsRef}
+        className="m8-merge-line-items"
+        data-has-more-below={hasMoreBelow ? "true" : undefined}
+        onScroll={updateOverflowCue}
+      >
         {candidates.map(candidate => {
           const note = normalizeMergeNote(candidate.mergeNote);
           return (
@@ -166,6 +255,15 @@ export function MergeLinePreviewList({
           );
         })}
       </ol>
+      {hasMoreBelow && (
+        <div
+          className="m8-merge-line-more-cue"
+          data-merge-line-overflow="true"
+          aria-hidden="true"
+        >
+          ↓ {strings.chain.mergeLineMoreBelow}
+        </div>
+      )}
       {blockedNote && (
         <div className="m8-merge-line-blocked" role="status">
           {blockedNote}
