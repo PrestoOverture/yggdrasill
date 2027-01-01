@@ -32,7 +32,7 @@ Other smaller findings from 2026-12-23 are under Findings in `openspec/changes/a
 
 ## Using it
 
-- **Next, decided on 2026-12-27: the person uses Yggdrasill on a small real project.** What is hard to understand, needs a second question or makes them give up decides what comes after it, before the small leftovers above.
+- **Three trial users on 2027-01-01** (`openspec/changes/stay-on-the-board/trial/`) set the order: `first-use`, `clean-history`, `stay-on-the-board`, then `unattended-chains`. Left from their reports: a message that waits for the coordinator can't be taken back; repeated error lines don't name their agent and model; a Board drafted for an existing project shows only the new features; the Graph has no relations unless someone asks; a failed start of Gemini CLI shows a stack trace. The person's own trial on a real project is still open.
 - **Use Board mode on real work,** in the same trial. Then decide whether the coordinator should propose Tasks before dispatch, and whether an outdated question needs a Dismiss button.
 - **A second project for daily use**, chosen with the person: a read-later app, an expense tracker, or a podcast library.
 - **Try the other agents live**, once the person has signed in: Qwen, Kimi, MiniMax, OpenCode, MiMo, DeepSeek. Gemini CLI is never tested on the personal account.
