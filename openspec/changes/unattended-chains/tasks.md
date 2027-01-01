@@ -13,8 +13,8 @@ One group at a time, in order. Each ends with the affected server suites and the
 ## 2. Codex: changes below
 
 - [x] 2.1 Leaving Ready, dropping checks and reviews, late results, restart
-- [x] 2.2 Rebuild from the bottom up with the recorded base as the merge base; approval; conflicts
-- [ ] 2.3 Discarded, cancelled, failed: one wake; the coordinator's choice to move to the branch or discard
+- [ ] 2.2 Rebuild from the bottom up with the recorded base as the merge base; approval; conflicts
+- [x] 2.3 Discarded, cancelled, failed: one wake; the coordinator's choice to move to the branch or discard
 - [ ] 2.4 Tests: Success Conditions 2 and 3
 
 ## 3. Codex: merging a line

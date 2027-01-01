@@ -479,6 +479,10 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
             activeCoordinator(current, sessionId);
             return tasks.cancel(current, taskId);
           },
+          moveToBranch(taskId: string) {
+            activeCoordinator(current, sessionId);
+            return tasks.moveToBranch(current, taskId);
+          },
           list: () => tasks.records(id).map(({ item }) => item),
           get(taskId: string) {
             const { item } = tasks.check(id, taskId);

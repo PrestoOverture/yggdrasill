@@ -22,6 +22,24 @@ export function passedCandidate(record: TaskRecord) {
       result.targetSha === item.targetSha && result.integrationId === record.integrationId));
 }
 
+/** A Task that ended, or gave up on its checks, can't be built on. A later message can revive only the latter. */
+export function stoppedState({ item, integrationBlocked }: TaskRecord) {
+  const state = item.state === "interrupted" && integrationBlocked ? "failed" : item.state;
+  if (state === "failed" || state === "cancelled" || state === "discarded") return state;
+}
+
+/** The nearest unmerged Task below that stopped, if any. */
+export function stoppedBelow(item: WorkItem, get: (id: string) => TaskRecord | undefined) {
+  let current = item;
+  while (current.buildsOn) {
+    const lower = get(current.buildsOn.workItemId);
+    if (!lower || lower.item.state === "landed") return;
+    const state = stoppedState(lower);
+    if (state) return { item: lower.item, state };
+    current = lower.item;
+  }
+}
+
 /** Follow only recorded, exact parents. A common ancestor does not put siblings on the same line. */
 export function recordedLine(item: WorkItem, get: (id: string) => TaskRecord | undefined) {
   const below: TaskRecord[] = [];
@@ -62,9 +80,10 @@ export function taskLines(records: readonly TaskRecord[], busy: (record: TaskRec
     const prerequisites = dependsOn.map(id => get(id)!);
     const pending = prerequisites.filter(({ item }) => item.state !== "landed");
     if (!pending.length) return {};
-    for (const { item, integrationBlocked } of pending) {
-      const state = item.state === "interrupted" && integrationBlocked ? "failed" : item.state;
-      if (state === "failed" || state === "cancelled" || state === "discarded") {
+    for (const record of pending) {
+      const { item } = record;
+      const state = stoppedState(record);
+      if (state) {
         return { wait: {
           dependency: { ...ref(item), code: "blocked" }, blocker: { ...ref(item), state },
           detail: `Waiting for #${item.number} to merge. Prerequisite #${item.number} ${state}`,

@@ -141,6 +141,10 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine, profiles?: 
       description: "Stop a Task and keep its worktree and History.",
       inputSchema: workItemToolTargetSchema,
     }, ({ workItemId }) => result(() => tools.cancel(workItemId)));
+    server.registerTool("move_task_to_branch", {
+      description: "After the Task that this one builds on was discarded, cancelled or failed: move this Task's own changes onto the target branch. It is rebuilt, checked and reviewed again, and Tasks built on it follow. Refused while the Task below is still alive. A Task whose worker turn is running or was cut short moves after that turn; message_task continues a cut one. To give the work up instead, use cancel_task.",
+      inputSchema: workItemToolTargetSchema,
+    }, ({ workItemId }) => result(() => tools.moveToBranch(workItemId)));
     server.registerTool("list_tasks", {
       description: "List the project's Tasks.",
       inputSchema: z.strictObject({}), annotations: { readOnlyHint: true },

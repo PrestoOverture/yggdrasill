@@ -36,13 +36,15 @@ import {
   targetBranch, taskDiff, taskDiffLimit, taskRef, validateFeatureIds, verifyTaskBase,
 } from "./task-git.js";
 import { abandonWorkerMerge, moveWorker, openWorkerMerge, WorkerCheckoutError, type WorkerMove } from "./worker-merge.js";
-import { builtAbove, passedCandidate, recordedLine, taskLines, type DependencyPlan } from "./task-lines.js";
+import { builtAbove, passedCandidate, recordedLine, stoppedBelow, taskLines, type DependencyPlan } from "./task-lines.js";
 
 export type TaskSignal = (tx: ProjectStateWrite, record: TaskRecord, detail: string, report?: string, readyCandidateSha?: string) => void;
 export const readyToLandDetail = "Worker finished. Integration is ready to merge";
 
 const closedStates = new Set(["cancelled", "discarded", "landed", "failed", "landing"]);
 const terminalStates = new Set(["cancelled", "discarded", "landed", "failed"]);
+/** Nothing brings these back, so the work above can be moved off them. */
+const goneStates = new Set(["cancelled", "discarded", "failed"]);
 const cancellable = new Set(["queued", "working", "waiting", "interrupted", "reviewing"]);
 const discardable = new Set(["queued", "ready", "failed", "interrupted", "cancelled"]);
 const clearCandidate = {
@@ -303,6 +305,32 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       dependency: { code: "changed", ...changed } };
   }
 
+  const ended = (state: string) => state === "failed" ? "failed" : `was ${state}`;
+
+  /** Why a Task above a changed one waits: for the rebuild, or for the coordinator if nothing will rebuild below. */
+  function baseWait(item: WorkItem, changed: ReturnType<typeof cardFields>): WorkItemWait {
+    const below = stoppedBelow(item, id => db.tasks.get(item.projectId, id));
+    if (!below) return changedWait(changed);
+    const detail = `Task #${below.item.number} below ${ended(below.state)}. This Task keeps its work`;
+    return { ...waiting("dependency", detail, { kind: "coordinator" }),
+      dependency: { code: "blocked", ...cardFields(below.item) },
+      blocker: { ...cardFields(below.item), state: below.state } };
+  }
+
+  /** Those above an ended Task keep their work and wait. One update covers the whole line. */
+  function strandAbove(tx: ProjectStateWrite, item: WorkItem) {
+    const above = builtAbove(records(item.projectId), item);
+    // A line that already waits for the coordinator has been reported.
+    const news = above.some(record => !(record.item.state === "waiting" && record.item.wait.dependency?.code === "blocked"));
+    for (const record of above) pauseOnBase(tx, record, baseWait(record.item, cardFields(item)));
+    if (!news) return;
+    const numbers = (list: TaskRecord[]) => list.map(record => `#${record.item.number}`).join(", ");
+    const direct = above.filter(record => record.item.buildsOn?.workItemId === item.id);
+    wake(tx, direct[0], `Task #${item.number} below ${ended(item.state)}. Tasks built on it (${numbers(above)}) keep their work and wait. ` +
+      `For ${numbers(direct)}, either move its own work to the branch with move_task_to_branch, or give it up with cancel_task. ` +
+      "Tasks further up follow the ones below them.");
+  }
+
   function pauseAbove(tx: ProjectStateWrite, item: WorkItem) {
     const wait = changedWait(cardFields(item));
     for (const record of builtAbove(records(item.projectId), item)) pauseOnBase(tx, record, wait);
@@ -367,7 +395,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         (item.state === "waiting" && item.wait.reason !== "dependency")) return record;
     const changed = changedBelow(item);
     if (changed) {
-      const wait = changedWait(changed);
+      const wait = baseWait(item, changed);
       // Every write counts as a new revision, so write only what changes.
       if (!record.activeDelivery && !(item.state === "waiting" && item.wait.detail === wait.detail)) {
         record = projectState.write(item.projectId, tx => pauseOnBase(tx, record, wait));
@@ -597,6 +625,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       settleQuestions(tx, record.item);
       wake(tx, record, "Worker failed. See the Task failure card for details", detail);
       refreshDependents(tx, failed.item);
+      strandAbove(tx, failed.item);
     });
     await closeWorker(record.item);
     await sweepTemp(record.item.id);
@@ -1905,6 +1934,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         const item = tx.task(cancelled);
         db.outcomes.append(cancelled, date(), "cancelled");
         refreshDependents(tx, item);
+        strandAbove(tx, item);
         return item;
       });
       const integration = integrations.get(taskId);
@@ -1954,6 +1984,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         const item = tx.task(discarded);
         db.outcomes.append(discarded, date(), "discarded");
         refreshDependents(tx, item);
+        if (!goneStates.has(record.item.state)) strandAbove(tx, item);
         return item;
       });
       await sweepTemp(taskId);
@@ -1962,6 +1993,43 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       stopping.delete(taskId);
       pump(project);
     }
+  }
+
+  /** The coordinator's choice after the Task below ended. Only this Task's own changes go to the branch. */
+  async function moveToBranch(project: Project, taskId: string) {
+    const { id } = project;
+    const stranded = () => {
+      const record = check(id, taskId);
+      const { item } = record;
+      if (closedStates.has(item.state) || stopping.has(taskId)) {
+        throw new ApiError(409, `Task #${item.number} is ${item.state} and cannot move`);
+      }
+      if (!item.buildsOn) throw new ApiError(409, `Task #${item.number} does not build on another Task`);
+      const lower = check(id, item.buildsOn.workItemId).item;
+      if (!goneStates.has(lower.state)) {
+        throw new ApiError(409, `Task #${lower.number} below is still alive. Task #${item.number} follows it. ` +
+          "Only a discarded, cancelled or failed Task can be left behind");
+      }
+      if (record.recoveryBlocked || record.workerMove) throw new ApiError(409, "Repair the Task worktree and restart the server first");
+      if (active.has(taskId) && item.state === "waiting") throw new ApiError(409, "The Task is starting. Try again in a moment");
+      return record;
+    };
+    stranded();
+    // An obsolete build may still be moving the checkout. Let it finish before choosing what to move.
+    const integration = integrations.get(taskId);
+    integration?.controller.abort();
+    await integration?.done;
+    const found = stranded();
+    const moved = projectState.write(id, tx => {
+      clearStalls(tx, found.item);
+      const record = update({ ...found, replaying: true, approval: undefined }, { buildsOn: undefined, mergeFirst: undefined });
+      // A turn that runs, or was cut short, is finished first. Its integration then moves the result.
+      const held = record.activeDelivery || record.pendingFinish || active.has(taskId) || record.unfinished || record.loadInterrupted ||
+        (record.item.state === "waiting" && record.item.wait.reason !== "dependency");
+      return held ? tx.task(record) : replay(tx, record).item;
+    });
+    pump(project);
+    return moved;
   }
 
   function activity(project: Project, record: TaskRecord, event: AgentEvent, mode: SessionMode | undefined) {
@@ -2256,7 +2324,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   }
 
   return {
-    check, records, occupied, prepare, boardContext, queue, queuedRoute, reassign, cancel, discard, rebaseRetest, land, takeBackMerge, activity, refreshWait, reconcile, watchdog, pump,
+    check, records, occupied, prepare, boardContext, queue, queuedRoute, reassign, cancel, discard, moveToBranch, rebaseRetest, land, takeBackMerge, activity, refreshWait, reconcile, watchdog, pump,
     sweepTemp,
     setWorkerCommitMessage, updateCommitMessage, runHostCheck, approveCandidate, requestRework, decideAcceptance, retryAcceptance, stageAcceptanceCheck, watchReviews, guardWorkerText, scanWorkerEvent,
     stop() {
