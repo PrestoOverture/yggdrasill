@@ -2496,21 +2496,16 @@ sandboxTest("an integration-parked prerequisite wakes the coordinator and clears
     const ready = await h.ready(1);
     expect(ready.sessionId).toBe(prerequisite.sessionId);
     expect((await h.detail(ready)).messages).toContainEqual(expect.objectContaining({ id: message.id, delivery: "delivered" }));
-    const waiting = (await h.detail(dependent)).workItem;
-    expect(waiting).toMatchObject({
-      state: "waiting", wait: { reason: "dependency", owner: { kind: "work_item", workItemId: prerequisite.id } },
-    });
-    expect(waiting).not.toHaveProperty("wait.blocker");
-    expect(waiting.baseSha).toBeUndefined();
-
-    await h.land(ready);
     expect((await h.ready(2)).baseSha).toBe(ready.candidateSha);
+    expect((await h.detail(dependent)).workItem).not.toHaveProperty("wait.blocker");
+    await h.land(ready);
+    await h.item(1, item => item.state === "landed");
     expect(await h.outcomes()).toMatchObject([
       ...failures,
       { workItemId: prerequisite.id, event: "ready", attempt: 3, candidateSha: ready.candidateSha,
         check: { outcome: "passed" }, diffFlags: { existingTestsModified: false } },
-      { workItemId: prerequisite.id, event: "landed", attempt: 3, candidateSha: ready.candidateSha },
       { workItemId: dependent.id, event: "ready", attempt: 1 },
+      { workItemId: prerequisite.id, event: "landed", attempt: 3, candidateSha: ready.candidateSha },
     ]);
   } finally { await h.close(); }
 }, testTimeout);

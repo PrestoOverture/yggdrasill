@@ -36,6 +36,7 @@ import {
   targetBranch, taskDiff, taskDiffLimit, taskRef, validateFeatureIds, verifyTaskBase,
 } from "./task-git.js";
 import { openWorkerMerge, WorkerCheckoutError } from "./worker-merge.js";
+import { taskLines, type DependencyPlan } from "./task-lines.js";
 
 export type TaskSignal = (tx: ProjectStateWrite, record: TaskRecord, detail: string, report?: string, readyCandidateSha?: string) => void;
 export const readyToLandDetail = "Worker finished. Integration is ready to merge";
@@ -213,27 +214,28 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       .sort((a, b) => a.mergeClick!.order - b.mergeClick!.order)[0]?.item;
   }
 
-  function dependencyWait(projectId: string, dependsOn: readonly string[]): WorkItemWait | undefined {
-    const pending = dependsOn.map(id => check(projectId, id)).filter(({ item }) => item.state !== "landed");
-    for (const { item, integrationBlocked } of pending) {
-      const state = item.state === "interrupted" && integrationBlocked ? "failed" : item.state;
-      if (state === "failed" || state === "cancelled" || state === "discarded") {
-        return {
-          ...waiting("dependency", `Waiting for #${item.number} to merge. Prerequisite #${item.number} ${state}`, { kind: "coordinator" }),
-          blocker: { workItemId: item.id, taskNumber: item.number, state },
-        };
-      }
-    }
-    const dependency = pending[0]?.item;
-    if (dependency) {
-      return waiting("dependency", `Waiting for #${dependency.number} to merge`, { kind: "work_item", workItemId: dependency.id });
-    }
+  function lines(projectId: string, tasks = records(projectId)) {
+    const decisions = new Set(db.pendingDecisionCards(projectId).map(({ card }) => card.workItemId));
+    return taskLines(tasks, record => {
+      const id = record.item.id;
+      return decisions.has(id) || stopping.has(id) || hostChecks.has(id) || !!queuedMessages(projectId, id).length;
+    });
+  }
+
+  function dependencyWait(plan: DependencyPlan): WorkItemWait | undefined {
+    const hold = plan.wait;
+    if (!hold) return;
+    const owner = hold.blocker ? { kind: "coordinator" as const } :
+      hold.dependency.code === "project_full" ? { kind: "server" as const } :
+      { kind: "work_item" as const, workItemId: hold.dependency.workItemId };
+    return { ...waiting("dependency", hold.detail, owner), ...hold };
   }
 
   function refreshDependency(tx: ProjectStateWrite, record: TaskRecord, wait: WorkItemWait) {
     const { item } = record;
     if (item.state !== "waiting" || item.wait.reason !== "dependency" ||
-        (item.wait.detail === wait.detail && item.wait.owner.kind === wait.owner.kind)) return;
+        (item.wait.detail === wait.detail && item.wait.dependency?.code === wait.dependency?.code &&
+          item.wait.dependency?.workItemId === wait.dependency?.workItemId)) return;
     clearStalls(tx, item);
     tx.task(update(record, { wait }));
     if (wait.blocker) wake(tx, record, wait.detail);
@@ -243,7 +245,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     for (const record of records(prerequisite.projectId)) {
       const { item } = record;
       if (item.state !== "waiting" || item.wait.reason !== "dependency" || !item.dependsOn.includes(prerequisite.id)) continue;
-      const wait = dependencyWait(item.projectId, item.dependsOn);
+      const wait = dependencyWait(lines(item.projectId).plan(item.targetBranch, item.dependsOn));
       if (wait) refreshDependency(tx, record, wait);
     }
   }
@@ -270,7 +272,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       const overlapping = others.filter(({ item }) =>
         !closedStates.has(item.state) && overlaps(featureIds, item.featureIds));
       const taskId = randomUUID();
-      const wait = dependencyWait(id, dependsOn);
+      const wait = dependencyWait(lines(id, others).plan(branch, dependsOn));
       const base = {
         id: taskId, projectId: id, number: (others.at(-1)?.item.number ?? 0) + 1,
         title: request.title, brief: request.brief, profileId: request.profileId, model: request.model, branch: `ygg/${taskId}`,
@@ -538,12 +540,24 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     try {
       sessions.agents.worker(db.project(id).settings, record.item, true);
       if (!record.item.baseSha) {
-        const baseSha = await dispatchBase(project, record.item.targetBranch);
+        // Re-read after the queue selected this worker. Reserve the unmerged slot in the
+        // same synchronous turn as the check, before checkout or another dispatch can run.
+        const plan = lines(id).plan(record.item.targetBranch, record.item.dependsOn);
+        const wait = dependencyWait(plan);
+        if (wait) {
+          projectState.write(id, tx => {
+            tx.task(update(record, { state: "waiting", wait }));
+            if (wait.blocker) wake(tx, record, wait.detail);
+          });
+          return;
+        }
+        const { buildsOn } = plan;
+        const baseSha = buildsOn?.candidateSha ?? await dispatchBase(project, record.item.targetBranch);
         if (!allowed()) return;
         if (record.acceptance && record.acceptance.baseSha !== baseSha) {
           throw new ApiError(409, "The target branch moved before dispatch. Create a Task for the new base");
         }
-        record = update(current(), { baseSha, ...(!followUp && { state: "working", lastActivityAt: date() }) });
+        record = update(current(), { baseSha, buildsOn, mergeFirst: buildsOn?.taskNumber, ...(!followUp && { state: "working", lastActivityAt: date() }) });
         projectState.write(id, tx => tx.task(record));
       }
       const tree = await ensureTaskWorktree(project, record.item);
@@ -1222,6 +1236,9 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const record = check(project.id, taskId, host
       ? "The host check did not start because this Task could not be found. Open a Task from the project and try again."
       : undefined);
+    if (record.item.mergeFirst && (action === "land" || action === "rebase")) {
+      throw new ApiError(409, `Merge #${record.item.mergeFirst} first`);
+    }
     if (record.item.candidateSha !== sha) {
       throw new CandidateActionError(host
         ? "The candidate changed before the host check could start. Open the Task, review the current candidate, and try again."
@@ -1590,7 +1607,9 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const tasks = records(id);
     const max = db.project(id).settings.maxConcurrentTasks;
     let slots = max - occupied(id);
-    for (let record of tasks) {
+    const schedule = lines(id, tasks);
+    let buildingOnUnmerged = tasks.some(record => schedule.stacked(record) && integrations.has(record.item.id));
+    for (let record of schedule.queue()) {
       const taskId = record.item.id;
       if (active.has(taskId) || stopping.has(taskId) || landings.has(taskId)) continue;
       const gating = record.item.state === "working" && !record.recoveryBlocked && record.pendingAcceptance?.revision === undefined
@@ -1619,7 +1638,13 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         else {
           // Rebuild only once the clicks before this one are settled, so that each merge costs the others one rebuild.
           const ahead = record.mergeClick?.remembered && clickAhead(record);
-          if (!ahead) startIntegration(project, item.id);
+          if (!ahead) {
+            if (schedule.stacked(record)) {
+              if (buildingOnUnmerged) continue;
+              buildingOnUnmerged = true;
+            }
+            startIntegration(project, item.id);
+          }
           else if (record.mergeClick!.afterTaskNumber !== ahead.number) {
             projectState.write(id, tx => tx.task(update({
               ...record, mergeClick: { ...record.mergeClick!, afterTaskNumber: ahead.number },
@@ -1628,16 +1653,23 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         }
         continue;
       }
-      if (item.state === "waiting" && item.wait.reason === "dependency") {
-        const wait = dependencyWait(id, item.dependsOn);
+      if (!item.baseSha && (item.state === "queued" || (item.state === "waiting" && item.wait.reason === "dependency"))) {
+        const wait = dependencyWait(schedule.plan(item.targetBranch, item.dependsOn));
         if (wait) {
-          if (item.wait.detail !== wait.detail || item.wait.owner.kind !== wait.owner.kind) {
+          if (item.state === "queued") {
+            projectState.write(id, tx => {
+              tx.task(update(record, { state: "waiting", wait }));
+              if (wait.blocker) wake(tx, record, wait.detail);
+            });
+          } else if (item.state === "waiting" && (item.wait.detail !== wait.detail || item.wait.dependency?.code !== wait.dependency?.code)) {
             projectState.write(id, tx => refreshDependency(tx, record, wait));
           }
           continue;
         }
-        record = update(record, { state: "queued" });
-        projectState.write(id, tx => { clearStalls(tx, item); tx.task(record); });
+        if (item.state === "waiting") {
+          record = update(record, { state: "queued" });
+          projectState.write(id, tx => { clearStalls(tx, item); tx.task(record); });
+        }
       }
       if (slots <= 0 || (!followUp && record.item.state !== "queued" && !(record.item.state === "working" && record.pendingFinish))) continue;
       const session = item.sessionId && store.getSession(item.sessionId);
