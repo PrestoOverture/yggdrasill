@@ -2386,6 +2386,89 @@ sandboxTest("landing closes the worker and disposes its scratch while retaining 
   } finally { await h.close(); }
 }, testTimeout);
 
+/** Queue the entire line before the first worker finishes. */
+async function queueLine(h: ReviewHarness, count: number) {
+  const tasks: WorkItem[] = [];
+  for (const name of ["one", "two", "three", "four", "five", "six"].slice(0, count)) {
+    const previous = tasks.at(-1);
+    await h.create({ title: name, brief: `${previous ? "file" : "gate"}:${name}.txt`, dependsOn: previous ? [previous.id] : [] });
+    const task = await h.item(tasks.length + 1);
+    if (previous) expect(task).toMatchObject({ state: "waiting", wait: {
+      dependency: { code: "ready", workItemId: previous.id, taskNumber: previous.number },
+    } });
+    tasks.push(task);
+  }
+  await writeFile(h.root + ".release", "");
+}
+
+sandboxTest("four unattended Tasks land in four clicks as exactly the four checked commits", async () => {
+  const h = await harness();
+  try {
+    const head = await h.configureChecks("test -f one.txt");
+    await h.select();
+    await queueLine(h, 4);
+    const line = [];
+    let parent = head;
+    for (let number = 1; number <= 4; number++) {
+      const ready = await h.ready(number);
+      expect(ready).toMatchObject({ baseSha: parent, targetSha: parent, checks: { outcome: "passed" },
+        reviewVerdict: { outcome: "approved" } });
+      expect(await gitLine(h.root, "show", "-s", "--format=%P", ready.candidateSha)).toBe(parent);
+      expect(await gitLine(h.root, "diff", "--name-only", parent, ready.candidateSha, "--")).toBe(ready.title + ".txt");
+      expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(head);
+      line.push(ready);
+      parent = ready.candidateSha;
+    }
+    expect((await h.boardScene()).scene.m8?.mergedTasks).toEqual([]);
+    await h.restart();
+    for (const task of line) {
+      expect(await h.ready(task.number)).not.toHaveProperty("mergeFirst");
+      await h.land(task);
+      const landed = await h.item(task.number, item => item.state === "landed");
+      expect(landed.candidateSha).toBe(task.candidateSha);
+      expect(h.store.m8.tasks.get(h.project.id, task.id)?.integrationAttempt).toBe(1);
+    }
+    expect((await gitLine(h.root, "log", "--reverse", "--format=%H", head + "..HEAD")).split("\n"))
+      .toEqual(line.map(item => item.candidateSha));
+    expect((await h.outcomes()).map(outcome => outcome.event)).toEqual([
+      "ready", "ready", "ready", "ready", "landed", "landed", "landed", "landed",
+    ]);
+  } finally { await h.close(); }
+}, 60_000);
+
+sandboxTest("a sixth in line and a seventh building on unmerged work wait separately, then ordinary work goes first", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks("true");
+    await h.select();
+    await h.api("PATCH", `${h.base}/settings`, 200, { maxConcurrentTasks: 1 });
+    await queueLine(h, 6);
+    const first = await h.ready(1);
+    for (let n = 2; n <= 5; n++) await h.ready(n);
+    const fifth = await h.ready(5);
+    const sixth = await h.item(6, item => item.state === "waiting" && item.wait.dependency?.code === "line_full");
+    expect(sixth).toMatchObject({ wait: { dependency: { taskNumber: 1 }, detail: expect.stringContaining("line is full") } });
+    expect(sixth.baseSha).toBeUndefined();
+    await rm(h.root + ".release");
+    await h.create(...["seven", "eight", "nine"].map(name => ({
+      title: name, brief: `${name === "nine" ? "gate" : "file"}:${name}.txt`, dependsOn: [first.id],
+    })));
+    await h.ready(7);
+    await h.ready(8);
+    const ninth = await h.item(9, item => item.state === "waiting" && item.wait.dependency?.code === "project_full");
+    expect(ninth.baseSha).toBeUndefined();
+    expect(ninth).toMatchObject({ wait: { detail: expect.stringContaining("project slot") } });
+    await h.land(first);
+    const running = await h.item(9, item => !!item.sessionId);
+    expect(running.baseSha).toBe(first.candidateSha);
+    expect(running.buildsOn).toBeUndefined();
+    expect((await h.item(6)).baseSha).toBeUndefined();
+    await writeFile(h.root + ".release", "");
+    await h.ready(9);
+    expect((await h.ready(6)).buildsOn?.candidateSha).toBe(fifth.candidateSha);
+  } finally { await h.close(); }
+}, 90_000);
+
 sandboxTest("Merge and rebase of an upper Task refuse every confirmation until the exact lower candidate lands", async () => {
   const h = await harness({ reviewMode: "scripted" });
   try {
@@ -6139,10 +6222,10 @@ const acceptanceGreen = { ...newRed, outcome: "pass" as const };
 const acceptanceCheck = `printf '%s' '<testsuite><testcase name="smoke"/></testsuite>' > "$YGG_JUNIT_PATH"`;
 
 async function freezeForTask(h: ReviewHarness, options: {
-  image?: string; run?: string; bindings?: Record<string, { featureId: string; sampleId?: string }>;
+  image?: string; run?: string; baseSha?: string; bindings?: Record<string, { featureId: string; sampleId?: string }>;
 } = {}) {
   const { outputs } = await h.callResults({ name: "acceptance_freeze", args: {
-    image: options.image ?? "fixture-image", isolation: "separated", network: "none",
+    image: options.image ?? "fixture-image", isolation: "separated", network: "none", baseSha: options.baseSha,
     files: { "run.sh": options.run ?? "exit 0" }, bindings: options.bindings ?? { [newRed.test]: { featureId: "one" } },
   } });
   const { packageId } = acceptanceFreezeOutputSchema.parse(outputs[0].structuredContent);
@@ -6154,6 +6237,42 @@ async function freezeForTask(h: ReviewHarness, options: {
   }, 15_000);
   return packageId;
 }
+
+sandboxTest("an upper Task needs a hidden package frozen on the lower commit, and its revert control keeps that commit", async () => {
+  const engine = new FakePackageEngine();
+  const h = await harness({ containerEngine: engine });
+  try {
+    // A control constructed on the branch would have no lower.txt and could not produce a report.
+    const head = await configureFalsification(h,
+      `test -f lower.txt || exit 9; if test -f ${m9File}; then ${m9Bun}; else ${acceptanceCheck}; fi`);
+    await h.select();
+    await h.create({ title: "Lower", brief: "file:lower.txt" });
+    const lower = await h.ready(1);
+    await enableRevertControl(h);
+    const create = (acceptancePackageId: string) => h.callResults({ name: "create_task", args: {
+      profileId: h.workerProfileId, title: "Upper", brief: "m9:falsified", dependsOn: [lower.id], acceptancePackageId,
+    } });
+    const wrong = await create(await freezeForTask(h));
+    expect(wrong.outputs[0]).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("dispatch base") }] });
+    expect((await h.list()).workItems).toHaveLength(1);
+    const packageId = await freezeForTask(h, { baseSha: lower.candidateSha });
+    engine.reports.push([keepGreen, acceptanceGreen]);
+    const submitted = workItemSchema.parse((await create(packageId)).outputs[0].structuredContent);
+    expect(submitted.acceptance).toBeUndefined();
+    const upper = await h.ready(2);
+    expect(upper).toMatchObject({
+      targetSha: lower.candidateSha, baseSha: lower.candidateSha, diffFlags: { testsChanged: true },
+      acceptance: { patch: { outcome: "pass" } }, falsification: { outcome: "completed", counts: { falsified: 1 } },
+    });
+    const record = h.store.m8.tasks.get(h.project.id, upper.id)!;
+    expect(record.acceptance).toEqual({ packageId, version: 1, baseSha: lower.candidateSha });
+    expect(record.acceptanceResult).toMatchObject({ candidateSha: upper.candidateSha, targetSha: lower.candidateSha });
+    expect(h.store.m8.falsifications.get(upper.id, upper.candidateSha, lower.candidateSha, record.integrationId!))
+      .toMatchObject({ counts: { falsified: 1 } });
+    expect(h.store.m8.falsifications.get(upper.id, upper.candidateSha, head, record.integrationId!)).toBeUndefined();
+    expect(JSON.stringify(h.store.replayEvents(0, upper.sessionId!))).not.toContain(packageId);
+  } finally { await h.close(); }
+}, 40_000);
 
 async function packagedTask(h: ReviewHarness, packageId: string, brief = "quick") {
   const { outputs } = await h.callResults({ name: "create_task", args: {

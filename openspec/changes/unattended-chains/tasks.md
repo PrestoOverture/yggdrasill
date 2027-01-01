@@ -8,7 +8,7 @@ One group at a time, in order. Each ends with the affected server suites and the
 - [x] 1.2 Eligibility, one line, the limits and the order of the queue
 - [x] 1.3 Worker base, candidate, diff, flags, review and revert control against the candidate below; hidden packages
 - [x] 1.4 The server refuses a Merge, and a rebase and retest, of an upper Task while the lower is unmerged
-- [ ] 1.5 Tests: Success Conditions 1 (four clicks), 4, 6, 7
+- [x] 1.5 Tests: Success Conditions 1 (four clicks), 4, 6, 7
 
 ## 2. Codex: changes below
 
