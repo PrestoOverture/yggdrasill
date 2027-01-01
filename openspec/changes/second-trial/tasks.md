@@ -7,6 +7,7 @@
 - [x] 1.3 Binding a merged Task's tests; tests for Success Condition 4
 - [x] 1.4 Coordinator wording; tests for Success Condition 5
 - [x] 1.5 Run the server and protocol checks; all green
+- [ ] 1.6 From the review: the integration checkout of a merged Task goes once nothing needs it, also those left from before; now each stays, with its installed packages
 
 ## 2. Gemini: web without protocol changes
 
