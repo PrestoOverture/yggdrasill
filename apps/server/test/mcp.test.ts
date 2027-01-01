@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -31,6 +31,8 @@ import { createSnapshotWorktree } from "../src/orchestration/worktrees.js";
 import { openStore } from "../src/store/index.js";
 import { testAgentEnvironment } from "./fixtures/server-env.js";
 import { isolateServerTemp } from "./fixtures/temp-root.js";
+
+setDefaultTimeout(20_000); // Many Git commands per test, next to other suites.
 
 isolateServerTemp();
 

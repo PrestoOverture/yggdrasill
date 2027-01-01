@@ -118,9 +118,33 @@ sandboxTest("Antigravity coordinator keeps the checkout read-only and skips pers
     expect(trace.customizations).toEqual([false, false, false]);
     expect(trace.blocked).toEqual([true, true, true]);
     expect(trace.names).toHaveLength(1);
-    expect(trace.settings.permissions.allow).toEqual([`mcp(${trace.names[0]}/*)`]);
+    expect(trace.settings).toEqual({ agentMode: "", enableTerminalSandbox: false });
     await h.sessions.close(session.id);
     expect(await stat(trace.home).catch(() => undefined)).toBeUndefined();
+  } finally {
+    await h.close();
+  }
+});
+
+sandboxTest("an Antigravity coordinator uses Yggdrasill's own tools without asking, and nothing else", async () => {
+  const h = await setup("--m8-role=coordinator");
+  try {
+    const { id } = await h.sessions.createManaged(h.request, { role: "coordinator", model });
+    const asked: string[] = [];
+    h.sessions.subscribe(({ event }) => {
+      if (event.kind !== "approval_request") return;
+      asked.push(event.title);
+      queueMicrotask(() => h.sessions.resolveApproval(id, { requestId: event.requestId, optionId: "reject-current" }));
+    });
+    const call = async (input: object) => (await h.sessions.promptAndWait(id, `agy mcp ${JSON.stringify(input)}`)).finalMessage;
+    for (const tool of ["get_board", "upsert_feature", "set_test_command"]) expect(await call({ tool }), tool).toBe("allow-current");
+    expect(asked).toHaveLength(0);
+    const others = [
+      { server: "yggdrasill" }, { tool: "remove_everything" }, { title: "Run a command" },
+      { extra: { CommandLine: "touch file" } },
+    ];
+    for (const input of others) expect(await call(input)).toBe("reject-current");
+    expect(asked).toHaveLength(others.length);
   } finally {
     await h.close();
   }
@@ -162,7 +186,7 @@ sandboxTest("Antigravity Ask forwards commands, Autonomous skips requests, and r
     for (const t of traces) {
       expect(t.blocked).toEqual([true, true, true]);
       expect(t.customizations).toEqual([false, false, false]);
-      expect(t.settings).toEqual({ agentMode: "", enableTerminalSandbox: false, permissions: { allow: [`mcp(${t.names[0]}/*)`] } });
+      expect(t.settings).toEqual({ agentMode: "", enableTerminalSandbox: false });
     }
   } finally {
     await h.close();

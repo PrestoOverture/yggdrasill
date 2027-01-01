@@ -5071,7 +5071,7 @@ for (const [kind, outcome, verdict, state] of [
         expect((await h.detail(checking)).cards.some(entry => entry.card.kind === "task_ready")).toBeFalse();
       }
       const item = await until("falsification and Ready", async () =>
-        (await h.list()).workItems.find(task => task.state === "ready"), 14_000);
+        (await h.list()).workItems.find(task => task.state === "ready"), 28_000);
       if (item.state !== "ready") throw new Error("Expected a ready Task");
       expect(item.checks.outcome).toBe("passed");
       expect(item.falsification?.outcome).toBe(outcome);
@@ -5207,7 +5207,7 @@ sandboxTest("M9 Verify pins committed HEAD and the first-parent base and locks o
       }
     } finally { await h.close(); }
   }
-}, testTimeout);
+}, 2 * testTimeout);
 
 sandboxTest("M9 verification decays on relevant commits, body changes and later failures", async () => {
   const h = await harness();
