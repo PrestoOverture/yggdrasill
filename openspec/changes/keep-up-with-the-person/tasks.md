@@ -8,9 +8,9 @@
 - [x] 1.4 `create_task` and the tools that send a Task back say whether it runs, is queued or waits; guidance: follow it, no second confirmation of a Merge, file references as the app's own links or plain paths, never `file://`; Success Condition 4
 - [x] 1.5 The reason of a later attempt in the protocol where the server knows it
 - [x] 1.6 Affected server suites and the typecheck; all green
-- [ ] 1.7 Stop covers what waits; waiting messages carry a mark the web app can read
-- [ ] 1.8 The briefing names stopped messages and the reviews that follow; no empty messages; Success Condition 5
-- [ ] 1.9 Affected server suites and the typecheck; all green
+- [x] 1.7 Stop covers what waits; waiting messages carry a mark the web app can read
+- [x] 1.8 The briefing names stopped messages and the reviews that follow; no empty messages; Success Condition 5
+- [x] 1.9 Affected server suites and the typecheck; all green
 
 ## 2. Gemini: web
 

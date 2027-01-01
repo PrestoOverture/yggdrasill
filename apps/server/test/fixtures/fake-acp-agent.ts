@@ -659,6 +659,14 @@ const connection = new AgentApp()
           title: "Private search title" });
         await update({ sessionUpdate: "tool_call_update", toolCallId: "find", status: "completed" });
         await message("Search finished");
+      } else if (prompt.text === "reply with white space") {
+        await message("\n");
+        await permission("read");
+        await message("\n ");
+      } else if (prompt.text === "reply after white space") {
+        await message("\n\n");
+        await permission("read");
+        await message("Then text");
       } else if (command === "hold at coordinator approval") {
         await permission("read");
         await message("Coordinator approval settled");
