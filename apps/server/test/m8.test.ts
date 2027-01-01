@@ -2460,6 +2460,101 @@ const landLine = async (h: ReviewHarness, line: { id: string; candidateSha: stri
 const branchSince = async (h: ReviewHarness, head: string) =>
   (await gitLine(h.root, "log", "--reverse", "--format=%H", head + "..HEAD")).split("\n").filter(Boolean);
 
+/** The Tasks named by each update about merged work that a coordinator session got. */
+const mergeUpdates = (h: ReviewHarness) => h.store.listSessions(h.project.id).filter(session => session.role === "coordinator")
+  .flatMap(session => coordinatorPrompts(h, session.id)).flatMap(({ text }) => {
+    const data = /^<untrusted_worker_data>(\{"merges".*)<\/untrusted_worker_data>$/m.exec(text)?.[1];
+    return data ? [(JSON.parse(data) as { merges: { taskNumber: number }[] }).merges.map(merge => merge.taskNumber)] : [];
+  });
+/** Past the batching of updates, until the coordinator has taken every one. */
+const delivered = (h: ReviewHarness) => until("delivered updates", () => {
+  h.advance(3000);
+  return h.store.m8.turns.list(h.project.id).every(turn => turn.state === "complete" || turn.state === "interrupted") || undefined;
+});
+
+sandboxTest("the coordinator hears of a line of five in one update, however long a Task of it takes to merge", async () => {
+  const h = await harness();
+  let hold: Awaited<ReturnType<typeof holdMerge>> | undefined;
+  try {
+    await h.configureChecks("true");
+    await h.select();
+    const line = await readyLine(h, 5);
+    await delivered(h);
+    hold = await holdMerge(h, 3);
+    const running = landLine(h, line);
+    await hold.held();
+    // Far past the two seconds of batching, with a free coordinator: two Tasks have merged and it has nothing to do yet.
+    await delivered(h);
+    expect(mergeUpdates(h)).toEqual([]);
+    await hold.release();
+    expect((await running).merged).toHaveLength(5);
+    await delivered(h);
+    expect(mergeUpdates(h)).toEqual([[1, 2, 3, 4, 5]]);
+  } finally {
+    await hold?.release();
+    hold?.restore();
+    await h.close();
+  }
+}, 90_000);
+
+sandboxTest("when the Task below is discarded, the update names what still runs and what waits", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks("true");
+    const { conversation } = await h.select();
+    const [lower, middle] = await readyLine(h, 2);
+    await rm(h.root + ".release");
+    await h.api("POST", `${h.taskPath(middle)}/message`, 202, { text: "gate-edit:two.txt:more" });
+    await until("a running turn", () => h.store.m8.tasks.get(h.project.id, middle.id)?.activeDelivery);
+    await h.create({ title: "three", brief: "file:three.txt", dependsOn: [middle.id] });
+    await h.item(3, item => item.state === "waiting");
+    await h.api("POST", `${h.taskPath(lower)}/discard`, 200);
+    const update = await until("the update about the discard", () => {
+      h.advance(3000);
+      return coordinatorPrompts(h, conversation.coordinator!.sessionId!)
+        .find(({ text }) => text.includes("Task #1 below was discarded"))?.text;
+    });
+    expect(update).toContain("Tasks built on it keep their work. Still running to the end of its turn: #2. Waiting: #3. ");
+    expect(update).not.toContain("keep their work and wait");
+    await writeFile(h.root + ".release", "");
+  } finally {
+    await writeFile(h.root + ".release", "");
+    await h.close();
+  }
+}, 60_000);
+
+sandboxTest("a Task says since when a worker has worked on it: from its first turn, not from its creation", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks("true");
+    await h.select();
+    await h.create({ title: "one", brief: "gate:one.txt" });
+    const first = await h.item(1);
+    await h.create({ title: "two", brief: "file:two.txt", dependsOn: [first.id] });
+    const started = (await h.item(1, item => !!item.workStartedAt)).workStartedAt!;
+    h.advance(60_000);
+    expect(await h.item(2)).not.toHaveProperty("workStartedAt");
+    await writeFile(h.root + ".release", "");
+    const second = await h.ready(2);
+    expect(Date.parse(second.workStartedAt!)).toBeGreaterThanOrEqual(Date.parse(second.createdAt) + 60_000);
+    // Neither a later turn nor a restart moves it.
+    h.advance(60_000);
+    await h.restart();
+    const one = await h.ready(1);
+    expect(one.workStartedAt).toBe(started);
+    await h.api("POST", `${h.taskPath(one)}/message`, 202, { text: "edit:one.txt:more" });
+    expect((await h.ready(1, item => item.candidateSha !== one.candidateSha)).workStartedAt).toBe(started);
+
+    // A Task saved before the field existed gets none from a later turn.
+    const two = await h.ready(2, item => !item.mergeFirst || item.candidateSha !== second.candidateSha);
+    const record = h.store.m8.tasks.get(h.project.id, two.id)!;
+    const { workStartedAt: _, ...saved } = record.item;
+    h.store.m8.tasks.set(h.project.id, two.id, { ...record, item: saved });
+    await h.api("POST", `${h.taskPath(two)}/message`, 202, { text: "edit:two.txt:more" });
+    expect(await h.ready(2, item => item.candidateSha !== two.candidateSha)).not.toHaveProperty("workStartedAt");
+  } finally { await h.close(); }
+}, 60_000);
+
 /** Holds the Merge that updates the checkout for the given time, until `release`. Counts every such update from 1. */
 async function holdMerge(h: ReviewHarness, nth: number) {
   const restore = await traceGit(h.dir, `case " $* " in *" read-tree -m -u --no-sparse-checkout "*)
@@ -2541,6 +2636,9 @@ sandboxTest("a line stops at the Task that can't merge, keeps what merged and ne
     const third = await h.ready(3);
     expect(second).toMatchObject({ candidateSha: line[1].candidateSha, landRefusal: { kind: "local_changes" } });
     expect(third).toMatchObject({ candidateSha: line[2].candidateSha, mergeLineResult: result, mergeLine: { enabled: true } });
+    // One update for what did merge.
+    await delivered(h);
+    expect(mergeUpdates(h)).toEqual([[1]]);
     expect((await h.boardScene()).scene.m8!.ready.at(-1)).toMatchObject({ mergeLineResult: result });
     // Nothing merges by itself once the way is free.
     await rm(join(h.root, "two.txt"));
@@ -2726,6 +2824,9 @@ sandboxTest("a restart during a line's Merge settles the Task under way, stops t
     expect(h.store.m8.project(h.project.id).lineMerges).toEqual([]);
     await h.item(2, item => item.state === "landed");
     expect(await branchSince(h, head)).toEqual(line.slice(0, 2).map(task => task.candidateSha));
+    // What merged before and during the restart is reported together, once.
+    await delivered(h);
+    expect(mergeUpdates(h)).toEqual([[1, 2]]);
     await h.land(third);
     expect(await h.item(3, item => item.state === "landed")).not.toHaveProperty("mergeLineResult");
   } finally {
