@@ -111,7 +111,7 @@ export async function falsifyCandidate(project: Project, candidate: WorkItemCand
     signal.throwIfAborted();
     onStart();
     return await falsifyCommit(project, attempt, targetSha, candidateSha, boardCheck(board), results, dataDir, signal, date,
-      !!candidate.boardRefSha && candidate.boardRefSha !== targetSha);
+      !candidate.commit && !!candidate.boardRefSha && candidate.boardRefSha !== targetSha);
   } catch {
     return falsificationRecord(date, "error", "Could not determine the control for the candidate");
   }

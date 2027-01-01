@@ -2,10 +2,10 @@
 
 ## 1. Codex: protocol and server
 
-- [ ] 1.1 One-parent candidates, the candidate record, cleanup and recovery; tests for Success Conditions 1 to 3
-- [ ] 1.2 Message tool, fallback, identity and message edit; tests for Success Conditions 4 and 5
-- [ ] 1.3 Checks and evidence from the pinned local Board, Merge without the Board file, deleted Board file, Tasks from before; tests for Success Conditions 6 and 7
-- [ ] 1.4 Run the server and protocol checks; all green
+- [x] 1.1 One-parent candidates, the candidate record, cleanup and recovery; tests for Success Conditions 1 to 3
+- [x] 1.2 Message tool, fallback, identity and message edit; tests for Success Conditions 4 and 5
+- [x] 1.3 Checks and evidence from the pinned local Board, Merge without the Board file, deleted Board file, Tasks from before; tests for Success Conditions 6 and 7
+- [x] 1.4 Run the server and protocol checks; all green
 
 ## 2. Gemini: web
 

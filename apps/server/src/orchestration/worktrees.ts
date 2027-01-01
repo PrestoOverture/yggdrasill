@@ -342,7 +342,7 @@ export function discardWorktree(projectPath: string, id: string, wait = false): 
   }, wait);
 }
 
-export function removeLandedWorktree(projectPath: string, id: string, tip: string, candidate: string): Promise<void> {
+export function removeLandedWorktree(projectPath: string, id: string, tip: string, verifyLanding: () => Promise<void>): Promise<void> {
   return mutateWorktrees(projectPath, async repo => {
     const path = await managedPath(repo, id);
     const branch = `refs/heads/ygg/${id}`;
@@ -362,10 +362,7 @@ export function removeLandedWorktree(projectPath: string, id: string, tip: strin
     });
     if (!registered && !current) return;
     if (current !== tip) throw new WorktreeError(409, "The worker branch moved after the candidate was built");
-    await gitLine(repo.root, "--no-replace-objects", "merge-base", "--is-ancestor", tip, candidate).catch(error => {
-      if (error.code !== 1) throw error;
-      throw new WorktreeError(409, "The merged candidate does not contain the worker tip");
-    });
+    await verifyLanding();
     if (registered) {
       // Ignored files, such as installed dependencies, go with the checkout.
       if (await git(path, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1",

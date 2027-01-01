@@ -1,7 +1,7 @@
 import { expect } from "bun:test";
 import { takeBackMergeRefusedSchema } from "@ygg/protocol";
 import { isolateServerTemp } from "./fixtures/temp-root.js";
-import { mergeTest, until, type MergeHarness, type MergeServer } from "./fixtures/merge-harness.js";
+import { mergeTest, type MergeHarness, type MergeServer } from "./fixtures/merge-harness.js";
 
 isolateServerTemp();
 
@@ -55,7 +55,7 @@ mergeTest("one click on each of three Ready Tasks merges all three, also when th
   expect((await server.task(3)).pendingMerge?.clickedAt).toBe(third.pendingMerge!.clickedAt);
   await h.releaseChecks();
   await Promise.all([2, 3].map(number => server.state(number, "landed")));
-  expect(await h.log()).toEqual(["Merge Task #3: Add three", "Merge Task #2: Add two", "Merge Task #1: Add one", "Initial project"]);
+  expect(await h.log()).toEqual(["Update three.txt", "Update two.txt", "Update one.txt", "Initial project"]);
   // One build before the clicks and one rebuild after them. The restart repeats only the one it interrupted.
   expect([1, 2, 3].map(number => h.record(number).integrationAttempt)).toEqual([1, 3, 2]);
   expect(await server.cards("task_landed")).toHaveLength(3);
@@ -218,7 +218,7 @@ mergeTest("a Task that is ready on the current main merges at once, and the one 
   expect(restarted.pendingMerge).toEqual(checking.pendingMerge!);
   await h.releaseChecks();
   await again.state(2, "landed");
-  expect(await h.log()).toEqual(["Merge Task #2: Add two", "Merge Task #3: Add three", "Merge Task #1: Add one", "Initial project"]);
+  expect(await h.log()).toEqual(["Update two.txt", "Update three.txt", "Update one.txt", "Initial project"]);
 });
 
 mergeTest("the person's uncommitted edit stops a remembered merge like a clicked one", async h => {
@@ -283,6 +283,8 @@ mergeTest("a merge that an earlier version made is recognised after a kill", asy
   const old = await h.git("-c", "user.name=Yggdrasill", "-c", "user.email=ygg@localhost", "commit-tree", `${candidateSha}^{tree}`,
     "-p", targetSha!, "-p", tipSha!, "-m", `ygg integration: task #1 (${crypto.randomUUID()})`);
   h.edit(1, record => {
+    delete record.candidateRecordSha;
+    delete record.item.commit;
     record.item = { ...record.item, state: "landing", candidateSha: old, checks: { ...record.item.checks, candidateSha: old } } as typeof record.item;
   });
   await h.git("read-tree", "-m", "-u", targetSha!, old);
@@ -290,15 +292,4 @@ mergeTest("a merge that an earlier version made is recognised after a kill", asy
   const again = await h.start();
   expect(await again.task(1)).toMatchObject({ state: "landed", candidateSha: old });
   expect(await again.cards("task_landed")).toHaveLength(1);
-});
-
-mergeTest("commit subjects name the Task, and identifiers stay in the body", async h => {
-  await h.finished("Add one", { "one.txt": "one\n" });
-  const server = await h.start();
-  const { id, candidateSha } = await server.state(1, "ready");
-  await server.click(1);
-  await server.state(1, "landed");
-  expect(await h.log()).toEqual(["Merge Task #1: Add one", "Initial project"]);
-  expect(await h.git("show", "-s", "--format=%(trailers:key=Ygg-Task,valueonly)", candidateSha!)).toContain(id);
-  await until("the worker branch to go", async () => await h.git("branch", "--list", "ygg/*") === "" || undefined);
 });
