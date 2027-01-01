@@ -53,6 +53,7 @@ import {
   isAddProjectBusy,
   type AddProjectFlowController,
   type AddProjectFlowState,
+  type AddProjectOptions,
 } from "./state/add-project.js";
 import { initialBoardNav, type BoardAnchorSelection, type BoardNavState } from "./state/board.js";
 import {
@@ -143,7 +144,7 @@ import {
 } from "./state/preferences.js";
 import { deriveProjectSessions } from "./state/viewModels.js";
 import { initialWorkspace, reduceWorkspace } from "./state/workspace.js";
-import { AddProjectDialog } from "./views/AddProjectDialog.js";
+import { AddProjectDialog, GitInitOfferDialog } from "./views/AddProjectDialog.js";
 import {
   CheckingSessionScreen,
   PairingScreen,
@@ -355,6 +356,7 @@ export function App({
     socketControllerRef.current?.stop();
     socketControllerRef.current = null;
     addProjectControllerRef.current?.closeFallbackDialog();
+    addProjectControllerRef.current?.declineGitInit();
     addProjectControllerRef.current?.dismissError();
     setSettingsOpen(false);
     setPendingProviderChange(null);
@@ -885,11 +887,13 @@ export function App({
     }
   }
 
-  async function handleAddProject(path: string) {
+  async function handleAddProject(path: string, options?: AddProjectOptions) {
     if (!api) return;
-    const project = await api.addProject(path);
+    const project = await api.addProject(path, options);
     dispatch({ type: "project_added", project });
-    setPreferences(prev => ({ ...prev, selectedProjectId: project.id }));
+    setPreferences(prev =>
+      setProjectMode({ ...prev, selectedProjectId: project.id }, project.id, "chat"),
+    );
     setRightPanel(null);
   }
 
@@ -908,7 +912,7 @@ export function App({
     setAddProjectState(initial);
     const controller = createAddProjectFlowController({
       initialState: initial,
-      onAdd: path => handleAddProjectRef.current(path),
+      onAdd: (path, options) => handleAddProjectRef.current(path, options),
       onPickDirectory: () => handlePickDirectoryRef.current(),
       onStateChange: setAddProjectState,
     });
@@ -923,6 +927,14 @@ export function App({
 
   const handleStartAddProject = useCallback(() => {
     void addProjectControllerRef.current?.startAddProject();
+  }, []);
+
+  const handleAcceptGitInit = useCallback(() => {
+    void addProjectControllerRef.current?.acceptGitInit();
+  }, []);
+
+  const handleDeclineGitInit = useCallback(() => {
+    addProjectControllerRef.current?.declineGitInit();
   }, []);
 
   const handleDismissAddProjectError = useCallback(() => {
@@ -1499,7 +1511,8 @@ export function App({
     });
   }
 
-  const modalOpen = addProjectState.fallbackDialogOpen || settingsOpen;
+  const modalOpen =
+    addProjectState.fallbackDialogOpen || Boolean(addProjectState.pendingGitInit) || settingsOpen;
   const hasOpenRightPanelItem =
     rightPanel !== null &&
     Boolean(activeM8State?.workItems.some(item => item.id === rightPanel.taskId));
@@ -1910,15 +1923,15 @@ export function App({
                 lastSeq={workspace.lastSeq}
                 profiles={profiles}
                 agents={agents}
-                catalogLoading={catalogLoading}
-                catalogError={catalogError}
-                onRefreshCatalog={() => void refreshCatalog()}
+                effectiveCoordinator={effectiveCoordinator}
+                profileChecksByProfileId={profileChecksByProfileId}
+                cachedModelNames={cachedModelNames}
                 sessions={sessionVms}
                 workItems={activeM8State?.workItems ?? []}
                 conversationEntries={activeM8State?.entries ?? []}
                 pendingDecisions={activeM8State?.pendingDecisions}
                 boardSignal={workspace.boardSignal}
-                modalOpen={addProjectState.fallbackDialogOpen || settingsOpen}
+                modalOpen={modalOpen}
                 onOpenAddProject={handleStartAddProject}
                 addProjectBusy={addProjectBusy}
                 addProjectBusyLabel={addProjectBusyLabel}
@@ -2133,6 +2146,15 @@ export function App({
         <AddProjectDialog
           onAdd={handleAddProject}
           onClose={handleCloseAddProjectFallback}
+        />
+      )}
+
+      {addProjectState.pendingGitInit && (
+        <GitInitOfferDialog
+          offer={addProjectState.pendingGitInit}
+          submitting={addProjectState.phase === "adding"}
+          onAccept={handleAcceptGitInit}
+          onDecline={handleDeclineGitInit}
         />
       )}
     </div>

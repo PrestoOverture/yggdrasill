@@ -739,7 +739,17 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       "empty-repo",
       projectSettingsSchema.parse({
         projectId: "empty-repo",
-        coordinatorProfileId: null,
+        coordinatorProfileId: boardOptions.draft ? "default:codex" : null,
+        ...(boardOptions.draft
+          ? {
+              agents: {
+                orchestration: {
+                  coordinator: { profileId: "default:codex", model: "gpt-5.4" },
+                  workers: [],
+                },
+              },
+            }
+          : {}),
         instructions: "",
         decisions: "",
         maxConcurrentTasks: 2,
@@ -5862,8 +5872,40 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
     async listProjects() {
       return { data: projectList(), notImplemented: false, status: 200 };
     },
-    async addProject(path) {
+    async addProject(path, options) {
       const trimmed = path.trim();
+      const lower = trimmed.toLowerCase();
+      if (!trimmed.startsWith("/")) {
+        throw new ApiClientError(400, "Choose an absolute folder path.");
+      }
+      if (lower === "/workspace/home" || lower.endsWith("/home")) {
+        throw new ApiClientError(400, "Choose a folder other than your home folder or its parents.");
+      }
+      if (lower === "/workspace/inside-repo" || lower.endsWith("/inside-repo")) {
+        throw new ApiClientError(
+          400,
+          "This folder is inside a Git repository. Choose the repository root.",
+        );
+      }
+      if (lower === "/workspace/missing" || lower.endsWith("/missing")) {
+        throw new ApiClientError(400, "Choose an existing folder.");
+      }
+      if (
+        !options?.initializeGit &&
+        (lower === "/workspace/empty" ||
+          lower === "/workspace/new-empty-folder" ||
+          lower.endsWith("/empty"))
+      ) {
+        throw new ApiClientError(400, "This folder has no Git repository.", "not_git_repository");
+      }
+      if (
+        !options?.initializeGit &&
+        (lower === "/workspace/no-commits" ||
+          lower === "/workspace/unborn-repo" ||
+          lower.endsWith("/no-commits"))
+      ) {
+        throw new ApiClientError(400, "This branch has no commits.", "no_commits");
+      }
       const name = trimmed.split("/").filter(Boolean).at(-1) || "Project";
       const id = `proj-${++nextIdCounter}`;
       const project: Project = {
@@ -5891,6 +5933,24 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       return { ...project, waiting: waitingOf(id) };
     },
     async pickDirectory() {
+      if (boardOptions.add === "manual") {
+        return {
+          status: "unsupported",
+          message: "Folder picker is unavailable on this platform",
+        };
+      }
+      if (boardOptions.add === "empty") {
+        return pickDirectoryResponseSchema.parse({
+          status: "picked",
+          path: "/workspace/new-empty-folder",
+        });
+      }
+      if (boardOptions.add === "no-commits") {
+        return pickDirectoryResponseSchema.parse({
+          status: "picked",
+          path: "/workspace/unborn-repo",
+        });
+      }
       return pickDirectoryResponseSchema.parse({
         status: "picked",
         path: `/workspace/demo-repo-${projects.length + 1}`,
@@ -6254,8 +6314,142 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
         emit({ type: "board", projectId, rev: view.boardRev });
       }
     },
-    async draftBoard() {
-      return { sessionId: "legacy-sess-1" };
+    async draftBoard(projectId, profileId) {
+      if (boardOptions.draft === "unavailable") {
+        return {
+          status: "error",
+          message: "Session service is unavailable",
+          httpStatus: 503,
+        };
+      }
+      const settings = settingsByProject.get(projectId);
+      const choice: AgentChoice | undefined = profileId
+        ? { profileId }
+        : settings?.agents?.orchestration.coordinator ??
+          (settings?.coordinatorProfileId ? { profileId: settings.coordinatorProfileId } : undefined);
+      if (!choice) {
+        return {
+          status: "coordinator_required",
+          message: "Select a coordinator in agent settings first",
+        };
+      }
+
+      const profile = profiles.find(p => p.id === choice.profileId);
+      const agentId = profile?.agentId ?? "claude";
+      const model = choice.model ?? profile?.model;
+      const project = projects.find(p => p.id === projectId);
+      const sessionId = `draft-sess-${++nextIdCounter}`;
+      const nowIso = new Date(demoNow).toISOString();
+      const emitDraftEvent = (event: AgentEvent) => {
+        const envelope: EventEnvelope = { seq: nextSeq++, sessionId, ts: nowIso, event };
+        const list = sessionEvents.get(sessionId) ?? [];
+        list.push(envelope);
+        sessionEvents.set(sessionId, list);
+        emit({ type: "event", envelope });
+      };
+      const draftBriefing: AgentEvent = {
+        kind: "user_message",
+        text: "The live board can have local edits that are absent from the checkout. Call get_board({ detail: \"summary\" }) first.\n\nRead this repository thoroughly before writing anything.",
+      };
+      const isBadModel = Boolean(
+        model && /nonexistent|does-not-exist|bad-model|missing-model/i.test(model),
+      );
+
+      if (boardOptions.draft === "sync-error") {
+        const failedSession: WebSessionInfo = {
+          id: sessionId,
+          projectId,
+          profileId: choice.profileId,
+          agentId,
+          ...(model ? { model } : {}),
+          title: "Draft board",
+          cwd: project?.path ?? "/workspace",
+          status: "error",
+          createdAt: nowIso,
+        };
+        legacySessions.push(failedSession);
+        emit({ type: "session", session: failedSession });
+        emitDraftEvent(draftBriefing);
+        emitDraftEvent({
+          kind: "error",
+          message:
+            "Could not apply and verify the requested model. Check the profile and model selection.",
+        });
+        emitDraftEvent({
+          kind: "status",
+          status: "error",
+          detail:
+            "Could not apply and verify the requested model. Check the profile and model selection.",
+        });
+        return {
+          status: "error",
+          message:
+            "Could not apply and verify the requested model. Check the profile and model selection.",
+          profileId: choice.profileId,
+          agentId,
+          ...(model ? { model } : {}),
+          sessionId,
+          httpStatus: 409,
+        };
+      }
+
+      const session: WebSessionInfo = {
+        id: sessionId,
+        projectId,
+        profileId: choice.profileId,
+        agentId,
+        ...(model ? { model } : {}),
+        title: "Draft board",
+        cwd: project?.path ?? "/workspace",
+        status: "running",
+        createdAt: nowIso,
+      };
+      legacySessions.push(session);
+      emit({ type: "session", session });
+      emitDraftEvent(draftBriefing);
+
+      if (boardOptions.draft === "quota") {
+        const resetsAt = new Date(demoNow + 60 * 60_000).toISOString();
+        const quotaSession: WebSessionInfo = { ...session, status: "error" };
+        legacySessions[legacySessions.length - 1] = quotaSession;
+        emit({ type: "session", session: quotaSession });
+        emitDraftEvent({
+          kind: "error",
+          message: "Agent prompt failed: Usage limit reached",
+          quota: {
+            model: model ?? "agent default",
+            hint: "Choose another model in the profile",
+            code: "choose_another_model",
+            resetsAt,
+          },
+        });
+        emitDraftEvent({ kind: "status", status: "error", detail: "quota" });
+      } else if (boardOptions.draft === "error" || isBadModel) {
+        const reason = isBadModel
+          ? `Model not found: ${model}`
+          : "Could not apply and verify the requested model. Check the profile and model selection.";
+        const errorSession: WebSessionInfo = { ...session, status: "error" };
+        legacySessions[legacySessions.length - 1] = errorSession;
+        emit({ type: "session", session: errorSession });
+        emitDraftEvent({ kind: "error", message: `Agent prompt failed: ${reason}` });
+        emitDraftEvent({ kind: "status", status: "error", detail: reason });
+      } else {
+        emitDraftEvent({
+          kind: "tool_call",
+          toolCallId: `tc-${sessionId}`,
+          title: "Inspecting repository structure",
+          toolKind: "search",
+          status: "in_progress",
+        });
+      }
+
+      return {
+        status: "started",
+        sessionId,
+        profileId: choice.profileId,
+        agentId,
+        ...(model ? { model } : {}),
+      };
     },
     async rearrangeBoardGraph(projectId) {
       const view = boardViewByProject.get(projectId);

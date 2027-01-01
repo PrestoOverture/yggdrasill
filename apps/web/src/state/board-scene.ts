@@ -2616,10 +2616,30 @@ export async function executeBoardSampleVerify(params: {
   return { ok: false, error: result.message };
 }
 
+export type BoardIntentDraftResult =
+  | {
+      status: "started";
+      sessionId: string;
+      profileId?: string;
+      agentId?: string;
+      model?: string;
+    }
+  | { status: "coordinator_required"; message: string }
+  | {
+      status: "error";
+      message: string;
+      code?: string;
+      profileId?: string;
+      agentId?: string;
+      model?: string;
+      sessionId?: string;
+      httpStatus?: number;
+    };
+
 export type BoardIntentApi = {
   runBoardTests(projectId: string): Promise<{ status: "started" | "already_running"; runId: string }>;
   markBoardSeen(projectId: string, payload: MarkBoardSeenRequest): Promise<void>;
-  draftBoard(projectId: string, profileId: string): Promise<{ sessionId: string }>;
+  draftBoard(projectId: string, profileId?: string): Promise<BoardIntentDraftResult>;
   rearrangeBoardGraph(projectId: string, expectedRev: number): Promise<BoardIntentMutationResult>;
   moveBoardFeature(
     projectId: string,
@@ -2640,8 +2660,9 @@ export type BoardIntentContext = {
   setLens: (lens: BoardLens) => void;
   setView: (view: BoardViewMode) => void;
   confirmGraphRearrange: (retry: boolean) => boolean;
-  openDraftDialog: () => void;
-  onDraftStarted: (sessionId: string) => void;
+  onDraftStarted: (draft: Extract<BoardIntentDraftResult, { status: "started" }>) => void;
+  onDraftFailed?: (failure: Extract<BoardIntentDraftResult, { status: "error" }>) => void;
+  onCoordinatorRequired?: () => void;
   openMoveDialog: (featureId: string, expectedRev: number) => void;
   onAskAgent: (promptText: string, anchor?: BoardAnchorSelection) => void;
   onSceneUpdate?: (scene: BoardScene) => void;
@@ -2770,22 +2791,34 @@ export async function dispatchBoardIntent(
       }
 
     case "draft_board":
-      if (intent.params.profileId) {
-        try {
-          const { sessionId } = await context.api.draftBoard(
-            context.projectId,
-            intent.params.profileId,
-          );
-          context.onDraftStarted(sessionId);
+      try {
+        const result = await context.api.draftBoard(
+          context.projectId,
+          intent.params.profileId,
+        );
+        if (result.status === "started") {
+          context.onDraftStarted(result);
           return { ok: true };
-        } catch (error) {
-          const message = error instanceof Error ? error.message : "Failed to start board draft";
-          context.onError(message);
-          return { ok: false, error: message };
         }
+        if (result.status === "coordinator_required") {
+          context.onCoordinatorRequired?.();
+          return { ok: false, error: result.message };
+        }
+        if (context.onDraftFailed) {
+          context.onDraftFailed(result);
+        } else {
+          context.onError(result.message);
+        }
+        return { ok: false, error: result.message };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Failed to start board draft";
+        if (context.onDraftFailed) {
+          context.onDraftFailed({ status: "error", message });
+        } else {
+          context.onError(message);
+        }
+        return { ok: false, error: message };
       }
-      context.openDraftDialog();
-      return { ok: true };
 
     case "move_feature": {
       const { featureId, branchId, place, expectedRev } = intent.params;
