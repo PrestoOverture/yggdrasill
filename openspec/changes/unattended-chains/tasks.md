@@ -38,6 +38,6 @@ One group at a time, in order. Each ends with the affected server suites and the
 
 ## 6. Claude: review and acceptance
 
-- [ ] 6.1 `acceptance/scenarios.md`
-- [ ] 6.2 Review each group, rerun the checks, merge, rerun on `main`
+- [x] 6.1 `acceptance/scenarios.md`
+- [x] 6.2 Review each group, rerun the checks, merge, rerun on `main`
 - [ ] 6.3 Live run (Success Condition 9); README in both languages

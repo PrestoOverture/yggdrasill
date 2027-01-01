@@ -22,5 +22,5 @@
 
 ## 3. Claude: review and acceptance
 
-- [ ] 3.1 Review, rerun the checks, merge, rerun on `main`
+- [x] 3.1 Review, rerun the checks, merge, rerun on `main`
 - [ ] 3.2 `acceptance/scenarios.md`; demo and live run (Success Condition 7)
