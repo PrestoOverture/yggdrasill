@@ -22,6 +22,17 @@ A routed message SHALL appear as a quiet `→ title` chip beneath its originatin
 - **WHEN** the coordinator passes one message on to #4 and #5
 - **THEN** both are named beneath it
 
+### Requirement: Live bar activity summary
+Directly above the composer, the conversation SHALL display a live bar whenever the coordinator is active, project acceptance checks are running, active or ready Tasks exist, or the connection is down, and hide it when idle. It SHALL show coordinator activity, a line with the present activity for each of up to three running Tasks, and counts for working, needs-you, and ready Tasks. A click on such a line opens the Task.
+
+#### Scenario: Live bar hidden when idle
+- **WHEN** the coordinator is idle, no acceptance checks are running, no active or ready Tasks exist, and the connection is up
+- **THEN** the live bar is hidden
+
+#### Scenario: Row out of view
+- **WHEN** #4 works, its row has scrolled out of view and the coordinator is idle
+- **THEN** the bar says what #4 does, how many files it changed and for how long it has been working
+
 ## ADDED Requirements
 
 ### Requirement: Coordinator's steps in the live bar

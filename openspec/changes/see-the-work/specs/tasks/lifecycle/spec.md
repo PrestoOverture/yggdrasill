@@ -30,3 +30,10 @@ An interrupted or failed Task SHALL say that the coordinator handles it while th
 #### Scenario: Coordinator does nothing
 - **WHEN** the coordinator's turn ends and the Task is still interrupted
 - **THEN** it needs the person
+
+### Requirement: Time a Task has been worked on
+A Task SHALL say when its first worker turn started. Time it waited for a slot or another Task before isn't part of it.
+
+#### Scenario: Second in a line
+- **WHEN** #3 was created with #2, waited seven minutes for it and has been working for one minute
+- **THEN** it is shown as working for one minute

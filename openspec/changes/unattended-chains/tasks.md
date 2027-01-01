@@ -41,4 +41,4 @@ One group at a time, in order. Each ends with the affected server suites and the
 
 - [x] 6.1 `acceptance/scenarios.md`
 - [x] 6.2 Review each group, rerun the checks, merge, rerun on `main`
-- [ ] 6.3 Live run (Success Condition 9); README in both languages
+- [x] 6.3 Live run (Success Condition 9); README in both languages

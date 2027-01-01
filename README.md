@@ -54,6 +54,8 @@ An agent drafts the Board from your code and tests, and the coordinator keeps it
 
 A Merge adds one ordinary commit per Task to your branch: your Git name, a message the worker wrote in your repository’s style, and only the Task’s changes. You can edit the message before you merge.
 
+Work that builds on other work doesn’t wait for you. Once a Task has passed its checks and its review, the next one starts on top of it. You come back to up to five Tasks in order and merge them with one click, or one by one. This needs a test command on the Board; the coordinator sets it up.
+
 ![Board mode with a Task open: approve, reply and Merge without leaving the map](docs/images/board-with-task.en.png)
 
 ## What it looks like
