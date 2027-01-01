@@ -96,6 +96,7 @@ type LiveSession = {
   coordinatorShellChanged?: boolean;
   launchAutonomy?: WorkerAutonomy;
   applyAutonomy?: (autonomy: WorkerAutonomy) => void;
+  draft?: boolean;
   dispose?: () => Promise<void>;
 };
 type TurnEnd = Extract<AgentEvent, { kind: "turn_end" }>;
@@ -164,7 +165,7 @@ export function createSessionManager({
   // A close can outlast removal from live, e.g. during mode drift or startup failure.
   const closing = new Set<Promise<void>>();
   function closeRuntime(runtime: LiveSession) {
-    const done = runtime.connection.close().then(() => runtime.dispose?.()).finally(() => closing.delete(done));
+    const done = runtime.connection.close().finally(() => runtime.dispose?.()).finally(() => closing.delete(done));
     closing.add(done);
     return done;
   }
@@ -266,7 +267,7 @@ export function createSessionManager({
   ): void {
     const turn = runtime.turn;
     for (const pending of runtime.approvals.values()) {
-      if (!pending.request.subagentId || stopReason === "cancelled" || stopReason === "error") {
+      if (runtime.draft || !pending.request.subagentId || stopReason === "cancelled" || stopReason === "error") {
         settleApproval(id, runtime, pending, null);
       }
     }
@@ -403,12 +404,12 @@ export function createSessionManager({
         ...config, cwd: session.cwd, secretValues, env,
         privateAcceptance: role === "coordinator",
         projectSettingsOnly: role === "task-worker",
-        command: boundary?.command ?? config.command,
+        command: boundary?.command ?? config.command, confined: !!boundary,
         args: boundary ? [...boundary.args, adapter.command, ...args] : args,
       });
       const owned: LiveSession = {
         connection, model: connection.redact(config.selectedModel ?? "agent default"), managedRole: role, secretValues, mcpAccess, approvals: new Map(),
-        dispose, launchAutonomy: workerAutonomy,
+        draft: requireMcp && !role, dispose, launchAutonomy: workerAutonomy,
       };
       runtime = owned;
       live.set(id, owned);
@@ -711,6 +712,12 @@ export function createSessionManager({
       noteBackgroundActivity(id, runtime);
     } else {
       transition(get(id), isError ? "error" : "idle", detail);
+    }
+    // Draft board is a single turn. Keep its final status and diagnostics in History.
+    if (runtime.draft) {
+      live.delete(id);
+      runtime.mcpAccess?.revoke();
+      await closeRuntime(runtime).catch(() => console.warn("Could not stop the Board draft agent"));
     }
   }
 

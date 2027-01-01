@@ -85,7 +85,9 @@ export const boardM8ReadySchema = taskRefSchema.extend({
   candidateSha: gitShaSchema,
   diffStat: z.string(),
   diffFlags: workItemCandidateDiffFlagsSchema.optional(),
-  reviewVerdict: tokenSchema(workItemReviewVerdictSchema.shape.outcome).extend({ summary: z.string() }).optional(),
+  reviewVerdict: tokenSchema(workItemReviewVerdictSchema.shape.outcome).extend({
+    summary: z.string(), mergeNote: workItemReviewVerdictSchema.shape.mergeNote,
+  }).optional(),
   checks: tokenSchema(z.enum(["passed", "partial", "unavailable"])).extend({
     reportProblem: reportProblemSchema.optional(),
     counts: workItemCheckCountsSchema.optional(),
@@ -378,6 +380,7 @@ function readyEntry(item: ReadyItem, featureIds: string[], context: BoardM8TaskC
     ...(item.personInstructionCount !== undefined && { personInstructionCount: item.personInstructionCount }),
     ...(reviewVerdict && { reviewVerdict: {
       code: reviewVerdict.outcome, text: text.review[reviewVerdict.outcome], summary: reviewVerdict.summary,
+      ...(reviewVerdict.mergeNote && { mergeNote: reviewVerdict.mergeNote }),
     } }),
     checks: {
       code: checks.outcome,

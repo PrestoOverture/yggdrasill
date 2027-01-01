@@ -73,7 +73,7 @@ export function createProfileChecks(profiles: Profiles, launch: (id: string, mod
       if (signal.aborted) return;
       connection = spawnAcp({
         agentId: config.agentId, command: isolated.command, cwd: isolated.cwd,
-        args: [...isolated.args, adapter.command, ...args], profileCheck: true,
+        args: [...isolated.args, adapter.command, ...args], profileCheck: true, confined: true,
         env, secretValues: config.secretValues,
       });
       await connection.initialize();

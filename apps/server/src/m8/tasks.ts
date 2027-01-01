@@ -865,7 +865,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       } else if (record.approval && record.approval.tipSha === item.tipSha && withoutConflict &&
           !record.acceptance && item.checks?.outcome === "passed") {
         scheduleReady(tx, record, {
-          outcome: "approved", summary: `${record.approval.summary} (approval carried over: the Task's work is unchanged)`,
+          outcome: "approved", mergeNote: record.approval.mergeNote,
+          summary: `${record.approval.summary} (approval carried over: the Task's work is unchanged)`,
         }, true);
       } else if (!starting && !coordinator?.sessionId) {
         scheduleReady(tx, record, notReviewed("no coordinator"), true);
@@ -1066,16 +1067,21 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     return { ...record, review: record.review };
   }
 
-  function approveCandidate(project: Project, taskId: string, sha: string, attempt: number, summary: string) {
+  function approveCandidate(project: Project, taskId: string, sha: string, attempt: number, summary: string, mergeNote?: string) {
     const record = reviewCandidate(project, taskId, sha, attempt);
     if (record.acceptanceRebuild && !record.acceptanceRebuild.decision) {
       throw new ApiError(409, "Choose whether to re-run acceptance on the rebuilt candidate first");
     }
     if (acceptanceFailed(record)) throw new ApiError(409, "Acceptance failed. Request rework, revise the package, or retry an infrastructure error");
-    if (record.acceptance) guardWorkerText(record, summary);
-    const approval = { tipSha: record.item.tipSha!, summary: oneLine(summary) };
+    if (record.acceptance) {
+      guardWorkerText(record, summary);
+      if (mergeNote) guardWorkerText(record, mergeNote);
+    }
+    // Redaction can expand short secrets. Never truncate a warning.
+    if (mergeNote && mergeNote.length > 300) throw new ApiError(400, "Shorten the note before Merge");
+    const approval = { tipSha: record.item.tipSha!, summary: oneLine(summary), mergeNote };
     const item = projectState.write(project.id, tx => scheduleReady(tx, { ...record, approval },
-      { outcome: "approved", summary: approval.summary }, true));
+      { outcome: "approved", summary: approval.summary, mergeNote }, true));
     pump(project);
     return item;
   }
@@ -1196,7 +1202,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         pendingAcceptance: undefined, acceptanceRebuild, landOverride: undefined, suppressAcceptanceProof: undefined,
         mergeClick: remembered,
         approval: reviewVerdict?.outcome === "approved" && tipSha
-          ? { tipSha, summary: record.approval?.summary ?? reviewVerdict.summary } : undefined,
+          ? { tipSha, summary: record.approval?.summary ?? reviewVerdict.summary, mergeNote: reviewVerdict.mergeNote } : undefined,
       }, {
         ...clearCandidate, mergeFallback: undefined, state: "working", detail: "Rebuilding and checking on the current target",
       }));

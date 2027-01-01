@@ -7,6 +7,7 @@ import { openRepository } from "../board/git.js";
 import { ApiError } from "../http/errors.js";
 import { listWorktrees } from "../orchestration/worktrees.js";
 import { coordinatorReadEnvironment } from "./coordinator-reads.js";
+import { registerSandbox } from "./sandbox-processes.js";
 import { workerAdapter } from "./worker-adapter.js";
 import { workerCodexLaunch } from "./worker-codex.js";
 import { canonicalPath, workerState } from "./worker-state.js";
@@ -286,8 +287,9 @@ async function launchBoundary(role: ManagedRole | "integration-check", cwd: stri
     }
     const filesystemPolicy = policy(repositoryPaths, serverData, privateFiles, worker,
       integration ? scratch : undefined, workerPaths, coordinator ? scratch : undefined, denied);
-    const launcher = (...rules: string[]) => ({ command: sandbox, args: ["-p", [
-      filesystemPolicy, ...agyRules, ...rules, ...(denied ? [containerNetworkPolicy(denied.containers)] : []),
+    const processes = await registerSandbox(serverData);
+    const launcher = (...rules: string[]) => ({ command: sandbox, stopSandbox: processes.stop, args: ["-p", [
+      filesystemPolicy, processes.rules, ...agyRules, ...rules, ...(denied ? [containerNetworkPolicy(denied.containers)] : []),
     ].join("\n")] });
     const launchEnv: typeof env & NodeJS.ProcessEnv = {
       ...env, ...workerEnv, ...(coordinator && coordinatorReadEnvironment),
@@ -302,7 +304,11 @@ async function launchBoundary(role: ManagedRole | "integration-check", cwd: stri
       serverData,
       adapter,
       env: launchEnv,
-      dispose,
+      async dispose() {
+        await processes.stop();
+        await processes.release();
+        await dispose();
+      },
     };
   } catch (error) {
     await dispose();

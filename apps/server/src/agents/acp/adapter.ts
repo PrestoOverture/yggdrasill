@@ -18,6 +18,7 @@ type Launch = {
   privateAcceptance?: boolean;
   projectSettingsOnly?: boolean;
   profileCheck?: boolean;
+  confined?: boolean;
 };
 
 // The pinned Claude adapter passes these options through on both new and loaded sessions.
@@ -187,7 +188,7 @@ function extractAcpError(error: unknown): { reason: string; fallback: string } {
   return { reason: "", fallback: "" };
 }
 
-export function spawnAcp({ agentId, command, args, cwd, env, secretValues, privateAcceptance, projectSettingsOnly, profileCheck = false }: Launch,
+export function spawnAcp({ agentId, command, args, cwd, env, secretValues, privateAcceptance, projectSettingsOnly, profileCheck = false, confined }: Launch,
   watch: StartupWatch = defaultStartupWatch) {
   const sessionMetadata = agentId === "claude" && (projectSettingsOnly || profileCheck)
     ? { _meta: claudeWorkerMeta(profileCheck) } : {};
@@ -391,9 +392,13 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
   }
 
   async function terminate() {
-    if (!grouped) {
+    // The boundary owns all descendants, including detached orphans. Only
+    // signal our direct child here. The boundary sweeps after the launcher exits.
+    if (!grouped || confined) {
       if (child.exitCode === null && child.signalCode === null) child.kill();
-      const timeout = setTimeout(() => child.kill("SIGKILL"), 1000);
+      const timeout = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      }, confined ? 500 : 1000);
       try {
         await child.exited;
       } finally {

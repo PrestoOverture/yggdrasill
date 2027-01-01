@@ -55,7 +55,7 @@ type CommandOptions = {
   output?: (chunk: Buffer) => void;
   signal?: AbortSignal;
   env?: NodeJS.ProcessEnv;
-  launcher?: { command: string; args: string[] };
+  launcher?: { command: string; args: string[]; stopSandbox?: () => Promise<void> };
 };
 
 export function runCommand(command: string | readonly [string, ...string[]], cwd: string, junitPath: string | undefined, timeoutMs: number,
@@ -86,7 +86,7 @@ export function runCommand(command: string | readonly [string, ...string[]], cwd
     const kill = () => {
       try {
         // Stop the shell and its children so they cannot write a late report.
-        if (grouped && child.pid) process.kill(-child.pid, "SIGKILL");
+        if (!launcher?.stopSandbox && grouped && child.pid) process.kill(-child.pid, "SIGKILL");
         else child.kill("SIGKILL");
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
@@ -106,7 +106,17 @@ export function runCommand(command: string | readonly [string, ...string[]], cwd
     child.once("error", error => {
       finish({ exitCode: null, timedOut, error: error.message });
     });
-    child.once(output ? "close" : "exit", code => {
+    // A detached server can hold either output pipe open after the shell
+    // exits. Stop it on exit, then drain the pipes before reading the report.
+    const drained = output && new Promise<void>(resolve => child.once("close", () => resolve()));
+    child.once("exit", async code => {
+      if (launcher?.stopSandbox) {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", kill);
+        try { await launcher.stopSandbox(); }
+        catch (error) { reject(error); return; }
+      }
+      if (drained) await drained;
       if (timedOut) {
         finish({ exitCode: null, timedOut: true });
       } else if (code === null) {

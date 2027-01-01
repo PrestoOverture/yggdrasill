@@ -4,7 +4,7 @@ import {
   acceptanceReviseInputSchema, acceptanceReviseOutputSchema, acceptanceStatusInputSchema, acceptanceStatusOutputSchema,
   approveCandidateRequestSchema, askCoordinatorQuestionRequestSchema, askWorkItemQuestionRequestSchema,
   createWorkItemRequestSchema, messageWorkItemToolRequestSchema,
-  requestReworkRequestSchema, workItemCommitMessageSchema, workItemToolTargetSchema,
+  requestReworkRequestSchema, reviewCandidateTargetSchema, workItemCommitMessageSchema, workItemToolTargetSchema,
 } from "@ygg/protocol";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -13,7 +13,7 @@ import { autonomousWorkerEligible } from "../agents/registry.js";
 import { BoardError } from "../board/git.js";
 import { ApiError } from "../http/errors.js";
 import { commitGuidance } from "../m8/commit-messages.js";
-import { alignFirst, blockingDecision } from "../m8/alignment.js";
+import { alignFirst, blockingDecision, dispatchGuidance, mergeNoteGuidance } from "../m8/alignment.js";
 import { inspectOutputLimit, inspectTimeoutMs, type InspectResult } from "../m8/inspect.js";
 import { instructionText } from "../m8/person-instructions.js";
 import type { M8Engine } from "../m8/index.js";
@@ -111,7 +111,7 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine, profiles?: 
     }, input => result(() => tools.acceptance.cancel(input)));
     server.registerTool("acceptance_retry", {
       description: "Retry the same frozen acceptance version after an infrastructure error on an exact Reviewing or Ready candidate. Use the current SHA and attempt.",
-      inputSchema: approveCandidateRequestSchema.omit({ summary: true }),
+      inputSchema: reviewCandidateTargetSchema,
     }, ({ workItemId, candidateSha, attempt }) =>
       result(() => tools.acceptance.retry(workItemId, candidateSha, attempt)));
     server.registerTool("acceptance_retire", {
@@ -120,7 +120,7 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine, profiles?: 
     }, ({ packageId }) => result(() => tools.acceptance.retire(packageId)));
     server.registerTool("acceptance_rebuild_decision", {
       description: "For an exact rebuilt candidate, re-run acceptance on the candidate and its new target (rerun), or keep the earlier result (keep).",
-      inputSchema: approveCandidateRequestSchema.omit({ summary: true }).extend({ decision: z.enum(["rerun", "keep"]) }),
+      inputSchema: reviewCandidateTargetSchema.extend({ decision: z.enum(["rerun", "keep"]) }),
     }, ({ workItemId, candidateSha, attempt, decision }) =>
       result(() => tools.decideAcceptance(workItemId, candidateSha, attempt, decision)));
     if (profiles) {
@@ -130,7 +130,7 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine, profiles?: 
       }, () => result(() => ({ profiles: coordinatorProfiles(profiles, tools.workerPool()) })));
     }
     server.registerTool("create_task", {
-      description: `${alignFirst} Before dispatch, persist all agreed features including later phases with upsert_feature scope.state planned, and configure JUnit with set_test_command. Create a Task with its own worker and worktree. Give it a short, distinctive outcome title in the person's language (about 3–7 English words or 8–16 Chinese characters). Call list_profiles for allowed pairs. Pass model when a profileId has multiple choices. Pass featureIds: the Board feature IDs (from get_board) this Task will change, so the Board shows its decisions and upcoming work on those features. Omit it only when no Board feature matches. Unknown IDs are rejected. Optionally attach a frozen acceptancePackageId for the Task's dispatch base. In a turn the person did not start, a further Task can return a question card. The person must then confirm before it is created.`,
+      description: `${alignFirst} ${dispatchGuidance} Before dispatch, persist all agreed features including later phases with upsert_feature scope.state planned, and configure JUnit with set_test_command. Create a Task with its own worker and worktree. Give it a short, distinctive outcome title in the person's language (about 3–7 English words or 8–16 Chinese characters). Call list_profiles for allowed pairs. Pass model when a profileId has multiple choices. Pass featureIds: the Board feature IDs (from get_board) this Task will change, so the Board shows its decisions and upcoming work on those features. Omit it only when no Board feature matches. Unknown IDs are rejected. Optionally attach a frozen acceptancePackageId for the Task's dispatch base. In a turn the person did not start, a further Task can return a question card. The person must then confirm before it is created.`,
       inputSchema: createWorkItemRequestSchema,
     }, request => result(() => tools.create(request)));
     server.registerTool("message_task", {
@@ -155,10 +155,10 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine, profiles?: 
       inputSchema: workItemToolTargetSchema, annotations: { readOnlyHint: true },
     }, ({ workItemId }) => result(() => tools.diff(workItemId), workerData));
     server.registerTool("approve_candidate", {
-      description: "Approve an exact reviewing candidate against its Task brief as amended by the person. Supply a one-line verdict in the person's language.",
+      description: `Approve an exact reviewing candidate against its Task brief as amended by the person. Supply a one-line verdict in the person's language. ${mergeNoteGuidance}`,
       inputSchema: approveCandidateRequestSchema,
-    }, ({ workItemId, candidateSha, attempt, summary }) =>
-      result(() => tools.approveCandidate(workItemId, candidateSha, attempt, summary)));
+    }, ({ workItemId, candidateSha, attempt, summary, mergeNote }) =>
+      result(() => tools.approveCandidate(workItemId, candidateSha, attempt, summary, mergeNote)));
     server.registerTool("request_rework", {
       description: "Send actionable findings in the person's language about an exact reviewing candidate to its worker for rework. Never undo a person's instruction. Use acceptance_revise for a conflicting hidden package.",
       inputSchema: requestReworkRequestSchema,

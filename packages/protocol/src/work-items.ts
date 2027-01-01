@@ -156,6 +156,7 @@ export const workItemCandidateDiffFlagsSchema = z.object({
 
 export const workItemReviewVerdictSchema = z.object({
   outcome: z.enum(["approved", "concern", "not_reviewed"]),
+  mergeNote: z.string().trim().min(1).max(300).optional(),
   summary: z.string().min(1),
 });
 
