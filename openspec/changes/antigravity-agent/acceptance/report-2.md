@@ -1,6 +1,6 @@
 # Second live run on 2027-01-01, 22:03–22:18
 
-The run is described in the change `second-trial`, `acceptance/report.md`, steps 12–18. In short, with the built-in entry and Gemini Neon as coordinator and worker:
+The run is described in `openspec/changes/archive/2027-01-01-second-trial/acceptance/report.md`, steps 12–18. In short, with the built-in entry and Gemini Neon as coordinator and worker:
 
 | Scenario | Result |
 | --- | --- |

@@ -200,3 +200,10 @@ Settings SHALL offer the interface language for this browser as English or 中�
 #### Scenario: Switch to Chinese
 - **WHEN** the person chooses 中文 in Settings
 - **THEN** the interface is in Chinese at once and after a reload
+
+### Requirement: First worker before saving
+When a coordinator is chosen and the worker pool is empty, Settings → Agents SHALL say before saving that this agent also becomes the first worker, where that is what saving does.
+
+#### Scenario: First setup
+- **WHEN** the person picks their first coordinator and hasn't saved yet
+- **THEN** the pool names the same agent and model as the first worker after saving
