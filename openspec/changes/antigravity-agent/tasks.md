@@ -12,6 +12,7 @@
 
 - [ ] 2.1 Protocol: a profile with its own sign-in, the state of a sign-in, and the requests to start, answer, cancel and sign out
 - [ ] 2.2 The account folder in the start options of every role and of the check; who can read it; tests for Success Condition 8
+- [ ] 2.2b A session keeps its conversation across a new connection and a server restart, as Claude Code and Codex do: its state folder in the server's data lives as long as the session, for accounts and for the built-in entry. Group 1 starts every connection with an empty folder and reports "Context could not be restored"
 - [ ] 2.3 Sign-in and sign-out through `agy`; tests for Success Condition 7
 - [ ] 2.4 The probe with an account folder, and the result in `design.md`
 - [ ] 2.5 Run the server and protocol checks; all green
