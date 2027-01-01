@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdir, realpath } from "node:fs/promises";
-import { userInfo } from "node:os";
+import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 
 /** Earlier versions kept every checkout here. Tasks that started there stay until they end. */
@@ -16,7 +16,7 @@ export const anyLegacyCheckout = "/yggdrasill/worktrees/";
  */
 export async function checkoutsRoot(): Promise<string> {
   const configured = process.env.YGG_WORKTREE_DIR ||
-    join(userInfo().homedir, ...(process.platform === "darwin" ? ["Library"] : []), "yggdrasill", "worktrees");
+    join(homedir(), ...(process.platform === "darwin" ? ["Library"] : []), "yggdrasill", "worktrees");
   if (!isAbsolute(configured)) throw new Error("YGG_WORKTREE_DIR must be an absolute path");
   // Made before any sandbox starts, so that nothing confined can put a link where it goes.
   await mkdir(configured, { recursive: true, mode: 0o700 });

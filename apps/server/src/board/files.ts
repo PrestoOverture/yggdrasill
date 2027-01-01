@@ -24,7 +24,7 @@ export function validateRelativeBoardPath(path: string): void {
 }
 
 // Validate existing ancestors too, so a missing file below a symlink cannot escape.
-async function safeRealpath(root: string, path: string): Promise<string> {
+async function safeRealpath(root: string, path: string, attempts = 20): Promise<string> {
   const resolved = await realpath(path).catch(error => {
     if (!isMissing(error)) throw error;
     return undefined;
@@ -33,12 +33,13 @@ async function safeRealpath(root: string, path: string): Promise<string> {
     if (!within(root, resolved)) throw new BoardError(400, "Board path escapes the repository");
     return resolved;
   }
-  if (await lstat(path).then(() => true, error => {
-    if (isMissing(error)) return false;
-    throw error;
-  })) {
-    throw new BoardError(400, "Board path has an unresolved symlink");
-  }
+  const entry = await lstat(path).catch(error => {
+    if (!isMissing(error)) throw error;
+    return undefined;
+  });
+  // A file can also have been created since. Only a link stays unresolved.
+  if (entry && !entry.isSymbolicLink() && attempts > 1) return safeRealpath(root, path, attempts - 1);
+  if (entry) throw new BoardError(400, "Board path has an unresolved symlink");
   const parent = dirname(path);
   return resolve(await safeRealpath(root, parent), relative(parent, path));
 }
