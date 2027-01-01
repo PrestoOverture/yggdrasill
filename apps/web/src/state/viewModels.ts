@@ -161,6 +161,7 @@ export function getSessionModeControl({ mode, status }: Pick<SessionInfo, "mode"
 export const EFFECTIVE_MODE_AUTONOMY_BY_ID: Readonly<Record<string, "autonomous" | "ask">> = {
   bypassPermissions: "autonomous",
   "agent-full-access": "autonomous",
+  "--dangerously-skip-permissions": "autonomous",
   default: "ask",
   "workspace-write": "ask",
   "read-only": "ask",
