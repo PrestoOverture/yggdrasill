@@ -27,6 +27,7 @@ import { updateBoard } from "../src/board/write.js";
 import { startServer } from "../src/index.js";
 import { confine, confineProfileCheck } from "../src/m8/confinement.js";
 import { createProjectState } from "../src/m8/project-state.js";
+import { loadBoard } from "../src/board/files.js";
 import { isQuietCoordinatorRead } from "../src/m8/coordinator-reads.js";
 import { candidateDiffEvidence, candidateDiffFlags } from "../src/m8/diff-flags.js";
 import { falsificationRecord, summarizeFalsification } from "../src/m8/falsification.js";
@@ -160,6 +161,8 @@ async function harness(options: {
   reviewMode?: "approval" | "scripted" | "idle" | "stall" | "exit" | "error";
   containerEngine?: ContainerEngine;
   npxWorker?: boolean;
+  /** The coordinator binds the new tests of a merged Task to samples named after them. */
+  bindNewTests?: boolean;
 } = {}) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "ygg-m8-")));
   const root = join(dir, "project");
@@ -239,6 +242,7 @@ printf '%s\n' "$write_status" "$CODEX_CONFIG" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
     env: {
       FAKE_M8_CHECKOUT: root,
       ...(agent.id === coordinatorId && { FAKE_COORDINATOR_BRIEFING_GATE: briefingGate }),
+      ...(agent.id === coordinatorId && options.bindNewTests && { FAKE_BIND_NEW_TESTS: "1" }),
       ...(options.npxWorker && agent.id === workerId && { FAKE_M8_DATA_DIR: dataDir }),
       ...(agent.id === coordinatorId && options.rgFixture && { PATH: [readBin, testAgentEnvironment.PATH].filter(Boolean).join(":") }),
       ...(agent.id === coordinatorId && options.reviewMode && { FAKE_M8_REVIEW_MODE: options.reviewMode }),
@@ -7798,6 +7802,44 @@ sandboxTest("two merges persist one upkeep wake with public test identities, pat
     expect(response.message.text).toContain("For unmatched tests, adjust the Board bindings or leave them unbound");
     expect(response.message.text).toContain("Get the person's agreement before changing project code or tests for the Board");
     expect(response.message.text).toContain("Widen set_test_command only after the added tests pass on the target branch, since it gates every open Task");
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("a Task's new tests are bound after its Merge without the person, once, and one that fits nothing is left", async () => {
+  const h = await harness({ bindNewTests: true });
+  try {
+    await mergedFixture(h, [{ samples: [mergedSample("adds an item", "intent", false)] }], mergedReport(
+      `if test -f cart.test.ts; then printf '%s' '<testcase file="cart.test.ts" name="adds an item"/>' ` +
+      `'<testcase file="cart.test.ts" name="formats a helper"/>'; fi`));
+    await h.create({ title: "Cart", brief: "add cart tests", featureIds: ["one"] });
+    await h.land(await h.ready(1));
+    await h.item(1, item => item.state === "landed");
+    const upkeeps = () => h.store.listSessions(h.project.id).filter(session => session.role === "coordinator").flatMap(session =>
+      h.store.replayEvents(0, session.id).flatMap(({ event }) =>
+        event.kind === "user_message" && event.text.includes("Post-merge Board upkeep") ? [event.text] : []));
+    h.advance(2100);
+    const bound = await until("the binding", async () => (await loadBoard(h.root)).features[0].samples.find(sample => sample.test));
+    expect(bound).toMatchObject({ id: "adds an item", test: { file: "cart.test.ts", name: "adds an item" } });
+    const view = boardViewSchema.parse(await h.api("GET", `${h.base}/board`, 200));
+    expect(view.features[0].samples).toMatchObject([{ id: "adds an item", status: "passed_unfalsified" }]);
+    // The report's other case was there before the Merge, so only the helper's test is left of what the Task added.
+    expect(view.unboundTests).toContainEqual({ file: "cart.test.ts", name: "formats a helper" });
+    const [prompt] = upkeeps();
+    expect(prompt).toContain("send the person no message about this");
+    expect(prompt).toContain('"featureIds":["one"],"newTests":[{"file":"cart.test.ts","name":"adds an item"},' +
+      '{"file":"cart.test.ts","name":"formats a helper"}]');
+
+    await until("the upkeep turn", () => !h.store.m8.turns.list(h.project.id).some(turn => turn.upkeep &&
+      (turn.state === "queued" || turn.state === "running")) || undefined);
+    // Neither a restart nor the scheduler brings the same Merge's update again.
+    await h.restart();
+    await h.send("And now?");
+    await until("the new session's briefing", () =>
+      h.store.m8.turns.list(h.project.id).filter(turn => turn.kind === "briefing" && turn.state === "complete").length === 2 || undefined);
+    h.advance(2100);
+    await h.send("Still there?");
+    await h.reply("Coordinator received");
+    expect(upkeeps()).toHaveLength(1);
   } finally { await h.close(); }
 }, testTimeout);
 

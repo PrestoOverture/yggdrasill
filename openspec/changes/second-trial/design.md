@@ -64,3 +64,20 @@ A message of its own to M8 clients, next to `board_m8` and `project_waiting`:
 - Kept in memory only: no database write, no revision, and none after a restart. A client drops what it has on `m8_ready`.
 
 Rejected: a field on the Task. Each change would be a database write and a new revision, or every place that sends a Task would have to add the value from memory. It is also kept out of `m8ServerUpdateSchema`, whose exhaustive switches in the web would stop compiling; older pages ignore the message.
+
+## Binding a merged Task's tests
+
+### Why the trial left them unbound
+
+The run's data is deleted, so this is from the report, its screenshots and the code. The update after a Merge did run: samples agreed before a Task showed their tests as passed. Two things left the rest:
+
+- A sample holds one test, and the update only asked to "bind unambiguous public tests". Once the agreed samples had theirs, a further test of the same behaviour had no sample to go to. The card's button made some (3 → 5 samples) because its message asks to bind these tests to samples of the feature.
+- The update held every result of the run, up to 200, without saying which the Task had added or which no sample used.
+
+### Decision
+
+The server works out each Merge's `newTests`: results in files the Merge changed, whose test the file on the target didn't declare, used by no sample. The update carries them with the Task's features and asks the coordinator to bind them in one write. Where a feature describes the behaviour and no sample is free, it adds one (layer `inference`, so it doesn't count as agreed). A test that checks nothing the features describe stays unbound. The coordinator judges the fit; the server doesn't guess it from names.
+
+It goes with the one update that each Merge already queues, so it happens once per Merge.
+
+More samples without hidden proof make the Board's "unverified" counts larger. What that label means is the person's open question (`openspec/ideas.md`).

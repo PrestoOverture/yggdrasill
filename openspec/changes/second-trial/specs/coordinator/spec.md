@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Tests of a merged Task
-After a Merge, tests that the Task added and that no sample uses SHALL be bound to fitting samples of the Task's features without the person's click. This happens once per Merge. A test that fits none SHALL be left unbound without a message.
+After a Merge, tests that the Task added and that no sample uses SHALL be bound to fitting samples of the Task's features without the person's click. Where a feature describes the behaviour and no sample is free for the test, a sample is added for it. This happens once per Merge. A test that fits none SHALL be left unbound without a message.
 
 #### Scenario: New tests after a Merge
 - **WHEN** a merged Task added tests for behaviour that its feature describes

@@ -1330,7 +1330,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       console.warn(`Could not promote Board evidence for Task ${item.id}`);
     });
     const upkeep = await boardUpkeep(project.path, item.number, item.targetSha, item.candidateSha,
-      board?.publicTests ?? [], text => sessions.redactTaskPatch(text, false)).catch(() => {
+      board?.publicTests ?? [], text => sessions.redactTaskPatch(text, false), item.featureIds).catch(() => {
         console.warn(`Could not prepare Board upkeep for Task ${item.id}`);
       });
     if (stopped) return;
