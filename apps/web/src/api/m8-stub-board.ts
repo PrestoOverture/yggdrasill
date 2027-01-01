@@ -82,6 +82,9 @@
  *   empty=ready | question | working | error    "New Project (Empty)" has a coordinator and no Board:
  *                                               ready to send a first request, waiting on an open
  *                                               question, thinking on a request, or in an error
+ *   diff=rich                                   Task #1 carries a multi-file diff with a long lock
+ *                                               file, the Board file, very long lines, a renamed,
+ *                                               a deleted and a binary file
  */
 import { boardSyncSchema, reportProblem, type BoardSync, type BoardSyncIntent, type BoardView } from "@ygg/protocol";
 import { formatBoardSyncRefusal, type BoardSyncActionResult } from "../state/board-truth.js";
@@ -106,6 +109,7 @@ export type DemoBoardOptions = {
   add?: "empty" | "no-commits" | "manual";
   draft?: "error" | "sync-error" | "quota" | "unavailable";
   empty?: "ready" | "question" | "working" | "error";
+  diff?: "rich";
 };
 
 const CHOICES = {
@@ -124,6 +128,7 @@ const CHOICES = {
   add: ["empty", "no-commits", "manual"],
   draft: ["error", "sync-error", "quota", "unavailable"],
   empty: ["ready", "question", "working", "error"],
+  diff: ["rich"],
 } as const;
 
 export function parseDemoBoardOptions(params: URLSearchParams): DemoBoardOptions {

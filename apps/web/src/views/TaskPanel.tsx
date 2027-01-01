@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { BoardScene } from "@ygg/protocol";
 import type { UpdateCommitMessageResult } from "../api/m8-client.js";
 import { candidateFrozenBindingRev } from "../state/board-truth.js";
@@ -30,6 +30,15 @@ import { STRINGS } from "../i18n/strings.js";
 import { readCachedModelDisplayNames } from "../state/agent-settings.js";
 import type { AgentCatalogEntry } from "../state/catalog.js";
 import { singleCommand, stripControlCodes } from "../state/terminal-text.js";
+import {
+  expandDiffFile,
+  isDiffFileFolded,
+  parseUnifiedDiff,
+  toggleDiffFileFold,
+  type DiffFileStatus,
+  type DiffFoldReason,
+  type ParsedDiffFile,
+} from "../state/task-diff.js";
 import { resolveTaskWorkerMark } from "../state/worker-mark.js";
 import { createRepeatClickGuard } from "../state/repeat-click.js";
 import { AgentQuotaHint } from "./AgentQuotaHint.js";
@@ -149,26 +158,45 @@ export type TaskPanelProps = {
   commitMessageDraft?: CommitMessageDraft | null;
   onChangeCommitMessageDraft?: (taskId: string, draft: CommitMessageDraft | null) => void;
   commitMessageRechecking?: boolean;
+  panelWide?: boolean;
+  onTogglePanelWide?: () => void;
 };
 
-function renderDiffLines(diff: string) {
-  return diff.split("\n").map((line, index) => {
-    const kind =
-      line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff --git")
-        ? "meta"
-        : line.startsWith("@@")
-          ? "hunk"
-          : line.startsWith("+")
-            ? "add"
-            : line.startsWith("-")
-              ? "del"
-              : "ctx";
+function diffStatusLabel(status: DiffFileStatus): string | null {
+  switch (status) {
+    case "added":
+      return STRINGS.task.diff.statusAdded;
+    case "deleted":
+      return STRINGS.task.diff.statusDeleted;
+    case "renamed":
+      return STRINGS.task.diff.statusRenamed;
+    case "copied":
+      return STRINGS.task.diff.statusCopied;
+    case "modified":
+      return null;
+  }
+}
+
+function diffFoldReasonLabel(reason: DiffFoldReason): string {
+  return reason === "board" ? STRINGS.task.diff.boardFileTag : STRINGS.task.diff.lockFileTag;
+}
+
+function DiffFileCounts({ file }: { file: Pick<ParsedDiffFile, "binary" | "additions" | "deletions"> }) {
+  if (file.binary) {
     return (
-      <div key={index} className={`m8-diff-line is-${kind}`}>
-        {line || " "}
-      </div>
+      <span className="m8-diff-tag is-binary" data-diff-binary="true">
+        {STRINGS.task.diff.binaryBadge}
+      </span>
     );
-  });
+  }
+  return (
+    <span className="m8-diff-counts" data-diff-counts="true">
+      {(file.additions > 0 || file.deletions === 0) && (
+        <span className="m8-diff-count-add">+{file.additions}</span>
+      )}
+      {file.deletions > 0 && <span className="m8-diff-count-del">-{file.deletions}</span>}
+    </span>
+  );
 }
 
 function planIcon(status: PlanEntry["status"]): string {
@@ -368,8 +396,44 @@ export function TaskPanel({
   commitMessageDraft: controlledCommitDraft,
   onChangeCommitMessageDraft,
   commitMessageRechecking: controlledCommitRechecking,
+  panelWide: controlledPanelWide,
+  onTogglePanelWide,
 }: TaskPanelProps) {
   const [repeatClickGuard] = useState(createRepeatClickGuard);
+  const [localPanelWide, setLocalPanelWide] = useState(false);
+  const isPanelWide = controlledPanelWide !== undefined ? controlledPanelWide : localPanelWide;
+  const handleTogglePanelWide = () => {
+    if (onTogglePanelWide) {
+      onTogglePanelWide();
+    } else {
+      setLocalPanelWide(prev => !prev);
+    }
+  };
+  const [diffFoldOverrides, setDiffFoldOverrides] = useState<Readonly<Record<string, boolean>>>({});
+  const [highlightedDiffFileId, setHighlightedDiffFileId] = useState<string | null>(null);
+  const diffSectionRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const parsedDiff = useMemo(() => parseUnifiedDiff(detail?.diff), [detail?.diff]);
+
+  useEffect(() => {
+    setDiffFoldOverrides({});
+    setHighlightedDiffFileId(null);
+  }, [detail?.diff]);
+
+  function handleJumpToDiffFile(file: ParsedDiffFile) {
+    setDiffFoldOverrides(prev => expandDiffFile(prev, file.id));
+    setHighlightedDiffFileId(file.id);
+    const scrollToTarget = () => {
+      const target = diffSectionRefs.current.get(file.id);
+      if (target && typeof target.scrollIntoView === "function") {
+        target.scrollIntoView({ block: "start", behavior: "smooth" });
+      }
+    };
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(scrollToTarget);
+    } else {
+      scrollToTarget();
+    }
+  }
   const [localMessageDraft, setLocalMessageDraft] = useState("");
   const isDraftControlled = controlledMessageDraft !== undefined && onChangeMessageDraft !== undefined;
   const messageDraft = isDraftControlled ? controlledMessageDraft : localMessageDraft;
@@ -656,15 +720,27 @@ export function TaskPanel({
           ) : (
             <span className="m8-task-chip">#{workItem.number}</span>
           )}
-          <button
-            type="button"
-            className="btn-icon"
-            onClick={onClose}
-            aria-label={STRINGS.task.closeTaskPanel}
-            title={STRINGS.task.closeTaskPanel}
-          >
-            ×
-          </button>
+          <div className="m8-task-panel-nav-actions">
+            <button
+              type="button"
+              className={`btn btn-sm btn-subtle m8-panel-widen-btn ${isPanelWide ? "is-active" : ""}`}
+              data-action="toggle-panel-wide"
+              aria-pressed={isPanelWide}
+              title={isPanelWide ? STRINGS.task.narrowPanelTitle : STRINGS.task.widenPanelTitle}
+              onClick={handleTogglePanelWide}
+            >
+              {isPanelWide ? STRINGS.task.narrowPanel : STRINGS.task.widenPanel}
+            </button>
+            <button
+              type="button"
+              className="btn-icon"
+              onClick={onClose}
+              aria-label={STRINGS.task.closeTaskPanel}
+              title={STRINGS.task.closeTaskPanel}
+            >
+              ×
+            </button>
+          </div>
         </div>
 
         <div className="m8-task-panel-title-row">
@@ -971,21 +1047,200 @@ export function TaskPanel({
         )}
 
         {activeTab === "diff" && (
-          <div className="m8-task-diff">
-            {workItem.diffStat && (
-              <div className="m8-task-section">
-                <div className="m8-section-mini-label">{STRINGS.task.diffStatHeading}</div>
-                <pre className="m8-diffstat-box">{workItem.diffStat}</pre>
-              </div>
+          <div className="m8-task-diff" data-diff-panel="true">
+            {parsedDiff.files.length === 0 ? (
+              <>
+                {workItem.diffStat && (
+                  <div className="m8-task-section">
+                    <div className="m8-section-mini-label">{STRINGS.task.diffStatHeading}</div>
+                    <pre className="m8-diffstat-box">{workItem.diffStat}</pre>
+                  </div>
+                )}
+                <p className="muted-note" data-diff-empty="true">
+                  {STRINGS.task.diffEmpty}
+                </p>
+              </>
+            ) : (
+              <>
+                <div className="m8-diff-files-card" data-diff-file-list="true">
+                  <div className="m8-diff-files-head">
+                    <span className="m8-section-mini-label">
+                      {STRINGS.task.diff.filesHeading(parsedDiff.files.length)}
+                    </span>
+                    <span className="m8-diff-counts" data-diff-total-counts="true">
+                      <span className="m8-diff-count-add">+{parsedDiff.totalAdditions}</span>
+                      <span className="m8-diff-count-del">-{parsedDiff.totalDeletions}</span>
+                    </span>
+                  </div>
+                  <ul className="m8-diff-file-list">
+                    {parsedDiff.files.map(file => {
+                      const statusLabel = diffStatusLabel(file.status);
+                      return (
+                        <li key={file.id} className="m8-diff-file-list-item">
+                          <button
+                            type="button"
+                            className={`m8-diff-file-jump ${highlightedDiffFileId === file.id ? "is-active" : ""}`}
+                            data-diff-file-jump={file.path}
+                            data-file-status={file.status}
+                            data-fold-reason={file.foldReason ?? undefined}
+                            aria-label={STRINGS.task.diff.jumpToFile(file.path)}
+                            onClick={() => handleJumpToDiffFile(file)}
+                          >
+                            <span className="m8-diff-file-jump-main">
+                              <span
+                                className="m8-diff-file-path"
+                                title={
+                                  file.previousPath
+                                    ? `${file.previousPath} → ${file.path}`
+                                    : file.path
+                                }
+                              >
+                                {file.path}
+                              </span>
+                              {file.previousPath && (
+                                <span className="m8-diff-file-prev">← {file.previousPath}</span>
+                              )}
+                            </span>
+                            <span className="m8-diff-file-jump-meta">
+                              {statusLabel && (
+                                <span className={`m8-diff-tag is-${file.status}`}>
+                                  {statusLabel}
+                                </span>
+                              )}
+                              {file.foldReason && (
+                                <span className="m8-diff-tag is-fold">
+                                  {diffFoldReasonLabel(file.foldReason)}
+                                </span>
+                              )}
+                              <DiffFileCounts file={file} />
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+
+                <div className="m8-diff-sections" data-diff-sections="true">
+                  {parsedDiff.files.map(file => {
+                    const folded = isDiffFileFolded(file, diffFoldOverrides);
+                    const statusLabel = diffStatusLabel(file.status);
+                    return (
+                      <section
+                        key={file.id}
+                        id={`task-diff-${workItem.id}-${file.id}`}
+                        ref={node => {
+                          if (node) {
+                            diffSectionRefs.current.set(file.id, node);
+                          } else {
+                            diffSectionRefs.current.delete(file.id);
+                          }
+                        }}
+                        className={`m8-diff-file-section ${folded ? "is-folded" : "is-open"} ${
+                          highlightedDiffFileId === file.id ? "is-highlighted" : ""
+                        }`}
+                        data-diff-file={file.path}
+                        data-file-status={file.status}
+                        data-folded={folded ? "true" : "false"}
+                        data-fold-reason={file.foldReason ?? undefined}
+                        data-binary={file.binary ? "true" : undefined}
+                      >
+                        <button
+                          type="button"
+                          className="m8-diff-file-header"
+                          aria-expanded={!folded}
+                          aria-label={
+                            folded
+                              ? STRINGS.task.diff.expandFile(file.path)
+                              : STRINGS.task.diff.foldFile(file.path)
+                          }
+                          onClick={() =>
+                            setDiffFoldOverrides(prev => toggleDiffFileFold(prev, file))
+                          }
+                        >
+                          <span className="m8-diff-chevron" aria-hidden="true">
+                            {folded ? "▸" : "▾"}
+                          </span>
+                          <span className="m8-diff-file-header-main">
+                            <span
+                              className="m8-diff-file-path"
+                              title={
+                                file.previousPath
+                                  ? `${file.previousPath} → ${file.path}`
+                                  : file.path
+                              }
+                            >
+                              {file.path}
+                            </span>
+                            {file.previousPath && (
+                              <span className="m8-diff-file-prev">← {file.previousPath}</span>
+                            )}
+                          </span>
+                          <span className="m8-diff-file-header-meta">
+                            {statusLabel && (
+                              <span className={`m8-diff-tag is-${file.status}`}>
+                                {statusLabel}
+                              </span>
+                            )}
+                            {file.foldReason && (
+                              <span className="m8-diff-tag is-fold">
+                                {diffFoldReasonLabel(file.foldReason)}
+                              </span>
+                            )}
+                            <DiffFileCounts file={file} />
+                          </span>
+                        </button>
+
+                        {!folded && (
+                          file.lines.length > 0 ? (
+                            <div
+                              className="m8-diff-patch"
+                              role="region"
+                              aria-label={file.path}
+                            >
+                              {file.modeLines.map((modeLine, idx) => (
+                                <div key={`mode-${idx}`} className="m8-diff-line is-meta">
+                                  {modeLine}
+                                </div>
+                              ))}
+                              {file.lines.map((line, idx) => (
+                                <div key={idx} className={`m8-diff-line is-${line.kind}`}>
+                                  {line.text || " "}
+                                </div>
+                              ))}
+                            </div>
+                          ) : file.binary ? (
+                            <div className="m8-diff-file-note" data-diff-note="binary">
+                              {STRINGS.task.diff.binaryNotice}
+                            </div>
+                          ) : file.status === "renamed" || file.status === "copied" ? (
+                            <div className="m8-diff-file-note" data-diff-note="renamed">
+                              {STRINGS.task.diff.renamedWithoutChanges}
+                            </div>
+                          ) : file.modeLines.length > 0 ? (
+                            <div
+                              className="m8-diff-patch"
+                              role="region"
+                              aria-label={file.path}
+                            >
+                              {file.modeLines.map((modeLine, idx) => (
+                                <div key={`mode-${idx}`} className="m8-diff-line is-meta">
+                                  {modeLine}
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="m8-diff-file-note" data-diff-note="empty">
+                              {STRINGS.task.diff.emptyFileNotice}
+                            </div>
+                          )
+                        )}
+                      </section>
+                    );
+                  })}
+                </div>
+              </>
             )}
-            <div className="m8-task-section">
-              <div className="m8-section-mini-label">{STRINGS.task.diffPatchHeading}</div>
-              {detail?.diff ? (
-                <pre className="m8-diff-patch">{renderDiffLines(detail.diff)}</pre>
-              ) : (
-                <p className="muted-note">{STRINGS.task.diffEmpty}</p>
-              )}
-            </div>
           </div>
         )}
 

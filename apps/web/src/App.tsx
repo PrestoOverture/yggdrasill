@@ -290,6 +290,7 @@ export function App({
   const [rightPanel, setRightPanel] = useState<RightPanelSelection>(() =>
     demoConfig?.taskId ? { kind: "task", taskId: demoConfig.taskId, tab: "thread" } : null,
   );
+  const [rightPanelWide, setRightPanelWide] = useState(false);
   const [taskDetailState, setTaskDetailState] = useState<TaskDetailState>(
     createInitialTaskDetailState,
   );
@@ -900,6 +901,7 @@ export function App({
 
   const handleCloseRightPanel = useCallback(() => {
     setRightPanel(null);
+    setRightPanelWide(false);
   }, []);
 
   const handleChangeTaskDraft = useCallback((taskId: string, draft: string) => {
@@ -1615,6 +1617,8 @@ export function App({
         commitRecheckingById[workItem.id] &&
           (workItem.state === "working" || workItem.state === "queued"),
       ),
+      panelWide: rightPanelWide,
+      onTogglePanelWide: () => setRightPanelWide(prev => !prev),
     });
   }
 
@@ -2052,6 +2056,7 @@ export function App({
                 onShowApproval={handleShowApproval}
                 onTakeBackMerge={cardCallbacks?.onTakeBackMerge}
                 rightPanelOverride={renderRightPanelContent(true)}
+                rightPanelWide={hasOpenRightPanelItem && rightPanelWide}
                 targetAnchor={targetBoardAnchor}
                 targetNav={targetBoardNav}
                 onNavChange={handleBoardNavChange}
@@ -2205,8 +2210,11 @@ export function App({
           {standaloneRightPanel && (
             <aside
               ref={rightPanelContainerRef}
-              className={`m8-right-panel ${isRightPanelDrawer ? "is-drawer" : ""}`}
+              className={`m8-right-panel ${isRightPanelDrawer ? "is-drawer" : ""} ${
+                rightPanelWide ? "is-wide" : ""
+              }`}
               data-right-panel-drawer={isRightPanelDrawer ? "true" : "false"}
+              data-panel-wide={rightPanelWide ? "true" : "false"}
               role={isRightPanelDrawer ? "dialog" : undefined}
               aria-modal={isRightPanelDrawer ? true : undefined}
               aria-label={STRINGS.shell.inspectorPanelLabel}
