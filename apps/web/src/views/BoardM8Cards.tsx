@@ -31,7 +31,9 @@ import {
   formatReadyLineTitle,
   getTaskBuildsOnDisplay,
   hasUnsavedCommitInLine,
+  resolveLineMergeProgress,
   resolveOpenMergeLineCandidates,
+  type ActiveLineMerge,
   type LandLineFn,
 } from "../state/merge-line.js";
 import { normalizeMergeNote } from "../state/merge-note.js";
@@ -898,6 +900,8 @@ export type BoardM8ReadyLineEntry = {
  */
 export function BoardM8ReadyLineGroup({
   entries,
+  allWorkItems,
+  activeLineMerge = null,
   isTopOfLine = true,
   boardLocale,
   mutationBusy,
@@ -907,6 +911,8 @@ export function BoardM8ReadyLineGroup({
   onDispatchM8,
 }: {
   entries: readonly BoardM8ReadyLineEntry[];
+  allWorkItems?: readonly WorkItem[];
+  activeLineMerge?: ActiveLineMerge | null;
   isTopOfLine?: boolean;
   boardLocale?: UiLocale;
   mutationBusy: boolean;
@@ -921,6 +927,7 @@ export function BoardM8ReadyLineGroup({
     readonly { workItemId: string; candidateSha: string }[] | null
   >(null);
   const [lineBusy, setLineBusy] = useState(false);
+  const [localActiveLineMerge, setLocalActiveLineMerge] = useState<ActiveLineMerge | null>(null);
   const [lineError, setLineError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -928,14 +935,31 @@ export function BoardM8ReadyLineGroup({
     setLineError(null);
   }, [topEntry.item.workItemId, topEntry.item.candidateSha]);
 
-  const anyMerging = entries.some(entry => Boolean(entry.isLanding));
+  const effectiveActiveLineMerge = activeLineMerge ?? localActiveLineMerge;
+  const anyLanding = entries.some(
+    entry => Boolean(entry.isLanding) || entry.liveWorkItem?.state === "landing",
+  );
+  const rawMergeLine = topEntry.liveWorkItem?.mergeLine ?? topEntry.item.mergeLine;
+  const rawDisabledMergeLine = rawMergeLine && !rawMergeLine.enabled ? rawMergeLine : null;
+  const lineMergeProgress = resolveLineMergeProgress({
+    lineItemIds: entries.map(entry => entry.item.workItemId),
+    allWorkItems,
+    activeLineMerge: effectiveActiveLineMerge,
+    inFlight: lineBusy || Boolean(activeLineMerge),
+    anyLanding,
+    disabledMergeLine: rawDisabledMergeLine,
+    localeOrStrings: boardLocale,
+  });
+  const isLineMerging = lineMergeProgress !== null;
+  const anyMerging = anyLanding || lineBusy || isLineMerging;
   const activeMergeLine =
-    !anyMerging && !topEntry.mergeRebuild && isTopOfLine
-      ? (topEntry.liveWorkItem?.mergeLine ?? topEntry.item.mergeLine)
-      : undefined;
+    !anyMerging && !topEntry.mergeRebuild && isTopOfLine ? rawMergeLine : undefined;
   const enabledMergeLine = activeMergeLine?.enabled && onLandLine ? activeMergeLine : null;
-  const disabledMergeLine = activeMergeLine && !activeMergeLine.enabled ? activeMergeLine : null;
-  const openLineCandidates = resolveOpenMergeLineCandidates(openedLineSnapshot, activeMergeLine);
+  const disabledMergeLine =
+    !isLineMerging && activeMergeLine && !activeMergeLine.enabled ? activeMergeLine : null;
+  const openLineCandidates = !isLineMerging
+    ? resolveOpenMergeLineCandidates(openedLineSnapshot, activeMergeLine)
+    : null;
   const lineBlockedByUnsaved =
     entries.some(entry => Boolean(entry.mergeBlockedByCommitEdit)) ||
     hasUnsavedCommitInLine(activeMergeLine, unsavedCommitTaskIds);
@@ -959,10 +983,11 @@ export function BoardM8ReadyLineGroup({
     }
     const payload = buildLandLinePayload(openLineCandidates);
     setLineBusy(true);
+    setLocalActiveLineMerge({ taskIds: openLineCandidates.map(c => c.workItemId) });
+    setOpenedLineSnapshot(null);
     setLineError(null);
     try {
       await onLandLine(topEntry.item.workItemId, payload.candidates);
-      setOpenedLineSnapshot(null);
     } catch (err) {
       setLineError(
         localizeDraftServerMessage(
@@ -972,6 +997,7 @@ export function BoardM8ReadyLineGroup({
       );
     } finally {
       setLineBusy(false);
+      setLocalActiveLineMerge(null);
     }
   }
 
@@ -980,12 +1006,25 @@ export function BoardM8ReadyLineGroup({
       className="board-m8-ready-line-group"
       data-board-ready-line={topEntry.item.workItemId}
       data-line-mergeable={enabledMergeLine ? "true" : "false"}
+      data-line-merging={isLineMerging ? "true" : undefined}
     >
       <div className="board-m8-ready-line-head">
-        <span className="board-m8-ready-line-title">
-          {formatReadyLineTitle(lineTitleCount, boardLocale)}
-        </span>
-        {enabledMergeLine && onLandLine && (
+        {lineMergeProgress ? (
+          <span
+            className="m8-tray-ready-group-merging"
+            role="status"
+            data-line-merging-status="true"
+            data-line-merge-current={lineMergeProgress.current ?? undefined}
+            data-line-merge-total={lineMergeProgress.total ?? undefined}
+          >
+            <span>{lineMergeProgress.label}</span>
+          </span>
+        ) : (
+          <span className="board-m8-ready-line-title">
+            {formatReadyLineTitle(lineTitleCount, boardLocale)}
+          </span>
+        )}
+        {!isLineMerging && enabledMergeLine && onLandLine && (
           <MergeLineTriggerButton
             mergeLine={enabledMergeLine}
             open={openLineCandidates !== null}

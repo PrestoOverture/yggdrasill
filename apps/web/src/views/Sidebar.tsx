@@ -1,11 +1,21 @@
-import { useEffect, useState } from "react";
-import type { ConversationEntry, Project, WorkItem } from "@ygg/protocol";
+import { useContext, useEffect, useState } from "react";
+import type { ConversationEntry, PendingDecisionEntry, Project, WorkItem } from "@ygg/protocol";
 import type { ConnectionStatus } from "../api/socket.js";
 import { STRINGS } from "../i18n/strings.js";
 import type { SidebarDisplayMode } from "../state/m8-layout.js";
-import { getWorkItemStatusMeta, type TaskSidebarGroups } from "../state/m8-tasks.js";
+import {
+  formatSidebarRunningTaskMeta,
+  resolveTaskRowClockIntervalMs,
+} from "../state/m8-legibility.js";
+import {
+  formatSidebarDecisionSummary,
+  getWorkItemStatusMeta,
+  type TaskSidebarGroups,
+} from "../state/m8-tasks.js";
 import { isConnectionDisconnected } from "../state/reconnect.js";
+import type { TaskActivityByWorkItem } from "../state/task-activity.js";
 import { waitingCount } from "../state/waiting.js";
+import { WaitingClockContext } from "./WaitingTime.js";
 
 export type SidebarProps = {
   projects: readonly Project[];
@@ -13,9 +23,12 @@ export type SidebarProps = {
   /** Live `needsYou + ready` count for the selected project, keeping the project badge aligned with the shared Needs-you function. */
   selectedProjectWaitingCount?: number;
   taskGroups: TaskSidebarGroups;
+  taskActivities?: TaskActivityByWorkItem;
   conversationEntries?: readonly ConversationEntry[];
   /** From `reviewLimitText`: shown for a Task whose review waits for the usage limit. */
   reviewLimit?: string | null;
+  /** Optional clock override for deterministic tests; defaults to WaitingClockContext. */
+  nowMs?: number;
   selectedTaskId: string | null;
   sidebarMode: SidebarDisplayMode;
   canToggleExpandInPlace: boolean;
@@ -27,6 +40,7 @@ export type SidebarProps = {
   addProjectError?: string | null;
   onDismissAddProjectError?: () => void;
   onSelectTask: (taskId: string) => void;
+  onShowApproval?: (cardId: string) => void;
   onOpenSettings: () => void;
   connectionStatus: ConnectionStatus;
   isDemoMode: boolean;
@@ -38,47 +52,107 @@ function TaskGroupList({
   title,
   count,
   items,
+  decisions = [],
+  taskActivities,
+  nowMs,
   conversationEntries,
   reviewLimit,
   selectedTaskId,
   disconnected,
   onSelectTask,
+  onShowApproval,
 }: {
   title: string;
   count?: number;
   items: readonly WorkItem[];
+  decisions?: readonly PendingDecisionEntry[];
+  taskActivities?: TaskActivityByWorkItem;
+  nowMs?: number;
   conversationEntries?: readonly ConversationEntry[];
   reviewLimit?: string | null;
   selectedTaskId: string | null;
   disconnected: boolean;
   onSelectTask: (taskId: string) => void;
+  onShowApproval?: (cardId: string) => void;
 }) {
-  if (items.length === 0) return null;
+  if (items.length === 0 && decisions.length === 0) return null;
   return (
     <div className="m8-sidebar-group">
       <div className="m8-sidebar-group-header">
         <span>{title}</span>
-        <span className="m8-sidebar-count">{count ?? items.length}</span>
+        <span className="m8-sidebar-count">{count ?? items.length + decisions.length}</span>
       </div>
       <ul className="m8-sidebar-list">
+        {decisions.map(entry => {
+          const summary = formatSidebarDecisionSummary(entry);
+          const origin = STRINGS.legibility.coordinatorOrigin;
+          return (
+            <li key={`decision-${entry.id}`}>
+              <button
+                type="button"
+                className="m8-task-row m8-sidebar-decision-row"
+                data-sidebar-decision={entry.id}
+                data-decision-kind={entry.card.kind}
+                onClick={() => onShowApproval?.(entry.id)}
+                title={`${origin} — ${summary}`}
+              >
+                <span className="m8-task-row-top">
+                  <span className="m8-task-title">{origin}</span>
+                </span>
+                <span className="m8-task-row-meta">
+                  <span className="m8-tone-dot" data-tone="warning" aria-hidden="true" />
+                  <span>{summary}</span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
         {items.map(item => {
           const meta = getWorkItemStatusMeta(item, { disconnected, entries: conversationEntries, reviewLimit });
+          const runningMeta = formatSidebarRunningTaskMeta({
+            item,
+            taskActivity: taskActivities?.get(item.id) ?? null,
+            disconnected,
+            reviewLimit,
+            nowMs,
+          });
           const active = item.id === selectedTaskId;
+          const rowTitle = runningMeta
+            ? `#${item.number} ${item.title} — ${runningMeta.fullText}`
+            : `#${item.number} ${item.title} — ${meta.label}`;
           return (
             <li key={item.id}>
               <button
                 type="button"
                 className={`m8-task-row ${active ? "is-active" : ""}`}
                 onClick={() => onSelectTask(item.id)}
-                title={`#${item.number} ${item.title} — ${meta.label}`}
+                title={rowTitle}
               >
                 <span className="m8-task-row-top">
                   <span className="m8-task-title">{item.title}</span>
                   <span className="m8-task-num">#{item.number}</span>
                 </span>
-                <span className="m8-task-row-meta">
+                <span
+                  className="m8-task-row-meta"
+                  data-sidebar-running-activity={runningMeta ? "true" : undefined}
+                >
                   <span className="m8-tone-dot" data-tone={meta.tone} aria-hidden="true" />
-                  <span>{meta.sublabel ?? meta.label}</span>
+                  {runningMeta ? (
+                    <>
+                      <span className="m8-task-row-meta-primary">{runningMeta.primaryText}</span>
+                      {runningMeta.buildsOnLabel && (
+                        <span
+                          className="m8-task-row-meta-builds-on"
+                          data-on-top-of={runningMeta.buildsOnTaskNumber ?? undefined}
+                        >
+                          <span aria-hidden="true"> · </span>
+                          {runningMeta.buildsOnLabel}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span>{meta.sublabel ?? meta.label}</span>
+                  )}
                 </span>
               </button>
             </li>
@@ -94,8 +168,10 @@ export function SidebarContent({
   selectedProjectId,
   selectedProjectWaitingCount,
   taskGroups,
+  taskActivities,
   conversationEntries,
   reviewLimit,
+  nowMs,
   selectedTaskId,
   onSelectProject,
   onOpenAddProject,
@@ -104,6 +180,7 @@ export function SidebarContent({
   addProjectError = null,
   onDismissAddProjectError,
   onSelectTask,
+  onShowApproval,
   onOpenSettings,
   onCollapse,
   connectionStatus,
@@ -111,6 +188,9 @@ export function SidebarContent({
 }: Omit<SidebarProps, "sidebarMode" | "canToggleExpandInPlace" | "onToggleExpandInPlace"> & {
   onCollapse: () => void;
 }) {
+  const effectiveNowMs = nowMs;
+  const disconnected = isConnectionDisconnected(connectionStatus, isDemoMode);
+
   const totalTasks =
     taskGroups.needsYou.length +
     taskGroups.working.length +
@@ -118,8 +198,9 @@ export function SidebarContent({
     taskGroups.ready.length +
     taskGroups.done.length +
     taskGroups.closed.length;
+  const needsYouDecisions = taskGroups.needsYouDecisions ?? [];
+  const hasAnySidebarItems = totalTasks > 0 || needsYouDecisions.length > 0;
 
-  const disconnected = isConnectionDisconnected(connectionStatus, isDemoMode);
   const connLabel = isDemoMode
     ? STRINGS.shell.connection.Demo
     : STRINGS.shell.connection[connectionStatus];
@@ -237,7 +318,7 @@ export function SidebarContent({
             <span className="m8-sidebar-count">{totalTasks}</span>
           </div>
 
-          {totalTasks === 0 ? (
+          {!hasAnySidebarItems ? (
             <p className="m8-sidebar-muted">{STRINGS.sidebar.noTasks}</p>
           ) : (
             <div className="m8-sidebar-task-groups">
@@ -245,10 +326,12 @@ export function SidebarContent({
                 title={STRINGS.sidebar.groups.needs_you}
                 count={taskGroups.attentionCount}
                 items={taskGroups.needsYou}
+                decisions={needsYouDecisions}
                 conversationEntries={conversationEntries}
                 selectedTaskId={selectedTaskId}
                 disconnected={disconnected}
                 onSelectTask={onSelectTask}
+                onShowApproval={onShowApproval}
               />
               <TaskGroupList
                 title={
@@ -257,6 +340,8 @@ export function SidebarContent({
                     : STRINGS.sidebar.groups.working
                 }
                 items={taskGroups.working}
+                taskActivities={taskActivities}
+                nowMs={effectiveNowMs}
                 reviewLimit={reviewLimit}
                 conversationEntries={conversationEntries}
                 selectedTaskId={selectedTaskId}
@@ -417,8 +502,16 @@ export function SidebarView(props: SidebarViewProps) {
           title={`${STRINGS.sidebar.groups.needs_you} (${props.taskGroups.attentionCount})`}
           aria-label={STRINGS.sidebar.groups.needs_you}
           onClick={() => {
-            if (firstAttentionTask) props.onSelectTask(firstAttentionTask.id);
-            else onSetDrawerOpen(true);
+            const firstDecision = (props.taskGroups.needsYouDecisions ?? [])[0];
+            if (props.taskGroups.needsYou[0]) {
+              props.onSelectTask(props.taskGroups.needsYou[0].id);
+            } else if (firstDecision && props.onShowApproval) {
+              props.onShowApproval(firstDecision.id);
+            } else if (firstAttentionTask) {
+              props.onSelectTask(firstAttentionTask.id);
+            } else {
+              onSetDrawerOpen(true);
+            }
           }}
         >
           <span>!</span>
@@ -537,6 +630,10 @@ export function SidebarView(props: SidebarViewProps) {
                 props.onSelectTask(taskId);
                 onSetDrawerOpen(false);
               }}
+              onShowApproval={cardId => {
+                props.onShowApproval?.(cardId);
+                onSetDrawerOpen(false);
+              }}
               onOpenSettings={() => {
                 props.onOpenSettings();
                 onSetDrawerOpen(false);
@@ -552,7 +649,30 @@ export function SidebarView(props: SidebarViewProps) {
 
 export function Sidebar(props: SidebarProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const { sidebarMode, modalOpen = false, onDrawerOpenChange } = props;
+  const { sidebarMode, modalOpen = false, onDrawerOpenChange, nowMs: propNowMs } = props;
+  const clock = useContext(WaitingClockContext);
+  const [tickNowMs, setTickNowMs] = useState(() => propNowMs ?? clock());
+  const effectiveNowMs = propNowMs ?? tickNowMs;
+  const disconnected = isConnectionDisconnected(props.connectionStatus, props.isDemoMode);
+  const clockIntervalMs =
+    propNowMs !== undefined || disconnected || props.taskGroups.working.length === 0
+      ? null
+      : resolveTaskRowClockIntervalMs({
+          workItems: props.taskGroups.working,
+          taskActivities: props.taskActivities,
+          nowMs: effectiveNowMs,
+        });
+
+  useEffect(() => {
+    if (propNowMs !== undefined) return;
+    setTickNowMs(clock());
+  }, [clock, propNowMs, props.selectedProjectId, props.taskGroups.working.length]);
+
+  useEffect(() => {
+    if (clockIntervalMs === null || propNowMs !== undefined) return;
+    const id = window.setInterval(() => setTickNowMs(clock()), clockIntervalMs);
+    return () => window.clearInterval(id);
+  }, [clock, clockIntervalMs, propNowMs]);
 
   useEffect(() => {
     if (sidebarMode === "expanded" && drawerOpen) {
@@ -575,5 +695,12 @@ export function Sidebar(props: SidebarProps) {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [drawerOpen, sidebarMode, modalOpen]);
 
-  return <SidebarView {...props} drawerOpen={drawerOpen} onSetDrawerOpen={setDrawerOpen} />;
+  return (
+    <SidebarView
+      {...props}
+      nowMs={effectiveNowMs}
+      drawerOpen={drawerOpen}
+      onSetDrawerOpen={setDrawerOpen}
+    />
+  );
 }

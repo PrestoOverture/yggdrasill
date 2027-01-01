@@ -72,7 +72,7 @@ import {
 import {
   createDiscardConfirmation,
   executeTaskContinue,
-  filterWorkerSessionEventsForTaskThread,
+  filterWorkerSessionEventsWithTimestamps,
   formatBlockedDependencyDetail,
   formatWorkItemEffectiveModeTitle,
   getActiveMergeRebuild,
@@ -84,6 +84,7 @@ import {
   getWorkItemHeaderBase,
   getWorkItemStatusMeta,
   isTaskWorkerStarted,
+  mergeTaskThreadEntries,
   resolveVisibleDiscardConfirmation,
   shouldFoldTaskBrief,
   type PendingDiscardConfirmation,
@@ -100,6 +101,7 @@ import {
   formatDependencyWait,
   getTaskBuildsOnDisplay,
   hasUnsavedCommitInLine,
+  isMergeLineDisabledBecauseMerging,
   isTopOfReadyLine,
   resolveOpenMergeLineCandidates,
   type LandLineFn,
@@ -157,6 +159,7 @@ export type TaskPanelProps = {
   detailLoading: boolean;
   detailError: string | null;
   workerEvents: readonly AgentEvent[];
+  workerEventTimestamps?: readonly (string | undefined)[];
   workItems: readonly WorkItem[];
   conversationEntries?: readonly ConversationEntry[];
   /** From `reviewLimitText`: shown while this Task's review waits for the usage limit. */
@@ -402,6 +405,7 @@ export function TaskPanel({
   detailLoading,
   detailError,
   workerEvents,
+  workerEventTimestamps,
   workItems,
   conversationEntries = [],
   reviewLimit,
@@ -559,7 +563,7 @@ export function TaskPanel({
   } | null>(null);
   const [pendingDiscardConfirm, setPendingDiscardConfirm] =
     useState<PendingDiscardConfirmation | null>(() =>
-      initialConfirmDiscard ? createDiscardConfirmation(workItem) : null,
+      initialConfirmDiscard ? createDiscardConfirmation(workItem, workItems) : null,
     );
   const [yesNudge, setYesNudge] = useState(false);
 
@@ -582,7 +586,11 @@ export function TaskPanel({
   const activeMergeLine =
     actions.canLand && workItem.state === "ready" && isTopOfLine ? workItem.mergeLine : undefined;
   const enabledMergeLine = activeMergeLine?.enabled ? activeMergeLine : null;
-  const disabledMergeLine = activeMergeLine && !activeMergeLine.enabled ? activeMergeLine : null;
+  const rawDisabledMergeLine =
+    activeMergeLine && !activeMergeLine.enabled ? activeMergeLine : null;
+  const disabledMergeLine = isMergeLineDisabledBecauseMerging(rawDisabledMergeLine, workItems)
+    ? null
+    : rawDisabledMergeLine;
   const openLineCandidates = resolveOpenMergeLineCandidates(openedLineSnapshot, activeMergeLine);
   const effectiveUnsavedTaskIds = useMemo(() => {
     if (unsavedCommitTaskIds) return unsavedCommitTaskIds;
@@ -666,8 +674,8 @@ export function TaskPanel({
     [pendingHostCheckConfirm, workItem],
   );
   const activeDiscardConfirm = useMemo(
-    () => resolveVisibleDiscardConfirmation(pendingDiscardConfirm, workItem),
-    [pendingDiscardConfirm, workItem],
+    () => resolveVisibleDiscardConfirmation(pendingDiscardConfirm, workItem, workItems),
+    [pendingDiscardConfirm, workItem, workItems],
   );
   const workItemsById = useMemo(
     () => new Map(workItems.map(item => [item.id, item])),
@@ -694,7 +702,11 @@ export function TaskPanel({
   const dependencyBlocker = useMemo(() => getWorkItemDependencyBlocker(workItem), [workItem, uiLocale]);
 
   const workerVm = useMemo(() => {
-    const filteredEvents = filterWorkerSessionEventsForTaskThread(workerEvents, taskCards);
+    const filtered = filterWorkerSessionEventsWithTimestamps(
+      workerEvents,
+      workerEventTimestamps,
+      taskCards,
+    );
     const syntheticSession: SessionInfo = {
       id: workItem.sessionId ?? `task-${workItem.id}`,
       projectId: workItem.projectId,
@@ -714,17 +726,30 @@ export function TaskPanel({
                 : "idle",
       createdAt: workItem.createdAt,
     };
-    return deriveSessionViewModel(syntheticSession, filteredEvents);
-  }, [taskCards, workerEvents, workItem, uiLocale]);
+    return deriveSessionViewModel(syntheticSession, filtered.events, {
+      eventTimestamps: filtered.timestamps,
+    });
+  }, [taskCards, workerEvents, workerEventTimestamps, workItem, uiLocale]);
 
-  const hasTimelineActivity =
-    workerVm.items.length > 0 || taskMessages.length > 0 || taskCards.length > 0;
+  const mergedThreadEntries = useMemo(
+    () =>
+      mergeTaskThreadEntries({
+        messages: taskMessages,
+        cards: taskCards,
+        workerItems: workerVm.items,
+        fallbackWorkerStartIso: workItem.workStartedAt ?? workItem.createdAt,
+      }),
+    [taskMessages, taskCards, workerVm.items, workItem.workStartedAt, workItem.createdAt],
+  );
+
+  const hasTimelineActivity = mergedThreadEntries.length > 0;
   const workerStarted = isTaskWorkerStarted(workItem, hasTimelineActivity);
   const briefFoldable = shouldFoldTaskBrief(workItem, hasTimelineActivity);
   const briefFolded = briefFoldable && !briefExpanded;
 
+  const lastThreadEntry = mergedThreadEntries[mergedThreadEntries.length - 1];
   const lastWorkerItem = workerVm.items[workerVm.items.length - 1];
-  const threadScrollSignature = `${workerVm.items.length}:${
+  const threadScrollSignature = `${mergedThreadEntries.length}:${lastThreadEntry?.key ?? ""}:${
     lastWorkerItem
       ? `${lastWorkerItem.key}:${
           lastWorkerItem.kind === "agent_message" || lastWorkerItem.kind === "agent_thought"
@@ -734,7 +759,7 @@ export function TaskPanel({
               : lastWorkerItem.kind
         }`
       : ""
-  }:${taskMessages.length}:${taskCards.length}`;
+  }:${taskMessages.map(msg => `${msg.id}:${msg.delivery}`).join(",")}:${taskCards.length}`;
 
   const scrollPanelBodyToBottom = () => {
     const body = panelBodyRef.current;
@@ -1081,13 +1106,16 @@ export function TaskPanel({
 
         <div className="m8-task-panel-branch">
           <code>{workItem.branch}</code>
-          <span aria-hidden="true">→</span>
-          <code>{workItem.targetBranch}</code>
-          {buildsOnDisplay && (
+          {buildsOnDisplay ? (
             <OnTopOfBadge
               buildsOn={buildsOnDisplay}
               onOpenTask={id => cardCallbacks.onOpenTask(id, "thread")}
             />
+          ) : (
+            <>
+              <span aria-hidden="true">→</span>
+              <code>{workItem.targetBranch}</code>
+            </>
           )}
           {headerBase && (
             <span
@@ -1164,7 +1192,7 @@ export function TaskPanel({
                     className="btn btn-sm btn-danger-subtle"
                     disabled={actionBusy || continueBusy}
                     aria-expanded={activeDiscardConfirm !== null}
-                    onClick={() => setPendingDiscardConfirm(createDiscardConfirmation(workItem))}
+                    onClick={() => setPendingDiscardConfirm(createDiscardConfirmation(workItem, workItems))}
                   >
                     {actionBusy ? STRINGS.task.actions.discarding : STRINGS.task.actions.discard}
                   </button>
@@ -1182,7 +1210,7 @@ export function TaskPanel({
             aria-label={STRINGS.task.discardConfirmTitle(activeDiscardConfirm.taskNumber)}
           >
             <strong>{STRINGS.task.discardConfirmTitle(activeDiscardConfirm.taskNumber)}</strong>
-            <p>{STRINGS.task.discardConfirmBody(activeDiscardConfirm.branch)}</p>
+            <p>{STRINGS.task.discardConfirmBody(activeDiscardConfirm.dependentTaskNumbers)}</p>
             <div className="m8-card-actions">
               <button
                 type="button"
@@ -1252,7 +1280,11 @@ export function TaskPanel({
           <div ref={threadRootRef} className="m8-task-thread">
             <div className="m8-task-brief-card" data-brief-folded={briefFolded ? "true" : "false"}>
               <div className="m8-task-brief-head">
-                <div className="m8-section-mini-label">{STRINGS.task.briefHeading}</div>
+                <div className="m8-section-mini-label">
+                  {taskMessages.length > 0
+                    ? STRINGS.task.firstBriefHeading
+                    : STRINGS.task.briefHeading}
+                </div>
                 {workItem.brief.trim().length > 0 && (
                   <div className="m8-task-brief-head-actions">
                     <CopyMarkdownButton text={workItem.brief} />
@@ -1327,72 +1359,80 @@ export function TaskPanel({
 
             {detailLoading && !detail && <p className="muted-note">{STRINGS.task.threadLoading}</p>}
 
-            {taskMessages.length > 0 && (
-              <div className="m8-task-messages">
-                {taskMessages.map(msg => {
-                  const command = longCommandOf(msg.text);
-                  return (
-                  <div key={msg.id} className="m8-task-msg">
-                    <div className="m8-msg-header">
-                      <span className="msg-label">
-                        {msg.source === "user"
-                          ? STRINGS.conversation.youLabel
-                          : STRINGS.conversation.coordinatorLabel}
-                      </span>
-                      <span className="meta-pill" data-delivery={msg.delivery}>
-                        {STRINGS.cards.deliveryLabels[msg.delivery]}
-                      </span>
-                      {msg.source === "coordinator" && msg.text.trim().length > 0 && (
-                        <div className="m8-msg-header-actions">
-                          <CopyMarkdownButton text={msg.text} />
+            {mergedThreadEntries.length > 0 && (
+              <div
+                className="m8-task-worker-stream"
+                data-task-thread-entries={mergedThreadEntries.length}
+              >
+                {mergedThreadEntries.map(entry => {
+                  if (entry.kind === "message") {
+                    const msg = entry.message;
+                    const command = longCommandOf(msg.text);
+                    return (
+                      <div
+                        key={entry.key}
+                        className="m8-task-msg"
+                        data-task-message={msg.id}
+                        data-delivery={msg.delivery}
+                      >
+                        <div className="m8-msg-header">
+                          <span className="msg-label">
+                            {msg.source === "user"
+                              ? STRINGS.conversation.youLabel
+                              : STRINGS.conversation.coordinatorLabel}
+                          </span>
+                          <span className="meta-pill" data-delivery={msg.delivery}>
+                            {STRINGS.cards.deliveryLabels[msg.delivery]}
+                          </span>
+                          {msg.source === "coordinator" && msg.text.trim().length > 0 && (
+                            <div className="m8-msg-header-actions">
+                              <CopyMarkdownButton text={msg.text} />
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
-                    <div className="msg-text">
-                      {command !== null ? (
-                        <CollapsibleCommand commandText={command} />
-                      ) : msg.source === "coordinator" ? (
-                        <MarkdownText text={msg.text} showCopy={false} />
-                      ) : (
-                        <UserMessageText text={msg.text} />
-                      )}
-                    </div>
-                  </div>
+                        <div className="msg-text">
+                          {command !== null ? (
+                            <CollapsibleCommand commandText={command} />
+                          ) : msg.source === "coordinator" ? (
+                            <MarkdownText text={msg.text} showCopy={false} />
+                          ) : (
+                            <UserMessageText text={msg.text} />
+                          )}
+                        </div>
+                      </div>
+                    );
+                  }
+                  if (entry.kind === "card") {
+                    const cardEntry = entry.entry;
+                    return (
+                      <ConversationCardView
+                        key={entry.key}
+                        entry={cardEntry}
+                        taskOutcomes={taskOutcomes}
+                        showAcceptance={cardEntry.card.kind !== "task_ready" ||
+                          cardEntry.card.candidate.candidateSha !== workItem.candidateSha}
+                        workItemsById={workItemsById}
+                        taskDetailsByWorkItemId={taskDetailsByWorkItemId}
+                        cardSuperseding={cardSuperseding}
+                        openTaskId={workItem.id}
+                        boardScene={boardScene}
+                        mergeBlockedByCommitEdit={mergeBlockedByCommitEdit}
+                        callbacks={cardCallbacks}
+                      />
+                    );
+                  }
+                  return (
+                    <WorkerTimelineItem
+                      key={entry.key}
+                      item={entry.item}
+                      disconnected={disconnected}
+                    />
                   );
                 })}
               </div>
             )}
 
-            {taskCards.length > 0 && (
-              <div className="m8-task-cards">
-                {taskCards.map(cardEntry => (
-                  <ConversationCardView
-                    key={cardEntry.id}
-                    entry={cardEntry}
-                    taskOutcomes={taskOutcomes}
-                    showAcceptance={cardEntry.card.kind !== "task_ready" ||
-                      cardEntry.card.candidate.candidateSha !== workItem.candidateSha}
-                    workItemsById={workItemsById}
-                    taskDetailsByWorkItemId={taskDetailsByWorkItemId}
-                    cardSuperseding={cardSuperseding}
-                    openTaskId={workItem.id}
-                    boardScene={boardScene}
-                    mergeBlockedByCommitEdit={mergeBlockedByCommitEdit}
-                    callbacks={cardCallbacks}
-                  />
-                ))}
-              </div>
-            )}
-
-            {workerVm.items.length > 0 && (
-              <div className="m8-task-worker-stream">
-                {workerVm.items.map(item => (
-                  <WorkerTimelineItem key={item.key} item={item} disconnected={disconnected} />
-                ))}
-              </div>
-            )}
-
-            {taskMessages.length === 0 && taskCards.length === 0 && workerVm.items.length === 0 && !detailLoading && (
+            {mergedThreadEntries.length === 0 && !detailLoading && (
               <p className="muted-note">{STRINGS.task.threadEmpty}</p>
             )}
           </div>

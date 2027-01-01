@@ -873,6 +873,7 @@ export function L0AttentionRail({
                           <BoardM8ReadyLineGroup
                             key={`ready-line-${topId}`}
                             entries={entries}
+                            allWorkItems={workItemsById ? [...workItemsById.values()] : undefined}
                             isTopOfLine={isTopOfReadyLine(topId, lineScope)}
                             boardLocale={rail.boardLocale}
                             mutationBusy={mutationBusy}
@@ -1371,6 +1372,7 @@ export function L1FeatureRail({
                       <BoardM8ReadyLineGroup
                         key={`ready-line-${topId}`}
                         entries={lineGroup.items.map(toEntry)}
+                        allWorkItems={workItemsById ? [...workItemsById.values()] : undefined}
                         isTopOfLine={isTopOfReadyLine(topId, lineScope)}
                         boardLocale={rail.boardLocale}
                         mutationBusy={mutationBusy}
@@ -2423,6 +2425,7 @@ export function EmptyBoardWaitingRail({
                       <BoardM8ReadyLineGroup
                         key={`ready-line-${topId}`}
                         entries={group.items.map(toEntry)}
+                        allWorkItems={[...workItemsById.values()]}
                         isTopOfLine={isTopOfReadyLine(topId, lineScope)}
                         boardLocale={emptyM8.boardLocale}
                         mutationBusy={mutationBusy}

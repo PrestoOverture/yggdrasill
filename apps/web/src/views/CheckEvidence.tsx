@@ -37,6 +37,7 @@ import {
 } from "../state/m8-checks.js";
 import { normalizeMergeNote } from "../state/merge-note.js";
 import { stripCheckOutput, stripControlCodes } from "../state/terminal-text.js";
+import { InlineCodeText } from "./MarkdownText.js";
 
 export function CheckStatusPill({
   checks,
@@ -817,7 +818,9 @@ export function ReviewVerdictLine({
           <span className="m8-review-verdict-badge" data-tone={vm.tone}>
             {vm.label}
           </span>
-          <span className="m8-review-verdict-summary">{vm.summary}</span>
+          <span className="m8-review-verdict-summary">
+            <InlineCodeText text={vm.summary} />
+          </span>
         </span>
       )}
       {reworkLabel && (
