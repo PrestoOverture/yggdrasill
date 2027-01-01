@@ -147,6 +147,108 @@ export function formatMergeLineDisabledReason(
   return strings.chain.disabled[mergeLine.code](mergeLine.taskNumber);
 }
 
+export type ActiveLineMerge = {
+  readonly taskIds: readonly string[];
+};
+
+export type LineMergeProgress = {
+  current: number | null;
+  total: number | null;
+  label: string;
+};
+
+/**
+ * True when a disabled `mergeLine` reason (`code: "busy"`) is only reporting that a Task in the
+ * line is currently merging (`state === "landing"`), so the UI should never show "can't merge"
+ * mid-merge.
+ */
+export function isMergeLineDisabledBecauseMerging(
+  disabledMergeLine: MergeLineDisabled | null | undefined,
+  workItems: readonly WorkItem[] | undefined,
+): boolean {
+  if (!disabledMergeLine || disabledMergeLine.code !== "busy" || !workItems) return false;
+  return workItems.some(
+    item => item.number === disabledMergeLine.taskNumber && item.state === "landing",
+  );
+}
+
+/**
+ * Resolves live progress while a clicked line is being merged:
+ * - When the client knows the clicked line (`activeLineMerge`), reports exact progress
+ *   ("Merging in order, 3 of 5" / "正在按顺序合并，第 3 / 5 项") from the Tasks that have
+ *   landed since the click plus the one currently landing.
+ * - When the client only sees a Task in the line `landing` (e.g. after reload or from
+ *   another tab), says only what is certain ("Merging in order" / "正在按顺序合并").
+ * - Returns `null` when the line is not currently being merged.
+ */
+export function resolveLineMergeProgress(params: {
+  lineItemIds: readonly string[];
+  allWorkItems?: readonly WorkItem[];
+  activeLineMerge?: ActiveLineMerge | null;
+  inFlight?: boolean;
+  anyLanding?: boolean;
+  disabledMergeLine?: MergeLineDisabled | null;
+  localeOrStrings?: UiLocale | StringsCatalog;
+}): LineMergeProgress | null {
+  const {
+    lineItemIds,
+    allWorkItems,
+    activeLineMerge = null,
+    inFlight = false,
+    anyLanding = false,
+    disabledMergeLine = null,
+    localeOrStrings,
+  } = params;
+  const strings = resolveStrings(localeOrStrings);
+
+  if (activeLineMerge && activeLineMerge.taskIds.length >= 2) {
+    const lineIdSet = new Set(lineItemIds);
+    const overlapsLine = activeLineMerge.taskIds.some(id => lineIdSet.has(id));
+    if (overlapsLine) {
+      const byId = allWorkItems
+        ? new Map(allWorkItems.map(item => [item.id, item] as const))
+        : null;
+      const anyTaskInMergeLanding =
+        anyLanding ||
+        (byId !== null &&
+          activeLineMerge.taskIds.some(id => byId.get(id)?.state === "landing"));
+      const hasStoppedResult =
+        !inFlight &&
+        !anyTaskInMergeLanding &&
+        byId !== null &&
+        activeLineMerge.taskIds.some(id => Boolean(byId.get(id)?.mergeLineResult?.stopped));
+      if ((inFlight || anyTaskInMergeLanding) && !hasStoppedResult) {
+        let mergedCount = 0;
+        if (byId) {
+          for (const id of activeLineMerge.taskIds) {
+            if (byId.get(id)?.state === "landed") mergedCount += 1;
+          }
+        } else {
+          const firstRemainingIdx = activeLineMerge.taskIds.findIndex(id => lineIdSet.has(id));
+          mergedCount = firstRemainingIdx > 0 ? firstRemainingIdx : 0;
+        }
+        const total = activeLineMerge.taskIds.length;
+        const current = Math.min(mergedCount + 1, total);
+        return {
+          current,
+          total,
+          label: strings.chain.mergingInOrderProgress(current, total),
+        };
+      }
+    }
+  }
+
+  if (anyLanding || isMergeLineDisabledBecauseMerging(disabledMergeLine, allWorkItems)) {
+    return {
+      current: null,
+      total: null,
+      label: strings.chain.mergingInOrder,
+    };
+  }
+
+  return null;
+}
+
 /**
  * Formats a stopped line merge result: what merged, why the next Task stopped, and what remains.
  * Returns null when the result has no `stopped` entry.

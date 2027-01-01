@@ -74,6 +74,9 @@ export const STRINGS_EN = {
     mergeLineButton: (firstNumber: number, lastNumber: number) =>
       `Merge #${firstNumber} to #${lastNumber}`,
     mergeLineBusy: "Merging line…",
+    mergingInOrder: "Merging in order",
+    mergingInOrderProgress: (current: number, total: number) =>
+      `Merging in order, ${current} of ${total}`,
     readyLineTitle: (count: number) => `${count} Tasks, merged in order`,
     mergeLineHeading: (count: number) => `${count} commits in order`,
     mergeLineConfirm: (firstNumber: number, lastNumber: number) =>
@@ -894,6 +897,7 @@ export const STRINGS_EN = {
       landing: "Merging…",
     },
     briefHeading: "Brief",
+    firstBriefHeading: "First brief",
     briefExpand: "Show full brief",
     briefCollapse: "Show less",
     metadataHeading: "Worktree & Base",
@@ -1026,10 +1030,20 @@ export const STRINGS_EN = {
     landConfirmCandidateLabel: "Candidate",
     landConfirmCancel: "Cancel",
     discardConfirmTitle: (taskNumber: number) => `Discard Task #${taskNumber}?`,
-    discardConfirmBody: (branch?: string) =>
-      branch
-        ? `This permanently deletes the Task's changes, branch (${branch}), and worktree. This cannot be undone.`
-        : "This permanently deletes the Task's changes and worktree. This cannot be undone.",
+    discardConfirmBody: (dependentTaskNumbers?: readonly number[]) => {
+      const nums = dependentTaskNumbers ?? [];
+      if (nums.length === 0) {
+        return "Its changes will be permanently deleted. This cannot be undone.";
+      }
+      if (nums.length === 1) {
+        return `Its changes will be permanently deleted. #${nums[0]} builds on it; the coordinator will propose what happens to it.`;
+      }
+      const list =
+        nums.length === 2
+          ? `#${nums[0]} and #${nums[1]}`
+          : `${nums.slice(0, -1).map(n => `#${n}`).join(", ")}, and #${nums[nums.length - 1]}`;
+      return `Its changes will be permanently deleted. ${list} build on it; the coordinator will propose what happens to them.`;
+    },
     discardConfirmProceed: "Discard Task",
     discardConfirmCancel: "Cancel",
     candidateChangedNotice:
@@ -1776,6 +1790,7 @@ export const STRINGS_EN = {
       needsYou: (n: number) => `${n} needs you`,
       ready: (n: number) => `${n} ready`,
     },
+    liveBarMoreTasks: (count: number) => `+${count} more`,
     decisionsTray: {
       heading: (count: number) => `${count} pending`,
       moreCount: (remaining: number) => `+${remaining} more`,
@@ -2040,6 +2055,9 @@ export const STRINGS_ZH: StringsCatalog = {
     mergeLineButton: (firstNumber: number, lastNumber: number) =>
       `合并 #${firstNumber} 到 #${lastNumber}`,
     mergeLineBusy: "正在依次合并…",
+    mergingInOrder: "正在按顺序合并",
+    mergingInOrderProgress: (current: number, total: number) =>
+      `正在按顺序合并，第 ${current} / ${total} 项`,
     readyLineTitle: (count: number) => `${count} 个任务，按顺序合并`,
     mergeLineHeading: (count: number) => `按顺序合并 ${count} 个任务`,
     mergeLineConfirm: (firstNumber: number, lastNumber: number) =>
@@ -2811,6 +2829,7 @@ export const STRINGS_ZH: StringsCatalog = {
       landing: "正在合并…",
     },
     briefHeading: "任务说明",
+    firstBriefHeading: "最初任务要求",
     briefExpand: "展开全部",
     briefCollapse: "收起",
     metadataHeading: "工作树与基准",
@@ -2939,10 +2958,20 @@ export const STRINGS_ZH: StringsCatalog = {
     landConfirmCandidateLabel: "候选提交",
     landConfirmCancel: "取消",
     discardConfirmTitle: (taskNumber: number) => `丢弃任务 #${taskNumber}？`,
-    discardConfirmBody: (branch?: string) =>
-      branch
-        ? `此操作会永久删除该任务的改动、分支（${branch}）和工作树，且无法撤销。`
-        : "此操作会永久删除该任务的改动和工作树，且无法撤销。",
+    discardConfirmBody: (dependentTaskNumbers?: readonly number[]) => {
+      const nums = dependentTaskNumbers ?? [];
+      if (nums.length === 0) {
+        return "它的改动会永久删除，无法撤销。";
+      }
+      if (nums.length === 1) {
+        return `它的改动会永久删除。#${nums[0]} 建在它上面，主 Agent 会提出怎么处理它。`;
+      }
+      const list =
+        nums.length === 2
+          ? `#${nums[0]} 和 #${nums[1]}`
+          : `${nums.slice(0, -1).map(n => `#${n}`).join("、")} 和 #${nums[nums.length - 1]}`;
+      return `它的改动会永久删除。${list} 建在它上面，主 Agent 会提出怎么处理它们。`;
+    },
     discardConfirmProceed: "确认丢弃",
     discardConfirmCancel: "取消",
     candidateChangedNotice: "服务端候选 SHA 已变更，任务面板已刷新为最新状态。",
@@ -3651,6 +3680,7 @@ export const STRINGS_ZH: StringsCatalog = {
       needsYou: (n: number) => `${n} 项需要你`,
       ready: (n: number) => `${n} 项已就绪`,
     },
+    liveBarMoreTasks: (count: number) => `还有 ${count} 项`,
     decisionsTray: {
       heading: (count: number) => `${count} 项待处理`,
       moreCount: (remaining: number) => `还有 ${remaining} 项`,

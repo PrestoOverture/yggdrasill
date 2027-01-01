@@ -250,6 +250,24 @@ export type LiveBarAcceptanceCheck = {
   text: string;
 };
 
+export const LIVE_BAR_MAX_RUNNING_TASKS = 3;
+
+export type LiveBarRunningTask = {
+  workItemId: string;
+  taskNumber: number;
+  title: string;
+  activity: TaskActivity | null;
+  activityLabel: string;
+  changedFiles: number | null;
+  changedFilesLabel: string | null;
+  lastStepKind: TaskStep["kind"] | null;
+  lastStepLabel: string | null;
+  elapsedLabel: string | null;
+  elapsedTitle: string | null;
+  animated: boolean;
+  summary: string;
+};
+
 export type LiveBarViewModel = {
   visible: boolean;
   disconnected: boolean;
@@ -257,11 +275,22 @@ export type LiveBarViewModel = {
   activityAnimated: boolean;
   activeTurnId: string | null;
   canStop: boolean;
+  runningTasks: readonly LiveBarRunningTask[];
+  runningTasksOverflow: number;
   acceptanceCheck: LiveBarAcceptanceCheck | null;
   countsText: string | null;
   workingCount: number;
   needsYouCount: number;
   readyCount: number;
+};
+
+export type SidebarRunningTaskMeta = {
+  activityLabel: string;
+  elapsedLabel: string | null;
+  primaryText: string;
+  buildsOnTaskNumber: number | null;
+  buildsOnLabel: string | null;
+  fullText: string;
 };
 
 export type DecisionTrayItemViewModel = {
@@ -491,6 +520,17 @@ export function formatTaskStartTooltip(
 }
 
 /**
+ * Returns when a Task's work actually started (`workStartedAt` when present,
+ * falling back to `createdAt` for older Tasks).
+ */
+export function resolveTaskWorkStartIso(
+  item?: Pick<WorkItem, "workStartedAt" | "createdAt"> | null,
+  fallbackCreatedAt?: string,
+): string | undefined {
+  return item?.workStartedAt ?? item?.createdAt ?? fallbackCreatedAt;
+}
+
+/**
  * Returns true only for WorkItems that currently display a running elapsed timer
  * (Working / Reviewing / Merging / Needs you / Stalled).
  */
@@ -498,6 +538,8 @@ export function isLiveWorkItemForTimer(
   item: WorkItem,
   pendingDecisions: readonly PendingDecisionEntry[] = [],
 ): boolean {
+  if (item.state === "queued") return false;
+  if (item.state === "waiting" && item.wait.reason === "dependency") return false;
   if (item.stall) return true;
   if (isCoordinatorHandledWorkItem(item)) return true;
   if (item.state === "working" || item.state === "reviewing" || item.state === "landing") {
@@ -570,7 +612,8 @@ export function resolveTaskRowClockIntervalMs(params: {
 
   for (const item of workItems) {
     if (isLiveWorkItemForTimer(item, pendingDecisions)) {
-      const startMs = Date.parse(item.createdAt);
+      const startIso = resolveTaskWorkStartIso(item);
+      const startMs = startIso ? Date.parse(startIso) : Number.NaN;
       if (Number.isFinite(startMs) && Number.isFinite(nowMs) && nowMs - startMs < 60_000) {
         return CLOCK_TICK_LIVE_FAST_MS;
       }
@@ -615,7 +658,11 @@ export function resolveDemoClockMs(
 ): number {
   let latestWorkItemTs = 0;
   for (const item of workItems) {
-    for (const iso of [item.updatedAt, item.createdAt, item.state === "landed" ? item.landedAt : undefined]) {
+    for (const iso of [
+      item.updatedAt,
+      item.createdAt,
+      item.state === "landed" ? item.landedAt : undefined,
+    ]) {
       if (!iso) continue;
       const ts = Date.parse(iso);
       if (Number.isFinite(ts) && ts > latestWorkItemTs) latestWorkItemTs = ts;
@@ -1621,8 +1668,9 @@ export function deriveTaskRowViewModel(params: {
   let timeTitle: string | null = null;
   let secondaryDurationNote: string | null = null;
 
-  if (LIVE_TIMER_TONES.has(tone)) {
-    const startIso = item?.createdAt ?? createdAt;
+  const isDependencyWait = item?.state === "waiting" && item.wait.reason === "dependency";
+  if (LIVE_TIMER_TONES.has(tone) && !isDependencyWait) {
+    const startIso = resolveTaskWorkStartIso(item, createdAt);
     elapsedLabel = formatElapsedDuration(startIso, nowMs, strings);
     timeKind = elapsedLabel ? "elapsed" : null;
     if (activeStall?.since) {
@@ -2092,6 +2140,157 @@ function resolveLiveBarAcceptanceCheck(
   };
 }
 
+function isRunningTaskForActivityDisplay(
+  item: WorkItem,
+  reviewLimit?: string | null,
+): boolean {
+  if (item.state === "working" || item.state === "landing") return true;
+  if (item.state === "reviewing") {
+    return getReviewApprovalBlockerCardId(item) === null && !reviewLimit;
+  }
+  return isCoordinatorHandledWorkItem(item);
+}
+
+function resolveRunningTaskFallbackLabel(
+  item: WorkItem,
+  strings: StringsCatalog,
+): string {
+  if (isCoordinatorHandledWorkItem(item)) {
+    return strings.legibility.states.coordinatorHandling;
+  }
+  if (item.state === "landing") {
+    return strings.legibility.states.merging;
+  }
+  if (item.state === "reviewing") {
+    return item.phase ? getPhaseLabel(item.phase, strings) : strings.legibility.states.reviewing;
+  }
+  if (item.pendingMerge) {
+    return waitingMergeText(item.pendingMerge, strings);
+  }
+  if (isCheckedAgain(item)) {
+    return strings.mergeWait.checkedAgain;
+  }
+  if (item.phase) {
+    return getPhaseLabel(item.phase, strings);
+  }
+  return strings.legibility.states.working;
+}
+
+/**
+ * Formats one running Task's live activity line for the conversation live bar,
+ * reusing the same `formatTaskActivityParts` and `workStartedAt` elapsed formatter as the Task row.
+ */
+export function buildLiveBarRunningTask(params: {
+  item: WorkItem;
+  taskActivity?: TaskActivityValue | string | null;
+  pendingDecisions?: readonly PendingDecisionEntry[];
+  disconnected?: boolean;
+  nowMs?: number;
+  strings?: StringsCatalog;
+}): LiveBarRunningTask {
+  const {
+    item,
+    taskActivity = null,
+    pendingDecisions = [],
+    disconnected = false,
+    nowMs = Date.now(),
+    strings = STRINGS,
+  } = params;
+  const hasPendingDecision = pendingDecisions.some(
+    decision => decision.card.workItemId === item.id,
+  );
+  const snapshot =
+    !hasPendingDecision && isTaskWorkerRunning(item)
+      ? normalizeTaskActivityValue(taskActivity)
+      : null;
+  const activityParts = formatTaskActivityParts(snapshot, {
+    nowMs,
+    localeOrStrings: strings,
+  });
+  const activityLabel =
+    activityParts?.activityLabel ?? resolveRunningTaskFallbackLabel(item, strings);
+  const changedFiles = activityParts?.changedFiles ?? null;
+  const changedFilesLabel = activityParts?.changedFilesLabel ?? null;
+  const lastStepKind = activityParts?.lastStepKind ?? null;
+  const lastStepLabel = activityParts?.lastStepLabel ?? null;
+  const startIso = resolveTaskWorkStartIso(item);
+  const elapsedLabel = formatElapsedDuration(startIso, nowMs, strings);
+  const elapsedTitle = formatTaskStartTooltip(startIso, { nowMs, strings });
+  const detailParts = [
+    activityLabel,
+    changedFilesLabel,
+    lastStepLabel,
+    elapsedLabel,
+  ].filter((part): part is string => Boolean(part));
+  const summary = `${strings.legibility.shortNumber(item.number)} ${detailParts.join(" · ")}`;
+
+  return {
+    workItemId: item.id,
+    taskNumber: item.number,
+    title: item.title,
+    activity: activityParts?.activity ?? null,
+    activityLabel,
+    changedFiles,
+    changedFilesLabel,
+    lastStepKind,
+    lastStepLabel,
+    elapsedLabel,
+    elapsedTitle,
+    animated: !disconnected && !item.stall,
+    summary,
+  };
+}
+
+/**
+ * Formats the compact second line of a running Task in the sidebar:
+ * short activity + elapsed time (e.g. "正在改文件 · 1 分 12 秒") and, for a Task
+ * built on top of an unmerged one, "基于 #n" / "On top of #n".
+ * Returns `null` when disconnected or when the Task is not actively running.
+ */
+export function formatSidebarRunningTaskMeta(params: {
+  item: WorkItem;
+  taskActivity?: TaskActivityValue | string | null;
+  disconnected?: boolean;
+  reviewLimit?: string | null;
+  nowMs?: number;
+  strings?: StringsCatalog;
+}): SidebarRunningTaskMeta | null {
+  const {
+    item,
+    taskActivity = null,
+    disconnected = false,
+    reviewLimit = null,
+    nowMs = Date.now(),
+    strings = STRINGS,
+  } = params;
+  if (disconnected || !isRunningTaskForActivityDisplay(item, reviewLimit)) {
+    return null;
+  }
+  const snapshot = isTaskWorkerRunning(item) ? normalizeTaskActivityValue(taskActivity) : null;
+  const activityParts = formatTaskActivityParts(snapshot, {
+    nowMs,
+    localeOrStrings: strings,
+  });
+  const activityLabel =
+    activityParts?.activityLabel ?? resolveRunningTaskFallbackLabel(item, strings);
+  const elapsedLabel = formatElapsedDuration(resolveTaskWorkStartIso(item), nowMs, strings);
+  const primaryText = elapsedLabel ? `${activityLabel} · ${elapsedLabel}` : activityLabel;
+  const buildsOn = getTaskBuildsOnDisplay(item);
+  const buildsOnTaskNumber = buildsOn?.taskNumber ?? null;
+  const buildsOnLabel =
+    buildsOnTaskNumber !== null ? strings.chain.onTopOf(buildsOnTaskNumber) : null;
+  const fullText = buildsOnLabel ? `${primaryText} · ${buildsOnLabel}` : primaryText;
+
+  return {
+    activityLabel,
+    elapsedLabel,
+    primaryText,
+    buildsOnTaskNumber,
+    buildsOnLabel,
+    fullText,
+  };
+}
+
 /**
  * Builds the view model for the single compact live bar above the composer.
  * Hidden when disconnected is false and coordinator activity, acceptance checks, and active task counts are idle.
@@ -2101,6 +2300,8 @@ export function buildLiveBarViewModel(params: {
   acceptanceChecks?: ProjectConversation["acceptanceChecks"];
   workItems: readonly WorkItem[];
   pendingDecisions: readonly PendingDecisionEntry[];
+  taskActivities?: TaskActivityByWorkItem | null;
+  reviewLimit?: string | null;
   disconnected?: boolean;
   nowMs?: number;
   strings?: StringsCatalog;
@@ -2110,6 +2311,8 @@ export function buildLiveBarViewModel(params: {
     acceptanceChecks,
     workItems,
     pendingDecisions,
+    taskActivities = null,
+    reviewLimit = null,
     disconnected = false,
     nowMs = Date.now(),
     strings = STRINGS,
@@ -2117,6 +2320,7 @@ export function buildLiveBarViewModel(params: {
 
   let workingCount = 0;
   let readyCount = 0;
+  const runningWorkItems: WorkItem[] = [];
 
   for (const item of workItems) {
     if (
@@ -2126,10 +2330,37 @@ export function buildLiveBarViewModel(params: {
       isCoordinatorHandledWorkItem(item)
     ) {
       workingCount += 1;
+      if (isRunningTaskForActivityDisplay(item, reviewLimit)) {
+        runningWorkItems.push(item);
+      }
     } else if (item.state === "ready") {
       if (!item.pendingMerge) readyCount += 1;
     }
   }
+
+  const liveBarPriority = (item: WorkItem): number => {
+    if (item.state === "working" || item.state === "reviewing") return 0;
+    if (item.state === "landing") return 1;
+    return 2;
+  };
+  runningWorkItems.sort((a, b) => {
+    const pDiff = liveBarPriority(a) - liveBarPriority(b);
+    if (pDiff !== 0) return pDiff;
+    return a.number - b.number;
+  });
+  const runningTasks = runningWorkItems
+    .slice(0, LIVE_BAR_MAX_RUNNING_TASKS)
+    .map(item =>
+      buildLiveBarRunningTask({
+        item,
+        taskActivity: taskActivities?.get(item.id) ?? null,
+        pendingDecisions,
+        disconnected,
+        nowMs,
+        strings,
+      }),
+    );
+  const runningTasksOverflow = Math.max(0, runningWorkItems.length - runningTasks.length);
 
   const needsYouCount = summarizeNeedsYou(workItems, pendingDecisions).count;
 
@@ -2165,6 +2396,7 @@ export function buildLiveBarViewModel(params: {
   const visible =
     disconnected ||
     activityText !== null ||
+    runningTasks.length > 0 ||
     countsText !== null ||
     canStop ||
     acceptanceCheck !== null;
@@ -2176,6 +2408,8 @@ export function buildLiveBarViewModel(params: {
     activityAnimated,
     activeTurnId,
     canStop,
+    runningTasks,
+    runningTasksOverflow,
     acceptanceCheck,
     countsText,
     workingCount,

@@ -1,6 +1,6 @@
 import type { AgentEvent, Project, ProjectWaitingSignal, Run, ServerMessage, SessionInfo } from "@ygg/protocol";
 import type { BoardWsMessage } from "./board.js";
-import { foldSessionEvent } from "./events.js";
+import { foldSessionEventWithTs } from "./events.js";
 
 export type BoardSignal = {
   projectId: string;
@@ -13,6 +13,7 @@ export type WorkspaceState = {
   sessions: readonly SessionInfo[];
   runs: readonly Run[];
   timelines: ReadonlyMap<string, readonly AgentEvent[]>;
+  timelineTimestamps: ReadonlyMap<string, readonly (string | undefined)[]>;
   approvalSeqs: ReadonlyMap<string, number>;
   lastSeq: number;
   boardSignal: BoardSignal | null;
@@ -32,6 +33,7 @@ export const initialWorkspace: WorkspaceState = {
   sessions: [],
   runs: [],
   timelines: new Map(),
+  timelineTimestamps: new Map(),
   approvalSeqs: new Map(),
   lastSeq: 0,
   boardSignal: null,
@@ -49,10 +51,18 @@ export function reduceWorkspace(state: WorkspaceState, message: WorkspaceAction)
     case "snapshot":
       return { ...state, projects: message.projects, sessions: message.sessions };
     case "event": {
-      const { seq, sessionId, event } = message.envelope;
+      const { seq, sessionId, ts, event } = message.envelope;
       if (seq <= state.lastSeq) return state;
       const timelines = new Map(state.timelines);
-      timelines.set(sessionId, foldSessionEvent(timelines.get(sessionId) ?? [], event));
+      const timelineTimestamps = new Map(state.timelineTimestamps);
+      const folded = foldSessionEventWithTs(
+        timelines.get(sessionId) ?? [],
+        timelineTimestamps.get(sessionId) ?? [],
+        event,
+        ts,
+      );
+      timelines.set(sessionId, folded.events);
+      timelineTimestamps.set(sessionId, folded.timestamps);
       let approvalSeqs = state.approvalSeqs;
       if (event.kind === "approval_request") {
         const nextApprovalSeqs = new Map(state.approvalSeqs);
@@ -66,7 +76,7 @@ export function reduceWorkspace(state: WorkspaceState, message: WorkspaceAction)
           approvalSeqs = nextApprovalSeqs;
         }
       }
-      return { ...state, lastSeq: seq, timelines, approvalSeqs };
+      return { ...state, lastSeq: seq, timelines, timelineTimestamps, approvalSeqs };
     }
     case "session":
       return { ...state, sessions: upsertById(state.sessions, message.session) };
