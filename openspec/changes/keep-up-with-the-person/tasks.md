@@ -22,8 +22,8 @@
 - [x] 2.7 A Merge that met a conflict says so for as long as the repair runs, beside the live activity (trial n: the button vanished and the row read only "Thinking")
 - [x] 2.6 Demo states for all of this and web tests; Success Condition 5; web checks green
 - [ ] 2.8 Messages that wait for the next one after Stop say so, beside the stopped ones
-- [ ] 2.9 No jump after a Merge; the widened panel on the Board; one clock for row, sidebar and live bar
-- [ ] 2.10 Emphasis beside Chinese punctuation
+- [x] 2.9 No jump after a Merge; the widened panel on the Board; one clock for row, sidebar and live bar
+- [x] 2.10 Emphasis beside Chinese punctuation
 - [ ] 2.11 Demo states and web tests in both languages; web checks green
 
 ## 3. Claude: review and acceptance

@@ -34,6 +34,19 @@ export function isRightPanelDrawerViewport(viewportWidthPx: number): boolean {
 }
 
 /**
+ * Reconciles the right Task panel's widened state when switching view mode.
+ * Switching to the Board always returns a widened panel to its normal width
+ * so the Board tree stays laid out beside the panel instead of covered by it.
+ * Returning to Conversation keeps the current width.
+ */
+export function resolveRightPanelWideForModeSwitch(
+  currentWide: boolean,
+  nextMode: ViewMode,
+): boolean {
+  return nextMode === "board" ? false : currentWide;
+}
+
+/**
  * Computes deterministic pane dimensions for the M8 3-pane shell.
  * - On the Board, the sidebar collapses to a 48 px icon rail below 1440 px and the
  *   340 px right panel is always docked so Board map coordinates never move when opening

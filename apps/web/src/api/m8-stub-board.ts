@@ -71,6 +71,10 @@
  *   tasks=attempt-reason                        Attempt 2 Tasks showing all four reasons (new wish,
  *                                               review findings, failed checks, changed base) beside
  *                                               an older Attempt 2 Task without a reason (2.3)
+ *   tasks=review-clock                          Long conversation with Ready #25/#26 (notes + commits
+ *                                               for Merge scroll check), Reviewing #24 ticking at
+ *                                               2m 41s on one shared clock across sidebar/row/bar,
+ *                                               and CJK punctuation emphasis in a reply (2.9, 2.10)
  *
  * A remembered Merge (merge-in-one-click); Merge on Task #19 also leads there without the URL:
  *
@@ -138,7 +142,7 @@ export type DemoBoardOptions = {
   verified?: "none" | "off";
   merged?: "clone";
   waiting?: "projects" | "arrive";
-  tasks?: "loose" | "six" | "recent-step" | "stopped-review" | "unreviewed-ready" | "attempt-reason";
+  tasks?: "loose" | "six" | "recent-step" | "stopped-review" | "unreviewed-ready" | "attempt-reason" | "review-clock";
   merge?: "waiting" | "taken-back" | "conflict-repair" | "conflict-resolved";
   agents?: "unchecked";
   add?: "empty" | "no-commits" | "missing" | "manual";
@@ -159,7 +163,7 @@ const CHOICES = {
   verified: ["none", "off"],
   merged: ["clone"],
   waiting: ["projects", "arrive"],
-  tasks: ["loose", "six", "recent-step", "stopped-review", "unreviewed-ready", "attempt-reason"],
+  tasks: ["loose", "six", "recent-step", "stopped-review", "unreviewed-ready", "attempt-reason", "review-clock"],
   merge: ["waiting", "taken-back", "conflict-repair", "conflict-resolved"],
   agents: ["unchecked"],
   add: ["empty", "no-commits", "missing", "manual"],

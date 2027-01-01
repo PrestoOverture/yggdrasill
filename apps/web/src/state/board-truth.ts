@@ -172,7 +172,7 @@ export function focusIfLost(
   if (!root || (doc.activeElement && doc.activeElement !== doc.body)) return;
   for (const selector of selectors) {
     const target = root.querySelector<HTMLElement>(selector);
-    if (target) return target.focus();
+    if (target) return target.focus({ preventScroll: true });
   }
 }
 

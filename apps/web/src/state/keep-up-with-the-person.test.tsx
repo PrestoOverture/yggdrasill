@@ -14,17 +14,23 @@ import {
   type WorkItem,
 } from "@ygg/protocol";
 import {
+  buildDemoCjkEmphasisReply,
   buildDemoLongQuestionProposal,
   createM8StubRuntime,
+  DEMO_CJK_EMPHASIS_MSG_ID,
   DEMO_LONG_QUESTION_ID,
   parseDemoConfig,
 } from "../api/m8-stub.js";
 import { getStrings, setUiLocale, STRINGS_ZH, type UiLocale } from "../i18n/strings.js";
 import {
+  captureTranscriptReadingAnchor,
   createConversationScrollState,
+  hasTranscriptLayoutShift,
   recordProgrammaticScrollToBottom,
+  reduceTranscriptFocusScroll,
   reduceTranscriptResize,
   reduceTranscriptScroll,
+  resolveAnchoredScrollTop,
 } from "./conversation-scroll.js";
 import { deriveCardActions, isSelfTaskCard } from "./m8-cards.js";
 import {
@@ -38,6 +44,7 @@ import {
 import {
   BOARD_FOCUS_FALLBACKS,
   CONVERSATION_FOCUS_FALLBACKS,
+  resolveRightPanelWideForModeSwitch,
   RIGHT_PANEL_ESCAPE_BLOCKING_SELECTOR,
   shouldCloseRightPanelOnEscape,
   updateTaskMessageDraft,
@@ -77,6 +84,7 @@ import { BoardM8DecisionCard } from "../views/BoardM8Cards.js";
 import { ReviewVerdictLine } from "../views/CheckEvidence.js";
 import { ConversationCardView, type CardActionCallbacks } from "../views/ConversationCardView.js";
 import { ConversationTaskRow } from "../views/ConversationTaskRow.js";
+import { ConversationView } from "../views/ConversationView.js";
 import { MiddleHeader } from "../views/MiddleHeader.js";
 import { ConversationLiveBar, PendingDecisionsTray } from "../views/PendingDecisionsTray.js";
 import { ReadyTaskLines } from "../views/ReadyTaskLines.js";
@@ -1522,6 +1530,7 @@ describe("keep-up-with-the-person 2.6: demo URL options and Chinese wording disc
     expect(parseDemoConfig("?demo=m8&tasks=stopped-review")?.board).toEqual({ tasks: "stopped-review" });
     expect(parseDemoConfig("?demo=m8&tasks=unreviewed-ready")?.board).toEqual({ tasks: "unreviewed-ready" });
     expect(parseDemoConfig("?demo=m8&tasks=attempt-reason")?.board).toEqual({ tasks: "attempt-reason" });
+    expect(parseDemoConfig("?demo=m8&tasks=review-clock")?.board).toEqual({ tasks: "review-clock" });
     expect(parseDemoConfig("?demo=m8&merge=conflict-repair")?.board).toEqual({ merge: "conflict-repair" });
     expect(parseDemoConfig("?demo=m8&merge=conflict-resolved")?.board).toEqual({ merge: "conflict-resolved" });
   });
@@ -1546,4 +1555,231 @@ describe("keep-up-with-the-person 2.6: demo URL options and Chinese wording disc
       expect(s.includes("落地"), `ZH string contains 落地: ${s}`).toBe(false);
     }
   });
+});
+
+describe("keep-up-with-the-person 2.9: no jump after Merge, normal-width panel on Board, and one clock", () => {
+  it("keeps the conversation pinned at the end when a Merge shrinks a row or bottom tray and clamps scrollTop", () => {
+    const atBottom = recordProgrammaticScrollToBottom({
+      scrollTop: 1186,
+      scrollHeight: 1726,
+      clientHeight: 540,
+    });
+
+    // Merge shrinks Task row (-62px) and Ready tray disappears (clientHeight +103px).
+    // Browser clamps scrollTop from 1186 -> 1021; a follow-up coordinator bubble grows scrollHeight slightly.
+    expect(
+      hasTranscriptLayoutShift(
+        { clientWidth: 1000, clientHeight: 540, scrollHeight: 1726 },
+        { clientWidth: 1000, clientHeight: 643, scrollTop: 1021, scrollHeight: 1664 },
+      ),
+    ).toBe(true);
+
+    // Content shrink alone (steady viewport height, e.g. scrollable Ready tray at max-height)
+    // is also detected as a layout shift rather than a person scrolling up.
+    expect(
+      hasTranscriptLayoutShift(
+        { clientWidth: 1000, clientHeight: 227, scrollHeight: 2585 },
+        { clientWidth: 1000, clientHeight: 227, scrollTop: 2328, scrollHeight: 2555 },
+      ),
+    ).toBe(true);
+
+    const afterMergeShrink = reduceTranscriptResize(
+      atBottom,
+      { clientWidth: 1000, clientHeight: 540, scrollHeight: 1726 },
+      { clientWidth: 1000, clientHeight: 643, scrollTop: 1021, scrollHeight: 1700 },
+    );
+    expect(afterMergeShrink.stickToBottom).toBe(true);
+
+    // Content-only shrink while stuck to bottom stays stuck even if scrollTop dropped below lastScrollTop.
+    const afterRowOnlyShrink = reduceTranscriptResize(
+      recordProgrammaticScrollToBottom({ scrollTop: 2358, scrollHeight: 2585, clientHeight: 227 }),
+      { clientWidth: 1000, clientHeight: 227, scrollHeight: 2585 },
+      { clientWidth: 1000, clientHeight: 227, scrollTop: 2296, scrollHeight: 2523 },
+    );
+    expect(afterRowOnlyShrink.stickToBottom).toBe(true);
+
+    // Focus returning with preventScroll:true (scrollTop unchanged while content grew) never unsticks.
+    const afterNoScrollFocus = reduceTranscriptFocusScroll(
+      { stickToBottom: true, lastScrollTop: 1186 },
+      { scrollTop: 1186, scrollHeight: 1900, clientHeight: 540 },
+    );
+    expect(afterNoScrollFocus.stickToBottom).toBe(true);
+
+    // Genuine keyboard/focus scroll away from bottom still unsticks.
+    const afterMovedFocus = reduceTranscriptFocusScroll(
+      { stickToBottom: true, lastScrollTop: 1186 },
+      { scrollTop: 240, scrollHeight: 1900, clientHeight: 540 },
+    );
+    expect(afterMovedFocus.stickToBottom).toBe(false);
+  });
+
+  it("keeps the reading anchor stationary when scrolled up and a merged Task row above shrinks", () => {
+    // Person is scrolled up reading message-4 at 24px below viewport top while task-25 sits above it.
+    const anchor = captureTranscriptReadingAnchor(
+      [
+        { id: "task-row:task-25", viewportTop: -240, viewportBottom: -141 },
+        { id: "msg-3", viewportTop: -130, viewportBottom: -10 },
+        { id: "msg-4", viewportTop: 24, viewportBottom: 140 },
+        { id: "msg-5", viewportTop: 150, viewportBottom: 260 },
+      ],
+      820,
+    );
+    expect(anchor).toEqual({ itemId: "msg-4", viewportTop: 24, scrollTop: 820 });
+
+    // Task #25 merges and shrinks by 62px above the viewport -> msg-4 moves up to viewportTop = -38.
+    // Anchoring adjusts scrollTop by -62px (820 -> 758) so msg-4 stays at viewportTop = 24 (0px shift).
+    const adjusted = resolveAnchoredScrollTop(anchor, -38, {
+      scrollTop: 820,
+      scrollHeight: 1664,
+      clientHeight: 540,
+    });
+    expect(adjusted).toBe(758);
+
+    // No adjustment needed when the anchor did not move or is absent.
+    expect(
+      resolveAnchoredScrollTop(anchor, 24.5, {
+        scrollTop: 820,
+        scrollHeight: 1664,
+        clientHeight: 540,
+      }),
+    ).toBeNull();
+    expect(
+      resolveAnchoredScrollTop(anchor, null, {
+        scrollTop: 820,
+        scrollHeight: 1664,
+        clientHeight: 540,
+      }),
+    ).toBeNull();
+  });
+
+  it("returns a widened Task panel to normal width when switching to the Board", () => {
+    expect(resolveRightPanelWideForModeSwitch(true, "board")).toBe(false);
+    expect(resolveRightPanelWideForModeSwitch(false, "board")).toBe(false);
+    expect(resolveRightPanelWideForModeSwitch(false, "chat")).toBe(false);
+    expect(resolveRightPanelWideForModeSwitch(true, "chat")).toBe(true);
+  });
+
+  it.each(["en", "zh"] as UiLocale[])(
+    "shows one identical ticking clock across Sidebar, Task row, and Live bar for a Reviewing Task (%s)",
+    async locale => {
+      setUiLocale(locale);
+      const strings = getStrings(locale);
+      const runtime = createM8StubRuntime({ tasks: "review-clock" });
+      const [{ conversation, entries }, { workItems }] = await Promise.all([
+        runtime.m8.getConversation("records"),
+        runtime.m8.listWorkItems("records"),
+      ]);
+      const reviewing = workItems.find(item => item.id === "task-24");
+      expect(reviewing?.state).toBe("reviewing");
+      expect(reviewing?.workStartedAt).toBeDefined();
+
+      const startMs = Date.parse(reviewing!.workStartedAt!);
+      for (const offsetSec of [161, 162, 175]) {
+        const nowMs = startMs + offsetSec * 1_000;
+        const expectedElapsed =
+          locale === "zh"
+            ? `${Math.floor(offsetSec / 60)} 分 ${offsetSec % 60} 秒`
+            : `${Math.floor(offsetSec / 60)}m ${offsetSec % 60}s`;
+
+        const sidebarMeta = formatSidebarRunningTaskMeta({
+          item: reviewing!,
+          allWorkItems: workItems,
+          disconnected: false,
+          nowMs,
+          strings,
+        });
+        const rowVm = deriveTaskRowViewModel({
+          workItemId: reviewing!.id,
+          taskNumber: reviewing!.number,
+          item: reviewing!,
+          allWorkItems: workItems,
+          lifecycleCards: [],
+          nowMs,
+          strings,
+        });
+        const liveBarVm = buildLiveBarViewModel({
+          coordinator: conversation.coordinator,
+          workItems,
+          pendingDecisions: [],
+          disconnected: false,
+          nowMs,
+          strings,
+        });
+        const barTask = liveBarVm.runningTasks.find(t => t.workItemId === reviewing!.id);
+
+        expect(sidebarMeta?.elapsedLabel).toBe(expectedElapsed);
+        expect(rowVm.elapsedLabel).toBe(expectedElapsed);
+        expect(barTask?.elapsedLabel).toBe(expectedElapsed);
+
+        // Render Sidebar and ConversationView with the same shared `nowMs` prop
+        const sidebarHtml = renderToStaticMarkup(
+          <SidebarContent
+            projects={[{ id: "records", name: "records", path: "/tmp/records", addedAt: "2026-12-03T09:00:00.000Z" }]}
+            selectedProjectId="records"
+            taskGroups={groupWorkItemsForSidebar(workItems, [])}
+            conversationEntries={entries}
+            nowMs={nowMs}
+            selectedTaskId={null}
+            onSelectProject={() => {}}
+            onOpenAddProject={() => {}}
+            onSelectTask={() => {}}
+            onOpenSettings={() => {}}
+            onCollapse={() => {}}
+            connectionStatus="Connected"
+            isDemoMode={true}
+          />,
+        );
+        const convHtml = renderToStaticMarkup(
+          <ConversationView
+            conversation={conversation}
+            entries={entries}
+            nextBeforeSeq={null}
+            loadingHistory={false}
+            workItems={workItems}
+            boardScene={null}
+            composerAnchors={[]}
+            onLoadEarlier={async () => {}}
+            onSendMessage={async () => {}}
+            onRemoveAnchor={() => {}}
+            onOpenBoardAnchor={() => {}}
+            cardCallbacks={noopCardCallbacks}
+            isDemoMode={true}
+            nowMs={nowMs}
+          />,
+        );
+        expect(sidebarHtml).toContain(expectedElapsed);
+        expect(convHtml).toContain(expectedElapsed);
+      }
+
+      // Demo state also carries the localized CJK-punctuation emphasis reply (2.10)
+      const cjkEntry = entries.find(e => e.id === DEMO_CJK_EMPHASIS_MSG_ID);
+      expect(cjkEntry?.kind).toBe("message");
+      if (cjkEntry?.kind === "message") {
+        expect(cjkEntry.message.text).toBe(buildDemoCjkEmphasisReply(locale));
+      }
+      const renderedConv = renderToStaticMarkup(
+        <ConversationView
+          conversation={conversation}
+          entries={entries}
+          nextBeforeSeq={null}
+          loadingHistory={false}
+          workItems={workItems}
+          boardScene={null}
+          composerAnchors={[]}
+          onLoadEarlier={async () => {}}
+          onSendMessage={async () => {}}
+          onRemoveAnchor={() => {}}
+          onOpenBoardAnchor={() => {}}
+          cardCallbacks={noopCardCallbacks}
+          isDemoMode={true}
+          nowMs={startMs + 161_000}
+        />,
+      );
+      expect(renderedConv).toContain("<strong>「导出全部 CSV」</strong>按钮");
+      expect(renderedConv).not.toContain(
+        locale === "zh" ? "点击**「导出全部 CSV」**按钮" : "Click **「导出全部 CSV」**按钮",
+      );
+      expect(renderedConv).toContain('<code class="md-codespan">**「导出全部 CSV」**按钮</code>');
+    },
+  );
 });

@@ -69,7 +69,17 @@ import {
   isApprovalJumpReady,
   planApprovalNavigation,
 } from "./state/approval-navigation.js";
-import { buildDecisionsTrayViewModel } from "./state/m8-legibility.js";
+import {
+  buildDecisionsTrayViewModel,
+  resolveDemoClockMs,
+  resolveTaskRowClockIntervalMs,
+} from "./state/m8-legibility.js";
+import {
+  advanceScopedDemoClock,
+  DEMO_CLOCK_TICK_MS,
+  demoClockAnchorEquals,
+  type ScopedDemoClockAnchor,
+} from "./state/demo-clock.js";
 import {
   executePairingExchange,
   resolveStartupAuth,
@@ -112,6 +122,7 @@ import {
   computeShellLayout,
   CONVERSATION_FOCUS_FALLBACKS,
   resolveDrawerTabWrapIndex,
+  resolveRightPanelWideForModeSwitch,
   RIGHT_PANEL_ESCAPE_BLOCKING_SELECTOR,
   shouldCloseRightPanelOnEscape,
   updateTaskMessageDraft,
@@ -983,6 +994,90 @@ export function App({
     [activeM8State?.workItems, commitDraftsById],
   );
 
+  const activeConvLoaded = (activeM8State?.conversationSnapshotRev ?? -1) >= 0;
+  const activeEntries = activeM8State?.entries ?? [];
+
+  // One shared live clock for Sidebar, ConversationTaskRow, and ConversationLiveBar so
+  // every surface reads the exact same start time and ticks together.
+  const isDisconnected = isConnectionDisconnected(connectionStatus, demoEnabled);
+  const [sharedRealClockMs, setSharedRealClockMs] = useState(() => Date.now());
+  const sharedClockIntervalMs = useMemo(
+    () =>
+      demoEnabled
+        ? DEMO_CLOCK_TICK_MS
+        : isDisconnected
+          ? null
+          : resolveTaskRowClockIntervalMs({
+              workItems: activeM8State?.workItems ?? [],
+              pendingDecisions: activePendingDecisions,
+              acceptanceChecks: activeM8State?.conversation?.acceptanceChecks,
+              coordinator: activeM8State?.conversation?.coordinator ?? null,
+              taskActivities: activeTaskActivities,
+              nowMs: sharedRealClockMs,
+            }),
+    [
+      demoEnabled,
+      isDisconnected,
+      activeM8State?.workItems,
+      activePendingDecisions,
+      activeM8State?.conversation?.acceptanceChecks,
+      activeM8State?.conversation?.coordinator,
+      activeTaskActivities,
+      sharedRealClockMs,
+    ],
+  );
+  useEffect(() => {
+    if (sharedClockIntervalMs === null) return;
+    setSharedRealClockMs(Date.now());
+    const id = window.setInterval(() => setSharedRealClockMs(Date.now()), sharedClockIntervalMs);
+    return () => window.clearInterval(id);
+  }, [sharedClockIntervalMs, selectedProjectId]);
+
+  const [sharedDemoClockAnchor, setSharedDemoClockAnchor] =
+    useState<ScopedDemoClockAnchor | null>(null);
+  const stableDemoClockMs = useMemo(
+    () =>
+      demoEnabled
+        ? resolveDemoClockMs(
+            activeM8State?.workItems ?? [],
+            activeEntries,
+            stubRuntime?.now() ?? sharedRealClockMs,
+            activeM8State?.conversation?.acceptanceChecks,
+          )
+        : sharedRealClockMs,
+    [
+      demoEnabled,
+      activeM8State?.workItems,
+      activeEntries,
+      stubRuntime,
+      sharedRealClockMs,
+      activeM8State?.conversation?.acceptanceChecks,
+    ],
+  );
+  const sharedDemoClockStep = useMemo(
+    () =>
+      advanceScopedDemoClock(sharedDemoClockAnchor, {
+        enabled: demoEnabled,
+        scopeKey: activeConvLoaded ? selectedProjectId : null,
+        stableDemoMs: stableDemoClockMs,
+        realNowMs: sharedRealClockMs,
+      }),
+    [
+      sharedDemoClockAnchor,
+      demoEnabled,
+      activeConvLoaded,
+      selectedProjectId,
+      stableDemoClockMs,
+      sharedRealClockMs,
+    ],
+  );
+  useEffect(() => {
+    if (!demoClockAnchorEquals(sharedDemoClockAnchor, sharedDemoClockStep.anchor)) {
+      setSharedDemoClockAnchor(sharedDemoClockStep.anchor);
+    }
+  }, [sharedDemoClockAnchor, sharedDemoClockStep.anchor]);
+  const sharedNowMs = sharedDemoClockStep.nowMs;
+
   // A later run of the same Task is not a recheck of the edited message.
   useEffect(() => {
     const finished = (activeM8State?.workItems ?? []).filter(
@@ -1003,8 +1098,6 @@ export function App({
     () => (selectedProjectId ? unreadRepliesStore.getSeenSeq(selectedProjectId) : 0),
     () => 0,
   );
-  const activeEntries = activeM8State?.entries ?? [];
-  const activeConvLoaded = (activeM8State?.conversationSnapshotRev ?? -1) >= 0;
   useEffect(() => {
     if (!selectedProjectId || mode !== "chat" || !activeConvLoaded) return;
     const latestSeq = latestCoordinatorReplySeq(activeEntries);
@@ -1085,6 +1178,7 @@ export function App({
     setPreferences(prev => ({ ...prev, selectedProjectId: projectId || null }));
     rightPanelOpenerRef.current = null;
     setRightPanel(null);
+    setRightPanelWide(false);
     setActiveBoardNav(initialBoardNav);
     setTargetBoardNav(null);
     setDecisionsTrayShowAll(false);
@@ -1096,6 +1190,7 @@ export function App({
 
   function handleChangeMode(nextMode: ViewMode) {
     setPendingApprovalJump(null);
+    setRightPanelWide(prev => resolveRightPanelWideForModeSwitch(prev, nextMode));
     setPreferences(prev => setProjectMode(prev, selectedProjectId, nextMode));
   }
 
@@ -1124,6 +1219,7 @@ export function App({
       setProjectMode({ ...prev, selectedProjectId: project.id }, project.id, "chat"),
     );
     setRightPanel(null);
+    setRightPanelWide(false);
   }
 
   async function handlePickDirectory(): Promise<PickDirectoryResult> {
@@ -1787,6 +1883,7 @@ export function App({
     if (!selectedProjectId) return;
     anchorNonceRef.current += 1;
     setTargetBoardAnchor({ ...target, nonce: anchorNonceRef.current });
+    setRightPanelWide(prev => resolveRightPanelWideForModeSwitch(prev, "board"));
     setPreferences(prev => setProjectMode(prev, selectedProjectId, "board"));
   }
 
@@ -2169,7 +2266,6 @@ export function App({
     ? (historyErrorByProject[selectedProjectId] ?? null)
     : null;
   const standaloneRightPanel = mode === "chat" ? renderRightPanelContent(false) : null;
-  const isDisconnected = isConnectionDisconnected(connectionStatus, demoEnabled);
   const addProjectBusy = isAddProjectBusy(addProjectState);
   const addProjectBusyLabel = getAddProjectBusyLabel(addProjectState);
 
@@ -2193,6 +2289,7 @@ export function App({
         taskActivities={activeTaskActivities}
         conversationEntries={activeM8State?.entries ?? []}
         reviewLimit={reviewLimitText(activeM8State?.conversation?.coordinator, { brief: true })}
+        nowMs={sharedNowMs}
         selectedTaskId={rightPanel?.kind === "task" ? rightPanel.taskId : null}
         sidebarMode={shellLayout.sidebarMode}
         canToggleExpandInPlace={mode === "chat" && viewportWidth >= 1100}
@@ -2453,6 +2550,7 @@ export function App({
                   selectedProjectId ? (activeLineMergeByProject[selectedProjectId] ?? null) : null
                 }
                 cardCallbacks={cardCallbacks}
+                nowMs={sharedNowMs}
               />
             )}
           </main>
