@@ -2234,15 +2234,27 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
         const node = branchNodes.find(b => b.branchId === rawBranch.branchId)!;
         expect(node.name).toBe(rawBranch.branchId === "_unsorted" ? "Unsorted" : rawBranch.name);
         if (scene.language === "en") {
-          // The web names the unit for passed samples ("samples") so feature and sample counts aren't mixed.
-          const unverified = scene.map.features.filter(feature => feature.branchId === rawBranch.branchId)
-            .reduce((sum, { featureId }) =>
-              sum + scene.rail.features.find(feature => feature.featureId === featureId)!.sampleCounts.passed_unfalsified, 0);
-          const expectedBase = rawBranch.statusLine
-            .replace(/(\d+)\s+verified\b/, (_, n) => `${n} verified ${Number(n) === 1 ? "sample" : "samples"}`)
-            .replace(/(\d+)\s+unfalsified\b/, (_, n) => `${n} unverified ${Number(n) === 1 ? "sample" : "samples"}`);
-          expect(node.statusLine).toBe(expectedBase + (unverified && !rawBranch.statusLine.includes("unfalsified")
-            ? ` · ${unverified} unverified ${unverified === 1 ? "sample" : "samples"}` : ""));
+          // Branch status line counts all passing samples together, naming independent proof only when > 0.
+          const branchFeatures = scene.map.features.filter(feature => feature.branchId === rawBranch.branchId);
+          const verified = branchFeatures.reduce(
+            (sum, { featureId }) =>
+              sum + (scene.rail.features.find(feature => feature.featureId === featureId)!.sampleCounts.passed_verified ?? 0),
+            0,
+          );
+          const unverified = branchFeatures.reduce(
+            (sum, { featureId }) =>
+              sum + scene.rail.features.find(feature => feature.featureId === featureId)!.sampleCounts.passed_unfalsified,
+            0,
+          );
+          const totalPassed = verified + unverified;
+          if (totalPassed > 0) {
+            expect(node.statusLine).toContain(`${totalPassed} ${totalPassed === 1 ? "sample" : "samples"} passed`);
+          }
+          if (verified > 0) {
+            expect(node.statusLine).toContain(`${verified} with independent proof`);
+          } else {
+            expect(node.statusLine).not.toContain("independent proof");
+          }
         } else {
           expect(node.statusLine).toMatch(/\bfeatures?\b/);
         }
@@ -2267,7 +2279,7 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
     const sortedRecordsRail = buildBranchRailViewModel(shuffledTree, "records")!;
     expect(sortedRecordsRail.name).toBe("共享记录查阅和管理");
     expect(sortedRecordsRail.summary).toBe("查找、编辑和归档共享记录。");
-    expect(sortedRecordsRail.statusLine).toBe("6 features · 1 failed · 1 stale · 1 untested · 3 unverified samples");
+    expect(sortedRecordsRail.statusLine).toBe("6 features · 1 failed · 1 stale · 1 untested · 3 samples passed");
     expect(sortedRecordsRail.leaves.map(l => [l.featureId, l.place])).toEqual([
       ["search", 0],
       ["lookup", 1],
@@ -2284,7 +2296,7 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
     setUiLocale("zh");
     try {
       expect(buildBranchRailViewModel(shuffledTree, "records")!.statusLine).toBe(
-        "6 个功能 · 1 个失败 · 1 个已过期 · 1 个没测 · 3 个样例未验证",
+        "6 个功能 · 1 个失败 · 1 个已过期 · 1 个没测 · 3 个样例通过",
       );
       expect(buildBranchRailViewModel(shuffledTree, "_unsorted")!.name).toBe("未分类");
     } finally {
@@ -2823,14 +2835,12 @@ describe("M9.2 solid green, counts split, L2 verification provenance, Verify, an
     );
     const branchStatusLine = scene.rail.branches.find(b => b.branchId === branchId)!.statusLine;
     expect(branchStatusLine).toContain("verified");
-    expect(branchStatusLine).toContain("unfalsified");
-    // The web names sample units and says "unverified" for what the shared scene text calls "unfalsified".
-    const shown = branchStatusLine
-      .replace(/(\d+)\s+verified\b/, (_, n) => `${n} verified ${Number(n) === 1 ? "sample" : "samples"}`)
-      .replace(/(\d+)\s+unfalsified\b/, (_, n) => `${n} unverified ${Number(n) === 1 ? "sample" : "samples"}`);
-    expect(branch.statusLine).toBe(shown);
+    const totalPassed =
+      branch.sampleCountTotals.passed_verified + branch.sampleCountTotals.passed_unfalsified;
+    expect(branch.statusLine).toContain(`${totalPassed} samples passed`);
+    expect(branch.statusLine).toContain(`${branch.sampleCountTotals.passed_verified} with independent proof`);
     const branchNode = buildBranchNodeViewModels(scene, "all").find(b => b.branchId === branchId)!;
-    expect(branchNode.statusLine).toBe(shown);
+    expect(branchNode.statusLine).toBe(branch.statusLine);
   });
 
   test("L2 verification provenance formats all 6 verification states and absent", () => {

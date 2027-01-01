@@ -1,8 +1,18 @@
-import type { AgentQuotaError, Profile, ProjectCoordinator, PublicProfile } from "@ygg/protocol";
-import { STRINGS, getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
+import type {
+  AgentQuotaError,
+  CoordinatorStep,
+  Profile,
+  ProjectCoordinator,
+  PublicProfile,
+} from "@ygg/protocol";
+import { STRINGS, getStrings, getUiLocale, type StringsCatalog, type UiLocale } from "../i18n/strings.js";
 import { changedProfileSentence } from "./coordinator-trouble.js";
-import { formatTaskTimestamp, formatToolKindLabel } from "./m8-legibility.js";
+import { formatElapsedDuration, formatTaskTimestamp, formatToolKindLabel } from "./m8-legibility.js";
 import { deriveProfileChoices, type AgentCatalogEntry, type ProfileChoice } from "./catalog.js";
+import { formatStepAgo } from "./task-activity.js";
+
+/** Steps finished within this window read as "just ..." ("刚..."). */
+export const COORDINATOR_STEP_JUST_MS = 20_000;
 
 export type CoordinatorActivityBadge = {
   status: "starting" | "running" | "awaiting_approval";
@@ -10,6 +20,89 @@ export type CoordinatorActivityBadge = {
   label: string;
   animated: boolean;
 };
+
+/**
+ * Formats the coordinator's last finished step in this turn:
+ * e.g. "刚更新了看板" / "just updated the Board" when recent,
+ * or "40 秒前更新了看板" / "updated the Board 40s ago" after 20s.
+ */
+export function formatCoordinatorStep(
+  step: CoordinatorStep | undefined,
+  nowMs: number,
+  localeOrStrings?: UiLocale | StringsCatalog,
+): string | null {
+  if (!step) return null;
+  const atMs = Date.parse(step.at);
+  if (!Number.isFinite(atMs) || !Number.isFinite(nowMs)) return null;
+  const strings =
+    typeof localeOrStrings === "string"
+      ? getStrings(localeOrStrings)
+      : (localeOrStrings ?? STRINGS);
+  const diffMs = Math.max(0, nowMs - atMs);
+  if (diffMs < COORDINATOR_STEP_JUST_MS) {
+    return strings.coordinatorActivity.stepsJust[step.kind] ?? null;
+  }
+  const ago = formatStepAgo(step.at, nowMs, strings);
+  if (!ago) return null;
+  return strings.coordinatorActivity.stepsAgo[step.kind]?.(ago) ?? null;
+}
+
+/**
+ * Formats the coordinator's live bar text including turn elapsed time and last step:
+ * e.g. "思考中 · 1 分 12 秒 · 刚更新了看板" / "Thinking · 1m 12s · just updated the Board".
+ * Falls back to the short status ("Thinking…" / "思考中…") when neither field is present.
+ */
+export function formatCoordinatorLiveBarText(
+  coordinator: Pick<ProjectCoordinator, "status" | "activity"> | null | undefined,
+  options: {
+    nowMs: number;
+    canStop?: boolean;
+    strings?: StringsCatalog;
+  },
+): { text: string; animated: boolean } | null {
+  const { nowMs, canStop = false, strings = STRINGS } = options;
+  if (!coordinator && !canStop) return null;
+
+  if (coordinator?.status === "running") {
+    const activity = coordinator.activity;
+    const elapsed = activity?.turnStartedAt
+      ? formatElapsedDuration(activity.turnStartedAt, nowMs, strings)
+      : null;
+    const step = formatCoordinatorStep(activity?.lastStep, nowMs, strings);
+    const hasDetails = Boolean(elapsed || step);
+
+    if (activity?.kind === "tool") {
+      const toolLabel = formatToolKindLabel(activity.toolKind, strings) ?? strings.toolKinds.other;
+      if (!hasDetails) {
+        return { text: strings.coordinatorActivity.usingTool(toolLabel), animated: true };
+      }
+      const parts = [strings.coordinatorActivity.usingToolShort(toolLabel), elapsed, step].filter(
+        (part): part is string => Boolean(part),
+      );
+      return { text: parts.join(" · "), animated: true };
+    }
+
+    if (!hasDetails) {
+      return { text: strings.coordinatorActivity.thinking, animated: true };
+    }
+    const parts = [strings.coordinatorActivity.thinkingShort, elapsed, step].filter(
+      (part): part is string => Boolean(part),
+    );
+    return { text: parts.join(" · "), animated: true };
+  }
+
+  if (canStop) {
+    if (coordinator?.status === "starting") {
+      return { text: strings.coordinatorActivity.starting, animated: true };
+    }
+    if (coordinator?.status === "awaiting_approval") {
+      return { text: strings.coordinatorActivity.awaitingApproval, animated: false };
+    }
+    return { text: strings.coordinatorActivity.thinking, animated: true };
+  }
+
+  return null;
+}
 
 /**
  * Describes live coordinator work (starting, thinking, tool use, awaiting approval)

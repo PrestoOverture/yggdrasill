@@ -19,7 +19,7 @@ import {
 } from "./m8-checks.js";
 import { formatDependencyWait } from "./merge-line.js";
 
-export type TaskSidebarGroupKey = "needs_you" | "working" | "up_next" | "ready" | "done" | "discarded";
+export type TaskSidebarGroupKey = "needs_you" | "working" | "up_next" | "ready" | "done" | "closed";
 
 export type TaskSidebarGroups = {
   needsYou: readonly WorkItem[];
@@ -27,12 +27,22 @@ export type TaskSidebarGroups = {
   upNext: readonly WorkItem[];
   ready: readonly WorkItem[];
   done: readonly WorkItem[];
-  discarded: readonly WorkItem[];
+  closed: readonly WorkItem[];
   attentionCount: number;
   activeCount: number;
   upNextCount: number;
   readyCount: number;
 };
+
+/**
+ * True when an interrupted or failed Task is currently being handled by the coordinator,
+ * so it does not need the person and offers no Continue.
+ */
+export function isCoordinatorHandledWorkItem(item: WorkItem | null | undefined): boolean {
+  return Boolean(
+    item && (item.state === "interrupted" || item.state === "failed") && item.coordinatorHandles,
+  );
+}
 
 export type WorkItemStatusTone =
   | "warning"
@@ -689,7 +699,8 @@ export function formatBlockedDependencyDetail(blocker: WorkItemWaitBlocker): str
 
 /**
  * Classifies a WorkItem into one of the M8 sidebar groups.
- * Discarded Tasks get their own quiet group rather than appearing under Done.
+ * Done holds merged Tasks only; cancelled and discarded Tasks go under Closed.
+ * Interrupted or failed Tasks the coordinator handles stay under Working.
  */
 export function classifyWorkItemGroup(item: WorkItem): TaskSidebarGroupKey {
   switch (item.state) {
@@ -705,7 +716,7 @@ export function classifyWorkItemGroup(item: WorkItem): TaskSidebarGroupKey {
       return "up_next";
     case "failed":
     case "interrupted":
-      return "needs_you";
+      return item.coordinatorHandles ? "working" : "needs_you";
     case "queued":
       return "up_next";
     case "working":
@@ -716,10 +727,10 @@ export function classifyWorkItemGroup(item: WorkItem): TaskSidebarGroupKey {
       // A remembered click merges it by itself: it no longer waits for the person.
       return item.pendingMerge ? "working" : "ready";
     case "landed":
-    case "cancelled":
       return "done";
+    case "cancelled":
     case "discarded":
-      return "discarded";
+      return "closed";
     default: {
       const _exhaustive: never = item;
       return _exhaustive;
@@ -765,7 +776,7 @@ export function groupWorkItemsForSidebar(items: readonly WorkItem[]): TaskSideba
   const upNext: WorkItem[] = [];
   const ready: WorkItem[] = [];
   const done: WorkItem[] = [];
-  const discarded: WorkItem[] = [];
+  const closed: WorkItem[] = [];
 
   for (const item of items) {
     switch (classifyWorkItemGroup(item)) {
@@ -784,8 +795,8 @@ export function groupWorkItemsForSidebar(items: readonly WorkItem[]): TaskSideba
       case "done":
         done.push(item);
         break;
-      case "discarded":
-        discarded.push(item);
+      case "closed":
+        closed.push(item);
         break;
     }
   }
@@ -795,7 +806,7 @@ export function groupWorkItemsForSidebar(items: readonly WorkItem[]): TaskSideba
   upNext.sort((a, b) => upNextPriority(a) - upNextPriority(b) || a.number - b.number);
   ready.sort((a, b) => a.number - b.number);
   done.sort((a, b) => b.number - a.number);
-  discarded.sort((a, b) => b.number - a.number);
+  closed.sort((a, b) => b.number - a.number);
 
   return {
     needsYou,
@@ -803,7 +814,7 @@ export function groupWorkItemsForSidebar(items: readonly WorkItem[]): TaskSideba
     upNext,
     ready,
     done,
-    discarded,
+    closed,
     attentionCount: needsYou.length,
     activeCount: working.length,
     upNextCount: upNext.length,
@@ -857,6 +868,7 @@ export function getWorkItemStatusMeta(
     item.state === "landing" ||
     item.state === "queued" ||
     item.state === "waiting" ||
+    isCoordinatorHandledWorkItem(item) ||
     (item.state === "ready" && Boolean(item.hostCheckRunning));
 
   if (!isInFlight) return base;
@@ -973,8 +985,14 @@ function getLiveWorkItemStatusMeta(
     case "landed":
       return { label: STRINGS.task.status.landed, tone: "positive" };
     case "failed":
+      if (item.coordinatorHandles) {
+        return { label: STRINGS.task.status.coordinatorHandling, tone: "active" };
+      }
       return { label: STRINGS.task.status.failed, tone: "danger" };
     case "interrupted":
+      if (item.coordinatorHandles) {
+        return { label: STRINGS.task.status.coordinatorHandling, tone: "active" };
+      }
       return { label: STRINGS.task.status.interrupted, tone: "warning" };
     case "cancelled":
       return { label: STRINGS.task.status.cancelled, tone: "muted" };
@@ -1004,7 +1022,7 @@ export function getWorkItemActions(item: WorkItem): WorkItemActionState {
   const canRunHostCheck = canRunHostCheckForWorkItem(item);
 
   return {
-    canContinue: !hostCheckRunning && item.state === "interrupted",
+    canContinue: !hostCheckRunning && item.state === "interrupted" && !item.coordinatorHandles,
     canMessage:
       !hostCheckRunning &&
       (item.state === "queued" ||
@@ -1077,4 +1095,36 @@ export function filterWorkerSessionEventsForTaskThread(
     }
     return true;
   });
+}
+
+/**
+ * Returns true once the worker for a Task has started (i.e. it is no longer waiting
+ * in the queue or waiting on an upstream Task dependency before running).
+ */
+export function isTaskWorkerStarted(
+  item: Pick<WorkItem, "state"> & { wait?: { reason: string } },
+  hasTimelineActivity = false,
+): boolean {
+  if (hasTimelineActivity) return true;
+  if (item.state === "queued") return false;
+  if (item.state === "waiting" && item.wait?.reason === "dependency") return false;
+  return true;
+}
+
+const BRIEF_FOLD_CHAR_THRESHOLD = 160;
+const BRIEF_FOLD_LINE_THRESHOLD = 3;
+
+/**
+ * Returns true when the Task panel's brief should start folded to a few lines so
+ * the newest worker steps are immediately visible on opening the Thread tab.
+ */
+export function shouldFoldTaskBrief(
+  item: Pick<WorkItem, "state" | "brief"> & { wait?: { reason: string } },
+  hasTimelineActivity = false,
+): boolean {
+  if (!isTaskWorkerStarted(item, hasTimelineActivity)) return false;
+  const trimmed = item.brief.trim();
+  if (!trimmed) return false;
+  if (trimmed.length > BRIEF_FOLD_CHAR_THRESHOLD) return true;
+  return trimmed.split(/\r?\n/).length > BRIEF_FOLD_LINE_THRESHOLD;
 }

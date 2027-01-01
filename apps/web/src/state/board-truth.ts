@@ -3,7 +3,7 @@
 import type { BoardScene, BoardSyncIntent, CheckHealth, LandRefusalDetails, TestIdentity, WorkItem } from "@ygg/protocol";
 import { getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
 import { isCoordinatorChanged } from "./coordinator-confirm.js";
-import { formatMergeRefusalPaths } from "./m8-tasks.js";
+import { formatMergeRefusalPaths, isCoordinatorHandledWorkItem } from "./m8-tasks.js";
 
 // ---- Facts and project-wide lists ----
 
@@ -13,12 +13,25 @@ export type BoardFact = { key: "failed" | "planned" | "untested"; count: number;
 export function buildDecisionSummary(
   scene: BoardScene,
   locale: UiLocale = getUiLocale(),
+  workItemsById?: ReadonlyMap<string, WorkItem>,
 ): { title: string; facts: BoardFact[] } | null {
   const summary = scene.m8?.decisionSummary;
   if (!summary) return null;
   const text = getStrings(locale).boardTruth;
+  let failedTasks = summary.failedTasks;
+  if (workItemsById && failedTasks > 0) {
+    const handledFailedIds = new Set<string>();
+    for (const problem of scene.m8?.problems ?? []) {
+      if (problem.kind === "failed_task" && problem.task) {
+        if (isCoordinatorHandledWorkItem(workItemsById.get(problem.task.workItemId))) {
+          handledFailedIds.add(problem.task.workItemId);
+        }
+      }
+    }
+    failedTasks = Math.max(0, failedTasks - handledFailedIds.size);
+  }
   const facts: BoardFact[] = [
-    { key: "failed", count: summary.failedTasks, text: text.failedTasks(summary.failedTasks) },
+    { key: "failed", count: failedTasks, text: text.failedTasks(failedTasks) },
     { key: "planned", count: summary.planned, text: text.planned(summary.planned) },
     { key: "untested", count: summary.untested, text: text.untested(summary.untested) },
   ];
@@ -32,12 +45,23 @@ export type ProjectProblem = {
 };
 
 /** Problems no feature can show, so the Problems filter has to list them. */
-export function buildProjectProblems(scene: BoardScene, locale: UiLocale = getUiLocale()): ProjectProblem[] {
+export function buildProjectProblems(
+  scene: BoardScene,
+  locale: UiLocale = getUiLocale(),
+  workItemsById?: ReadonlyMap<string, WorkItem>,
+): ProjectProblem[] {
   const text = getStrings(locale).boardTruth;
   const health = scene.hud.checkHealth;
   const seen = new Set<string>();
   return (scene.m8?.problems ?? []).flatMap((problem): ProjectProblem[] => {
     if (problem.featureIds.length) return [];
+    if (
+      problem.task &&
+      (problem.kind === "failed_task" || problem.kind === "parked_task") &&
+      isCoordinatorHandledWorkItem(workItemsById?.get(problem.task.workItemId))
+    ) {
+      return [];
+    }
     const key = `${problem.kind}:${problem.task?.workItemId ?? ""}`;
     if (seen.has(key)) return [];
     seen.add(key);

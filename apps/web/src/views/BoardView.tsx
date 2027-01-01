@@ -1,6 +1,7 @@
 import type { BoardM8Intent } from "@ygg/protocol";
 import {
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -147,10 +148,11 @@ import { CoordinatorNotice } from "./CoordinatorNotice.js";
 import { createRepeatClickGuard } from "../state/repeat-click.js";
 import { reviewLimitText } from "../state/review-limit.js";
 import {
-  formatTaskActivity,
-  resolveTaskActivity,
+  formatTaskActivityParts,
+  resolveTaskActivitySnapshot,
   type TaskActivityByWorkItem,
 } from "../state/task-activity.js";
+import { WaitingClockContext } from "./WaitingTime.js";
 import { WithoutFeatureSection } from "./BoardWithoutFeature.js";
 import {
   CheckedAgainLine,
@@ -577,6 +579,7 @@ export function L0AttentionRail({
   onDispatchIntent: (intent: BoardIntent) => void;
   onDispatchM8?: BoardM8DispatchFn;
 }) {
+  const uiClockNow = useContext(WaitingClockContext);
   const boardStrings = getStrings(rail.boardLocale);
   const dispatchM8: BoardM8DispatchFn =
     onDispatchM8 ??
@@ -638,10 +641,16 @@ export function L0AttentionRail({
             activeFact={truth.activeFact}
             onSelectFact={truth.onSelectFact}
             locale={rail.boardLocale}
+            workItemsById={workItemsById}
           />
         )}
         {truth?.showProjectProblems && (
-          <ProjectProblems scene={truth.scene} onDispatchM8={dispatchM8} locale={rail.boardLocale} />
+          <ProjectProblems
+            scene={truth.scene}
+            onDispatchM8={dispatchM8}
+            locale={rail.boardLocale}
+            workItemsById={workItemsById}
+          />
         )}
         {summarized && !hasEntries ? null : !hasEntries && rail.empty ? (
           <div className="board-rail-empty">
@@ -691,7 +700,7 @@ export function L0AttentionRail({
                       const liveItem = workItemsById?.get(task.workItemId);
                       const limit = task.stateCode === "reviewing" && !task.blockedBy ? reviewLimit : null;
                       const executing = task.executing && !limit && !disconnected;
-                      const activity = resolveTaskActivity({
+                      const activitySnapshot = resolveTaskActivitySnapshot({
                         workItemId: task.workItemId,
                         activities: taskActivities,
                         workItem: liveItem,
@@ -700,7 +709,12 @@ export function L0AttentionRail({
                         boardWorkerRunning:
                           task.stateCode === "working" && task.executing && !task.blockedBy,
                       });
-                      const activityLabel = formatTaskActivity(activity, rail.boardLocale);
+                      const activityParts = formatTaskActivityParts(activitySnapshot, {
+                        nowMs: uiClockNow(),
+                        localeOrStrings: rail.boardLocale,
+                      });
+                      const activity = activityParts?.activity ?? null;
+                      const activityLabel = activityParts?.summary ?? null;
                       const featuresLine =
                         task.visibleFeatures.length > 0
                           ? `${task.visibleFeatures.map(f => f.label).join(" · ")}${
@@ -1093,6 +1107,7 @@ export function L1FeatureRail({
   onShowApproval?: (cardId: string) => void;
   onMessageTask?: (taskId: string, text: string) => Promise<void>;
 }) {
+  const uiClockNow = useContext(WaitingClockContext);
   const boardStrings = getStrings(rail.boardLocale);
   const dispatchM8: BoardM8DispatchFn =
     onDispatchM8 ??
@@ -1492,7 +1507,7 @@ export function L1FeatureRail({
                       : null;
                     const limit = liveItem?.state === "reviewing" && !entry.blockedBy ? reviewLimit : null;
                     const executing = entry.executing && !limit;
-                    const activity = resolveTaskActivity({
+                    const activitySnapshot = resolveTaskActivitySnapshot({
                       workItemId: entry.task.workItemId,
                       activities: taskActivities,
                       workItem: liveItem,
@@ -1502,7 +1517,12 @@ export function L1FeatureRail({
                       boardWorkerRunning:
                         entry.executing && !entry.blockedBy && !entry.pendingMerge,
                     });
-                    const activityLabel = formatTaskActivity(activity, rail.boardLocale);
+                    const activityParts = formatTaskActivityParts(activitySnapshot, {
+                      nowMs: uiClockNow(),
+                      localeOrStrings: rail.boardLocale,
+                    });
+                    const activity = activityParts?.activity ?? null;
+                    const activityLabel = activityParts?.summary ?? null;
                     return (
                       <div key={entry.task.workItemId} className="board-m8-working-item">
                         <button
@@ -1788,6 +1808,7 @@ export function L2SampleRail({
   onOpenTask?: (taskId: string, tab?: TaskPanelTab) => void;
   onDispatchIntent: (intent: BoardIntent) => void;
 }) {
+  const uiClockNow = useContext(WaitingClockContext);
   const boardStrings = getStrings(rail.boardLocale);
   const verification = rail.verification;
   const verificationLabel = verification?.referenceLabel ?? boardStrings.boardEvidence.verification;
@@ -2554,19 +2575,24 @@ export function BoardView({
 
   useEffect(() => {
     if (!moreMenuOpen) return;
-    function handleOutsideClick(event: MouseEvent) {
+    function handleOutsideInteraction(event: MouseEvent) {
       if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
         setMoreMenuOpen(false);
       }
     }
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") setMoreMenuOpen(false);
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setMoreMenuOpen(false);
+      }
     }
-    window.addEventListener("mousedown", handleOutsideClick);
-    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("mousedown", handleOutsideInteraction, true);
+    window.addEventListener("click", handleOutsideInteraction, true);
+    window.addEventListener("keydown", handleKeyDown, true);
     return () => {
-      window.removeEventListener("mousedown", handleOutsideClick);
-      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("mousedown", handleOutsideInteraction, true);
+      window.removeEventListener("click", handleOutsideInteraction, true);
+      window.removeEventListener("keydown", handleKeyDown, true);
     };
   }, [moreMenuOpen]);
   const [actionBusy, setActionBusy] = useState(false);
@@ -3260,6 +3286,7 @@ export function BoardView({
 
   const dispatchIntent = useCallback(
     async (intent: BoardIntent) => {
+      setMoreMenuOpen(false);
       if (!projectId || !scene) return;
       if (intent.code === "draft_board" && intent.enabled) {
         await handleStartDraft(intent.params.profileId);

@@ -2,12 +2,23 @@ import {
   taskActivitySchema,
   type TaskActivity,
   type TaskActivitySignal,
+  type TaskStep,
   type WorkItem,
 } from "@ygg/protocol";
 import { getStrings, STRINGS, type StringsCatalog, type UiLocale } from "../i18n/strings.js";
 import { isCheckedAgain } from "./pending-merge.js";
 
-export type TaskActivityByWorkItem = ReadonlyMap<string, TaskActivity>;
+/** Silent threshold before showing what the worker finished last in a Task row. */
+export const TASK_LAST_STEP_SILENT_MS = 20_000;
+
+export type TaskActivitySnapshot = {
+  activity: TaskActivity;
+  lastStep?: TaskStep;
+  changedFiles?: number;
+};
+
+export type TaskActivityValue = TaskActivity | TaskActivitySnapshot;
+export type TaskActivityByWorkItem = ReadonlyMap<string, TaskActivityValue>;
 export type TaskActivityByProject = ReadonlyMap<string, TaskActivityByWorkItem>;
 
 export const EMPTY_TASK_ACTIVITIES: TaskActivityByProject = new Map();
@@ -16,6 +27,49 @@ const KNOWN_TASK_ACTIVITIES: ReadonlySet<string> = new Set(taskActivitySchema.op
 
 export function isKnownTaskActivity(value: unknown): value is TaskActivity {
   return typeof value === "string" && KNOWN_TASK_ACTIVITIES.has(value);
+}
+
+export function normalizeTaskActivityValue(
+  value: TaskActivityValue | string | null | undefined,
+): TaskActivitySnapshot | null {
+  if (!value) return null;
+  if (typeof value === "string") {
+    return isKnownTaskActivity(value) ? { activity: value } : null;
+  }
+  if (!isKnownTaskActivity(value.activity)) return null;
+  const rawLastStepKind: unknown = value.lastStep?.kind;
+  const lastStep =
+    value.lastStep &&
+    isKnownTaskActivity(rawLastStepKind) &&
+    rawLastStepKind !== "thinking" &&
+    typeof value.lastStep.at === "string"
+      ? value.lastStep
+      : undefined;
+  const changedFiles =
+    typeof value.changedFiles === "number" &&
+    Number.isInteger(value.changedFiles) &&
+    value.changedFiles >= 0
+      ? value.changedFiles
+      : undefined;
+  return {
+    activity: value.activity,
+    ...(lastStep ? { lastStep } : {}),
+    ...(changedFiles !== undefined ? { changedFiles } : {}),
+  };
+}
+
+function sameTaskActivitySnapshot(
+  prev: TaskActivityValue | undefined,
+  next: TaskActivitySnapshot,
+): boolean {
+  const norm = normalizeTaskActivityValue(prev);
+  if (!norm) return false;
+  return (
+    norm.activity === next.activity &&
+    norm.changedFiles === next.changedFiles &&
+    norm.lastStep?.kind === next.lastStep?.kind &&
+    norm.lastStep?.at === next.lastStep?.at
+  );
 }
 
 /** Drops all live Task activities across every project (called on `m8_ready`). */
@@ -30,7 +84,7 @@ export function clearAllTaskActivities(): TaskActivityByProject {
  */
 export function applyTaskActivitySignal(
   state: TaskActivityByProject,
-  signal: Pick<TaskActivitySignal, "projectId" | "workItemId"> & {
+  signal: Pick<TaskActivitySignal, "projectId" | "workItemId" | "lastStep" | "changedFiles"> & {
     activity: TaskActivity | string | null;
   },
 ): TaskActivityByProject {
@@ -51,16 +105,25 @@ export function applyTaskActivitySignal(
     return next;
   }
 
-  if (!isKnownTaskActivity(activity)) {
+  const snapshot = normalizeTaskActivityValue({
+    activity: activity as TaskActivity,
+    ...(signal.lastStep ? { lastStep: signal.lastStep } : {}),
+    ...(signal.changedFiles !== undefined ? { changedFiles: signal.changedFiles } : {}),
+  });
+  if (!snapshot) {
     return state;
   }
 
-  if (projectMap?.get(workItemId) === activity) {
+  if (sameTaskActivitySnapshot(projectMap?.get(workItemId), snapshot)) {
     return state;
   }
 
+  const storedValue: TaskActivityValue =
+    snapshot.lastStep === undefined && snapshot.changedFiles === undefined
+      ? snapshot.activity
+      : snapshot;
   const nextProjectMap = new Map(projectMap);
-  nextProjectMap.set(workItemId, activity);
+  nextProjectMap.set(workItemId, storedValue);
   const next = new Map(state);
   next.set(projectId, nextProjectMap);
   return next;
@@ -96,7 +159,28 @@ export function isTaskWorkerRunning(
 }
 
 /**
- * Resolves the active `TaskActivity` to display for a Task, or `null` when it has none,
+ * Resolves the active `TaskActivitySnapshot` to display for a Task, or `null` when it has none,
+ * the kind is unknown, or its worker is not currently running.
+ */
+export function resolveTaskActivitySnapshot(params: {
+  workItemId: string;
+  activities?: TaskActivityByWorkItem | null;
+  workItem?: WorkItem;
+  hasPendingDecision?: boolean;
+  /** Fallback when `workItem` is unavailable (e.g. Board scene rendered without live WorkItems). */
+  boardWorkerRunning?: boolean;
+}): TaskActivitySnapshot | null {
+  const snapshot = normalizeTaskActivityValue(params.activities?.get(params.workItemId));
+  if (!snapshot) return null;
+  if (params.hasPendingDecision) return null;
+  if (params.workItem) {
+    return isTaskWorkerRunning(params.workItem) ? snapshot : null;
+  }
+  return params.boardWorkerRunning ? snapshot : null;
+}
+
+/**
+ * Resolves the active `TaskActivity` kind to display for a Task, or `null` when it has none,
  * the kind is unknown, or its worker is not currently running.
  */
 export function resolveTaskActivity(params: {
@@ -107,13 +191,13 @@ export function resolveTaskActivity(params: {
   /** Fallback when `workItem` is unavailable (e.g. Board scene rendered without live WorkItems). */
   boardWorkerRunning?: boolean;
 }): TaskActivity | null {
-  const raw = params.activities?.get(params.workItemId);
-  if (!isKnownTaskActivity(raw)) return null;
-  if (params.hasPendingDecision) return null;
-  if (params.workItem) {
-    return isTaskWorkerRunning(params.workItem) ? raw : null;
-  }
-  return params.boardWorkerRunning ? raw : null;
+  return resolveTaskActivitySnapshot(params)?.activity ?? null;
+}
+
+function resolveStrings(localeOrStrings?: UiLocale | StringsCatalog): StringsCatalog {
+  return typeof localeOrStrings === "string"
+    ? getStrings(localeOrStrings)
+    : (localeOrStrings ?? STRINGS);
 }
 
 /** Formats a `TaskActivity` in plain short words, or `null` for `null`/unknown kinds. */
@@ -122,10 +206,7 @@ export function formatTaskActivity(
   localeOrStrings?: UiLocale | StringsCatalog,
 ): string | null {
   if (!isKnownTaskActivity(activity)) return null;
-  const strings =
-    typeof localeOrStrings === "string"
-      ? getStrings(localeOrStrings)
-      : (localeOrStrings ?? STRINGS);
+  const strings = resolveStrings(localeOrStrings);
   switch (activity) {
     case "thinking":
       return strings.taskActivity.thinking;
@@ -145,4 +226,167 @@ export function formatTaskActivity(
     case "other":
       return strings.taskActivity.working;
   }
+}
+
+/** Formats how long ago a recent step finished ("40s ago" / "40 秒前", "2m ago" / "2 分钟前"). */
+export function formatStepAgo(
+  atIso: string | undefined,
+  nowMs: number,
+  localeOrStrings?: UiLocale | StringsCatalog,
+): string | null {
+  if (!atIso) return null;
+  const atMs = Date.parse(atIso);
+  if (!Number.isFinite(atMs) || !Number.isFinite(nowMs)) return null;
+  const diffSec = Math.max(0, Math.floor((nowMs - atMs) / 1000));
+  const strings = resolveStrings(localeOrStrings);
+  if (diffSec < 60) {
+    return strings.taskActivity.stepAgo.seconds(diffSec);
+  }
+  const totalMins = Math.floor(diffSec / 60);
+  if (totalMins < 60) {
+    return strings.taskActivity.stepAgo.minutes(totalMins);
+  }
+  const totalHours = Math.floor(totalMins / 60);
+  return strings.taskActivity.stepAgo.hours(totalHours);
+}
+
+/** Formats the kind of a finished worker step ("改文件" / "edited files"). */
+export function formatTaskStepKind(
+  kind: TaskStep["kind"] | string | null | undefined,
+  localeOrStrings?: UiLocale | StringsCatalog,
+): string | null {
+  if (!isKnownTaskActivity(kind) || kind === "thinking") return null;
+  const strings = resolveStrings(localeOrStrings);
+  switch (kind) {
+    case "read":
+      return strings.taskActivity.stepKinds.read;
+    case "edit":
+    case "delete":
+    case "move":
+      return strings.taskActivity.stepKinds.edit;
+    case "search":
+      return strings.taskActivity.stepKinds.search;
+    case "execute":
+      return strings.taskActivity.stepKinds.execute;
+    case "fetch":
+      return strings.taskActivity.stepKinds.fetch;
+    case "switch_mode":
+    case "other":
+      return strings.taskActivity.stepKinds.working;
+  }
+}
+
+/** Formats a positive changed-file count ("已改 12 个文件" / "12 files changed"), or null for 0/absent. */
+export function formatTaskChangedFiles(
+  changedFiles: number | undefined,
+  localeOrStrings?: UiLocale | StringsCatalog,
+): string | null {
+  if (typeof changedFiles !== "number" || !Number.isInteger(changedFiles) || changedFiles <= 0) {
+    return null;
+  }
+  return resolveStrings(localeOrStrings).taskActivity.changedFiles(changedFiles);
+}
+
+/**
+ * Formats a worker's last finished step once nothing has been reported for 20s or more
+ * ("上一步：改文件，40 秒前" / "Last step: edited files, 40s ago").
+ */
+export function formatTaskLastStep(
+  lastStep: TaskStep | undefined,
+  nowMs: number,
+  localeOrStrings?: UiLocale | StringsCatalog,
+  silentThresholdMs: number = TASK_LAST_STEP_SILENT_MS,
+): string | null {
+  if (!lastStep) return null;
+  const atMs = Date.parse(lastStep.at);
+  if (!Number.isFinite(atMs) || !Number.isFinite(nowMs)) return null;
+  if (nowMs - atMs < silentThresholdMs) return null;
+  const stepLabel = formatTaskStepKind(lastStep.kind, localeOrStrings);
+  const ago = formatStepAgo(lastStep.at, nowMs, localeOrStrings);
+  if (!stepLabel || !ago) return null;
+  return resolveStrings(localeOrStrings).taskActivity.lastStep(stepLabel, ago);
+}
+
+export type FormattedTaskActivityParts = {
+  activity: TaskActivity;
+  activityLabel: string;
+  changedFiles: number | null;
+  changedFilesLabel: string | null;
+  lastStepKind: TaskStep["kind"] | null;
+  lastStepLabel: string | null;
+  summary: string;
+};
+
+/**
+ * Formats a Task's live activity snapshot into its individual parts and combined summary:
+ * e.g. "思考中 · 已改 12 个文件 · 上一步：改文件，40 秒前".
+ */
+export function formatTaskActivityParts(
+  snapshot: TaskActivitySnapshot | null | undefined,
+  options: {
+    nowMs?: number;
+    localeOrStrings?: UiLocale | StringsCatalog;
+  } = {},
+): FormattedTaskActivityParts | null {
+  if (!snapshot) return null;
+  const { nowMs = Date.now(), localeOrStrings } = options;
+  const activityLabel = formatTaskActivity(snapshot.activity, localeOrStrings);
+  if (!activityLabel) return null;
+  const changedFilesLabel = formatTaskChangedFiles(snapshot.changedFiles, localeOrStrings);
+  const lastStepLabel =
+    snapshot.activity === "thinking"
+      ? formatTaskLastStep(snapshot.lastStep, nowMs, localeOrStrings)
+      : null;
+  const parts = [activityLabel, changedFilesLabel, lastStepLabel].filter(
+    (part): part is string => Boolean(part),
+  );
+  return {
+    activity: snapshot.activity,
+    activityLabel,
+    changedFiles:
+      typeof snapshot.changedFiles === "number" && snapshot.changedFiles > 0
+        ? snapshot.changedFiles
+        : null,
+    changedFilesLabel,
+    lastStepKind: lastStepLabel && snapshot.lastStep ? snapshot.lastStep.kind : null,
+    lastStepLabel,
+    summary: parts.join(" · "),
+  };
+}
+
+/** Minimum interval between automatic checkout-diff refetches while a Task is running. */
+export const TASK_DIFF_REFETCH_MIN_INTERVAL_MS = 3_000;
+
+/**
+ * Returns a stable fingerprint for a Task's checkout-diff triggers (`lastStep` and `changedFiles`).
+ * Used to refetch an open running Task's Diff tab when the worker finishes a step or edits files.
+ */
+export function getTaskDiffRefreshFingerprint(
+  value: TaskActivityValue | string | null | undefined,
+): string | null {
+  const snapshot = normalizeTaskActivityValue(value);
+  if (!snapshot) return null;
+  if (!snapshot.lastStep && snapshot.changedFiles === undefined) return null;
+  return `${snapshot.lastStep?.kind ?? ""}:${snapshot.lastStep?.at ?? ""}|${snapshot.changedFiles ?? ""}`;
+}
+
+/**
+ * Computes how long (in ms) to wait before refetching a running Task's Diff tab.
+ * Returns `null` when no refetch is needed (tab closed, Task not running, or fingerprint unchanged).
+ */
+export function computeRunningDiffRefetchDelayMs(params: {
+  isDiffTabOpen: boolean;
+  isTaskRunningOrUnfinished: boolean;
+  prevFingerprint: string | null;
+  nextFingerprint: string | null;
+  lastFetchAtMs: number;
+  nowMs: number;
+  minIntervalMs?: number;
+}): number | null {
+  if (!params.isDiffTabOpen || !params.isTaskRunningOrUnfinished) return null;
+  if (!params.nextFingerprint || params.nextFingerprint === params.prevFingerprint) return null;
+  const minInterval = params.minIntervalMs ?? TASK_DIFF_REFETCH_MIN_INTERVAL_MS;
+  const elapsed = params.nowMs - params.lastFetchAtMs;
+  if (params.lastFetchAtMs <= 0 || elapsed >= minInterval) return 0;
+  return Math.max(0, minInterval - elapsed);
 }

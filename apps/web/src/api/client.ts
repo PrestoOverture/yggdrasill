@@ -492,10 +492,15 @@ export function createApiClient(token: string | null, options: ApiClientOptions 
       });
     },
 
-    async addProject(path: string, options?: { initializeGit?: boolean }): Promise<Project> {
-      const payload = addProjectRequestSchema.parse(
-        options?.initializeGit ? { path, initializeGit: true } : { path },
-      );
+    async addProject(
+      path: string,
+      options?: { initializeGit?: boolean; createFolder?: boolean },
+    ): Promise<Project> {
+      const payload = addProjectRequestSchema.parse({
+        path,
+        ...(options?.initializeGit ? { initializeGit: true } : {}),
+        ...(options?.createFolder ? { createFolder: true } : {}),
+      });
       const response = await request("/api/projects", {
         method: "POST",
         body: JSON.stringify(payload),

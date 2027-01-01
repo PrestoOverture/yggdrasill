@@ -439,9 +439,20 @@ export function ConversationView({
             workItems,
             pendingDecisions,
             acceptanceChecks: conversation?.acceptanceChecks,
+            coordinator: conversation?.coordinator ?? null,
+            taskActivities,
             nowMs: clockMs,
           }),
-    [disconnected, isDemoMode, workItems, pendingDecisions, conversation?.acceptanceChecks, clockMs],
+    [
+      disconnected,
+      isDemoMode,
+      workItems,
+      pendingDecisions,
+      conversation?.acceptanceChecks,
+      conversation?.coordinator,
+      taskActivities,
+      clockMs,
+    ],
   );
 
   useEffect(() => {
@@ -922,7 +933,7 @@ export function ConversationView({
                 );
               }
 
-              const { entry, routedChip } = item;
+              const { entry, routedChips } = item;
               const { message } = entry;
               if (message.role === "user") {
                 return (
@@ -986,13 +997,18 @@ export function ConversationView({
 
                     {message.stopped && <StoppedNote />}
 
-                    {routedChip && (
-                      <RoutedChipInline
-                        chip={routedChip}
-                        workItemsById={workItemsById}
-                        onOpenTask={id => cardCallbacks.onOpenTask(id, "thread")}
-                        onReassignRoute={cardCallbacks.onReassignRoute}
-                      />
+                    {routedChips.length > 0 && (
+                      <div className="m8-routed-inline-list" data-routed-chips={routedChips.length}>
+                        {routedChips.map(chip => (
+                          <RoutedChipInline
+                            key={chip.entryId}
+                            chip={chip}
+                            workItemsById={workItemsById}
+                            onOpenTask={id => cardCallbacks.onOpenTask(id, "thread")}
+                            onReassignRoute={cardCallbacks.onReassignRoute}
+                          />
+                        ))}
+                      </div>
                     )}
 
                     {(() => {

@@ -461,15 +461,15 @@ describe("unmapped files", () => {
   });
 });
 
-test.each([["en", "3 unverified samples", " verified sample"], ["zh", "3 个样例未验证", "个样例已验证"]] as const)(
-  "a branch says how many passes are unverified although none is verified (%s)", async (locale, unverified, verified) => {
+test.each([["en", "3 samples passed", "with independent proof"], ["zh", "3 个样例通过", "独立验收证明"]] as const)(
+  "a branch counts passing samples without naming proof when none is verified (%s)", async (locale, passed, verified) => {
     setUiLocale(locale);
     const { scene } = await loadDemo({ verified: "none" });
     for (const feature of scene.rail.features) expect(feature.sampleCounts.passed_verified ?? 0).toBe(0);
     const node = buildBranchNodeViewModels(scene, "all").find(branch => branch.branchId === "records")!;
     const rail = buildBranchRailViewModel(scene, "records")!;
     expect(rail.sampleCountTotals.passed_unfalsified).toBeGreaterThan(0);
-    const count = `${rail.sampleCountTotals.passed_unfalsified}${unverified.slice(1)}`;
+    const count = `${rail.sampleCountTotals.passed_unfalsified}${passed.slice(1)}`;
     for (const line of [node.statusLine, node.ariaLabel, rail.statusLine]) {
       expect(line).toContain(count);
       expect(line).not.toContain(verified);

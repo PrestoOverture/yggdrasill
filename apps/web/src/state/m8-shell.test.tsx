@@ -2906,11 +2906,11 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       taskNumberById.set(task.id, task.number);
     }
 
-    // 1. Branch & L1 rails separate Verified from Unverified counts
+    // 1. Branch & L1 rails count passed samples and independent proof separately
     const recordsBranch = buildBranchRailViewModel(scene, "records");
     expect(recordsBranch).not.toBeNull();
-    expect(recordsBranch!.statusLine).toContain("verified");
-    expect(recordsBranch!.statusLine).toContain("unverified");
+    expect(recordsBranch!.statusLine).toContain("4 samples passed");
+    expect(recordsBranch!.statusLine).toContain("1 with independent proof");
     const branchHtml = renderToStaticMarkup(
       <BranchRail rail={recordsBranch!} onDispatchIntent={() => {}} />,
     );

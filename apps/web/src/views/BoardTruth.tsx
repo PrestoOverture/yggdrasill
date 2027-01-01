@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { BoardScene, BoardSyncIntent } from "@ygg/protocol";
+import type { BoardScene, BoardSyncIntent, WorkItem } from "@ygg/protocol";
 import { getStrings, type UiLocale } from "../i18n/strings.js";
 import { localizeDraftServerMessage } from "../state/board-draft.js";
 import {
@@ -465,15 +465,16 @@ export function UnmappedFiles({ scene, locale }: { scene: BoardScene; locale: Ui
 }
 
 export function DecisionSummary({
-  scene, lastRunLine, onSelectFact, activeFact, locale,
+  scene, lastRunLine, onSelectFact, activeFact, locale, workItemsById,
 }: {
   scene: BoardScene;
   lastRunLine: string;
   onSelectFact: (fact: BoardFact["key"]) => void;
   activeFact: BoardFact["key"] | null;
   locale: UiLocale;
+  workItemsById?: ReadonlyMap<string, WorkItem>;
 }) {
-  const summary = buildDecisionSummary(scene, locale);
+  const summary = buildDecisionSummary(scene, locale, workItemsById);
   if (!summary) return null;
   return (
     <div className="board-truth-summary" data-board-section="decision-summary">
@@ -549,14 +550,15 @@ export function MergedTasksLine({
 }
 
 export function ProjectProblems({
-  scene, onDispatchM8, locale,
+  scene, onDispatchM8, locale, workItemsById,
 }: {
   scene: BoardScene;
   onDispatchM8: BoardM8DispatchFn;
   locale: UiLocale;
+  workItemsById?: ReadonlyMap<string, WorkItem>;
 }) {
   const strings = getStrings(locale);
-  const problems = buildProjectProblems(scene, locale);
+  const problems = buildProjectProblems(scene, locale, workItemsById);
   if (!problems.length) return null;
   return (
     <section className="board-truth-block" data-board-section="project-problems">

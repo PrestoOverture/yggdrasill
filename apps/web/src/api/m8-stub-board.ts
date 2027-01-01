@@ -69,11 +69,18 @@
  *
  * First-use folder creation and Board drafting (first-use):
  *
- *   add=empty | no-commits | manual             folder picker returns a plain folder or an unborn
- *                                               repository (triggering the Git init offer), or falls
- *                                               back to the manual path dialog (/workspace/empty,
- *                                               /workspace/no-commits, /workspace/home,
+ *   add=empty | no-commits | missing | manual   folder picker returns a plain folder, an unborn
+ *                                               repository, or a missing folder (triggering the
+ *                                               create-folder / Git init offer), or falls back to
+ *                                               the manual path dialog (/workspace/empty,
+ *                                               /workspace/no-commits, /workspace/new-folder,
+ *                                               /workspace/no-parent/new-folder, /workspace/home,
  *                                               /workspace/inside-repo, /workspace/missing)
+ *   see=work                                    see-the-work demo: worker #2 silent 40s after edits
+ *                                               with long brief and growing unfinished diff, live
+ *                                               coordinator step in live bar, coordinator-handled #10
+ *                                               continuing on its own, multi-routed chips, cancelled
+ *                                               Task in Closed, deferred feature on the Board
  *   draft=error | sync-error | quota | unavailable
  *                                               Board draft fails asynchronously with a model error,
  *                                               synchronously with a rejected model, with a usage
@@ -118,11 +125,12 @@ export type DemoBoardOptions = {
   tasks?: "loose" | "six";
   merge?: "waiting" | "taken-back";
   agents?: "unchecked";
-  add?: "empty" | "no-commits" | "manual";
+  add?: "empty" | "no-commits" | "missing" | "manual";
   draft?: "error" | "sync-error" | "quota" | "unavailable";
   empty?: "ready" | "question" | "working" | "error";
   diff?: "rich";
   chain?: "line" | "line-5" | "confirm" | "stop";
+  see?: "work";
 };
 
 const CHOICES = {
@@ -138,11 +146,12 @@ const CHOICES = {
   tasks: ["loose", "six"],
   merge: ["waiting", "taken-back"],
   agents: ["unchecked"],
-  add: ["empty", "no-commits", "manual"],
+  add: ["empty", "no-commits", "missing", "manual"],
   draft: ["error", "sync-error", "quota", "unavailable"],
   empty: ["ready", "question", "working", "error"],
   diff: ["rich"],
   chain: ["line", "line-5", "confirm", "stop"],
+  see: ["work"],
 } as const;
 
 export function parseDemoBoardOptions(params: URLSearchParams): DemoBoardOptions {
@@ -248,6 +257,32 @@ export function applyDemoBoard(view: BoardView, options: DemoBoardOptions): void
       scope: { state: "planned" },
     });
     view.graphPlaces = { ...view.graphPlaces, import: { col: 0, row: 2 } };
+  }
+  if (options.see === "work") {
+    // Export branch: passing samples without independent proof + 1 deferred feature (not untested).
+    for (const feature of view.features) {
+      if (feature.branchId !== "export") continue;
+      for (const sample of feature.samples) {
+        if (sample.status === "passed_verified") sample.status = "passed_unfalsified";
+      }
+      if (feature.status === "passed_verified") feature.status = "passed_unfalsified";
+    }
+    view.features.push({
+      id: "bulk-import",
+      title: "Bulk import records",
+      shortName: "Bulk import",
+      summary: "Deferred until the export schema settles.",
+      branchId: "export",
+      place: 2,
+      paths: [],
+      behaviours: [],
+      samples: [],
+      status: "untested",
+      changedSinceSeen: false,
+      active: false,
+      scope: { state: "deferred" },
+    });
+    view.graphPlaces = { ...view.graphPlaces, "bulk-import": { col: 0, row: 2 } };
   }
   if (options.verified) {
     for (const feature of view.features) {

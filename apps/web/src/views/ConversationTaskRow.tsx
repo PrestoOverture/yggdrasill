@@ -404,7 +404,7 @@ export function ConversationTaskRow({
             )}
           </span>
           {row.activityLabel ? (
-            <span className="m8-live-task-meta">
+            <span className="m8-live-task-meta" title={row.activitySummary ?? row.activityLabel}>
               <span
                 className="m8-live-task-activity"
                 data-task-activity={row.activity ?? undefined}
@@ -412,6 +412,24 @@ export function ConversationTaskRow({
               >
                 {row.activityLabel}
               </span>
+              {row.changedFilesLabel && (
+                <span
+                  className="m8-live-task-files"
+                  data-changed-files={row.changedFiles ?? undefined}
+                >
+                  <span className="m8-live-task-meta-sep" aria-hidden="true"> · </span>
+                  <span>{row.changedFilesLabel}</span>
+                </span>
+              )}
+              {row.lastStepLabel && (
+                <span
+                  className="m8-live-task-last-step"
+                  data-last-step={row.lastStepKind ?? undefined}
+                >
+                  <span className="m8-live-task-meta-sep" aria-hidden="true"> · </span>
+                  <span>{row.lastStepLabel}</span>
+                </span>
+              )}
               {row.timeLabel && (
                 <span
                   ref={timeRef}
@@ -422,7 +440,8 @@ export function ConversationTaskRow({
                   title={row.timeTitle ?? undefined}
                   onMouseEnter={updateTimeTooltipPlacement}
                 >
-                  {row.timeLabel}
+                  <span className="m8-live-task-meta-sep m8-live-task-elapsed-sep" aria-hidden="true"> · </span>
+                  <span>{row.timeLabel}</span>
                 </span>
               )}
             </span>
@@ -463,35 +482,48 @@ export function ConversationTaskRow({
         {(row.canMerge || row.isMerging) && workItem && (
           <div className="m8-live-task-actions">
             {row.canMerge && (
-              <button
-                type="button"
-                className="btn btn-xs btn-primary m8-live-task-merge-btn"
-                disabled={
-                  row.mergeFirst !== null ||
-                  landBusy ||
-                  lineBusy ||
-                  mergeBlockedByCommitEdit ||
-                  (workItem.state === "ready" && Boolean(workItem.hostCheckRunning))
-                }
-                title={
-                  row.mergeFirst !== null
-                    ? STRINGS.chain.mergeFirst(row.mergeFirst)
-                    : mergeBlockedByCommitEdit
-                      ? STRINGS.task.commit.unsavedBlocksMerge
-                      : undefined
-                }
-                onClick={event => {
-                  event.stopPropagation();
-                  if (row.mergeFirst !== null || mergeBlockedByCommitEdit) return;
-                  onLandClick(workItem);
-                }}
-              >
-                {landBusy
-                  ? STRINGS.legibility.states.merging
-                  : row.mergeFirst !== null
-                    ? STRINGS.chain.mergeFirst(row.mergeFirst)
-                    : STRINGS.legibility.merge}
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-subtle m8-live-task-diff-btn"
+                  data-action="open-diff"
+                  onClick={event => {
+                    event.stopPropagation();
+                    onOpenTask(row.workItemId, "diff");
+                  }}
+                >
+                  {STRINGS.legibility.diff}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-primary m8-live-task-merge-btn"
+                  disabled={
+                    row.mergeFirst !== null ||
+                    landBusy ||
+                    lineBusy ||
+                    mergeBlockedByCommitEdit ||
+                    (workItem.state === "ready" && Boolean(workItem.hostCheckRunning))
+                  }
+                  title={
+                    row.mergeFirst !== null
+                      ? STRINGS.chain.mergeFirst(row.mergeFirst)
+                      : mergeBlockedByCommitEdit
+                        ? STRINGS.task.commit.unsavedBlocksMerge
+                        : undefined
+                  }
+                  onClick={event => {
+                    event.stopPropagation();
+                    if (row.mergeFirst !== null || mergeBlockedByCommitEdit) return;
+                    onLandClick(workItem);
+                  }}
+                >
+                  {landBusy
+                    ? STRINGS.legibility.states.merging
+                    : row.mergeFirst !== null
+                      ? STRINGS.chain.mergeFirst(row.mergeFirst)
+                      : STRINGS.legibility.merge}
+                </button>
+              </>
             )}
             {enabledMergeLine && onLandLine && (
               <MergeLineTriggerButton

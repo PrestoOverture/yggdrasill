@@ -1,9 +1,16 @@
 import type { AcceptanceConcern, BoardM8Merged, BoardM8Working, BoardScene, WorkItem } from "@ygg/protocol";
 import type { StringsCatalog } from "../i18n/strings.js";
 import { STRINGS } from "../i18n/strings.js";
+import { isCoordinatorHandledWorkItem } from "./m8-tasks.js";
 import type { SampleDotVisual, SceneStatusCode } from "./board-tree.js";
 
-export type BoardPrimaryFilterKey = "working" | "planned" | "merged" | "problems" | "verified";
+export type BoardPrimaryFilterKey =
+  | "working"
+  | "planned"
+  | "merged"
+  | "problems"
+  | "verified"
+  | "deferred";
 export type BoardMoreFilterKey = "failed" | "stale" | "untested" | "changed" | "unmapped";
 /** Set by the "N untested" fact: the server's list, which is narrower than the Untested menu item. */
 export type BoardFactFilterKey = "untested_fact";
@@ -17,6 +24,7 @@ export type BoardFilterTone =
   | "merged"
   | "problems"
   | "verified"
+  | "deferred"
   | "more";
 
 export type BoardFilterPillItem = {
@@ -129,6 +137,7 @@ export function isWorkingRefRunning(
   if (!workItemsById) return true;
   const live = workItemsById.get(entry.task.workItemId);
   if (!live) return true;
+  if (isCoordinatorHandledWorkItem(live)) return true;
   return live.state === "working" || live.state === "reviewing" || live.state === "landing";
 }
 
@@ -296,12 +305,17 @@ export function doesFeatureMatchBoardFilter(
   const railFeature = scene.rail.features.find(feature => feature.featureId === featureId);
   const workStatus = deriveBoardFeatureWorkStatus(scene, featureId, false);
 
+  if (filter === "deferred") {
+    return mapFeature.scope?.state === "deferred";
+  }
   if (filter === "untested_fact") {
     return scene.m8?.decisionSummary?.untestedFeatureIds.includes(featureId) ?? false;
   }
   // The server's own lists, so each count and its highlighted features always agree.
   const listed = scene.m8?.filterFeatureIds;
-  if (listed && filter in listed) return listed[filter as BoardPrimaryFilterKey].includes(featureId);
+  if (listed && filter in listed) {
+    return listed[filter as Exclude<BoardPrimaryFilterKey, "deferred">].includes(featureId);
+  }
 
   switch (filter) {
     case "working":
@@ -326,8 +340,9 @@ export function doesFeatureMatchBoardFilter(
       );
     case "untested":
       return (
-        mapFeature.status.code === "untested" ||
-        (railFeature?.sampleCounts.untested ?? 0) > 0
+        mapFeature.scope?.state !== "deferred" &&
+        (mapFeature.status.code === "untested" ||
+          (railFeature?.sampleCounts.untested ?? 0) > 0)
       );
     case "changed":
       return Boolean(
@@ -397,6 +412,17 @@ export function buildBoardFilterHud(
       tone: "verified",
     },
   ];
+
+  const deferredCount = scene.hud.counts.deferred ?? countMatchingFeatures(scene, "deferred");
+  if (deferredCount > 0) {
+    primaryFilters.push({
+      key: "deferred",
+      label: strings.boardFilters.deferred,
+      count: deferredCount,
+      active: activeFilter === "deferred",
+      tone: "deferred",
+    });
+  }
 
   const moreFilters: BoardFilterPillItem[] = [
     {

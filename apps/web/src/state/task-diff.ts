@@ -435,27 +435,35 @@ export function parseUnifiedDiff(rawDiff: string | null | undefined): ParsedTask
   return { files, totalAdditions, totalDeletions };
 }
 
+function diffFileFoldKey(file: Pick<ParsedDiffFile, "id"> & { path?: string }): string {
+  return file.path ?? file.id;
+}
+
 export function isDiffFileFolded(
-  file: Pick<ParsedDiffFile, "id" | "defaultFolded">,
+  file: Pick<ParsedDiffFile, "id" | "defaultFolded"> & { path?: string },
   overrides: Readonly<Record<string, boolean>>,
 ): boolean {
-  return file.id in overrides ? Boolean(overrides[file.id]) : file.defaultFolded;
+  const key = diffFileFoldKey(file);
+  if (key in overrides) return Boolean(overrides[key]);
+  if (file.id in overrides) return Boolean(overrides[file.id]);
+  return file.defaultFolded;
 }
 
 export function toggleDiffFileFold(
   overrides: Readonly<Record<string, boolean>>,
-  file: Pick<ParsedDiffFile, "id" | "defaultFolded">,
+  file: Pick<ParsedDiffFile, "id" | "defaultFolded"> & { path?: string },
 ): Record<string, boolean> {
+  const key = diffFileFoldKey(file);
   return {
     ...overrides,
-    [file.id]: !isDiffFileFolded(file, overrides),
+    [key]: !isDiffFileFolded(file, overrides),
   };
 }
 
 export function expandDiffFile(
   overrides: Readonly<Record<string, boolean>>,
-  fileId: string,
+  fileKey: string,
 ): Record<string, boolean> {
-  if (overrides[fileId] === false) return { ...overrides };
-  return { ...overrides, [fileId]: false };
+  if (overrides[fileKey] === false) return { ...overrides };
+  return { ...overrides, [fileKey]: false };
 }

@@ -94,14 +94,14 @@ test.each([
   expect(render()).not.toContain("frozen-binding");
 });
 
-test.each(["en", "zh"] as UiLocale[])("a branch with verified and unverified passes never says unfalsified (%s)", async locale => {
+test.each(["en", "zh"] as UiLocale[])("a branch with verified and unverified passes reports passed and independent proof (%s)", async locale => {
   setUiLocale(locale);
   const scene = await demoScene();
   const branch = buildBranchNodeViewModels(scene, "all").find(entry => entry.branchId === "records")!;
   const rail = buildBranchRailViewModel(scene, "records")!;
   for (const value of [branch.statusLine, branch.ariaLabel, rail.statusLine]) {
-    expect(value).toContain(locale === "en" ? "1 verified sample" : "1 个样例已验证");
-    expect(value).toContain(locale === "en" ? "3 unverified samples" : "3 个样例未验证");
+    expect(value).toContain(locale === "en" ? "4 samples passed" : "4 个样例通过");
+    expect(value).toContain(locale === "en" ? "1 with independent proof" : "其中 1 个有独立验收证明");
     expect(value).not.toMatch(/unfalsified|未证伪/i);
   }
 });
