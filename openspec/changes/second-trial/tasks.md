@@ -9,7 +9,7 @@
 - [x] 1.5 Run the server and protocol checks; all green
 - [ ] 1.6 From the review: the integration checkout of a merged Task goes once nothing needs it, also those left from before; now each stays, with its installed packages
   Two checkouts of a repository with the same ID: neither is removed
-- [ ] 1.7 From Codex's review, each with a test that fails first:
+- [x] 1.7 From Codex's review, each with a test that fails first:
   - A resumed Task runs only in its own checkout, also when its saved path now leads to another one
   - A profile check can't write in the checkout folder or read a checkout in the earlier place
   - Parameterised tests: the tests of a Merge are matched with the declaration, as the Board does; when more are new than the coordinator gets, it is told how many
