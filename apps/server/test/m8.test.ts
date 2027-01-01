@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { access, link, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
@@ -94,6 +94,13 @@ async function until<T>(name: string, read: () => T | undefined | Promise<T | un
     await Bun.sleep(12);
   } while (Date.now() < end);
   throw new Error(`Timed out waiting for ${name}`);
+}
+
+async function waitForCheckoutRemoval(path: string) {
+  await until("checkout removal", async () => access(path).then(() => undefined, error => {
+    if (error.code !== "ENOENT") throw error;
+    return true;
+  }));
 }
 
 async function repository(root: string) {
@@ -2537,6 +2544,8 @@ sandboxTest("checks the merged target with pinned cwd and timeout while the manu
     const integrationId = h.store.m8.tasks.get(h.project.id, worker.id)!.integrationId!;
     const integration = checkoutPath(h.root, `integration-${integrationId}`);
     expect(await gitLine(integration, "rev-parse", "HEAD")).toBe(ready.candidateSha);
+    await mkdir(join(integration, "node_modules"));
+    await writeFile(join(integration, "node_modules", "installed"), "");
     const workerPath = h.store.getSession(worker.sessionId!)!.cwd;
     expect(workerPath).not.toBe(integration);
     const card = await h.card("task_ready");
@@ -2548,7 +2557,8 @@ sandboxTest("checks the merged target with pinned cwd and timeout while the manu
     expect(await gitLine(h.root, "status", "--porcelain")).toBe("");
     expect(await readFile(join(h.root, "worker.txt"), "utf8")).toBe("worker file: worker.txt\n");
     expect(await gitLine(h.root, "rev-parse", `refs/yggdrasill/tasks/${ready.id}`)).toBe(ready.tipSha);
-    await until("integration worktree cleanup", async () => await access(integration).then(() => undefined, () => true));
+    await waitForCheckoutRemoval(dirname(integration));
+    expect(await gitLine(h.root, "worktree", "list", "--porcelain")).not.toContain(integrationId);
     await expect(access(workerPath)).rejects.toMatchObject({ code: "ENOENT" });
     expect(await gitLine(h.root, "branch", "--list", ready.branch)).toBe("");
     expect(await gitLine(h.root, "rev-parse", `refs/yggdrasill/candidates/${ready.id}/${ready.candidateSha}`)).toBe(ready.candidateSha);
@@ -2556,6 +2566,10 @@ sandboxTest("checks the merged target with pinned cwd and timeout while the manu
     const events = await h.api("GET", `/sessions/${worker.sessionId}/events`, 200);
     expect(events.some(({ event }: { event: { kind: string; status?: string } }) =>
       event.kind === "status" && event.status === "closed")).toBeTrue();
+    await gitLine(h.root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+      "revert", "--no-edit", "--no-gpg-sign", ready.candidateSha);
+    expect(await gitLine(h.root, "diff", "--name-only", target, "HEAD")).toBe("");
+    expect((await h.engine.tasks.candidateDiff(h.project, ready.id)).patch).toContain("+worker file: worker.txt");
   } finally {
     await writeFile(manualRelease, "");
     await until("manual Board run cleanup", () => getRunningBoardRun(repo) ? undefined : true).finally(h.close);
@@ -4034,6 +4048,7 @@ sandboxTest("restart rebuilds interrupted integration and Land attempts, and rec
     await h.restart();
     const landed = await h.item(1, item => item.state === "landed");
     expect(landed.candidateSha).toBe(restored.candidateSha);
+    await waitForCheckoutRemoval(dirname(checkoutPath(h.root, landed.id)));
     const card = await h.card("task_landed");
     await h.restart();
     expect(await h.item(1)).toEqual(landed);
@@ -4096,6 +4111,51 @@ for (const scenario of ["complete", "edited", "partial", "moved target"] as cons
       expect(await readFile(join(h.root, "tracked.txt"), "utf8")).toBe("local unstaged\n");
       expect(await readFile(join(h.root, "junit.xml"), "utf8")).toBe("local report\n");
     } finally { await h.close(); }
+  }, testTimeout);
+}
+
+for (const earlier of [false, true]) {
+  sandboxTest(`Merge keeps an integration checkout ${earlier ? "locked by Git in the earlier place" : "used by a session"} and retries at startup`, async () => {
+    const h = await harness();
+    const warn = spyOn(console, "warn");
+    try {
+      await h.configureChecks("mkdir -p node_modules && touch node_modules/installed");
+      await h.select();
+      await h.create({ title: "Merge", brief: "file:alpha.txt" }, { title: "Still Ready", brief: "file:beta.txt" });
+      const [first, second] = await Promise.all([h.ready(1), h.ready(2)]);
+      const integration = (id: string) => `integration-${h.store.m8.tasks.get(h.project.id, id)!.integrationId}`;
+      const id = integration(first.id);
+      const current = checkoutPath(h.root, id);
+      const legacy = join(h.root, ".git", "yggdrasill", "worktrees", id);
+      const path = earlier ? legacy : current;
+      const unlisted = earlier ? current : legacy;
+      if (earlier) {
+        await mkdir(dirname(legacy), { recursive: true });
+        await gitLine(h.root, "worktree", "move", current, legacy);
+        await gitLine(h.root, "worktree", "lock", legacy);
+      } else {
+        await h.api("POST", "/sessions", 201, {
+          projectId: h.project.id, profileId: h.workerProfileId, cwd: join(path, "node_modules"),
+        });
+      }
+      await mkdir(unlisted, { recursive: true });
+      await writeFile(join(unlisted, "mine"), "keep");
+      await h.land(first);
+      await h.item(1, item => item.state === "landed");
+      await until("cleanup warning", () => warn.mock.calls.find(([message]) =>
+        String(message).includes(`merged Task ${first.id} integration checkout`)));
+      expect(await Bun.file(join(path, "node_modules", "installed")).exists()).toBeTrue();
+      if (earlier) await gitLine(h.root, "worktree", "unlock", legacy);
+      await h.restart();
+      await waitForCheckoutRemoval(path);
+      expect(await readFile(join(unlisted, "mine"), "utf8")).toBe("keep");
+      expect(await h.item(1)).toMatchObject({ state: "landed", candidateSha: first.candidateSha });
+      expect(await h.ready(2)).toMatchObject({ candidateSha: second.candidateSha });
+      expect(await gitLine(checkoutPath(h.root, integration(second.id)), "rev-parse", "HEAD")).toBe(second.candidateSha);
+    } finally {
+      warn.mockRestore();
+      await h.close();
+    }
   }, testTimeout);
 }
 
@@ -8049,6 +8109,7 @@ sandboxTest("a never-shared Board drives confined, host, control and acceptance 
     expect((await h.ready(1, item => !!item.hostCheck)).hostCheck).toMatchObject({ outcome: "passed", command });
     await h.land(ready);
     await h.item(1, item => item.state === "landed");
+    await waitForCheckoutRemoval(dirname(checkoutPath(h.root, ready.id)));
     expect(await gitLine(h.root, "ls-tree", "HEAD", "--", checkoutBoard)).toBe("");
     const board = await acceptanceBoard(h);
     expect(board.boardSync).toMatchObject({ branchHasBoard: false, state: "pending", refRev: 2 });

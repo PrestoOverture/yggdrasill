@@ -7,7 +7,7 @@
 - [x] 1.3 Binding a merged Task's tests; tests for Success Condition 4
 - [x] 1.4 Coordinator wording; tests for Success Condition 5
 - [x] 1.5 Run the server and protocol checks; all green
-- [ ] 1.6 From the review: the integration checkout of a merged Task goes once nothing needs it, also those left from before; now each stays, with its installed packages
+- [x] 1.6 From the review: the integration checkout of a merged Task goes once nothing needs it, also those left from before; now each stays, with its installed packages
   Two checkouts of a repository with the same ID: neither is removed
 - [ ] 1.7 From Codex's review, each with a test that fails first:
   - A resumed Task runs only in its own checkout, also when its saved path now leads to another one

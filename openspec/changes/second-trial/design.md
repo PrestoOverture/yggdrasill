@@ -46,7 +46,7 @@ Nesting inside the Git directory used to protect checkouts for free. Now:
 - A checkout no longer finds anything by looking upwards into the project: its `node_modules`, an uncommitted tool version file. Workers install in their checkout, as in a fresh clone. **Checks install only when a lockfile is committed in the test folder**; a project without one, whose check used the project's installed packages, now has to commit it or install in its test command. The host check already behaved like this.
 - If the checkout folder is on another volume than the project (an external or case-sensitive disk), checkouts still work, but files that differ only in case collide on a case-insensitive volume. `YGG_WORKTREE_DIR` can point at the project's volume.
 - A moved project needs `git worktree repair`, as before.
-- A deleted project leaves its checkouts behind, including the integration checkouts of merged Tasks, which are kept today too. The server doesn't delete them: a deleted project looks like a disk that isn't plugged in.
+- After Merge the server removes the Task's integration checkout and its installed packages. Git retains the commits and the server keeps the check results. Startup retries cleanup in both places. If the project itself is missing, the server leaves its checkouts alone because the disk may just be unplugged.
 - A live or acceptance run should set `YGG_WORKTREE_DIR` inside its run folder, so that deleting the run deletes its checkouts.
 
 ## Activity of a running Task

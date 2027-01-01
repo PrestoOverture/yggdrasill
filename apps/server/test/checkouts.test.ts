@@ -8,7 +8,7 @@ import { git, gitLine, openRepository } from "../src/board/git.js";
 import { checkoutsRoot, projectFolder } from "../src/orchestration/checkout-place.js";
 import {
   createIntegrationWorktree, createSnapshotWorktree, createTaskWorktree, createWorktree, discardSnapshotWorktree,
-  discardWorktree, findWorktreeProject, listWorktrees, requireManagedWorktree,
+  discardWorktree, findWorktreeProject, listWorktrees, readManagedWorktrees, removeLandedWorktree, requireManagedWorktree,
 } from "../src/orchestration/worktrees.js";
 import { exists, mergeTest, put, until, type MergeHarness, type MergeServer } from "./fixtures/merge-harness.js";
 import { checkoutPath, isolateServerTemp } from "./fixtures/temp-root.js";
@@ -68,6 +68,30 @@ test("every kind of checkout lies outside the project and every .git folder, and
     expect(await exists(folder)).toBeTrue();
     await discardSnapshotWorktree(root, "integration-attempt");
     expect(await exists(folder)).toBeFalse();
+  }));
+
+test("a duplicate checkout ID cannot select either detached snapshot for removal", () =>
+  repository(async (root, head) => {
+    const { id, path } = await createIntegrationWorktree(root, "attempt", head);
+    const other = join(await checkoutsRoot(), "earlier-name", id);
+    await git(root, "worktree", "add", "--detach", other, head);
+    for (const checkout of [path, other]) await put(checkout, { "mine.txt": "keep" });
+    await expect(discardSnapshotWorktree(root, id)).rejects.toMatchObject({ status: 409 });
+    await expect(discardWorktree(root, id)).rejects.toMatchObject({ status: 409 });
+    for (const checkout of [path, other]) expect(await Bun.file(join(checkout, "mine.txt")).text()).toBe("keep");
+  }));
+
+test("a worker with a duplicate ID in the earlier place keeps its checkout and branch", () =>
+  repository(async (root, head) => {
+    const { id, path } = await createTaskWorktree(root, "task", head);
+    const other = join(root, ".git", "yggdrasill", "worktrees", id);
+    await git(root, "worktree", "add", "--detach", other, head);
+    await expect(removeLandedWorktree(root, id, head, async () => {})).rejects.toThrow("more than one checkout");
+    await expect(discardWorktree(root, id)).rejects.toMatchObject({ status: 409 });
+    expect((await readManagedWorktrees(await openRepository(root), new Set([path]))).managed)
+      .toEqual([{ id, path, branch: `ygg/${id}` }]);
+    for (const checkout of [path, other]) expect(await gitLine(checkout, "rev-parse", "HEAD")).toBe(head);
+    expect(await gitLine(root, "rev-parse", `refs/heads/ygg/${id}`)).toBe(head);
   }));
 
 test("the default folder has no hidden part or space, and doesn't depend on the server's data", () =>
