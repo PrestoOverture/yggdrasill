@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { workItemSchema } from "@ygg/protocol";
-import { taskLines } from "../src/m8/task-lines.js";
+import { lineOffer, taskLines } from "../src/m8/task-lines.js";
 import type { TaskRecord } from "../src/store/m8.js";
 
 function ready(number: number, lower?: TaskRecord): TaskRecord {
@@ -54,4 +54,25 @@ test("ordinary queued work goes first, and landing a parent frees its children's
   root.item = workItemSchema.parse({ ...root.item, state: "landed", landedAt: new Date().toISOString() });
   expect(schedule.plan("main", ["8"]).wait).toBeUndefined();
   expect(schedule.plan("main", ["1"])).toEqual({});
+});
+
+test("a line is offered only when every Task in it can merge without a question", () => {
+  const root = ready(1);
+  const upper = ready(2, root);
+  upper.item = { ...upper.item, mergeFirst: 1 };
+  const tasks = [root, upper];
+  const offer = (busy?: TaskRecord) => lineOffer(upper, id => tasks.find(task => task.item.id === id), task => task === busy);
+  expect(offer()).toMatchObject({ enabled: true, candidates: [{ taskNumber: 1 }, { taskNumber: 2, subject: "2" }] });
+  expect(offer(root)).toMatchObject({ enabled: false, taskNumber: 1, code: "busy" });
+  root.item.hostCheckRunning = true;
+  expect(offer()).toMatchObject({ taskNumber: 1, code: "busy" });
+  delete root.item.hostCheckRunning;
+  upper.item.reviewVerdict = { outcome: "concern", summary: "Concern" };
+  expect(offer()).toMatchObject({ taskNumber: 2, code: "not_approved" });
+  upper.item.reviewVerdict = { outcome: "approved", summary: "OK", mergeNote: "Back up first" };
+  expect(offer()).toMatchObject({ candidates: [{}, { mergeNote: "Back up first" }] });
+  upper.item.checks = { outcome: "unavailable", candidateSha: upper.item.candidateSha! };
+  expect(offer()).toMatchObject({ taskNumber: 2, code: "confirmation_required" });
+  root.item.candidateSha = "f".repeat(40);
+  expect(offer()).toMatchObject({ enabled: false, taskNumber: 1, code: "base_changed" });
 });

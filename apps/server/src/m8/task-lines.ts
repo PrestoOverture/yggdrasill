@@ -1,4 +1,6 @@
-import { MAX_UNMERGED_LINE, type DependencyWait, type TaskCandidateRef, type WorkItem, type WorkItemWaitBlocker } from "@ygg/protocol";
+import {
+  MAX_UNMERGED_LINE, type DependencyWait, type MergeLine, type TaskCandidateRef, type WorkItem, type WorkItemWaitBlocker,
+} from "@ygg/protocol";
 import { acceptanceFailed } from "../acceptance/task-evidence.js";
 import type { TaskRecord } from "../store/m8.js";
 
@@ -55,6 +57,64 @@ export function recordedLine(item: WorkItem, get: (id: string) => TaskRecord | u
     current = lower.item;
   }
   return { below };
+}
+
+type LineHoldCode = Extract<MergeLine, { enabled: false }>["code"];
+export type LineHold = { code: LineHoldCode; reason: string };
+
+/**
+ * Why one Task of a line can't merge in the click that covers the line, from the Task and the one it builds on.
+ * `busy` adds what other records and the running server know about it.
+ */
+export function lineHold(record: TaskRecord, lower: TaskRecord | undefined, busy: boolean): LineHold | undefined {
+  const { item } = record;
+  const held = (code: LineHoldCode, reason: string) => ({ code, reason: `Task #${item.number} ${reason}` });
+  const pin = item.buildsOn;
+  if (pin && (!lower || lower.item.candidateSha !== pin.candidateSha || lower.item.targetBranch !== item.targetBranch ||
+      (lower.item.state !== "landed" && item.targetSha && item.targetSha !== pin.candidateSha))) {
+    return held("base_changed", "needs a rebuild on the Task below");
+  }
+  if (item.state === "reviewing") return held("not_approved", "is still under review");
+  if (item.state === "landing") return held("busy", "is being merged");
+  if (item.state === "landed") return held("not_ready", "has already merged");
+  if (item.state !== "ready") return held("not_ready", "is not Ready");
+  if (busy || item.hostCheckRunning || record.pendingAcceptance || record.recoveryBlocked || record.mergeClick?.remembered) {
+    return held("busy", "has a message, a decision or a check that is still open");
+  }
+  // A line's click carries no confirmation to any of its Tasks.
+  if (acceptanceFailed(record) || (record.acceptanceRebuild && !record.acceptanceRebuild.decision)) {
+    return held("confirmation_required", "has an acceptance result that needs your decision. Merge it by itself");
+  }
+  if (item.checks.outcome !== "passed") {
+    return held("confirmation_required", "does not have fully passed checks. Merge it by itself");
+  }
+  if (item.reviewVerdict?.outcome !== "approved") return held("not_approved", "has no approving review");
+  if (!passedCandidate(record)) return held("not_ready", "has no passed acceptance for this candidate");
+}
+
+/** What a Ready Task on unmerged work offers: merging it with all unmerged Tasks below it, or why not. */
+export function lineOffer(record: TaskRecord, get: (id: string) => TaskRecord | undefined,
+  busy: (record: TaskRecord) => boolean): MergeLine | undefined {
+  if (record.item.state !== "ready" || !record.item.mergeFirst) return;
+  const { below, changed } = recordedLine(record.item, get);
+  if (changed) {
+    return { enabled: false, taskNumber: changed.taskNumber, code: "base_changed",
+      reason: `Task #${changed.taskNumber} changed. The Tasks above it need a rebuild` };
+  }
+  const line = [...below.reverse(), record];
+  if (line.length < 2 || line.length > MAX_UNMERGED_LINE) return;
+  for (const member of line) {
+    const pin = member.item.buildsOn;
+    const hold = lineHold(member, pin && get(pin.workItemId), busy(member));
+    if (hold) return { enabled: false, taskNumber: member.item.number, ...hold };
+  }
+  return { enabled: true, candidates: line.map(({ item }) => {
+    const mergeNote = item.reviewVerdict?.mergeNote;
+    return {
+      workItemId: item.id, taskNumber: item.number, candidateSha: item.candidateSha!, title: item.title,
+      subject: item.commit?.subject ?? item.title, ...(mergeNote && { mergeNote }),
+    };
+  }) };
 }
 
 /** Follow Task identities even when a candidate has already been withdrawn or replaced. */
