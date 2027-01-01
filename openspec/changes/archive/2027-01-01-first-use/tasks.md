@@ -32,6 +32,6 @@ Findings and screenshots: `acceptance/report.md`.
 
 ## 4. Claude: review and acceptance
 
-- [ ] 4.1 Review each diff and rerun the checks in the worktree and on `main`
+- [x] 4.1 Review each diff and rerun the checks in the worktree and on `main`
 - [x] 4.2 README in both languages: the new first steps
-- [ ] 4.3 Browser check with `acceptance/scenarios.md`; record it in `acceptance/`
+- [x] 4.3 Browser check with `acceptance/scenarios.md`; record it in `acceptance/`

@@ -108,13 +108,6 @@ In icon rail mode, clicking the Needs you, Working, or Ready icon SHALL open the
 - **WHEN** the sidebar is in icon rail mode and the person clicks the Needs you, Working, or Ready icon
 - **THEN** the app opens the first Task in that group, or opens the sidebar drawer if the group is empty
 
-### Requirement: Sidebar Files section
-The sidebar SHALL include a collapsed Files section showing a read-only placeholder notice in live mode.
-
-#### Scenario: Expanding Files in live mode
-- **WHEN** the person expands the Files section in a live workspace
-- **THEN** the section displays a read-only placeholder notice
-
 ### Requirement: Workspace header navigation
 The top header SHALL show the selected project's name, a Conversation ⇄ Board mode switch, and a toggle button in Conversation view to open or close the Task panel when the project has Tasks.
 
@@ -166,11 +159,19 @@ When the server reports that the conversation backend is unavailable, the main p
 - **THEN** the main pane explains that the backend is unavailable and offers buttons to open Demo preview or Settings → History
 
 ### Requirement: Interface language selection
-The web interface SHALL render in English by default and in Chinese when opened with `?lang=zh` or a `?lang=zh-*` query parameter, while keeping Board content in the Board's own language.
+The web interface SHALL use the language chosen in Settings in this browser, or else the browser's own language: Chinese for any Chinese variant, English otherwise. A `?lang=` query parameter SHALL win over both for that page. Board content keeps the Board's own language.
+
+#### Scenario: Chinese browser
+- **WHEN** a person whose browser prefers Chinese opens the app for the first time
+- **THEN** the interface is in Chinese while Board content keeps its own language
 
 #### Scenario: Opening the app in Chinese
 - **WHEN** the person opens the app with `?lang=zh`
 - **THEN** shell labels, status badges, and banners render in Chinese while Board content retains the Board's own language
+
+#### Scenario: Chosen language
+- **WHEN** the person chooses English in Settings in a Chinese browser and reloads
+- **THEN** the interface is in English
 
 ### Requirement: Localized timestamps
 Visible timestamps and date tooltips SHALL format in the active interface language and local time without showing raw ISO timestamps.
@@ -217,3 +218,14 @@ With the Chinese interface, a server message that the web app knows SHALL be sho
 #### Scenario: Missing base commit
 - **WHEN** a sample check is refused because the feature has no base commit and the interface is Chinese
 - **THEN** the reason is shown in Chinese
+
+### Requirement: Offer to create the repository
+When the server refuses a folder because it has no Git repository or no commit, the app SHALL say so and offer to create what is missing, after the folder window and in the path dialog alike. It says that files in the folder aren't changed or committed. Declining adds nothing.
+
+#### Scenario: Empty folder
+- **WHEN** the person adds an empty folder and accepts the offer
+- **THEN** the project is added and its conversation opens, without a terminal
+
+#### Scenario: Declined
+- **WHEN** the person declines the offer
+- **THEN** no project is added and the folder is unchanged

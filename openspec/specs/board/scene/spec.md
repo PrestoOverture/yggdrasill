@@ -201,3 +201,10 @@ The scene SHALL distinguish facts, unverified hypotheses and human verdicts with
 #### Scenario: Passing hypothesis
 - **WHEN** a hypothesis passes its public test without acceptance evidence
 - **THEN** it retains its hypothesis label and the result is a pass without verification
+
+### Requirement: Repository without commits
+The Board of a repository without commits SHALL load as a project that has no Board yet, not as an error.
+
+#### Scenario: New repository
+- **WHEN** the person opens the Board of a project whose branch has no commit
+- **THEN** the server answers that there is no Board yet
