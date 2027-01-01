@@ -2860,7 +2860,7 @@ sandboxTest("a bun.lock conflict regenerates from both manifests before frozen s
     expect(h.store.replayEvents(0, ready.sessionId!).filter(({ event }) => event.kind === "user_message")).toHaveLength(1);
     const sha = ready.candidateSha;
     expect(await gitLine(h.root, "show", "-s", "--format=%P", sha)).toBe(target);
-    expect(await gitLine(h.root, "show", "-s", "--format=%B", sha)).toContain("Regenerated lockfile");
+    expect(await gitLine(h.root, "show", "-s", "--format=%B", sha)).toBe("Update bun.lock and 2 other files\n");
     expect(await gitLine(h.root, "show", `${sha}:bun.lock`)).toBe("rebuilt");
     expect(await gitLine(h.root, "show", `${sha}:package.json`)).toBe(mergedManifest);
     expect(await gitLine(h.root, "diff", "--name-only", target, sha)).toBe("bun.lock\npackage.json\nworker.txt");
@@ -4211,7 +4211,7 @@ sandboxTest("auto-allows confined edits, shares click approvals and typed worker
     expect((await h.detail(changed)).diff).toContain("+worker edit");
     expect(await readFile(join(h.root, "tracked.txt"), "utf8")).toBe("main checkout\n");
     expect(h.workerMessages(edit.sessionId!)).toContain("Outside option allow-current; outside write denied; Board write denied");
-    expect(h.workerMessages(ask.sessionId!)).toContain("Worker tools: ask_question, get_board");
+    expect(h.workerMessages(ask.sessionId!)).toContain("Worker tools: ask_question, get_board, set_commit_message");
     h.advance(2100);
     const wake = (await h.reply("WAKE"))!;
     if (wake.kind !== "message") throw new Error("Expected the coordinator wake response");
@@ -5892,7 +5892,7 @@ sandboxTest("acceptance MCP checks wake the coordinator and only attach a frozen
     const card = await h.card("question", card => card.kind === "question" && card.workItemId === item.id);
     const worker = await h.item(1, item => item.state === "waiting" && !!item.sessionId);
     await until("worker tool list", () =>
-      h.workerMessages(worker.sessionId!).includes("Worker tools: ask_question, get_board") || undefined);
+      h.workerMessages(worker.sessionId!).includes("Worker tools: ask_question, get_board, set_commit_message") || undefined);
     expect(h.store.m8.tasks.get(h.project.id, item.id)?.acceptance).toEqual({ packageId, version: 1, baseSha: h.head });
     expect(worker.baseSha).toBe(h.head);
     expect(JSON.stringify(await h.detail(worker))).not.toContain(packageId);
