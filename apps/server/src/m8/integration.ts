@@ -9,8 +9,8 @@ import { boardDir, boardPath, committedBoard, within } from "../board/files.js";
 import { boardFile, boardPosition, boardRef, optionalTip } from "../board/ref.js";
 import { BoardError, git, gitFields, gitLine, openRepository, repositoryEnv } from "../board/git.js";
 import { validateReport, type JUnitCase } from "../board/junit.js";
-import { createReportFolder, readReports } from "../board/reports.js";
-import { readChangedReport, reportStamp, runCommand } from "../board/run.js";
+import { createReportFolder, readReports, reportStamp } from "../board/reports.js";
+import { runCommand } from "../board/run.js";
 import { ApiError } from "../http/errors.js";
 import { createIntegrationWorktree, discardSnapshotWorktree } from "../orchestration/worktrees.js";
 import { commitIdentity, reserveCandidate } from "./candidate-record.js";
@@ -380,7 +380,8 @@ export async function checkHostCandidate(project: Project, candidate: WorkItemCa
   signal: AbortSignal, date: () => string, onReport?: (cases: JUnitCase[]) => void): Promise<WorkItemHostCheck> {
   const { candidateSha, targetSha, checks } = candidate;
   const rebuild = "Use Rebase & retest to build a new candidate after updating the Board test settings.";
-  if (checks.outcome === "unavailable") {
+  const { command, cwd, timeoutSec } = checks;
+  if (!command || !cwd || !timeoutSec) {
     return { outcome: "unavailable", candidateSha, boundary: "host", detail: hostCheckDetail(
       "This candidate has no Board test command, so the host check did not run.", rebuild,
     ) };
@@ -436,7 +437,6 @@ export async function checkHostCandidate(project: Project, candidate: WorkItemCa
     }
     return { ...result, boundary: "host", detail };
   } catch {
-    const { command, cwd, timeoutSec } = checks;
     return {
       boundary: "host", candidateSha, command, cwd, timeoutSec, outcome: "error",
       exitCode: null, finishedAt: date(), failureKind: "runner", detail: preparationDetail,
@@ -562,16 +562,17 @@ async function runCandidateCheck(path: string, candidateSha: string, check: Retu
     const reportDir = await createReportFolder(join(runtime.env.TMPDIR, "reports"));
     signal.throwIfAborted();
     const result = await runCommand(command, directory, report, timeoutSec * 1000, {
-      env, launcher: runtime.launcher, signal, output, reportDir,
+      env, launcher: runtime.launcher, signal, output, reportDir: reportDir.path,
     });
     const testCwd = relative(path, directory);
-    const { report: junit, problem } = await validateReport(() => readReports(path, testCwd, reportDir,
-      async () => readChangedReport(await boardPath(reportRoot, reportName), before)), path, testCwd, check.bindings, check.language);
+    const { report: junit, problem } = await validateReport(() => readReports(path, testCwd, reportDir, before,
+      () => boardPath(reportRoot, reportName)), path, testCwd, check.bindings, check.language);
     if (junit) onReport?.(junit.cases);
     const counts = junit?.counts;
     const finished = { ...fields, finishedAt: date(), setup: setupEvidence, ...(problem && { reportProblem: problem }), ...(counts && { counts }) };
     const failed = counts?.failed ?? 0;
     if (result.exitCode === 0 && failed === 0) {
+      if (problem?.omissions) return { ...finished, outcome: "unavailable", exitCode: 0, detail: problem.text };
       if (counts?.skipped) return { ...finished, outcome: "partial", exitCode: 0, counts };
       return { ...finished, outcome: "passed", exitCode: 0 };
     }
@@ -582,7 +583,10 @@ async function runCandidateCheck(path: string, candidateSha: string, check: Retu
       result.exitCode === 0 ? `Check reported ${failed} failing test case(s) despite exiting with code 0` :
       `Check exited with code ${result.exitCode}`;
     const reportDetail = failureKind === "runner" ? " No failing test cases in a fresh JUnit report." : "";
-    const detail = diagnostic(`Test phase failed. ${reason}.${reportDetail}`);
+    const names = redact && problem?.omissions && junit?.cases.flatMap(test => test.status === "failed" && test.name ? [test.name] : [])
+      .slice(0, 5).map(name => JSON.stringify(redact(name).slice(0, 160)));
+    const failing = names?.length ? ` Failing cases include ${names.join(", ")}.` : "";
+    const detail = diagnostic(`Test phase failed. ${reason}.${reportDetail}${failing}`);
     return { ...finished, outcome, exitCode: result.exitCode, failureKind, detail };
   } catch (error) {
     const reason = phase === "setup" ? "Could not complete dependency setup" : "Could not run the pinned Board check";

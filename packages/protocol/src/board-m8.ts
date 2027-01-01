@@ -383,7 +383,7 @@ function readyEntry(item: ReadyItem, featureIds: string[], context: BoardM8TaskC
     confirmPartialChecks: checks.outcome === "partial" && !hostCheckPassed,
   };
   const flags = boardMergeConfirmationSchema.options.filter(flag => required[flag]);
-  const counts = checks.outcome === "unavailable" ? undefined : checks.counts;
+  const counts = checks.counts;
   const run = item.acceptance?.patch;
   const disabledReason = item.mergeFirst ? text.mergeFirst(item.mergeFirst) :
     item.hostCheckRunning ? text.hostCheckRunning : context?.mergeBlocked ? text.mergeBlocked : null;
@@ -404,10 +404,10 @@ function readyEntry(item: ReadyItem, featureIds: string[], context: BoardM8TaskC
     } }),
     checks: {
       code: checks.outcome,
-      ...(checks.outcome !== "unavailable" && checks.reportProblem && { reportProblem: checks.reportProblem }),
+      ...(checks.reportProblem && { reportProblem: checks.reportProblem }),
       text: checks.outcome === "partial"
         ? text.checks.partial(skipped) + (hostCheckPassed ? ` · ${text.checks.hostPassed}` : "")
-        : text.checks[checks.outcome],
+        : checks.outcome === "unavailable" && checks.reportProblem ? checks.reportProblem.text : text.checks[checks.outcome],
       ...(counts && { counts: workItemCheckCountsSchema.parse(counts) }),
       ...(hostCheckPassed && { hostCheckPassed: true as const }),
     },
@@ -557,7 +557,7 @@ export function compileBoardSceneM8(
         problems.push({ kind: "acceptance", task, featureIds });
       }
       for (const check of [item.checks, item.hostCheck]) {
-        if (!check || check.outcome === "unavailable") continue;
+        if (!check?.finishedAt) continue;
         const broken = check.outcome === "timed_out" || check.outcome === "error" ||
           (check.outcome === "failed" && check.failureKind !== "tests");
         const issue: CheckHealth | undefined = broken ? {

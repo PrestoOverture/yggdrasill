@@ -198,11 +198,15 @@ Once a Task has merged, the server SHALL remove its idle, Git-listed integration
 - **THEN** startup removes the checkout and the Board results, Task diff and ability to revert the commit remain available
 
 ### Requirement: Activity of a running Task
-While a worker's turn runs, its Task SHALL say whether the worker is thinking or which kind of tool it uses. The activity ends with the turn. It SHALL NOT contain commands, paths or any other content.
+While a worker's turn runs, its Task SHALL say whether the worker is thinking or which kind of tool it uses, which kind of step it finished last and when, and how many files its checkout has changed. The activity ends with the turn. It SHALL NOT contain commands, paths or any other content.
 
 #### Scenario: Long first turn
 - **WHEN** a worker runs commands for several minutes
 - **THEN** the Task reports the kind of its current tool, and nothing after the turn ended
+
+#### Scenario: Silent minute
+- **WHEN** a worker edited four files and then nothing arrives from it for a minute
+- **THEN** the Task reports thinking, an edit as the last step with its time, and four changed files
 
 ### Requirement: Building on unmerged work
 A Task SHALL build on an unmerged prerequisite only when that one is Ready with fully passed confined checks, an approved review and, if attached, passed acceptance, and has no waiting message, running host check or open decision. The worker then starts on exactly that candidate.
@@ -248,8 +252,37 @@ Once the changed Task can be built on again, the server SHALL rebuild each Task 
 - **THEN** the new candidate of #3 doesn't contain the file
 
 ### Requirement: End of a prerequisite that was built on
-When a Task that others build on is discarded, cancelled or fails, those others SHALL keep their work and wait, and the coordinator is woken once for the whole line. The coordinator can move a Task's own work to the branch, with fresh checks and review, or discard it.
+When a Task that others build on is discarded, cancelled or fails, those others SHALL keep their work, and the coordinator is woken once for the whole line. A worker that runs there finishes its turn first; the update says which Tasks still run and which wait. The coordinator can move a Task's own work to the branch, with fresh checks and review, or discard it.
 
 #### Scenario: Lowest Task discarded
 - **WHEN** the person discards #2 and three Tasks build on it
 - **THEN** the coordinator gets one wake naming the three, and nothing of them is lost or merged
+
+#### Scenario: Next one is running
+- **WHEN** #4 is discarded while #5 works on top of it and #6 waits
+- **THEN** the update says that #5 still works and #6 waits
+
+### Requirement: Diff of a running Task
+While a Task has no candidate, its diff SHALL show what its checkout holds at that moment against its base, including uncommitted and new files, and say that it isn't finished. Reading it doesn't change the checkout.
+
+#### Scenario: Worker still writing
+- **WHEN** the worker has written three new files and committed nothing
+- **THEN** the Task's diff lists the three files and is marked as unfinished
+
+### Requirement: Interrupted Task in the coordinator's hands
+An interrupted or failed Task SHALL say that the coordinator handles it while the wake about it waits for the coordinator or the coordinator works on it. Otherwise it needs the person.
+
+#### Scenario: Coordinator repairs the test command
+- **WHEN** a Task's checks can't run and the coordinator is woken to look at it
+- **THEN** the Task doesn't count as needing the person
+
+#### Scenario: Coordinator does nothing
+- **WHEN** the coordinator's turn ends and the Task is still interrupted
+- **THEN** it needs the person
+
+### Requirement: Time a Task has been worked on
+A Task SHALL say when its first worker turn started. Time it waited for a slot or another Task before isn't part of it.
+
+#### Scenario: Second in a line
+- **WHEN** #3 was created with #2, waited seven minutes for it and has been working for one minute
+- **THEN** it is shown as working for one minute

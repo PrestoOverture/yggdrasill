@@ -20,3 +20,24 @@ A Merge that the coordinator has already confirmed SHALL NOT be confirmed in a l
 #### Scenario: Reply that covered the Merge
 - **WHEN** the coordinator's reply to a message mentions that #3 is merged, and its turn for that Merge follows
 - **THEN** the second turn updates the Board and sends no second confirmation
+
+### Requirement: Stop covers what waits
+After Stop the coordinator SHALL NOT start because of messages, reviews or updates that were already waiting. They go along with its next start, which a new message, the person's start or something that happens after the Stop causes. Waiting messages say that they go along with the next one.
+
+#### Scenario: Two messages and Stop
+- **WHEN** the person sends two messages two seconds apart and presses Stop while the first is being handled
+- **THEN** the first is marked as stopped, the second as waiting for the next message, and nothing starts
+
+### Requirement: Stopped messages stay unanswered
+The next briefing SHALL tell the coordinator which messages the person stopped and not to answer or carry them out unless a later message asks for it. It also names the reviews that go on right after the turn, so that the coordinator doesn't promise to wait with them.
+
+#### Scenario: Next message after Stop
+- **WHEN** the person stopped "how many tests are there?" and later asks something else
+- **THEN** the reply answers only the later message
+
+### Requirement: No empty messages
+A reply without visible text SHALL NOT appear in the conversation.
+
+#### Scenario: Quiet update
+- **WHEN** a turn after a Merge only updates the Board
+- **THEN** the conversation shows no message of it

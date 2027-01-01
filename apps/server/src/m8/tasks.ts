@@ -82,7 +82,7 @@ export function isTurnActivity(event: AgentEvent) {
 
 export function checkSummary(check: WorkItemCheck | undefined, candidateSha: string) {
   if (check?.candidateSha !== candidateSha) return null;
-  if (check.outcome === "unavailable") return { outcome: check.outcome };
+  if (check.outcome === "unavailable" && !check.reportProblem) return { outcome: check.outcome };
   return {
     outcome: check.outcome, reportProblem: check.reportProblem, counts: check.counts, finishedAt: check.finishedAt,
     failureKind: "failureKind" in check ? check.failureKind : undefined,
@@ -358,10 +358,9 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   /** Those above an ended Task keep their work. One update covers the whole line. A turn that runs there finishes first. */
   function strandAbove(tx: ProjectStateWrite, item: WorkItem) {
     const above = builtAbove(records(item.projectId), item);
-    // A line that already waits for the coordinator has been reported.
-    const news = above.some(record => !(record.item.state === "waiting" && record.item.wait.dependency?.code === "blocked"));
+    // A paused repair can already have blocked the whole line. Ending it now makes a move possible.
+    if (!above.length) return;
     for (const record of above) pauseOnBase(tx, record, baseWait(record.item, cardFields(item)));
-    if (!news) return;
     const numbers = (list: TaskRecord[]) => list.map(record => `#${record.item.number}`).join(", ");
     const direct = above.filter(record => record.item.buildsOn?.workItemId === item.id);
     const running = above.filter(record => record.activeDelivery);
@@ -728,8 +727,9 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         const latest = current();
         const hasQueued = queuedMessages(id, taskId).length > 0;
         const { reworkFrom } = latest;
-        // A committed conflict repair brought the target into the checkout.
-        const replaying = evidence.baseSha === latest.item.baseSha ? latest.replaying : undefined;
+        // A repair can finish a move to the pinned candidate. With no pin the destination is
+        // the branch, even if the repair just committed a former prerequisite as the new base.
+        const replaying = evidence.baseSha === latest.item.buildsOn?.candidateSha ? undefined : latest.replaying;
         if (!hasQueued && !replaying && reworkFrom?.tipSha === evidence.tipSha && !changedBelow(latest.item)) {
           scheduleReady(tx, update({
             ...latest, workerFinished: true, pendingFinish: undefined, conflictRepair: undefined,
@@ -1626,8 +1626,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const { item } = record;
     const others = records(project.id).filter(({ item: other }) =>
       other.state === "ready" && other.id !== item.id && other.targetBranch === item.targetBranch);
-    const behind = await Promise.all(others.map(async ({ item: other }) =>
-      behindBy(project, other.targetSha!, head)));
+    // The branch has advanced. A missing distance for another Task cannot undo this landing.
+    const behind = await Promise.allSettled(others.map(({ item: other }) => behindBy(project, other.targetSha!, head)));
     if (stopped) return;
     if (record.acceptance) await closeWorker(item);
     if (stopped) return;
@@ -1672,7 +1672,12 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       for (const [index, { item: other }] of others.entries()) {
         const latest = check(project.id, other.id);
         if (latest.item.state !== "ready" || latest.item.candidateSha !== other.candidateSha) continue;
-        const commitsBehind = behind[index];
+        const distance = behind[index];
+        if (distance.status === "rejected") {
+          console.warn(`Could not count commits behind for Task ${other.id}`);
+          continue;
+        }
+        const commitsBehind = distance.value;
         tx.task(update(latest, { baseBehindBy: commitsBehind }));
         if (commitsBehind) postBehind(tx, latest.item, head, commitsBehind);
       }
@@ -1740,7 +1745,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     });
     if (!board && !version) return;
     const cases = integrationId && db.checkResults.get(id, candidateSha, integrationId);
-    const run: BoardRun | undefined = integrationId && checks.outcome !== "unavailable" && (cases || checks.reportProblem) ? {
+    const run: BoardRun | undefined = integrationId && checks.exitCode !== undefined && (cases || checks.reportProblem) ? {
       id: `land-${integrationId}`, commit: candidateSha, source: "land", dirty: false,
       startedAt: record.acceptance ? item.updatedAt : new Date().toISOString(),
       exitCode: checks.exitCode, reportProblem: checks.reportProblem, ...recordedResults(cases || []),
@@ -1947,9 +1952,13 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const topId = entries.at(-1)!.workItemId;
     projectState.write(project.id, tx => {
       const saved = tx.project.lineMerges?.find(line => line.entries.at(-1)!.workItemId === topId);
-      // One batch takes them all, in the order they merged.
-      for (const { workItemId, upkeep } of saved?.entries ?? []) {
-        if (upkeep) coordinator.upkeepWake(check(project.id, workItemId), upkeep);
+      // The landing is the fact. Empty commits and failures preparing optional Board data
+      // still belong to this update, including when a restart completes an older line.
+      for (const { workItemId, taskNumber, candidateSha } of result.merged) {
+        const upkeep = saved?.entries.find(entry => entry.workItemId === workItemId)?.upkeep;
+        coordinator.upkeepWake(check(project.id, workItemId), upkeep ?? {
+          merges: [{ taskNumber, candidateSha }], changedPaths: [], publicTests: [], recipes: [],
+        });
       }
       tx.project.lineMerges = tx.project.lineMerges?.filter(line => line !== saved);
       tx.task(update(check(project.id, topId), { mergeLineResult: result }));

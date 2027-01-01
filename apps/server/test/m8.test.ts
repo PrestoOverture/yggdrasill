@@ -2472,6 +2472,89 @@ const delivered = (h: ReviewHarness) => until("delivered updates", () => {
   return h.store.m8.turns.list(h.project.id).every(turn => turn.state === "complete" || turn.state === "interrupted") || undefined;
 });
 
+// Each Git call from the ref transaction through the landing record. The Board evidence and
+// the coordinator's upkeep both read the changed paths and the current Board ref.
+for (const [command, nth = 1] of [
+  ["update-ref"], ["rev-list --count"], ["rev-parse --show-toplevel"], ["rev-parse --path-format=absolute --git-common-dir"],
+  ["ls-tree"], ["cat-file blob"], ["diff --name-only -z --no-renames"], ["symbolic-ref --quiet HEAD"],
+  ["rev-parse --verify --quiet refs/yggdrasill/board/main"], ["diff --name-only -z --no-renames", 2],
+  ["symbolic-ref --quiet HEAD", 2], ["rev-parse --verify --quiet refs/yggdrasill/board/main", 2],
+  ["ls-files -z --deduplicate --"], ["ls-files -z --deduplicate --", 2],
+] as const) sandboxTest(`a Git error after the second advance cannot split a line update: ${command} (${nth})`, async () => {
+  const h = await harness();
+  let restore = () => {};
+  try {
+    const head = await h.configureChecks("true");
+    await h.select();
+    const line = await readyLine(h, 4);
+    await delivered(h);
+    restore = await traceGit(h.dir, `
+      case " $* " in *" update-ref --stdin -m ygg land: ${line[1].id} "*)
+        ${shellQuote(Bun.which("git")!)} "$@"
+        ${command === "update-ref" ? 'mkdir "$fixture/failed"; exit 2' : 'touch "$fixture/advanced"'}
+        exit 0 ;;
+      esac
+      if test -f "$fixture/advanced"; then
+        case " $* " in *" ${command} "*)
+          ${nth === 2 ? 'if mkdir "$fixture/first" 2>/dev/null; then exec ' + shellQuote(Bun.which("git")!) + ' "$@"; fi' : ""}
+          if mkdir "$fixture/failed" 2>/dev/null; then exit 2; fi ;;
+        esac
+      fi
+    `);
+    const result = await landLine(h, line);
+    await access(join(h.dir, "failed"));
+    const commits = await branchSince(h, head);
+    expect(commits.length).toBeGreaterThanOrEqual(2);
+    expect(result.merged).toEqual(lineRefs(line.slice(0, commits.length)));
+    expect(result.merged.map(task => task.candidateSha)).toEqual(commits);
+    if (commits.length < 4) expect(result.stopped?.reason).toBeTruthy();
+    const states = (await h.list()).workItems.map(item => item.state);
+    expect(states).not.toContain("landing");
+    expect(states.slice(0, commits.length)).toEqual(commits.map(() => "landed"));
+    await delivered(h);
+    expect(mergeUpdates(h)).toEqual([result.merged.map(task => task.taskNumber)]);
+    if (command === "rev-list --count") {
+      await h.restart();
+      await delivered(h);
+      expect(mergeUpdates(h)).toEqual([result.merged.map(task => task.taskNumber)]);
+    }
+  } finally { restore(); await h.close(); }
+}, 60_000);
+
+sandboxTest("the coordinator hears of a line even with a dangling apps link and can start again", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks("true");
+    const first = (await h.select()).conversation.coordinator!.sessionId!;
+    const line = await readyLine(h, 2);
+    await symlink("not-here", join(h.root, "apps"));
+    expect((await landLine(h, line)).merged).toEqual(lineRefs(line));
+    await delivered(h);
+    expect(mergeUpdates(h)).toEqual([[1, 2]]);
+    await h.restart();
+    const second = (await h.select()).conversation.coordinator!.sessionId!;
+    expect(second).not.toBe(first);
+    expect(coordinatorPrompts(h, second)[0].coordinatorTurnKind).toBe("briefing");
+  } finally { await h.close(); }
+}, 60_000);
+
+sandboxTest("the line update includes a Task with no changes", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks("true");
+    await h.select();
+    await h.create({ title: "One", brief: "file:one.txt" });
+    const lower = await h.ready(1);
+    await h.create({ title: "No change", brief: "file:one.txt", dependsOn: [lower.id] });
+    const upper = await h.ready(2);
+    const line = [lower, upper];
+    expect(await gitLine(h.root, "diff", "--name-only", lower.candidateSha, upper.candidateSha)).toBe("");
+    expect((await landLine(h, line)).merged).toEqual(lineRefs(line));
+    await delivered(h);
+    expect(mergeUpdates(h)).toEqual([[1, 2]]);
+  } finally { await h.close(); }
+}, 60_000);
+
 sandboxTest("the coordinator hears of a line of five in one update, however long a Task of it takes to merge", async () => {
   const h = await harness();
   let hold: Awaited<ReturnType<typeof holdMerge>> | undefined;
@@ -3144,6 +3227,37 @@ sandboxTest("a conflict with the changed Task below takes one repair turn, and l
   } finally { await h.close(); }
 }, 60_000);
 
+for (const restart of [false, true]) sandboxTest(`a move during conflict repair leaves discarded work behind (restart: ${restart})`, async () => {
+  const h = await harness({ workerEnv: { FAKE_HOLD_REPAIR: "1" } });
+  try {
+    const head = await h.configureChecks("true");
+    await h.select();
+    await h.create({ title: "Lower", brief: "file:discarded.txt" });
+    const lower = await h.ready(1);
+    await h.create({ title: "Upper", brief: "edit:tracked.txt:upper", dependsOn: [lower.id] });
+    const upper = await h.ready(2);
+    await h.api("POST", `${h.taskPath(lower)}/message`, 202, { text: "edit:tracked.txt:lower" });
+    await until("an open repair", () => h.store.replayEvents(0, upper.sessionId!).some(({ event }) =>
+      // Redaction can hold back the last letters of a streamed message while they could begin a secret.
+      event.kind === "agent_message" && event.text.includes("Holding the resolved")) || undefined);
+    await h.api("POST", `${h.taskPath(lower)}/discard`, 200);
+    const move = await h.callResults({ name: "move_task_to_branch", args: { workItemId: upper.id } });
+    expect(move.outputs[0].isError).toBeFalsy();
+    if (restart) {
+      await h.restart();
+      await h.select();
+      await h.item(2, item => item.state === "interrupted");
+      await h.api("POST", `${h.taskPath(upper)}/message`, 202, { text: "edit:two.txt:upper" });
+    } else await writeFile(h.root + ".release", "");
+    const moved = await h.ready(2, item => item.candidateSha !== upper.candidateSha);
+    await h.land(moved);
+    await h.item(2, item => item.state === "landed");
+    expect(await gitLine(h.root, "diff", "--name-only", head, "HEAD")).toBe("two.txt");
+    expect(await gitLine(h.root, "show", "HEAD:two.txt")).toBe("upper");
+    expect(moved).toMatchObject({ baseSha: head, targetSha: head, checks: { outcome: "passed" }, reviewVerdict: { outcome: "approved" } });
+  } finally { await h.close(); }
+}, 60_000);
+
 sandboxTest("a discarded lowest Task leaves the work above waiting, wakes once, and moves to the branch on request", async () => {
   const h = await harness();
   try {
@@ -3281,6 +3395,26 @@ for (const merged of [false, true]) sandboxTest(`a worker turn cut short is fini
     const finished = await h.ready(2);
     await expectOnTopOf(h, finished, changed.candidateSha);
     expect(await gitLine(h.root, "diff", "--name-only", changed.candidateSha, finished.candidateSha)).toBe("three.txt");
+  } finally { await h.close(); }
+}, 60_000);
+
+sandboxTest("discarding a paused prerequisite wakes the coordinator once for the already blocked line", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks(`if test -f broken.txt; then echo '${failXml}' > "$YGG_JUNIT_PATH"; fi`);
+    const coordinator = (await h.select()).conversation.coordinator!.sessionId!;
+    const [lower] = await readyLine(h, 3);
+    await h.api("POST", `${h.taskPath(lower)}/message`, 202, { text: "edit:broken.txt:fail" });
+    await h.item(1, item => item.state === "interrupted");
+    for (const number of [2, 3]) await h.item(number, item => item.state === "waiting" && item.wait.blocker?.state === "failed");
+    await delivered(h);
+    await h.api("POST", `${h.taskPath(lower)}/discard`, 200);
+    await h.api("POST", `${h.taskPath(lower)}/discard`, 200);
+    await delivered(h);
+    const updates = coordinatorPrompts(h, coordinator).filter(prompt => prompt.text.includes("Task #1 below was discarded"));
+    expect(updates).toHaveLength(1);
+    expect(updates[0].text).toContain("Tasks built on it (#2, #3)");
+    expect(updates[0].text).toContain("move_task_to_branch");
   } finally { await h.close(); }
 }, 60_000);
 
@@ -3743,6 +3877,64 @@ sandboxTest("coordinator message_task continues an interrupted integration retry
       { delivery: "delivered", text: expect.stringContaining("Integration of your committed work failed") },
       { delivery: "delivered", source: "coordinator", text },
     ]);
+  } finally { await h.close(); }
+}, testTimeout);
+
+const passXml = '<testsuite><testcase name="green"/></testsuite>';
+const failXml = '<testsuite><testcase name="red case"><failure/></testcase></testsuite>';
+for (const [reason, command, passed] of [
+  ["100", `i=0; while [ "$i" -lt 100 ]; do echo '${passXml}' > "$YGG_JUNIT_DIR/$i.xml"; i=$((i+1)); done
+    echo '${failXml}' > "$YGG_JUNIT_DIR/z.xml"`, 100],
+  ["depth", `deep="$YGG_JUNIT_DIR/a/b/c/d/e/f/g"; mkdir -p "$deep"; echo '${failXml}' > "$deep/report.xml"`, 0],
+  ["replaced by a link", `mkdir old; echo '${passXml}' > old/old.xml; rmdir "$YGG_JUNIT_DIR"; ln -s "$PWD/old" "$YGG_JUNIT_DIR"`, 0],
+  ["replaced by a folder", `mkdir old; echo '${passXml}' > old/old.xml; rmdir "$YGG_JUNIT_DIR"; mv old "$YGG_JUNIT_DIR"`, 0],
+  ["unreadable", 'mkdir "$YGG_JUNIT_PATH"', 0],
+] as const) sandboxTest(`incomplete reports require confirmation: ${reason}`, async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks(command);
+    const coordinator = (await h.select()).conversation.coordinator!.sessionId!;
+    await h.create({ title: "Incomplete", brief: "file:one.txt" });
+    const ready = await h.ready(1);
+    const expected = { outcome: "unavailable", exitCode: 0, reportProblem: { kind: "invalid",
+      text: expect.stringContaining(reason.split(" ")[0]) } };
+    expect(ready.checks).toMatchObject(expected);
+    expect(("counts" in ready.checks && ready.checks.counts?.passed) || 0).toBe(passed);
+    expect((await h.boardScene()).scene.m8?.ready[0].checks).toMatchObject({ code: "unavailable", reportProblem: expected.reportProblem });
+    expect(coordinatorPrompts(h, coordinator).some(({ text }) => text.includes('"reportProblem"'))).toBeTrue();
+    const request = { candidateSha: ready.candidateSha };
+    expect(await h.api("POST", `${h.taskPath(ready)}/land`, 409, request)).toMatchObject({ code: "checks_unavailable_confirmation_required" });
+    if (passed) {
+      await h.api("POST", `${h.taskPath(ready)}/host-check`, 202, request);
+      expect((await h.ready(1, item => !!item.hostCheck)).hostCheck).toMatchObject(expected);
+    }
+    await h.land(ready, true);
+    await h.item(1, item => item.state === "landed");
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("an unreadable single report cannot hide a failing case in another report", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks(`mkdir "$YGG_JUNIT_PATH"; echo '${failXml}' > "$YGG_JUNIT_DIR/failure.xml"`);
+    await h.select();
+    await h.create({ title: "Broken worker", brief: "quick" });
+    const task = await h.item(1, item => item.state === "ready" || item.state === "interrupted");
+    expect(task.checks).toMatchObject({ outcome: "failed", failureKind: "tests", exitCode: 0, counts: { failed: 1 },
+      detail: expect.stringContaining("red case"), reportProblem: { kind: "invalid" } });
+    const attempt = h.store.m8.tasks.get(h.project.id, task.id)!.integrationId!;
+    expect(h.store.m8.checkResults.get(task.id, task.candidateSha!, attempt)).toMatchObject([{ status: "failed", name: "red case" }]);
+  } finally { await h.close(); }
+}, testTimeout);
+
+sandboxTest("hard links within the reports folder and to the single report count once per file", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks(`echo '${passXml}' > "$YGG_JUNIT_PATH"; ln "$YGG_JUNIT_PATH" "$YGG_JUNIT_DIR/first.xml"
+      cp "$YGG_JUNIT_PATH" "$YGG_JUNIT_DIR/other.xml"; ln "$YGG_JUNIT_DIR/other.xml" "$YGG_JUNIT_DIR/last.xml"`);
+    await h.select();
+    await h.create({ title: "Hard links", brief: "quick" });
+    expect((await h.ready(1)).checks).toMatchObject({ outcome: "passed", counts: { passed: 2 } });
   } finally { await h.close(); }
 }, testTimeout);
 

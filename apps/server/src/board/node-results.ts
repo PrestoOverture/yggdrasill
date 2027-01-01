@@ -1,7 +1,7 @@
 import { lstat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { declaredNodeNames } from "./body-hash.js";
-import { readTestSource, reportFile } from "./files.js";
+import { readTestSource, reportFile, within } from "./files.js";
 import { git, gitFields } from "./git.js";
 import type { JUnitCase } from "./junit.js";
 
@@ -88,7 +88,7 @@ function shareOutcome(results: readonly JUnitCase[], files: readonly string[]) {
  * the innermost level of the full name that any file declares decides. Sets the file of the results that only one file
  * can own or whose files all share one outcome, and the candidate files of the others.
  */
-export async function locateNodeCases(root: string, testCwd: string | undefined, cases: readonly UnlocatedCase[]) {
+export async function locateNodeCases(root: string, testCwd: string | undefined, cases: readonly UnlocatedCase[], packageReport = false) {
   if (!cases.length) return;
   const cwd = resolve(root, testCwd ?? ".");
   const declared = await declaringFiles(root, cwd, cases).catch(() => new Map<string, string[]>());
@@ -109,7 +109,7 @@ export async function locateNodeCases(root: string, testCwd: string | undefined,
     } else {
       // Node reports a file that fails to load, or has no tests, as a test named after its path.
       const file = path.length === 1 && scriptFile.test(path[0]) ? reportFile(root, path[0], cwd) : undefined;
-      if (file && await readScript(root, file) !== undefined) result.file = file;
+      if (file && (!packageReport || within(cwd, resolve(root, file))) && await readScript(root, file) !== undefined) result.file = file;
     }
   }
   for (const [name, results] of repeated) shareOutcome(results, declared.get(name)!);

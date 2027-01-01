@@ -4,7 +4,7 @@ import { boardPositionSchema, boardVerifyRequestSchema, commitBoardRequestSchema
 import {
   boardViewSchema, featureScopeSchema, checkHealthSchema, testIdentitySchema, graphCellSchema, GRAPH_COLS, layerSchema, placeBoardFeatures, placeBoardSamples,
   relationViewSchema, resolveBoardRowSpans, runningBoardVerifySchema, SAMPLES_PER_ROW, sampleStatusSchema, sampleVerificationSchema,
-  testResultFailureKindSchema, testResultSchema,
+  MAX_JUNIT_DEPTH, MAX_JUNIT_REPORTS, testResultFailureKindSchema, testResultSchema,
   UNSORTED_BRANCH_ID, validBoardRelations,
   type Behaviour, type BoardView, type FeatureView, type ReportProblem, type SampleStatus, type SampleView, type UnlocatedResult,
 } from "./board.js";
@@ -297,6 +297,14 @@ const TEXT = {
       invalid: "The JUnit report could not be read as valid XML test results.",
       unmatched: "No JUnit test case matched a Board sample. Check file paths, names and bindings.",
     },
+    omissions: {
+      count: `JUnit reports beyond the ${MAX_JUNIT_REPORTS}-file limit were omitted.`,
+      depth: `JUnit folders beyond the depth limit of ${MAX_JUNIT_DEPTH} were omitted.`,
+      folder: "The JUnit reports folder was removed or replaced.",
+      single: "The report at YGG_JUNIT_PATH was unreadable.",
+      entry: "An entry in YGG_JUNIT_DIR was unreadable.",
+      xml: "A JUnit report was empty or invalid.",
+    },
     unlocated: {
       test: (name: string, files: string, failed: number, total: number) =>
         `${name}${files && ` (${files})`}${!failed ? "" : total === 1 ? ", failed" : `, ${failed} of ${total} failed`}`,
@@ -373,6 +381,14 @@ const TEXT = {
       empty: "JUnit 报告里没有测试用例。",
       invalid: "JUnit 报告不是有效的 XML 测试结果，无法读取。",
       unmatched: "JUnit 报告里没有测试用例对得上看板样例。请检查文件路径、名称和绑定。",
+    },
+    omissions: {
+      count: `JUnit 报告超过 ${MAX_JUNIT_REPORTS} 个，超出的文件未读取。`,
+      depth: `JUnit 报告目录超过 ${MAX_JUNIT_DEPTH} 层，更深的目录未读取。`,
+      folder: "JUnit 报告目录已被移除或替换。",
+      single: "无法读取 YGG_JUNIT_PATH 指定的报告。",
+      entry: "无法读取 YGG_JUNIT_DIR 中的文件或目录。",
+      xml: "有 JUnit 报告为空或无效。",
     },
     unlocated: {
       test: (name: string, files: string, failed: number, total: number) =>
@@ -455,6 +471,11 @@ function unlocatedText(results: readonly UnlocatedResult[], text: SceneText["unl
     ...describe(failedFirst.filter(test => test.files.length), text.repeated),
     ...describe(failedFirst.filter(test => !test.files.length), text.undeclared),
   ].join(" ");
+}
+
+export function incompleteReports(omissions: NonNullable<ReportProblem["omissions"]>, language?: string): ReportProblem {
+  const text = sceneText(language).omissions;
+  return { kind: "invalid", omissions, text: omissions.map(reason => text[reason]).join(" ") };
 }
 
 /** `unlocated` holds the results the text should name. Only the kinds about matching use it. */

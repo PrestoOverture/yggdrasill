@@ -346,7 +346,7 @@ async function launchBoundary(role: ManagedRole | "integration-check", cwd: stri
         ...await workerGitEnvironment(cwd, hooks),
         // The Board's test command writes its report here. A server run sets its own path.
         YGG_JUNIT_PATH: join(scratch, "junit.xml"),
-        YGG_JUNIT_DIR: await createReportFolder(join(scratch, "junit")),
+        YGG_JUNIT_DIR: (await createReportFolder(join(scratch, "junit"))).path,
       };
       if (adapter) {
         workerEnv.PATH = [join(adapter.directory, "node_modules", ".bin"), sourceEnv.PATH].filter(Boolean).join(delimiter);

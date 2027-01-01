@@ -27,3 +27,17 @@ When a Merge the person clicked meets a conflict and the worker repairs it, the 
 #### Scenario: Second of two parallel Tasks
 - **WHEN** the person merges #4 and then clicks Merge on #5, which changed the same files
 - **THEN** #5 says that it is being fitted to #4's changes, beside what the worker does at the moment
+
+### Requirement: Place after a Merge
+A Merge SHALL NOT move the conversation: at its end it stays at the end, and scrolled up it stays where the person reads.
+
+#### Scenario: Row that turns into a short line
+- **WHEN** the person clicks Merge at the end of the conversation and the Task's row gets shorter
+- **THEN** the newest message is still in view
+
+### Requirement: Emphasis beside Chinese punctuation
+Markdown emphasis SHALL work when it borders on Chinese punctuation without spaces.
+
+#### Scenario: Quoted button name
+- **WHEN** a reply contains `**「导出全部 CSV」**按钮`
+- **THEN** the name is bold and no asterisks are visible

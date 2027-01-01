@@ -100,7 +100,8 @@ const partialCheckSchema = commandCheckSchema.extend({
   counts: workItemCheckCountsSchema.extend({ skipped: z.int().positive() }),
 });
 
-const unavailableCheckSchema = z.object({
+// No command has just a SHA. A command whose reports were incomplete also retains its evidence.
+const unavailableCheckSchema = commandCheckSchema.partial().extend({
   outcome: z.literal("unavailable"),
   candidateSha: gitShaSchema,
 });

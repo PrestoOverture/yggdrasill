@@ -47,7 +47,7 @@ export async function runnerRecipes(root: string) {
   }
   /** Folders that commonly hold a package of their own. */
   async function folders(parent: string) {
-    const entries = await readdir(await boardPath(root, parent), { withFileTypes: true }).catch(() => []);
+    const entries = await boardPath(root, parent).then(path => readdir(path, { withFileTypes: true })).catch(() => []);
     return entries.filter(entry => entry.isDirectory() && !entry.name.startsWith(".") && entry.name !== "node_modules")
       .map(entry => parent === "." ? entry.name : `${parent}/${entry.name}`);
   }
@@ -110,7 +110,7 @@ export type BoardUpkeep = {
   }[];
   changedPaths: string[];
   publicTests: TestIdentity[];
-  coverageGap: BoardView["coverageGap"];
+  coverageGap?: BoardView["coverageGap"];
   recipes: string[];
 };
 
@@ -121,7 +121,7 @@ function distinctTests(tests: ReportedTest[]) {
 export function combineUpkeep(previous: BoardUpkeep | undefined, next: BoardUpkeep): BoardUpkeep {
   if (!previous) return next;
   return {
-    ...next, merges: [...previous.merges, ...next.merges],
+    ...(next.coverageGap ? next : previous), merges: [...previous.merges, ...next.merges],
     changedPaths: [...new Set([...previous.changedPaths, ...next.changedPaths])].slice(0, 200),
     publicTests: distinctTests([...previous.publicTests, ...next.publicTests]).slice(0, 200),
   };

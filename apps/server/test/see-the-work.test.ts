@@ -139,6 +139,32 @@ test("reports of two packages count together, each bound to its own file, and a 
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+for (const [label, xml] of [
+  ["deleted test", suite("a.test.ts", "works")],
+  ["deleted package", suite("a.test.ts", "works")],
+  ["Node file result", '<testsuites><testcase classname="test" name="../frontend/a.test.ts"/></testsuites>'],
+] as const) test(`a backend report cannot credit a ${label} to the frontend`, async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "ygg-reports-")));
+  try {
+    await gitLine(root, "init", "--quiet", "--template=", "--initial-branch=main");
+    if (label !== "deleted package") await mkdir(join(root, "backend"));
+    await mkdir(join(root, "frontend"));
+    await writeFile(join(root, "frontend/a.test.ts"), "");
+    await gitLine(root, "add", "-A");
+    await gitLine(root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+      "commit", "--quiet", "--no-gpg-sign", "-m", "Only the frontend has this test");
+    const run = await runBoardTests(await openRepository(root), {
+      version: 1, rev: 1, features: [{ id: "f", title: "Feature", paths: [], behaviours: [], samples: [
+        { id: "s", text: "works", layer: "intent", test: { file: "frontend/a.test.ts", name: "works" } },
+      ] }],
+      testCommand: `mkdir "$YGG_JUNIT_DIR/backend"; echo '${xml}' > "$YGG_JUNIT_DIR/backend/a.xml"`,
+    });
+    expect(run.results).toEqual([]);
+    expect(run.unlocatedResults).toMatchObject([{ name: label === "Node file result" ? "../frontend/a.test.ts" : "works", status: "passed" }]);
+    expect(run.reportProblem?.kind).toBe("unmatched");
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test("recipes for several packages name no folder of the repository", async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "ygg-recipes-")));
   try {

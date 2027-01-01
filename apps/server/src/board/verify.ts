@@ -131,8 +131,8 @@ export function createBoardVerifier(store: Store, dataDir: string, acceptance?: 
           const flags = await candidateDiffFlags(repo.root, baseSha, head, { boardIsEntryPoint: false });
           if (finishedWithReport(checks) && results) {
             run = { id, startedAt, commit: head, source: "verify", dirty: false,
-              exitCode: "exitCode" in checks ? checks.exitCode : null,
-              reportProblem: "reportProblem" in checks ? checks.reportProblem : undefined,
+              exitCode: checks.exitCode ?? null,
+              reportProblem: checks.reportProblem,
               ...recordedResults(results.map(({ message, ...result }) => result)) };
           }
           if (!results || !run) {
