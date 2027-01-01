@@ -5,6 +5,7 @@
 - [ ] 1.1 Coordinator guidance; tests for Success Conditions 1 and 3
 - [ ] 1.2 Note with an approval; tests for Success Condition 2
 - [ ] 1.3 Processes left behind; tests for Success Condition 4
+- [ ] 1.3b From the live acceptance of `clean-history`: the process of a finished "Draft board" session ends with it (it still ran 18 minutes later); the draft takes over the project's own test command (such as the `test` script) instead of a wider one that fails; tests for both
 - [ ] 1.4 Run the server and protocol checks; all green
 
 ## 2. Gemini: the Board as the place to work
