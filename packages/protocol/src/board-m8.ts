@@ -6,6 +6,7 @@ import { approvalContext, approvalOptionSchema, toolKindSchema } from "./events.
 import { landWorkItemRequestSchema } from "./m8-api.js";
 import type { ConversationCardEntry } from "./project-conversation.js";
 import {
+  dependencyWaitSchema, mergeLineResultSchema, mergeLineSchema, taskCandidateRefSchema,
   gitShaSchema, mergeFallbackSchema, pendingMergeSchema, reviewBlockerSchema, workItemCandidateDiffFlagsSchema, workItemCheckCountsSchema, workItemReviewVerdictSchema,
   workItemWaitBlockerSchema, type WorkItem,
 } from "./work-items.js";
@@ -75,6 +76,10 @@ export const boardM8DecisionSchema = z.discriminatedUnion("kind", [
 
 const tokenSchema = <T extends z.ZodType>(code: T) => z.object({ code, text: z.string() });
 export const boardM8ReadySchema = taskRefSchema.extend({
+  buildsOn: taskCandidateRefSchema.optional(),
+  mergeFirst: z.int().positive().optional(),
+  mergeLine: mergeLineSchema.optional(),
+  mergeLineResult: mergeLineResultSchema.optional(),
   boardRefSha: gitShaSchema.optional(),
   boardRev: z.int().nonnegative().optional(),
   frozenBindingRev: z.int().nonnegative().optional(),
@@ -105,6 +110,7 @@ export const boardM8ReadySchema = taskRefSchema.extend({
   diffIntent: openTaskIntentSchema,
 });
 const prerequisites = {
+  dependency: dependencyWaitSchema.optional(),
   blocker: workItemWaitBlockerSchema.extend({ text: z.string() }).optional(),
   dependsOnNumbers: z.array(z.int().positive()),
 };

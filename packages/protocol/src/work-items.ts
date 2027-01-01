@@ -32,8 +32,17 @@ export const workItemWaitBlockerSchema = z.object({
   state: workItemStateSchema.extract(["failed", "cancelled", "discarded"]),
 });
 
+/** Machine-readable dependency wait. The terminal state, if any, is in wait.blocker. */
+export const dependencyWaitSchema = z.object({
+  code: z.enum(["ready", "merge", "changed", "line_full", "project_full", "blocked"]),
+  workItemId: z.string().min(1),
+  taskNumber: z.int().positive(),
+});
+export type DependencyWait = z.infer<typeof dependencyWaitSchema>;
+
 export const workItemWaitSchema = z.object({
   reason: workItemWaitReasonSchema,
+  dependency: dependencyWaitSchema.optional(),
   detail: z.string().min(1),
   owner: workItemWaitOwnerSchema,
   since: z.iso.datetime(),
@@ -134,7 +143,17 @@ export const workItemCommitSchema = workItemCommitMessageSchema.extend({
 });
 export type WorkItemCommit = z.infer<typeof workItemCommitSchema>;
 
+export const MAX_UNMERGED_LINE = 5;
+/** The exact prerequisite used for this attempt. Kept for history even after it lands. */
+export const taskCandidateRefSchema = z.object({
+  workItemId: z.string().min(1),
+  taskNumber: z.int().positive(),
+  candidateSha: gitShaSchema,
+});
+export type TaskCandidateRef = z.infer<typeof taskCandidateRefSchema>;
+
 const candidateFields = {
+  buildsOn: taskCandidateRefSchema.optional(),
   /** One commit on the tested target. Absent for candidates checked before single-parent integration. */
   commit: workItemCommitSchema.optional(),
   baseSha: gitShaSchema,
@@ -191,6 +210,37 @@ export const landRefusalDetailsSchema = z.object({
 });
 export type LandRefusalDetails = z.infer<typeof landRefusalDetailsSchema>;
 
+/** Only the enabled form represents an offer. The list includes the selected Task last, in landing order. */
+export const mergeLineSchema = z.discriminatedUnion("enabled", [
+  z.object({
+    enabled: z.literal(true),
+    candidates: z.array(taskCandidateRefSchema.extend({
+      title: z.string().min(1),
+      subject: z.string().min(1),
+      mergeNote: workItemReviewVerdictSchema.shape.mergeNote,
+    })).min(2).max(MAX_UNMERGED_LINE),
+  }),
+  z.object({
+    enabled: z.literal(false),
+    taskNumber: z.int().positive(),
+    code: z.enum(["confirmation_required", "not_ready", "not_approved", "base_changed", "busy"]),
+    reason: z.string().min(1),
+  }),
+]);
+export type MergeLine = z.infer<typeof mergeLineSchema>;
+
+/** The exact landed prefix. A stop requires another click, including after a restart. */
+export const mergeLineResultSchema = z.object({
+  merged: z.array(taskCandidateRefSchema).max(MAX_UNMERGED_LINE),
+  stopped: taskCandidateRefSchema.extend({
+    code: z.enum(["candidate_changed", "not_ready", "confirmation_required", "target_moved", "land_refused", "interrupted"]),
+    reason: z.string().min(1),
+    refusal: landRefusalDetailsSchema.optional(),
+  }).optional(),
+  at: z.iso.datetime(),
+});
+export type MergeLineResult = z.infer<typeof mergeLineResultSchema>;
+
 /** A clicked Merge that waits for its rebuild. The server merges once the new candidate passes. The person can take it back. */
 export const pendingMergeSchema = z.object({
   clickedAt: z.iso.datetime(),
@@ -230,6 +280,12 @@ const workItemFields = z.object({
   targetBranch: z.string().min(1),
   featureIds: z.array(z.string().min(1)),
   dependsOn: z.array(z.string().min(1)),
+  buildsOn: candidateFields.buildsOn,
+  /** Present while the exact prerequisite still has to land. */
+  mergeFirst: z.int().positive().optional(),
+  mergeLine: mergeLineSchema.optional(),
+  /** On the Task at the top of the clicked line. */
+  mergeLineResult: mergeLineResultSchema.optional(),
   overlappingWorkItemIds: z.array(z.string().min(1)),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
