@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentDef } from "@ygg/protocol";
-import { configurationChanges, variableKind } from "../src/agents/provider-environment.js";
+import { configurationChanges, credentialValues, variableKind } from "../src/agents/provider-environment.js";
 import { loadAgentRegistry } from "../src/agents/registry.js";
 import { createProfiles } from "../src/profiles/store.js";
 import { createSessionManager, type SessionManager } from "../src/sessions/manager.js";
@@ -80,6 +80,13 @@ test("a variable's kind comes from the agent's list, or else from its name", () 
   for (const [agentId, kinds] of Object.entries(expected)) for (const [kind, names] of Object.entries(kinds)) {
     for (const name of names) expect({ agentId, name, kind: variableKind(agentId, name) }).toEqual({ agentId, name, kind } as never);
   }
+});
+
+test("a switch or a small number in a variable named like a credential isn't a secret", () => {
+  expect(credentialValues({
+    AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1", USE_TOKEN: "true", TOKEN_LIMIT: "32000", EMPTY_TOKEN: "", PATH: "/usr/bin",
+    GITHUB_TOKEN: "github-value", DB_PASSWORD: "12345678", API_KEY: "a1b2",
+  })).toEqual(["github-value", "12345678", "a1b2"]);
 });
 
 test("changes list the agent and the command first, and two variables that swap their values", () => {

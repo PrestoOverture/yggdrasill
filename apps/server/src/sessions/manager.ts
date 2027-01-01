@@ -6,7 +6,7 @@ import {
   COORDINATOR_CONFIGURATION_CHANGED, DEFAULT_WORKER_AUTONOMY, type AgentEvent, type CreateSessionRequest, type EventEnvelope, type PermissionRequest,
   type ResolveApprovalRequest, type SessionInfo, type SessionStatus, type WorkerAutonomy,
 } from "@ygg/protocol";
-import { isProviderVariable, looksLikeCredential, looksLikeProviderSetting, type ProviderParts } from "../agents/provider-environment.js";
+import { credentialValues, isProviderVariable, looksLikeProviderSetting, type ProviderParts } from "../agents/provider-environment.js";
 import { antigravityBypass, antigravityEffectiveMode, antigravityLaunch, antigravityLogin, antigravityUnknownModel } from "../agents/antigravity.js";
 import { isQuotaFailure, quotaReset, spawnAcp } from "../agents/acp/adapter.js";
 import { createRedactor } from "../agents/acp/updates.js";
@@ -293,9 +293,7 @@ export function createSessionManager({
     }
     const effectiveEnv = { ...agentEnvironment, ...agentEnv };
     // Agents may echo credentials inherited from the server or set in agents.json.
-    for (const [key, value] of Object.entries(effectiveEnv)) {
-      if (value && looksLikeCredential(key)) secretValues.push(value);
-    }
+    secretValues.push(...credentialValues(effectiveEnv));
     const configuredEnv = (inherited: (name: string) => boolean) =>
       Object.entries(effectiveEnv).filter(([name]) => Object.hasOwn(agentEnv, name) || inherited(name));
     const values = environmentValues.get(profileId) ?? new Set();
@@ -319,7 +317,7 @@ export function createSessionManager({
   function knownSecretValues() {
     const values = [
       ...profiles.secretValues(), ...[...live.values()].flatMap(session => session.secretValues),
-      ...Object.entries(agentEnvironment).flatMap(([key, value]) => value && looksLikeCredential(key) ? [value] : []),
+      ...credentialValues(agentEnvironment),
       ...(launchToken ? [launchToken] : []),
     ];
     // Git prefixes individual lines, including lines from a multiline credential.

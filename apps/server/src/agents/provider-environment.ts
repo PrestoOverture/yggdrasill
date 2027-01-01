@@ -111,6 +111,9 @@ const endpointName = /(?:ENDPOINT|BASE_URL|API_URL|PROVIDER|_HOST)/i;
 const credentialName = /(?:^|_)(?:API_KEY|ACCESS_KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|PRIVATE_KEY)(?:_|$)/i;
 
 export const looksLikeCredential = (name: string) => credentialName.test(name);
+/** The values to hide from output. A switch or a small number in such a variable would garble every text that contains it. */
+export const credentialValues = (env: NodeJS.ProcessEnv): string[] => Object.entries(env).flatMap(([name, value]) =>
+  value && looksLikeCredential(name) && value.length >= 4 && !/^(?:true|false|\d{1,7})$/i.test(value) ? [value] : []);
 export const looksLikeProviderSetting = (name: string) => looksLikeCredential(name) || endpointName.test(name);
 
 const listFor = (agentId: string) => Object.hasOwn(known, agentId) ? known[agentId] : undefined;

@@ -34,6 +34,13 @@ A feature SHALL read "Working now" only while a worker, a check or a review runs
 - **WHEN** the only Task of a feature waits for an answer
 - **THEN** the map and the rail show it as waiting for the person, and no second card says that it is active
 
+### Requirement: One entry for a working Task
+The overview rail SHALL show each working Task once, with the features it works on, however many they are. The filter pills count features and SHALL say so, so that their numbers aren't read as Tasks.
+
+#### Scenario: One Task on six features
+- **WHEN** one Task works on six features
+- **THEN** the rail has one entry for it that names the features, and the sidebar counts one working Task
+
 ### Requirement: Returning to the Board
 Switching back to the Board SHALL show the last known Board at once and refresh it in place. The loading screen appears only when nothing is known yet.
 

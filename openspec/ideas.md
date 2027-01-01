@@ -29,6 +29,7 @@ Not decided and not scheduled. When one is picked, it becomes a change and leave
 - **Small header leftovers:** a reload shows "No coordinator" for a moment; the "Stopped." bar stays after the next message was answered.
 - **Small conversation leftovers:** the answer to a `#n` message appears late in the conversation; a half-written message is recognised as sent by its text only; "Ask an agent" leaves the Board.
 - **The Board's Working filter** doesn't count Tasks without a feature.
+- **From the acceptance of `stay-on-the-board`:** a Task keeps its title when more requests are added to it; a feature lights up as in progress because a shared file was touched; right after a Merge a feature reads as stale until the tests have run; Settings checks all agents again each time it opens; an agent that couldn't be checked is offered as a worker but not as a coordinator.
 
 Other smaller findings from 2026-12-23 are under Findings in `openspec/changes/archive/2026-12-23-migrate-docs-to-specs/coverage/`.
 
