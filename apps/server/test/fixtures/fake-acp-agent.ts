@@ -5,12 +5,12 @@ import {
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { writeSync } from "node:fs";
-import { appendFile, link, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { lstatSync, writeSync } from "node:fs";
+import { appendFile, link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Readable, Writable } from "node:stream";
 
-const sessionId = "fake-acp-session";
+let sessionId = "fake-acp-session";
 const childId = "fake-acp-child";
 const agentArgs = Bun.argv.slice(2);
 if (agentArgs.includes("--require-no-browser") &&
@@ -84,6 +84,101 @@ const agy = agentArgs.includes("--antigravity");
 const agyHome = agentArgs.find(arg => arg.startsWith("--gemini-dir="))?.slice("--gemini-dir=".length);
 const agyBypass = agentArgs.includes("--dangerously-skip-permissions");
 const agyPrivate = { account: "fixture-person@example.test", keychain: "private-keychain-item", token: "opaque-login-data" };
+// An own sign-in lives in a file under the folder, as with the real CLI.
+const agyFileStorage = process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE === "1";
+const agyToken = join(agyHome ?? "", "antigravity-cli", "antigravity-oauth-token");
+const agyConversation = (id: string) => join(agyHome!, "antigravity-cli", "conversations", `${id}.json`);
+const outcome = (operation: Promise<unknown>) =>
+  operation.then(() => "ok", (error: NodeJS.ErrnoException) => error.code ?? "failed");
+
+async function traceAgy(entry: Record<string, unknown>) {
+  if (process.env.FAKE_AGY_TRACE) await appendFile(process.env.FAKE_AGY_TRACE, JSON.stringify(entry) + "\n");
+}
+
+/** What the sandbox lets this process do to the paths and tools a test names. */
+async function agyReach() {
+  const paths: string[] = JSON.parse(process.env.FAKE_AGY_REACH ?? "[]");
+  let keychainTool = "ran";
+  try {
+    Bun.spawnSync(["/usr/bin/security", "help"], { stdout: "ignore", stderr: "ignore" });
+  } catch {
+    keychainTool = "denied";
+  }
+  return {
+    keychainTool,
+    others: await Promise.all(paths.map(path => outcome(readFile(path)))),
+    replace: await outcome(rename(join(agyHome!, "antigravity-cli"), join(agyHome!, "moved"))),
+  };
+}
+
+async function traceAgySession(method: string, names: string[]) {
+  if (!process.env.FAKE_AGY_TRACE) return;
+  const home = process.env.HOME!;
+  const personal = [".gemini/config/mcp_config.json", ".gemini/config/hooks.json", ".gemini/GEMINI.md"];
+  const blocked = process.env.YGG_CONFINED && await Promise.all(personal.map(path =>
+    readFile(join(home, path)).then(() => false, (error: NodeJS.ErrnoException) => error.code === "EPERM" || error.code === "EACCES")));
+  const customizations = ["config/mcp_config.json", "config/hooks.json", "GEMINI.md"]
+    .map(path => Bun.file(join(agyHome!, path)).size > 0);
+  await traceAgy({
+    method, home: agyHome, bypass: agyBypass, fileStorage: agyFileStorage, names, blocked, customizations,
+    settings: await Bun.file(join(agyHome!, "antigravity-cli", "settings.json")).json(),
+    reach: agyFileStorage ? await agyReach() : undefined,
+  });
+}
+
+/** An account's folder, or a session folder with a link to it. */
+function agyAccount() {
+  return agyHome!.includes("/antigravity/accounts/") ||
+    (lstatSync(agyToken, { throwIfNoEntry: false })?.isSymbolicLink() ?? false);
+}
+
+function requireAgySignIn() {
+  if (!agyHome || agyAccount() !== agyFileStorage ||
+      !agentArgs.includes("--include-default-customizations=false") ||
+      !agentArgs.includes("--log-file=/dev/null") || !agentArgs.includes("--sandbox=false")) throw new Error("Missing isolation");
+  if (agentArgs.includes("--agy-signed-out") || (agyFileStorage && Bun.file(agyToken).size === 0)) {
+    writeSync(2, JSON.stringify(agyPrivate));
+    throw new RequestError(-32000, "Authentication required", agyPrivate);
+  }
+}
+
+// `agy acp --login`: print a link, read one line, keep the sign-in in the folder.
+if (agy && agentArgs.includes("--login")) {
+  const behaves = (how: string) => process.env.FAKE_AGY_LOGIN?.split(",").includes(how);
+  const state = `fixture-state-${crypto.randomUUID()}`;
+  let child: number | undefined;
+  if (behaves("child")) {
+    const sleeper = Bun.spawn(["/bin/sleep", "45"], { stdin: "ignore", stdout: "inherit", stderr: "ignore", detached: true });
+    sleeper.unref();
+    child = sleeper.pid;
+  }
+  await traceAgy({
+    method: "login", home: agyHome, pid: process.pid, child, fileStorage: agyFileStorage, args: agentArgs,
+    browser: process.env.BROWSER, state, reach: await agyReach(),
+  });
+  const host = behaves("bad-link") ? "accounts.example.test" : "accounts.google.com";
+  const query = new URLSearchParams({
+    client_id: "fixture", redirect_uri: "https://antigravity.google/oauth-callback", response_type: "code", state,
+  });
+  process.stdout.write(`Open this link in a browser to log in with Google:\n\n  https://${host}/o/oauth2/auth?${query}\n\n`);
+  process.stdout.write("Then paste the authorization code, or the full URL of the page you land on, and press Enter:\n");
+  if (behaves("crash")) process.exit(70);
+  let line = "";
+  for await (const chunk of Bun.stdin.stream()) {
+    line += new TextDecoder().decode(chunk);
+    if (line.includes("\n")) break;
+  }
+  if (!line.includes("fake-good-code")) {
+    process.stdout.write(`\ncouldn't log in: token exchange failed for ${line.trim()}: oauth2: "invalid_grant"\n`);
+    process.exit(1);
+  }
+  if (!behaves("unkept")) {
+    await mkdir(dirname(agyToken), { recursive: true });
+    await writeFile(agyToken, JSON.stringify(agyPrivate), { mode: 0o600 });
+  }
+  process.stdout.write(`\nLogged in as ${agyPrivate.account}\n`);
+  process.exit(0);
+}
 const availableModes = (agy ? [
   { id: "default", name: "Default" }, { id: "accept-edits", name: "Accept edits" },
   { id: "auto", name: "Auto" }, { id: "plan", name: "Plan" },
@@ -182,6 +277,7 @@ const connection = new AgentApp()
         ...(process.env.FAKE_AUTH_STATE && { auth: { status: {} } }),
         ...(hasModels && !agentArgs.includes("--no-options") && { sessionCapabilities: { options: {} } }),
         loadSession: !agentArgs.includes("--no-load"),
+        ...(agy && { auth: { logout: {} } }),
         mcpCapabilities: {
           http: !agentArgs.includes("--stdio-mcp") && !agentArgs.includes("--no-mcp"),
           ...(agentArgs.includes("--no-mcp") && { _meta: { "yggdrasill.dev/mcpStdio": false } }),
@@ -203,28 +299,21 @@ const connection = new AgentApp()
     if (agentArgs.includes("--no-options")) throw new RequestError(-32601, "Unsupported method");
     return { configOptions: configOptions() };
   })
+  .onRequest("logout", async () => {
+    await traceAgy({ method: "logout", home: agyHome, fileStorage: agyFileStorage, reach: await agyReach() });
+    if (process.env.FAKE_AGY_LOGOUT === "fails") throw new Error("Sign-out failed");
+    await rm(agyToken, { force: true });
+    return {};
+  })
   .onRequest("session/new", async ({ params }) => {
     if (agy) {
-      if (!agyHome || process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE || !agentArgs.includes("--include-default-customizations=false") ||
-          !agentArgs.includes("--log-file=/dev/null") || !agentArgs.includes("--sandbox=false")) throw new Error("Missing isolation");
-      if (agentArgs.includes("--agy-signed-out")) {
-        writeSync(2, JSON.stringify(agyPrivate));
-        throw new RequestError(-32000, "Authentication required", agyPrivate);
-      }
-      const cli = join(agyHome, "antigravity-cli");
-      const settings = await Bun.file(join(cli, "settings.json")).json();
+      requireAgySignIn();
+      const cli = join(agyHome!, "antigravity-cli");
       const names = params.mcpServers.map(server => server.name);
-      if (process.env.FAKE_AGY_TRACE) {
-        const home = process.env.HOME!;
-        const personal = [".gemini/config/mcp_config.json", ".gemini/config/hooks.json", ".gemini/GEMINI.md"];
-        const blocked = process.env.YGG_CONFINED && await Promise.all(personal.map(path =>
-          readFile(join(home, path)).then(() => false, (error: NodeJS.ErrnoException) => error.code === "EPERM" || error.code === "EACCES")));
-        const customizations = await Promise.all(["config/mcp_config.json", "config/hooks.json", "GEMINI.md"]
-          .map(path => Bun.file(join(agyHome, path)).exists()));
-        await appendFile(process.env.FAKE_AGY_TRACE, JSON.stringify({
-          home: agyHome, bypass: agyBypass, names, settings, blocked, customizations,
-        }) + "\n");
-      }
+      sessionId = crypto.randomUUID();
+      await mkdir(dirname(agyConversation(sessionId)), { recursive: true });
+      await writeFile(agyConversation(sessionId), JSON.stringify({ words: [] }));
+      await traceAgySession("session/new", names);
       if (agentArgs.includes("--probe-mcp-status")) {
         for (const name of [...names, process.env.FAKE_PROBE_UNEXPECTED_MCP]) {
           if (!name) continue;
@@ -250,6 +339,12 @@ const connection = new AgentApp()
     return { sessionId, ...modeState() };
   })
   .onRequest("session/load", async ({ params, client }) => {
+    if (agy) {
+      requireAgySignIn();
+      if (!await Bun.file(agyConversation(params.sessionId)).exists()) throw new Error("Unknown conversation");
+      sessionId = params.sessionId;
+      await traceAgySession("session/load", params.mcpServers?.map(server => server.name) ?? []);
+    }
     if (params.sessionId !== sessionId || agentArgs.includes("--no-load")) {
       throw new Error("Unexpected session/load");
     }
@@ -408,6 +503,48 @@ const connection = new AgentApp()
       await new Promise<void>(resolve => { finishCancellation = resolve; });
     }
 
+    if (agy && prompt.text.startsWith("agy remember ")) {
+      const conversation = await Bun.file(agyConversation(sessionId)).json();
+      conversation.words.push(prompt.text.slice("agy remember ".length));
+      await writeFile(agyConversation(sessionId), JSON.stringify(conversation));
+      await message("OK");
+      return { stopReason: "end_turn" };
+    }
+    if (agy && prompt.text === "agy renew") {
+      // Writing in place would go through the link to the account. A renewed file replaces the link.
+      const inPlace = await outcome(writeFile(agyToken, "changed"));
+      await writeFile(`${agyToken}.tmp`, "renewed");
+      await rename(`${agyToken}.tmp`, agyToken);
+      await message(inPlace);
+      return { stopReason: "end_turn" };
+    }
+    if (agy && prompt.text === "agy recall") {
+      await message((await Bun.file(agyConversation(sessionId)).json()).words.join(" ") || "nothing");
+      return { stopReason: "end_turn" };
+    }
+    if (agy && prompt.text === "agy tools") {
+      // The shapes of agy 1.5.26: it reads a tool's description from its own folder, then calls it.
+      const server = mcpServer!.name;
+      const call = async (toolCallId: string, fields: Record<string, unknown>, ...statuses: string[]) => {
+        for (const [index, status] of statuses.entries()) {
+          await update({ sessionUpdate: index ? "tool_call_update" : "tool_call", toolCallId, status, ...fields } as SessionUpdate);
+        }
+      };
+      const read = (toolCallId: string, path: string, status: string) =>
+        call(toolCallId, { kind: "read", title: `File ${path}`, locations: [{ path }] }, "in_progress", status);
+      const mcpCall = (toolCallId: string, from: string, tool: string) => call(toolCallId,
+        { kind: "execute", title: `MCP Tool ${tool}`, rawInput: { Arguments: {}, ServerName: from, ToolName: tool } },
+        "in_progress", "pending", "completed");
+      const descriptions = join(agyHome!, "antigravity-cli", "mcp");
+      await read("own-description", join(descriptions, server, "get_board.json"), "completed");
+      await read("own-instructions", join(descriptions, server, "instructions.md"), "failed");
+      await read("earlier-description", join(descriptions, "yggdrasill_earlier", "get_board.json"), "completed");
+      await read("project-file", join(process.cwd(), "tracked.txt"), "completed");
+      await read("other-description", join(descriptions, "other", "tool.json"), "completed");
+      await mcpCall("own-call", server, "get_board");
+      await mcpCall("other-call", "other", "get_board");
+      return { stopReason: "end_turn" };
+    }
     if (agy && prompt.text === "agy command") {
       const result = agyBypass ? "automatic" : await permission("execute");
       await message(`${result} ${currentModeId} ${currentModel}`);

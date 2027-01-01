@@ -1,12 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
+import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { profileAuthSchema, type AgentChoice, type ProfileCheckResult } from "@ygg/protocol";
-import { antigravityLaunch } from "../agents/antigravity.js";
+import { antigravityAccountLogin, antigravityLaunch } from "../agents/antigravity.js";
+import { hasAntigravityFolder, openAntigravityFolder } from "../agents/antigravity-folders.js";
 import { spawnAcp } from "../agents/acp/adapter.js";
 import { validModel } from "../agents/registry.js";
 import { ApiError } from "../http/errors.js";
-import { confineProfileCheck } from "../m8/confinement.js";
+import { confineProfileCheck, type AntigravityState } from "../m8/confinement.js";
 import type { Profiles } from "./store.js";
 
 type Launch = {
@@ -20,11 +22,13 @@ function cacheKey(profileId: string, config: Launch) {
 }
 
 export function createProfileChecks(profiles: Profiles, launch: (id: string, model?: string) => Launch,
-  dataDir?: string, fixtureHome?: string, timeoutMs = 20_000) {
+  dataDir?: string, fixtureHome?: string, timeoutMs = 20_000, removing: (profileId: string) => boolean = () => false) {
   const cache = new Map<string, { key: string; model?: string; result: ProfileCheckResult }>();
   const pending = new Map<string, Promise<ProfileCheckResult>>();
   // Invalidation removes the join key immediately. Shutdown still owns the old probe.
   const inFlight = new Set<Promise<ProfileCheckResult>>();
+  // Each check of a profile, to stop them before its folder goes.
+  const runs = new Map<Promise<ProfileCheckResult>, { profileId: string; controller: AbortController }>();
   const queue: (() => void)[] = [];
   let active = 0;
   const shutdown = new AbortController();
@@ -40,9 +44,9 @@ export function createProfileChecks(profiles: Profiles, launch: (id: string, mod
     if (entry && entry.key === cacheKey(id, launch(id, entry.model))) return entry.result;
   }
 
-  async function run(profileId: string, config: Launch) {
+  async function run(profileId: string, config: Launch, stopped: AbortSignal) {
     const result: ProfileCheckResult = { profileId, auth: "unknown", mcp: false, checkedAt: new Date().toISOString() };
-    const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(timeoutMs)]);
+    const signal = AbortSignal.any([shutdown.signal, stopped, AbortSignal.timeout(timeoutMs)]);
     const timeout = Promise.withResolvers<void>();
     const abort = () => timeout.resolve();
     signal.addEventListener("abort", abort, { once: true });
@@ -61,20 +65,34 @@ export function createProfileChecks(profiles: Profiles, launch: (id: string, mod
 
     async function probe() {
       if (!dataDir) throw new Error("Missing data directory");
+      const account = !!profiles.get(profileId).ownSignIn;
+      let antigravity: AntigravityState | undefined;
+      if (account) {
+        // Nothing has signed in to a profile without a folder, so there is nothing to ask agy.
+        if (!await hasAntigravityFolder(dataDir, "accounts", profileId)) {
+          result.auth = "unauthenticated";
+          result.loginHint = antigravityAccountLogin;
+          return;
+        }
+        const { path } = await openAntigravityFolder(dataDir, "accounts", profileId);
+        antigravity = { folder: path, account };
+      }
+      if (signal.aborted) return;
       const isolated = await confineProfileCheck(dataDir, randomUUID(), {
-        agentId: config.agentId, command: config.command, args: config.args, env: config.effectiveEnv, fixtureHome,
+        agentId: config.agentId, command: config.command, args: config.args, env: config.effectiveEnv, fixtureHome, antigravity,
       });
       if (signal.aborted) return isolated.dispose();
       boundary = isolated;
       const adapter = isolated.adapter ?? config;
       const env = { ...config.effectiveEnv, ...isolated.env };
-      const { args } = config.agentId === "antigravity"
-        ? await antigravityLaunch(adapter.args, env, isolated.env.TMPDIR) : adapter;
+      const args = config.agentId === "antigravity"
+        ? await antigravityLaunch(adapter.args, env, antigravity?.folder ?? join(isolated.env.TMPDIR, "gemini"),
+          { ownSignIn: account }) : adapter.args;
       if (signal.aborted) return;
       connection = spawnAcp({
         agentId: config.agentId, command: isolated.command, cwd: isolated.cwd,
         args: [...isolated.args, adapter.command, ...args], profileCheck: true, confined: true,
-        env, secretValues: config.secretValues,
+        env, secretValues: config.secretValues, signInHint: account ? antigravityAccountLogin : undefined,
       });
       await connection.initialize();
       result.mcp = connection.capabilities.mcpHttp || connection.capabilities.mcpStdio;
@@ -122,6 +140,13 @@ export function createProfileChecks(profiles: Profiles, launch: (id: string, mod
 
   return {
     invalidate, cached,
+    /** Ends the checks of one profile and waits for their processes. */
+    async abort(profileId: string) {
+      invalidate(profileId);
+      const own = [...runs].filter(([, run]) => run.profileId === profileId);
+      for (const [, run] of own) run.controller.abort();
+      await Promise.allSettled(own.map(([request]) => request));
+    },
     async stop() {
       shutdown.abort();
       await Promise.allSettled(inFlight);
@@ -130,6 +155,7 @@ export function createProfileChecks(profiles: Profiles, launch: (id: string, mod
     check({ profileId, model }: AgentChoice) {
       if (shutdown.signal.aborted) throw new ApiError(409, "Server is stopping");
       if (model !== undefined && !validModel(model)) throw new ApiError(400, "Invalid model ID");
+      if (removing(profileId)) throw new ApiError(409, "This profile is being signed out or deleted", undefined, "profile_busy");
       const current = pending.get(profileId);
       if (current) return current;
       const config = launch(profileId, model);
@@ -137,20 +163,28 @@ export function createProfileChecks(profiles: Profiles, launch: (id: string, mod
       // Launched with another model than its own, an agent reports that one and not its default.
       const own = model === undefined ? config : launch(profileId);
       const ownModel = isDeepStrictEqual([config.args, config.effectiveEnv], [own.args, own.effectiveEnv]);
-      const request = run(profileId, config).then(result => {
+      const controller = new AbortController();
+      const request: Promise<ProfileCheckResult> = run(profileId, config, controller.signal).then(result => {
         if (!ownModel) {
           // The default that an earlier check saw still holds.
           const known = cached(profileId)?.currentModel;
           delete result.currentModel;
           if (known) result.currentModel = known;
         }
-        if (pending.get(profileId) === request) cache.set(profileId, { key, model, result });
+        if (pending.get(profileId) === request) {
+          cache.set(profileId, { key, model, result });
+          if (result.auth === "authenticated" || result.auth === "unauthenticated") {
+            profiles.setSignedIn(profileId, result.auth === "authenticated");
+          }
+        }
         return result;
       }).finally(() => {
         inFlight.delete(request);
+        runs.delete(request);
         if (pending.get(profileId) === request) pending.delete(profileId);
       });
       inFlight.add(request);
+      runs.set(request, { profileId, controller });
       pending.set(profileId, request);
       return request;
     },

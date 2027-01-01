@@ -1,5 +1,5 @@
 import {
-  checkProfileRequestSchema, createProfileRequestSchema, createSessionRequestSchema, promptRequestSchema,
+  answerProfileSignInRequestSchema, checkProfileRequestSchema, createProfileRequestSchema, createSessionRequestSchema, promptRequestSchema,
   resolveApprovalRequestSchema, sessionEventsQuerySchema, setSessionModeRequestSchema, updateAgentSettingsRequestSchema,
   updateProfileRequestSchema,
 } from "@ygg/protocol";
@@ -11,6 +11,8 @@ import type { M8Engine } from "../m8/index.js";
 import { ApiError, readRequestBody } from "./errors.js";
 
 export type AgentServices = { registry: AgentRegistry; profiles: Profiles; sessions: SessionManager };
+
+const secretResponse = (body: unknown) => Response.json(body, { headers: { "Cache-Control": "no-store" } });
 
 export function agentRoutes(store: Store, { registry, profiles, sessions }: AgentServices, m8?: M8Engine) {
   function route(
@@ -77,8 +79,24 @@ export function agentRoutes(store: Store, { registry, profiles, sessions }: Agen
       }
       return Response.json(profiles.update(id, input));
     }),
-    route("DELETE", "/api/profiles/:id", (_, id) => {
-      profiles.delete(id);
+    route("DELETE", "/api/profiles/:id", async (_, id) => {
+      if (profiles.get(id).ownSignIn) await sessions.accounts.remove(id);
+      else profiles.delete(id);
+      return new Response(null, { status: 204 });
+    }),
+    // The link is a secret of this sign-in: never cached, and sent only in these answers.
+    route("GET", "/api/profiles/:id/sign-in", (_, id) => secretResponse(sessions.accounts.state(id))),
+    route("POST", "/api/profiles/:id/sign-in", async (_, id) => secretResponse(await sessions.accounts.start(id))),
+    route("POST", "/api/profiles/:id/sign-in/code", async (request, id) => {
+      const input = await readRequestBody(request, answerProfileSignInRequestSchema);
+      return secretResponse(await sessions.accounts.answer(id, input));
+    }),
+    route("DELETE", "/api/profiles/:id/sign-in", async (_, id) => {
+      await sessions.accounts.cancel(id);
+      return new Response(null, { status: 204 });
+    }),
+    route("POST", "/api/profiles/:id/sign-out", async (_, id) => {
+      await sessions.accounts.signOut(id);
       return new Response(null, { status: 204 });
     }),
     route("GET", "/api/sessions", request =>

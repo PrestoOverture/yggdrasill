@@ -22,6 +22,9 @@ export function createAgentPolicy(profiles: Profiles, registry: AgentRegistry, c
     if (!agent?.available) throw new ApiError(400, "Agent is unavailable");
     const model = choice.model ?? profile.model;
     validateModel(agent.id, model, profileId);
+    if (profile.ownSignIn && !profile.signedIn) {
+      throw new ApiError(409, "Sign in to this account before selecting it", undefined, "not_signed_in");
+    }
     const check = checks.cached(profileId);
     if (check?.auth === "unauthenticated") throw new ApiError(409, "Sign in and recheck this profile before selecting it");
     const knownMcp = agent.id === "claude" || agent.id === "codex";

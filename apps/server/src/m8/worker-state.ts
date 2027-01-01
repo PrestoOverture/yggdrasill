@@ -22,7 +22,7 @@ const claudeConfig = [
 ];
 const codexConfig = ["config.toml", "AGENTS.md", "rules", "auth.json"];
 
-function regexQuote(path: string) {
+export function regexQuote(path: string) {
   return path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 

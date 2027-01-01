@@ -10,13 +10,13 @@
 
 ## 2. Codex: accounts (after group 1 is merged)
 
-- [ ] 2.1 Protocol: a profile with its own sign-in, the state of a sign-in, and the requests to start, answer, cancel and sign out
-- [ ] 2.2 The account folder in the start options of every role and of the check; who can read it; tests for Success Condition 8
-- [ ] 2.2b A session keeps its conversation across a new connection and a server restart, as Claude Code and Codex do: its state folder in the server's data lives as long as the session, for accounts and for the built-in entry. Group 1 starts every connection with an empty folder and reports "Context could not be restored"
-- [ ] 2.3 Sign-in and sign-out through `agy`; tests for Success Condition 7
-- [ ] 2.4 The probe with an account folder, and the result in `design.md`
-- [ ] 2.4b From `acceptance/report-1.md`: the CLI's own reads of its tool descriptions don't appear as tool calls, and a tool of Yggdrasill is shown by its name instead of "MCP Tool …" (finding 4)
-- [ ] 2.5 Run the server and protocol checks; all green
+- [x] 2.1 Protocol: a profile with its own sign-in, the state of a sign-in, and the requests to start, answer, cancel and sign out
+- [x] 2.2 The account folder in the start options of every role and of the check; who can read it; tests for Success Condition 8
+- [x] 2.2b A session keeps its conversation across a new connection and a server restart, as Claude Code and Codex do: its state folder in the server's data lives as long as the session, for accounts and for the built-in entry. Group 1 starts every connection with an empty folder and reports "Context could not be restored"
+- [x] 2.3 Sign-in and sign-out through `agy`; tests for Success Condition 7
+- [ ] 2.4 The probe with an account folder, and the result in `design.md`. The probe accepts such a profile (tested with the fake agent) and passes for the built-in one. Left for the lead, after the person signs in: `YGG_NO_FOLDER_PICKER=1 bun run probe:worker -- --profile <account profile ID> --data-dir <the server's data dir>`
+- [x] 2.4b From `acceptance/report-1.md`: the CLI's own reads of its tool descriptions don't appear as tool calls, and a tool of Yggdrasill is shown by its name instead of "MCP Tool …" (finding 4)
+- [x] 2.5 Run the server and protocol checks; all green
 
 ## 3. Gemini: accounts in Settings (after group 2 is merged)
 

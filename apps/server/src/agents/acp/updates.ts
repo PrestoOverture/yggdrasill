@@ -3,6 +3,7 @@ import type { SessionUpdate, ToolCallUpdate } from "@agentclientprotocol/sdk/uns
 import type { AgentEvent } from "@ygg/protocol";
 import type { McpToolIdentity } from "../connection.js";
 import { claudePermissionTool, codexStartedTool } from "./mcp-permission.js";
+import { resolve, sep } from "node:path";
 
 type ToolEvent = Extract<AgentEvent, { kind: "tool_call" }>;
 type UpdateEvent = Extract<AgentEvent, { kind: "agent_message" | "agent_thought" | "tool_call" | "plan" }>;
@@ -50,6 +51,7 @@ export function createUpdateMapper(
   emit: (event: UpdateEvent) => void,
   { redact, chunk }: ReturnType<typeof createRedactor>,
   privateAcceptance = false,
+  antigravity?: { descriptions: string; servers: ReadonlySet<string> },
 ) {
   const tools = new Map<string, ToolEvent>();
   const descriptions = new Map<string, string>();
@@ -107,8 +109,39 @@ export function createUpdateMapper(
     thought = undefined;
   }
 
+  // agy loads a tool's description from its state folder before it calls the tool, also that of
+  // an earlier connection's server. Those reads are its own bookkeeping.
+  const descriptionReads = new Set<string>();
+  const ownCalls = new Set<string>();
+  function readsDescriptions(update: ToolCallUpdate) {
+    const root = antigravity!.descriptions + sep + "yggdrasill";
+    return update.kind === "read" && !!update.locations?.length &&
+      update.locations.every(({ path }) => resolve(path).startsWith(root));
+  }
+  /** agy runs every MCP tool through one call and titles it "MCP Tool <name>". */
+  function ownToolName(update: ToolCallUpdate) {
+    const input = update.rawInput as Record<string, unknown> | null | undefined;
+    const { ServerName: server, ToolName: tool } = input ?? {};
+    if (typeof server === "string" && typeof tool === "string" && antigravity?.servers.has(server) &&
+        update.title === `MCP Tool ${tool}`) return tool;
+  }
+
   function updateTool(update: ToolCallUpdate): void {
     const id = toolId(update.toolCallId);
+    if (antigravity) {
+      if (descriptionReads.has(id)) return;
+      if (readsDescriptions(update)) {
+        descriptionReads.add(id);
+        return;
+      }
+      const own = ownToolName(update);
+      if (own) {
+        ownCalls.add(id);
+        update = { ...update, title: own, kind: "other" };
+      } else if (ownCalls.has(id)) {
+        update = { ...update, title: undefined, kind: undefined };
+      }
+    }
     const prior = tools.get(id);
     if (privateAcceptance) {
       const identity = claudePermissionTool(update) ?? codexMcpTools.get(id);

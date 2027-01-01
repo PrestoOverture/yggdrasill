@@ -4,6 +4,7 @@ import {
   type AgentRequestParamsByMethod, type AgentRequestResponsesByMethod, type LoadSessionResponse, type SessionConfigOption,
 } from "@agentclientprotocol/sdk/unstable";
 import type { AgentCapabilities, AgentEvent, PermissionRequest, SessionMode } from "@ygg/protocol";
+import { join } from "node:path";
 import { noBrowserEnv } from "../../no-browser.js";
 import { antigravityFailure, antigravityLogin } from "../antigravity.js";
 import { PROMPT_ERROR_PREFIX, repeatsFailure } from "../failure-text.js";
@@ -19,6 +20,8 @@ type Launch = {
   projectSettingsOnly?: boolean;
   profileCheck?: boolean;
   confined?: boolean;
+  /** What to tell a person whose Antigravity profile is signed out. */
+  signInHint?: string;
 };
 
 // The pinned Claude adapter passes these options through on both new and loaded sessions.
@@ -42,7 +45,7 @@ type StartupWatch = {
   sampleCpu: typeof processTreeCpu;
 };
 
-type StartupOperation = "initialize" | "session/options" | "session/new" | "session/load" | "session/set_mode" | "session/set_config_option";
+type StartupOperation = "initialize" | "logout" | "session/options" | "session/new" | "session/load" | "session/set_mode" | "session/set_config_option";
 
 const STARTUP_IDLE_MS = 60_000;
 const defaultStartupWatch: StartupWatch = {
@@ -188,7 +191,7 @@ function extractAcpError(error: unknown): { reason: string; fallback: string } {
   return { reason: "", fallback: "" };
 }
 
-export function spawnAcp({ agentId, command, args, cwd, env, secretValues, privateAcceptance, projectSettingsOnly, profileCheck = false, confined }: Launch,
+export function spawnAcp({ agentId, command, args, cwd, env, secretValues, privateAcceptance, projectSettingsOnly, profileCheck = false, confined, signInHint = antigravityLogin }: Launch,
   watch: StartupWatch = defaultStartupWatch) {
   const sessionMetadata = agentId === "claude" && (projectSettingsOnly || profileCheck)
     ? { _meta: claudeWorkerMeta(profileCheck) } : {};
@@ -225,7 +228,12 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
       },
     });
   }
-  const updates = createUpdateMapper(event => eventHandler(sessionId, event), redactor, privateAcceptance);
+  // The MCP servers of this connection. Their calls are shown by the tool's name, and the CLI's
+  // reads of their descriptions, which agy keeps in its state folder, are not shown.
+  const geminiHome = args.find(arg => arg.startsWith("--gemini-dir="))?.slice("--gemini-dir=".length);
+  const ownTools = antigravity && geminiHome
+    ? { descriptions: join(geminiHome, "antigravity-cli", "mcp"), servers: new Set<string>() } : undefined;
+  const updates = createUpdateMapper(event => eventHandler(sessionId, event), redactor, privateAcceptance, ownTools);
   const subagents = new Map<string, ReturnType<typeof createUpdateMapper>>();
 
   function updatesFor(id: string) {
@@ -287,7 +295,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
         if (!id || id === sessionId || redactor.redact(id) !== id) return;
         let childUpdates = subagents.get(id);
         if (!childUpdates) {
-          childUpdates = createUpdateMapper(event => eventHandler(sessionId, { ...event, subagentId: id }), redactor, privateAcceptance);
+          childUpdates = createUpdateMapper(event => eventHandler(sessionId, { ...event, subagentId: id }), redactor, privateAcceptance, ownTools);
           subagents.set(id, childUpdates);
         }
         if (!loading) {
@@ -530,6 +538,8 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
     initialize(): Promise<void>;
     authStatus(): Promise<string>;
     discoverModels(): Promise<typeof model>;
+    /** Whether the agent can sign out, and the request that does it. */
+    logout(): Promise<void>;
     applyModel(id: string, value: string, mapped: boolean): Promise<void>;
     redact(text: string): string;
     startupFailure(error: unknown): string;
@@ -552,7 +562,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
         }
       }
       if (antigravity) return antigravityFailure(message, isQuotaFailure(message || stderr, error),
-        error instanceof RequestError && error.code === -32000, true);
+        error instanceof RequestError && error.code === -32000, true, signInHint);
       return redactor.redact(message || stderrTail()).trim().slice(-4096) || "Agent startup failed";
     },
     async promptFailure(error, lastAgentMessage = "") {
@@ -568,7 +578,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
       if (antigravity) {
         const diagnostic = fromAcp || fromMessage || stderr;
         return failure(antigravityFailure(diagnostic, isQuotaFailure(diagnostic, error),
-          error instanceof RequestError && error.code === -32000, false));
+          error instanceof RequestError && error.code === -32000, false, signInHint));
       }
       if (fromAcp) return failure(fromAcp);
       if (fromMessage) return failure(fromMessage);
@@ -588,7 +598,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
       if (init.protocolVersion !== PROTOCOL_VERSION) throw new Error("Unsupported ACP protocol version");
       hasAuthStatus = !!init.agentCapabilities?.auth?.status;
       hasSessionOptions = !!init.agentCapabilities?.sessionCapabilities?.options;
-      authDescriptions = antigravity ? [antigravityLogin] : (init.authMethods ?? []).flatMap(({ description }) =>
+      authDescriptions = antigravity ? [signInHint] : (init.authMethods ?? []).flatMap(({ description }) =>
         description?.trim() ? [redactor.redact(description.trim())] : []);
       Object.assign(capabilities, {
         // ACP v1 has baseline permissions, cancel, and stdio MCP, with no usage negotiation.
@@ -655,6 +665,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
       updateConfigMode(response.configOptions);
     },
     async newSession(options) {
+      for (const server of options.mcpServers) ownTools?.servers.add(server.name);
       const session = await startupRequest("session/new", { ...options, ...sessionMetadata });
       if (!session.sessionId || redactor.redact(session.sessionId) !== session.sessionId) {
         throw new Error("Invalid ACP session ID");
@@ -663,7 +674,11 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
       captureMode(session);
       return { agentSessionId: sessionId };
     },
+    async logout() {
+      await startupRequest("logout", {});
+    },
     async loadSession(id, cwd, mcpServers = []) {
+      for (const server of mcpServers) ownTools?.servers.add(server.name);
       // session/load replays history already present in our own event log.
       loading = true;
       try {

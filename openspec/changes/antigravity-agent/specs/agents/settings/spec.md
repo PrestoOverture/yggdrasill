@@ -24,6 +24,17 @@ On request the server SHALL start `agy`'s own sign-in for the profile, return it
 - **WHEN** `agy` refuses the code
 - **THEN** the sign-in fails with a readable reason and can be started again
 
+### Requirement: Antigravity conversations
+An Antigravity session SHALL keep its conversation across a new connection and a server restart until it is closed. Sessions SHALL NOT share conversation state, including sessions of one account. The server SHALL remove a closed session's state, and any sign-in file a connection left in it.
+
+#### Scenario: Restart
+- **WHEN** the server restarts and a Task on Antigravity continues
+- **THEN** the agent knows the earlier turns
+
+#### Scenario: Signed out in between
+- **WHEN** the person signed out of the session's account and in again
+- **THEN** the session starts a new conversation and says that the context is lost
+
 ### Requirement: Signing out of an account
 Signing out SHALL remove the profile's sign-in and leave every other account, and the sign-in `agy` has on this computer, as they are. It SHALL be refused with 409 while a session of the profile is working. Deleting the profile SHALL do the same and remove its folder. The built-in profile has no sign-out.
 

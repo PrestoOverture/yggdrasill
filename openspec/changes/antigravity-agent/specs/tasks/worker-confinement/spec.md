@@ -10,10 +10,14 @@ Yggdrasill SHALL start the unmodified Antigravity CLI and SHALL NOT read, copy o
 - **THEN** the worker has only the tools Yggdrasill gives it
 
 ### Requirement: Account folders
-Only sessions and checks of an Antigravity profile SHALL be able to read that profile's account folder. Workers of other profiles and other agents SHALL be denied its contents and metadata.
+Only sessions and checks of an Antigravity profile SHALL be able to read that profile's account folder, and a session only its sign-in. Workers of other profiles and other agents, coordinators of other profiles and the inspect tool SHALL be denied its contents and metadata, and every session the state of every other session. Nothing of a profile with its own sign-in SHALL reach the Keychain.
 
 #### Scenario: Another worker looks
 - **WHEN** a Codex worker or a worker on another Antigravity account lists the folder
+- **THEN** the request fails
+
+#### Scenario: Two sessions of one account
+- **WHEN** a worker looks for the coordinator's conversation on the same account
 - **THEN** the request fails
 
 ## MODIFIED Requirements

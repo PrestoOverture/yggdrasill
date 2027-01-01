@@ -71,10 +71,10 @@ export const resolveBoardRequestSchema = commitBoardRequestSchema.extend({ choic
 export type CommitBoardRequest = z.infer<typeof commitBoardRequestSchema>;
 export type ResolveBoardRequest = z.infer<typeof resolveBoardRequestSchema>;
 
-export const createProfileRequestSchema = profileSchema.omit({ id: true }).extend({
+export const createProfileRequestSchema = profileSchema.omit({ id: true, signedIn: true }).extend({
   env: z.array(profileEnvSchema.omit({ hasValue: true })),
 });
-export const updateProfileRequestSchema = createProfileRequestSchema.partial();
+export const updateProfileRequestSchema = createProfileRequestSchema.omit({ ownSignIn: true }).partial();
 export const publicProfileSchema = profileSchema.extend({
   env: z.array(z.discriminatedUnion("secret", [
     profileEnvSchema.extend({ secret: z.literal(false) }),
