@@ -8,7 +8,7 @@ import { noBrowserEnv } from "../../no-browser.js";
 import { antigravityFailure, antigravityLogin } from "../antigravity.js";
 import { PROMPT_ERROR_PREFIX, repeatsFailure } from "../failure-text.js";
 import type { AgentConnection, McpToolIdentity, ShellPermission } from "../connection.js";
-import { claudePermissionTool } from "./mcp-permission.js";
+import { antigravityPermissionTool, claudePermissionTool } from "./mcp-permission.js";
 import { shellPermission } from "./shell-permission.js";
 import { processGroupTree, processTreeCpu } from "./startup-liveness.js";
 import { createRedactor, createUpdateMapper, mapSubagentUpdate } from "./updates.js";
@@ -324,6 +324,7 @@ export function spawnAcp({ agentId, command, args, cwd, env, secretValues, priva
       const locations = params.toolCall.locations?.map(({ path }) => path) ?? mapper.toolLocations(toolCallId) ?? [];
       let mcpTool: McpToolIdentity | undefined;
       if (agentId === "claude") mcpTool = claudePermissionTool(params.toolCall);
+      if (antigravity) mcpTool = antigravityPermissionTool(params.toolCall);
       if (agentId === "codex" && params._meta?.is_mcp_tool_approval === true && params.toolCall.kind === "execute") {
         mcpTool = mapper.codexMcpTool(toolCallId);
       }

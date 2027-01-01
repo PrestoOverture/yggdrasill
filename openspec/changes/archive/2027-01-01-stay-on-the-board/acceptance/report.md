@@ -130,3 +130,12 @@ Processes whose `cwd` or command matched `~/projects/dogfood-runs/{s,data/s,.app
 - **What I did**: Watched browser console errors during A1/A2 and re-opened `设置 → Agent` for D2 (`D2-1-settings-agents.png`).
 - **What I saw**: Over a dozen `404 (Not Found)` console errors accumulated while the project had no Board yet. Re-opening Settings immediately re-probed all 10 agents (`正在检查 10 项…`, ~7s) even though they had already been checked. Also, the Worker pool `<select>` listed all 10 agents (including the 5 `未能检查` ones), whereas the Coordinator `<select>` only listed the 5 ready agents.
 - **What I expected**: Empty Board state shouldn't emit recurring HTTP 404s; Settings should show cached check results until the user clicks `全部重新检查`; and unchecked agents shouldn't silently appear as normal choices in the Worker dropdown while hidden from the Coordinator dropdown.
+
+---
+
+## After the run (Claude, 2027-01-01)
+
+- **A1:** fixed on the server. Values such as `1` or `true` in a variable named like a credential are no longer hidden; with a test. The line above the composer no longer shows a green "sent" when the coordinator isn't running.
+- **B2:** the rail shows one entry per working Task with its features, and the filter row is labelled "功能". Checked with tests and in the demo at 1440×900 (one Task on six features), not in a second live run.
+- **B3** did not occur: no worker asked anything. It is covered by web tests only.
+- **Findings 3, 5, 6 (second half) and 9** are in the change `second-trial` or in `openspec/ideas.md`. The English texts, the units, the cut names and the Merge tab are fixed.

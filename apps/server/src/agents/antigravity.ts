@@ -20,7 +20,7 @@ export function antigravityEffectiveMode(mode: SessionMode | undefined): Session
 // Use its normal app-data subdirectory. An absolute --app-data-dir is not a
 // second independent root. Only the CLI itself handles the existing sign-in.
 export async function antigravityLaunch(args: string[], env: NodeJS.ProcessEnv, scratch: string,
-  autonomous = false, mcpName?: string) {
+  autonomous = false) {
   if (args.some(arg => arg === "--" ||
     /^--?(?:gemini-dir|app-data-dir|cli-dir-name|include-default-customizations|dangerously-skip-permissions|sandbox|login|log-file|cli-log-file|ide-mcp-port)(?:=|$)/.test(arg.replaceAll("_", "-")))) {
     throw new ApiError(409, "Remove Antigravity launch overrides for settings, login or permissions from agents.json.");
@@ -32,10 +32,8 @@ export async function antigravityLaunch(args: string[], env: NodeJS.ProcessEnv, 
   const cli = join(home, "antigravity-cli");
   await mkdir(home, { mode: 0o700 });
   await mkdir(cli, { mode: 0o700 });
-  // Only this session's randomly named, server-scoped tools may skip review in Ask.
   await writeFile(join(cli, "settings.json"), JSON.stringify({
     agentMode: "", enableTerminalSandbox: false,
-    ...(mcpName && { permissions: { allow: [`mcp(${mcpName}/*)`] } }),
   }), { flag: "wx", mode: 0o600 });
   return {
     args: [...args, `--gemini-dir=${home}`, "--include-default-customizations=false", "--disable-telemetry",

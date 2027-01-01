@@ -345,3 +345,10 @@ After Stop and after a start or confirmation from a notice, the keyboard focus S
 #### Scenario: Double click on a notice button
 - **WHEN** the person double clicks "Start now" and the notice disappears after the first click
 - **THEN** one start is sent and nothing under the pointer is clicked
+
+### Requirement: Note before Merge in the conversation
+A Ready Task's row SHALL show the coordinator's note next to Merge, in full.
+
+#### Scenario: Backup
+- **WHEN** a Ready Task carries a note to back up a file
+- **THEN** the note is visible beside the Merge button

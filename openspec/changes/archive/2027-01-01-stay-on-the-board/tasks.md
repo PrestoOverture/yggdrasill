@@ -32,6 +32,6 @@
 
 ## 4. Claude: review and acceptance
 
-- [ ] 4.1 Review each diff and rerun the checks in the worktree and on `main`
+- [x] 4.1 Review each diff and rerun the checks in the worktree and on `main`
 - [x] 4.1b Fix by Claude: a switch such as `..._TOKEN_...=1` in the server's environment is no secret to hide; it broke every session (finding 1)
-- [ ] 4.2 Live check with real agents with `acceptance/scenarios.md`; record it in `acceptance/`
+- [x] 4.2 Live check with real agents with `acceptance/scenarios.md`; record it in `acceptance/`

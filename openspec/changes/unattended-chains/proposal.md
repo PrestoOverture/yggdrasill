@@ -2,7 +2,7 @@
 
 ## Goal
 
-Work that builds on other work goes on while the person is away. Today a Task that depends on another waits until the person has merged the first one, so a chain of three needs three visits. In the trial on 2027-01-01 the busy user called this a reason to go back to a single chat (`openspec/changes/stay-on-the-board/trial/report-c.md`, P0-2).
+Work that builds on other work goes on while the person is away. Today a Task that depends on another waits until the person has merged the first one, so a chain of three needs three visits. In the trial on 2027-01-01 the busy user called this a reason to go back to a single chat (`openspec/changes/archive/2027-01-01-stay-on-the-board/trial/report-c.md`, P0-2).
 
 ## Constraints
 

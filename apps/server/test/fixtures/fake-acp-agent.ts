@@ -413,6 +413,14 @@ const connection = new AgentApp()
       await message(`${result} ${currentModeId} ${currentModel}`);
       return { stopReason: "end_turn" };
     }
+    if (agy && prompt.text.startsWith("agy mcp ")) {
+      const { server = mcpServer?.name, tool = "get_board", title = `MCP Tool ${tool}`, extra } = JSON.parse(prompt.text.slice("agy mcp ".length));
+      await message(await requestPermission({
+        toolCallId: crypto.randomUUID(), kind: "execute", status: "pending", title,
+        rawInput: { Arguments: {}, ServerName: server, ToolName: tool, ...extra },
+      }) ?? "cancelled");
+      return { stopReason: "end_turn" };
+    }
     if (agy && prompt.text === "agy quota") throw new RequestError(-32603, "RESOURCE_EXHAUSTED", agyPrivate);
     if (agy && prompt.text === "agy login") throw new RequestError(-32000, "Authentication required", agyPrivate);
 
