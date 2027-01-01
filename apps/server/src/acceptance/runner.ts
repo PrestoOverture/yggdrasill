@@ -11,6 +11,7 @@ import {
 } from "@ygg/protocol";
 import { within } from "../board/files.js";
 import { git, openRepository } from "../board/git.js";
+import { checkoutsRoot } from "../orchestration/checkout-place.js";
 import { mutateWorktrees } from "../orchestration/worktrees.js";
 import { canonicalPath } from "../m8/worker-state.js";
 import { containerEndpoints } from "./docker-sockets.js";
@@ -295,7 +296,8 @@ export async function runAcceptance(engine: ContainerEngine, spec: AcceptanceRun
     const home = userInfo().homedir;
     const dataDir = spec.dataDir ?? process.env.YGG_DATA_DIR ?? join(home, ".yggdrasill");
     const privatePaths = caches.length ? [
-      repo.root, repo.commonDir, temp, await canonicalPath(dataDir), await canonicalPath(join(dataDir, "acceptance")),
+      repo.root, repo.commonDir, await checkoutsRoot(), temp,
+      await canonicalPath(dataDir), await canonicalPath(join(dataDir, "acceptance")),
       ...(await containerEndpoints([home, process.env.HOME ?? home], [process.env])).sockets,
     ] : [];
     const cacheMounts = await validatedCaches(caches, privatePaths);

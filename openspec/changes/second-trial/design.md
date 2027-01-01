@@ -30,6 +30,7 @@ Nesting inside the Git directory used to protect checkouts for free. Now:
 - Workers and checks can't read another checkout: the folder and this project's earlier folder are read-denied except their own, and they can list the folders above it. Before, they could read them.
 - A Claude worker is still denied the instructions and MCP files above the registered checkout, which is no longer above its own.
 - The coordinator's read-only command sandbox is given this project's checkouts, which it could read inside the Git directory.
+- Acceptance cache mounts and the coordinator's automatically approved commands treat the checkout folder like the Git directory: it can't be mounted, and nothing in it runs without an answer.
 
 ### Rejected
 

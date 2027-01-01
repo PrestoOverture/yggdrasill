@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  acceptanceFreezeOutputSchema, BOARD_SCENE_BASE_SEQ_HEADER, boardM8SignalSchema, boardSceneM8RefreshResponseSchema, projectWaitingSignalSchema, type BoardM8Signal, type ProjectWaitingSignal,
+  acceptanceFreezeOutputSchema, BOARD_SCENE_BASE_SEQ_HEADER, boardM8SignalSchema, boardSceneM8RefreshResponseSchema, projectWaitingSignalSchema, taskActivitySignalSchema, type BoardM8Signal, type ProjectWaitingSignal,
   type BoardScene, DEFAULT_CONVERSATION_PAGE_SIZE, acceptanceFailedConfirmationRequiredSchema, acceptanceStatusOutputSchema, apiErrorSchema, boardSampleSceneSchema,
   boardSceneSchema, boardVerifyResponseSchema, boardViewSchema, checksUnavailableConfirmationRequiredSchema, conversationMessageEntrySchema,
   eventEnvelopeSchema, m8InvalidRequestBodySchema,
@@ -406,7 +406,12 @@ printf '%s\n' "$write_status" "$CODEX_CONFIG" "$@" >> "$FAKE_CODEX_LAUNCH_TRACE"
     const socket = new WebSocket(url);
     const frames: (M8ServerMessage | BoardM8Signal | ProjectWaitingSignal)[] = [];
     sockets.add(socket);
-    socket.addEventListener("message", ({ data }) => frames.push(m8ServerMessageSchema.or(boardM8SignalSchema).or(projectWaitingSignalSchema).parse(JSON.parse(data))));
+    socket.addEventListener("message", ({ data }) => {
+      const frame = m8ServerMessageSchema.or(boardM8SignalSchema).or(projectWaitingSignalSchema).or(taskActivitySignalSchema)
+        .parse(JSON.parse(data));
+      // Task activity has its own tests.
+      if (frame.type !== "m8_task_activity") frames.push(frame);
+    });
     socket.addEventListener("open", () => socket.send(JSON.stringify({ type: "hello", afterSeq: 0, m8 })));
     return frames;
   }
@@ -1143,6 +1148,12 @@ test("quiet line reads reject tools shadowed earlier in PATH", async () => {
       expect(await check(command, "/usr/bin:/bin")).toBeTrue();
       expect(await check(command, `${bin}:/usr/bin:/bin`)).toBeFalse();
     }
+    // A worker's checkout lies outside the project, and nothing in it runs without an answer either.
+    const checkout = join(process.env.YGG_WORKTREE_DIR!, "project-1234", "task");
+    await mkdir(checkout, { recursive: true });
+    await symlink("/usr/bin/git", join(checkout, "git"));
+    expect(await check("git log", "/usr/bin:/bin")).toBeTrue();
+    expect(await check("git log", `${checkout}:/usr/bin:/bin`)).toBeFalse();
   } finally { await rm(dir, { force: true, recursive: true }); }
 });
 

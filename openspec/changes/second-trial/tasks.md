@@ -6,7 +6,7 @@
 - [x] 1.2 Activity of a running Task in the protocol and its updates; tests for Success Condition 3
 - [x] 1.3 Binding a merged Task's tests; tests for Success Condition 4
 - [x] 1.4 Coordinator wording; tests for Success Condition 5
-- [ ] 1.5 Run the server and protocol checks; all green
+- [x] 1.5 Run the server and protocol checks; all green
 
 ## 2. Gemini: web without protocol changes
 
