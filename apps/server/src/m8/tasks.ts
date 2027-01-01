@@ -35,7 +35,7 @@ import {
   boardOverlap, candidatePatch, ensureTaskWorktree, finishTaskWorktree, legacyHistory, openTaskWorktree,
   targetBranch, taskDiff, taskDiffLimit, taskRef, validateFeatureIds, verifyTaskBase,
 } from "./task-git.js";
-import { openWorkerMerge, WorkerCheckoutError } from "./worker-merge.js";
+import { moveWorker, openWorkerMerge, WorkerCheckoutError, type WorkerMove } from "./worker-merge.js";
 import { builtAbove, passedCandidate, recordedLine, taskLines, type DependencyPlan } from "./task-lines.js";
 
 export type TaskSignal = (tx: ProjectStateWrite, record: TaskRecord, detail: string, report?: string, readyCandidateSha?: string) => void;
@@ -133,7 +133,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     (item.state === "ready" || item.state === "reviewing" || item.state === "interrupted" ||
       (item.state === "working" && workerFinished === true));
   // A parked integration diagnostic alone does not resume an interrupted worker.
-  const hasFollowUp = ({ item, integrationRepairMessageId, loadInterrupted }: TaskRecord) => !loadInterrupted &&
+  const hasFollowUp = ({ item, integrationRepairMessageId, loadInterrupted, replaying }: TaskRecord) => !replaying && !loadInterrupted &&
     queuedMessages(item.projectId, item.id).some(message => item.state !== "interrupted" || message.id !== integrationRepairMessageId);
 
   function waiting(reason: WorkItemWait["reason"], detail: string, owner: WorkItemWait["owner"]): WorkItemWait {
@@ -306,6 +306,50 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     for (const record of builtAbove(records(item.projectId), item)) pauseOnBase(tx, record, wait);
   }
 
+  /** Reserve a replacement pin, but keep baseSha and tipSha together until Git has moved the checkout. */
+  function replay(tx: ProjectStateWrite, record: TaskRecord, buildsOn?: TaskCandidateRef) {
+    const { item, approval, integrationRepairMessageId } = record;
+    // A queued diagnostic for the old candidate cannot be applied to the new one.
+    const diagnostic = integrationRepairMessageId && db.messages.get(item.projectId, integrationRepairMessageId);
+    if (diagnostic && diagnostic.delivery === "queued") tx.delivery({ ...diagnostic, delivery: "cancelled" });
+    const next = update({
+      ...record, replaying: true, workerFinished: true, readyAt: undefined, review: undefined, pendingReady: undefined,
+      approval: buildsOn ? approval : undefined, reworkFrom: undefined, reworkAcceptance: undefined,
+      acceptanceResult: undefined, pendingAcceptance: undefined, acceptanceRebuild: undefined,
+      integrationRepairMessageId: undefined, integrationRepairSent: undefined, conflictRepair: undefined,
+    }, {
+      ...clearCandidate, state: "working", buildsOn, tipSha: item.tipSha ?? item.baseSha,
+      mergeFirst: buildsOn && check(item.projectId, buildsOn.workItemId).item.state !== "landed" ? buildsOn.taskNumber : undefined,
+      detail: buildsOn ? `Rebuilding on the updated Task #${buildsOn.taskNumber}` : "Rebuilding on the target branch",
+    });
+    tx.task(next);
+    return next;
+  }
+
+  function replacementBase(item: WorkItem) {
+    const pin = item.buildsOn!;
+    const lower = db.tasks.get(item.projectId, pin.workItemId)?.item;
+    if (!lower?.candidateSha || lower.candidateSha === pin.candidateSha || lower.targetBranch !== item.targetBranch) return;
+    if (lower.state === "landed") return { ...cardFields(lower), candidateSha: lower.candidateSha };
+    const plan = lines(item.projectId).plan(item.targetBranch, [lower.id], item.id);
+    if (!plan.wait) return plan.buildsOn;
+  }
+
+  /** Always complete an already journalled checkout update, even if another change arrived while Git ran. */
+  function movedWorker(record: TaskRecord, { baseSha, tipSha, unchanged }: WorkerMove) {
+    const { item, approval, commitMessageEdit } = record;
+    const queued = !record.started || queuedMessages(item.projectId, item.id).length > 0;
+    const moved = update({
+      ...record, workerMove: undefined, replaying: undefined, workerFinished: !queued,
+      approval: unchanged && approval && approval.tipSha === item.tipSha ? { ...approval, tipSha } : undefined,
+      commitMessageEdit: commitMessageEdit?.tipSha === item.tipSha && commitMessageEdit ? { ...commitMessageEdit, tipSha } : undefined,
+    }, {
+      baseSha, tipSha, ...(queued && item.state === "working" && { state: "queued", detail: undefined }),
+    });
+    projectState.write(item.projectId, tx => tx.task(moved));
+    return moved;
+  }
+
   /** Keep the checkout and the pin. Never turn a previously dispatched Task back into a new dependency selection. */
   function checkBase(record: TaskRecord) {
     const { item } = record;
@@ -313,8 +357,11 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         (item.state === "waiting" && item.wait.reason !== "dependency")) return record;
     const changed = changedBelow(item);
     if (changed) {
-      if (item.state === "waiting") return record;
-      return projectState.write(item.projectId, tx => pauseOnBase(tx, record, changedWait(changed)));
+      if (item.state !== "waiting") record = projectState.write(item.projectId, tx => pauseOnBase(tx, record, changedWait(changed)));
+      if (integrations.has(item.id) || active.has(item.id) || record.workerMove || record.recoveryBlocked) return record;
+      const replacement = replacementBase(item);
+      if (replacement) return projectState.write(item.projectId, tx => replay(tx, record, replacement));
+      return record;
     }
     if (item.state === "waiting" && item.wait.dependency?.code === "changed") {
       // A queued message can be withdrawn. Only the identical underlying commits reach this path.
@@ -804,7 +851,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         });
         const rejected = update({
           ...record, workerFinished: false, integrationReport: undefined, integrationBlocked: paused || undefined,
-          conflictRepair: conflict && { targetSha: conflict.targetSha },
+          replaying: undefined, approval: undefined,
+          conflictRepair: conflict && { targetSha: conflict.targetSha, mergeBase: record.replaying ? record.item.baseSha : undefined },
           ...(messageId && { integrationRepairSent: true, integrationRepairMessageId: messageId }),
         }, {
           ...evidence, state: paused ? "interrupted" : "queued",
@@ -840,7 +888,20 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         const edit = building.commitMessageEdit;
         const message = edit && edit.tipSha === building.item.tipSha ? edit.message : building.workerCommitMessage;
         const candidate = await buildCandidate(project, building.item, attempt, dataDir, signal, message,
-          text => sessions.redactTaskPatch(text, false));
+          text => sessions.redactTaskPatch(text, false), building.replaying ? async (baseSha, tree, unchanged) => {
+            // A lower change can even race the very first worker checkout.
+            if (!building.item.worktreeId) {
+              const worktree = await ensureTaskWorktree(project, building.item);
+              if (!allowed()) throw new Error("Move superseded");
+              projectState.write(id, tx => tx.task(update(current(), { worktreeId: worktree.id })));
+            }
+            const move = await moveWorker(project, building.item, { baseSha, tree, unchanged, save(workerMove) {
+              if (!allowed()) throw new Error("Move superseded");
+              projectState.write(id, tx => tx.task({ ...current(), workerMove }));
+            } });
+            movedWorker(current(), move);
+            return move.tipSha;
+          } : undefined);
         if (!allowed()) return;
         projectState.write(id, tx => tx.task(update({ ...current(), candidateRecordSha: candidate.recordSha }, {
           ...candidate.evidence, detail: "Checking the integration candidate",
@@ -868,7 +929,14 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         }
       } catch (error) {
         if (!allowed()) return;
-        if (error instanceof IntegrationConflictMarkers) {
+        if (error instanceof WorkerCheckoutError || current().workerMove) {
+          const detail = error instanceof WorkerCheckoutError ? error.message : "Could not finish moving the Task checkout. Check it and restart the server.";
+          projectState.write(id, tx => {
+            const parked = update({ ...current(), recoveryBlocked: true }, { state: "interrupted", detail });
+            tx.task(parked);
+            wake(tx, parked, detail);
+          });
+        } else if (error instanceof IntegrationConflictMarkers) {
           const { tipSha, files } = error;
           integrationFailed("conflict_markers", `Unresolved conflict markers in:\n${files.join("\n")}`,
             undefined, true, { kind: "conflict_markers", tipSha, files });
@@ -1983,6 +2051,17 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
           record = { ...record, checkoutUpdate: undefined };
           db.tasks.set(project.id, record.item.id, record);
         } else if (interrupted) {
+          continue;
+        }
+      }
+      if (record.workerMove && !closedStates.has(record.item.state)) {
+        try {
+          const move = await moveWorker(project, record.item, record.workerMove);
+          record = movedWorker(update({ ...record, recoveryBlocked: undefined }, { state: "working" }), move);
+        } catch {
+          projectState.write(project.id, tx => tx.task(update({ ...record, recoveryBlocked: true }, {
+            state: "interrupted", detail: "Could not recover the worker checkout move. Check the Task worktree and restart the server.",
+          })));
           continue;
         }
       }

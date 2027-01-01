@@ -155,8 +155,9 @@ export async function buildControl(project: Project, attempt: string, base: stri
 }
 
 export async function buildCandidate(project: Project, item: WorkItem, attempt: string, dataDir: string, signal: AbortSignal,
-  message?: WorkItemCommitMessage, redact: (text: string) => string = text => text) {
-  const { baseSha, tipSha } = item;
+  message?: WorkItemCommitMessage, redact: (text: string) => string = text => text,
+  moveWorker?: (targetSha: string, tree: string, unchanged: boolean) => Promise<string>) {
+  let { baseSha, tipSha } = item;
   if (!baseSha || !tipSha) throw new Error("Missing committed worker evidence");
   // Every comparison below, including the later revert control, uses this same parent.
   // Once it lands, a subsequent rebuild follows the branch again.
@@ -175,8 +176,14 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
   const { path } = await createIntegrationWorktree(project.path, attempt, targetSha);
   let regeneration: string | undefined;
   try {
-    await git(path, ...gitOptions, "-c", "rerere.enabled=false", "merge", "--no-commit", "--no-ff",
-      "--no-autostash", "--no-overwrite-ignore", tipSha);
+    if (moveWorker) {
+      // Replacement candidates are siblings. Inferring a common ancestor here would replay
+      // the rejected prerequisite too. Keep the target on side 2 for lockfile regeneration.
+      await git(path, ...gitOptions, "merge-recursive", baseSha, "--", "HEAD", tipSha);
+    } else {
+      await git(path, ...gitOptions, "-c", "rerere.enabled=false", "merge", "--no-commit", "--no-ff",
+        "--no-autostash", "--no-overwrite-ignore", tipSha);
+    }
   } catch (error) {
     const files = gitFields(await git(path, "diff", "--name-only", "--diff-filter=U", "-z"));
     if (!files.length) throw error;
@@ -196,6 +203,14 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
     await git(path, ...gitOptions, "restore", "--staged", `--source=${targetSha}`, "--", boardFile);
   }
   const tree = await gitLine(path, "write-tree");
+  if (moveWorker) {
+    const unchanged = !regeneration && await gitLine(path, "rev-parse", `${baseSha}^{tree}`) ===
+      await gitLine(path, "rev-parse", `${targetSha}^{tree}`) && tree === await gitLine(path, "rev-parse", `${tipSha}^{tree}`);
+    signal.throwIfAborted();
+    tipSha = await moveWorker(targetSha, tree, unchanged);
+    baseSha = targetSha;
+    signal.throwIfAborted();
+  }
   const identity = await commitIdentity(project.path);
   const { author, committer, identityFallback, signingRequested } = identity;
   const commit = {

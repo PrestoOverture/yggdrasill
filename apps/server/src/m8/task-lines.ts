@@ -58,7 +58,7 @@ export function taskLines(records: readonly TaskRecord[], busy: (record: TaskRec
   const stacked = ({ item }: TaskRecord) => item.buildsOn ? unmerged(item.buildsOn.workItemId) :
     !item.baseSha && item.dependsOn.some(unmerged);
 
-  function plan(branch: string, dependsOn: readonly string[]): DependencyPlan {
+  function plan(branch: string, dependsOn: readonly string[], movingId?: string): DependencyPlan {
     const prerequisites = dependsOn.map(id => get(id)!);
     const pending = prerequisites.filter(({ item }) => item.state !== "landed");
     if (!pending.length) return {};
@@ -96,7 +96,7 @@ export function taskLines(records: readonly TaskRecord[], busy: (record: TaskRec
     if (line.length >= MAX_UNMERGED_LINE) {
       return { buildsOn, ...hold(ref(root), "line_full", `The line is full. Waiting for #${root.number} to merge`) };
     }
-    const count = records.filter(record => record.item.buildsOn && stacked(record) &&
+    const count = records.filter(record => record.item.id !== movingId && record.item.buildsOn && stacked(record) &&
       !["failed", "cancelled", "discarded", "landed"].includes(record.item.state)).length;
     if (count >= maxBuildingOnUnmerged) {
       return { buildsOn, ...hold(ref(top.item), "project_full", "Six Tasks already build on unmerged work. Waiting for a project slot") };
