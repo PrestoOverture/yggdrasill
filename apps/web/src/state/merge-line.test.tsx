@@ -13,7 +13,11 @@ import type {
 import { createHttpM8Client } from "../api/m8-client.js";
 import { createM8StubRuntime, parseDemoConfig } from "../api/m8-stub.js";
 import { setUiLocale, STRINGS_EN, STRINGS_ZH, type UiLocale } from "../i18n/strings.js";
-import { BoardM8ComingUpSection, BoardM8ReadyCard } from "../views/BoardM8Cards.js";
+import {
+  BoardM8ComingUpSection,
+  BoardM8ReadyCard,
+  BoardM8ReadyLineGroup,
+} from "../views/BoardM8Cards.js";
 import { WithoutFeatureSection } from "../views/BoardWithoutFeature.js";
 import { ConversationTaskRow } from "../views/ConversationTaskRow.js";
 import { MergeLinePreviewList, MergeLineStopNotice } from "../views/MergeLineControls.js";
@@ -27,7 +31,10 @@ import {
   formatMergeLineButtonLabel,
   formatMergeLineDisabledReason,
   formatMergeLineStopNotice,
+  formatReadyLineTitle,
+  getReadyBarLineButtonTaskIds,
   getTaskBuildsOnDisplay,
+  groupReadyEntriesIntoLines,
   hasUnsavedCommitInLine,
   isTopOfReadyLine,
   resolveOpenMergeLineCandidates,
@@ -874,5 +881,359 @@ describe("unattended-chains web helpers, views, client, and demo (SC8)", () => {
     expect(stopAfter.find(i => i.id === "chain-3")?.buildsOn?.taskNumber).toBe(2);
     expect(stopAfter.find(i => i.id === "chain-4")?.state).toBe("ready");
     expect(stopAfter.find(i => i.id === "chain-4")?.mergeLineResult?.stopped?.taskNumber).toBe(3);
+
+    // 4) chain=line-5 (and chain=line&count=5): five Ready Tasks (#2-#6) all with notes, #7 line_full.
+    expect(parseDemoConfig("?demo=m8&chain=line-5")?.board?.chain).toBe("line-5");
+    expect(parseDemoConfig("?demo=m8&chain=line&count=5")?.board?.chain).toBe("line-5");
+
+    const fiveStub = createM8StubRuntime({ chain: "line-5" });
+    setUiLocale("zh");
+    const fiveItemsZh = (await fiveStub.m8.listWorkItems("records")).workItems;
+    expect(fiveItemsZh.map(i => i.number)).toEqual([2, 3, 4, 5, 6, 7]);
+    const fiveReadyZh = fiveItemsZh.filter(i => i.state === "ready");
+    expect(fiveReadyZh).toHaveLength(5);
+    for (const item of fiveReadyZh) {
+      const note = item.reviewVerdict?.mergeNote ?? "";
+      expect(note.length).toBeGreaterThan(0);
+      expect(note).not.toContain("说");
+    }
+    const c6 = fiveItemsZh.find(i => i.id === "chain-6")!;
+    const c7 = fiveItemsZh.find(i => i.id === "chain-7")!;
+    expect(c6.mergeLine?.enabled).toBe(true);
+    if (c6.mergeLine?.enabled) {
+      expect(c6.mergeLine.candidates.map(c => c.taskNumber)).toEqual([2, 3, 4, 5, 6]);
+      for (const candidate of c6.mergeLine.candidates) {
+        expect(candidate.mergeNote).toBeTruthy();
+        expect(candidate.mergeNote).not.toContain("说");
+      }
+    }
+    expect(c7.state === "waiting" && c7.wait.dependency?.code).toBe("line_full");
+
+    const c6Detail = await fiveStub.m8.getWorkItemDetail("records", "chain-6");
+    expect(c6Detail.diff).toContain("src/cli-export.ts");
+    expect(c6Detail.lineDiff?.diff).toContain("src/parser.ts");
+    expect(c6Detail.lineDiff?.diff).toContain("src/csv-export.ts");
+    expect(c6Detail.lineDiff?.diff).toContain("src/cli-export.ts");
+
+    const mergedFive = await fiveStub.m8.landLine("records", "chain-6", {
+      candidates: c6.mergeLine?.enabled
+        ? c6.mergeLine.candidates.map(({ workItemId, candidateSha }) => ({
+            workItemId,
+            candidateSha,
+          }))
+        : [],
+    });
+    expect(mergedFive.merged.map(m => m.taskNumber)).toEqual([2, 3, 4, 5, 6]);
+    expect(mergedFive.stopped).toBeUndefined();
+  });
+
+  it("groups a line in the Ready bar with its main button first, folds notes to one line, keeps standalone Tasks unchanged, and handles non-mergeable lines", () => {
+    const standalone = makeReadyTask({
+      id: "task-1",
+      number: 1,
+      title: "Standalone fix",
+      candidateSha: "1".repeat(40),
+    });
+    const enabledLine: Extract<MergeLine, { enabled: true }> = {
+      enabled: true,
+      candidates: [
+        {
+          workItemId: "task-2",
+          taskNumber: 2,
+          candidateSha: SHA_2,
+          title: "Parser",
+          subject: "feat: add parser",
+          mergeNote: "Parser only.",
+        },
+        {
+          workItemId: "task-3",
+          taskNumber: 3,
+          candidateSha: SHA_3,
+          title: "Index",
+          subject: "feat: add index",
+          mergeNote: "Rebuilds index.",
+        },
+        {
+          workItemId: "task-4",
+          taskNumber: 4,
+          candidateSha: SHA_4,
+          title: "Filter",
+          subject: "feat: add filter",
+          mergeNote: "Back up records.db.",
+        },
+      ],
+    };
+    const t2 = makeReadyTask({ id: "task-2", number: 2, title: "Parser", candidateSha: SHA_2 });
+    const t3 = makeReadyTask({
+      id: "task-3",
+      number: 3,
+      title: "Index",
+      candidateSha: SHA_3,
+      buildsOn: { workItemId: "task-2", taskNumber: 2, candidateSha: SHA_2 },
+      mergeFirst: 2,
+    });
+    const t4 = makeReadyTask({
+      id: "task-4",
+      number: 4,
+      title: "Filter",
+      candidateSha: SHA_4,
+      buildsOn: { workItemId: "task-3", taskNumber: 3, candidateSha: SHA_3 },
+      mergeFirst: 3,
+      mergeLine: enabledLine,
+    });
+
+    // Grouping works even when line members arrive out of order, and leaves standalone Tasks separate.
+    const groups = groupReadyEntriesIntoLines([standalone, t4, t2, t3], item => ({
+      id: item.id,
+      number: item.number,
+      buildsOnWorkItemId: item.buildsOn?.workItemId,
+      mergeFirst: item.mergeFirst,
+    }));
+    expect(groups).toHaveLength(2);
+    expect(groups[0]).toEqual({ kind: "single", item: standalone });
+    expect(groups[1]?.kind).toBe("line");
+    if (groups[1]?.kind === "line") {
+      expect(groups[1].items.map(i => i.number)).toEqual([2, 3, 4]);
+      expect(groups[1].lowestItem.id).toBe("task-2");
+      expect(groups[1].topItem.id).toBe("task-4");
+    }
+
+    // Ready bar reports which line top Task has its line button shown in the bar.
+    expect([...getReadyBarLineButtonTaskIds([standalone, t2, t3, t4], true)]).toEqual(["task-4"]);
+    expect([...getReadyBarLineButtonTaskIds([standalone, t2, t3, t4], false)]).toEqual([]);
+
+    for (const locale of ["en", "zh"] as const) {
+      setUiLocale(locale);
+      const lineTitle = formatReadyLineTitle(3, locale);
+      if (locale === "zh") {
+        expect(lineTitle).toBe("3 个任务，按顺序合并");
+        expect(lineTitle).not.toContain("说");
+      } else {
+        expect(lineTitle).toBe("3 Tasks, merged in order");
+      }
+
+      const html = renderToStaticMarkup(
+        <ReadyTaskLines
+          items={[standalone, t2, t3, t4]}
+          entries={[]}
+          disconnected={false}
+          landBusyTaskId={null}
+          confirmation={null}
+          error={null}
+          onOpenTask={() => {}}
+          onLandClick={() => {}}
+          onConfirmLand={() => {}}
+          onCancelLand={() => {}}
+          onLandLine={noopCardCallbacks.onLandLine}
+        />,
+      );
+
+      // Standalone Task #1 renders outside any line group with its full MergeNote and btn-primary.
+      expect(html).toContain('class="m8-tray-ready" data-tray-ready="task-1"');
+      expect(html).toContain('class="m8-merge-note is-compact"');
+
+      // Line group renders with the line's main button BEFORE every single Task's row and button.
+      expect(html).toContain('data-tray-ready-line="task-4" data-line-mergeable="true"');
+      expect(html).toContain(lineTitle);
+      const lineBtnIdx = html.indexOf('data-action="open-merge-line"');
+      const firstLineTaskIdx = html.indexOf('data-tray-ready="task-2"');
+      expect(lineBtnIdx).toBeGreaterThan(-1);
+      expect(firstLineTaskIdx).toBeGreaterThan(lineBtnIdx);
+
+      // Line button is primary; #2's own Merge button inside the mergeable line is quiet (btn-subtle).
+      expect(html).toContain(
+        'class="btn btn-xs btn-primary m8-merge-line-btn " data-action="open-merge-line" data-merge-prominence="primary"',
+      );
+      const task2Slice = html.slice(firstLineTaskIdx, html.indexOf('data-tray-ready="task-3"'));
+      expect(task2Slice).toContain('class="btn btn-xs btn-subtle m8-tray-merge-btn" data-merge-prominence="quiet"');
+      // Folded note in the line shows label + preview text and starts collapsed.
+      expect(task2Slice).toContain('data-merge-note-folded="true"');
+      expect(task2Slice).toContain('aria-expanded="false"');
+      expect(task2Slice).toContain(locale === "zh" ? "合并前注意" : "Before merging");
+      expect(task2Slice).toContain("Note for #2");
+
+      // Non-mergeable line: first row explains why, no line button, and lowest Task (#2) keeps primary Merge.
+      const t4Disabled = makeReadyTask({
+        ...t4,
+        mergeLine: {
+          enabled: false,
+          taskNumber: 3,
+          code: "confirmation_required",
+          reason: "Task #3 requires confirmation.",
+        },
+      });
+      expect([...getReadyBarLineButtonTaskIds([t2, t3, t4Disabled], true)]).toEqual([]);
+
+      const disabledHtml = renderToStaticMarkup(
+        <ReadyTaskLines
+          items={[t2, t3, t4Disabled]}
+          entries={[]}
+          disconnected={false}
+          landBusyTaskId={null}
+          confirmation={null}
+          error={null}
+          onOpenTask={() => {}}
+          onLandClick={() => {}}
+          onConfirmLand={() => {}}
+          onCancelLand={() => {}}
+          onLandLine={noopCardCallbacks.onLandLine}
+        />,
+      );
+      expect(disabledHtml).toContain('data-line-mergeable="false"');
+      expect(disabledHtml).not.toContain('data-action="open-merge-line"');
+      expect(disabledHtml).toContain('data-merge-line-disabled="confirmation_required"');
+      const disabledReasonIdx = disabledHtml.indexOf('data-merge-line-disabled="confirmation_required"');
+      const disabledTask2Idx = disabledHtml.indexOf('data-tray-ready="task-2"');
+      expect(disabledReasonIdx).toBeGreaterThan(-1);
+      expect(disabledTask2Idx).toBeGreaterThan(disabledReasonIdx);
+      const disabledTask2Slice = disabledHtml.slice(
+        disabledTask2Idx,
+        disabledHtml.indexOf('data-tray-ready="task-3"'),
+      );
+      expect(disabledTask2Slice).toContain(
+        'class="btn btn-xs btn-primary m8-tray-merge-btn" data-merge-prominence="primary"',
+      );
+    }
+  });
+
+  it("omits the repeated line button in ConversationTaskRow when the Ready bar shows it, and puts the line button first in the Board rail", () => {
+    const enabledLine: Extract<MergeLine, { enabled: true }> = {
+      enabled: true,
+      candidates: [
+        {
+          workItemId: "task-2",
+          taskNumber: 2,
+          candidateSha: SHA_2,
+          title: "Parser",
+          subject: "feat: add parser",
+          mergeNote: "Parser only.",
+        },
+        {
+          workItemId: "task-3",
+          taskNumber: 3,
+          candidateSha: SHA_3,
+          title: "Index",
+          subject: "feat: add index",
+          mergeNote: "Rebuilds index.",
+        },
+      ],
+    };
+    const t2 = makeReadyTask({ id: "task-2", number: 2, title: "Parser", candidateSha: SHA_2 });
+    const t3 = makeReadyTask({
+      id: "task-3",
+      number: 3,
+      title: "Index",
+      candidateSha: SHA_3,
+      buildsOn: { workItemId: "task-2", taskNumber: 2, candidateSha: SHA_2 },
+      mergeFirst: 2,
+      mergeLine: enabledLine,
+    });
+
+    // ConversationTaskRow: keeps OnTopOf, Merge #2 first, note, subject, but hides line button when bar shows it.
+    const rowVm = deriveTaskRowViewModel({
+      workItemId: t3.id,
+      taskNumber: 3,
+      item: t3,
+      lifecycleCards: [],
+      strings: STRINGS_EN,
+    });
+    const hiddenHtml = renderToStaticMarkup(
+      <ConversationTaskRow
+        row={rowVm}
+        workItem={t3}
+        disconnected={false}
+        landBusy={false}
+        isTopOfLine={true}
+        hideLineMergeButton={true}
+        landConfirmation={null}
+        onOpenTask={() => {}}
+        onLandClick={() => {}}
+        onConfirmLand={() => {}}
+        onCancelLand={() => {}}
+        onLandLine={noopCardCallbacks.onLandLine}
+      />,
+    );
+    expect(hiddenHtml).toContain("On top of #2");
+    expect(hiddenHtml).toContain("Merge #2 first");
+    expect(hiddenHtml).toContain("Note for #3");
+    expect(hiddenHtml).not.toContain('data-action="open-merge-line"');
+
+    const shownHtml = renderToStaticMarkup(
+      <ConversationTaskRow
+        row={rowVm}
+        workItem={t3}
+        disconnected={false}
+        landBusy={false}
+        isTopOfLine={true}
+        hideLineMergeButton={false}
+        landConfirmation={null}
+        onOpenTask={() => {}}
+        onLandClick={() => {}}
+        onConfirmLand={() => {}}
+        onCancelLand={() => {}}
+        onLandLine={noopCardCallbacks.onLandLine}
+      />,
+    );
+    expect(shownHtml).toContain('data-action="open-merge-line"');
+    expect(shownHtml).toContain("Merge #2 to #3");
+
+    // Board rail line group: line's primary button appears before single entries' cards and buttons.
+    for (const locale of ["en", "zh"] as const) {
+      setUiLocale(locale);
+      const boardGroupHtml = renderToStaticMarkup(
+        <BoardM8ReadyLineGroup
+          entries={[
+            { item: makeBoardReady(t2), liveWorkItem: t2, features: [] },
+            { item: makeBoardReady(t3), liveWorkItem: t3, features: [] },
+          ]}
+          boardLocale={locale}
+          mutationBusy={false}
+          onLandLine={noopCardCallbacks.onLandLine}
+          onDispatchIntent={() => {}}
+          onDispatchM8={async () => ({ ok: true, kind: "opened" })}
+        />,
+      );
+      const lineBtnIdx = boardGroupHtml.indexOf('data-action="open-merge-line"');
+      const card2Idx = boardGroupHtml.indexOf('data-work-item-id="task-2"');
+      const card3Idx = boardGroupHtml.indexOf('data-work-item-id="task-3"');
+      expect(lineBtnIdx).toBeGreaterThan(-1);
+      expect(card2Idx).toBeGreaterThan(lineBtnIdx);
+      expect(card3Idx).toBeGreaterThan(card2Idx);
+      expect(boardGroupHtml).toContain('data-action="open-merge-line" data-merge-prominence="primary"');
+      // Card #2's single Merge is quiet while line button is active; line button isn't repeated on Card #3.
+      const card2Slice = boardGroupHtml.slice(card2Idx, card3Idx);
+      expect(card2Slice).toContain('data-merge-prominence="quiet"');
+      expect(boardGroupHtml.slice(card3Idx)).not.toContain('data-action="open-merge-line"');
+
+      // Non-mergeable Board line group: reason appears before cards and Card #2 keeps primary Merge.
+      const t3Disabled = makeReadyTask({
+        ...t3,
+        mergeLine: {
+          enabled: false,
+          taskNumber: 2,
+          code: "confirmation_required",
+          reason: "Task #2 requires confirmation.",
+        },
+      });
+      const disabledBoardHtml = renderToStaticMarkup(
+        <BoardM8ReadyLineGroup
+          entries={[
+            { item: makeBoardReady(t2), liveWorkItem: t2, features: [] },
+            { item: makeBoardReady(t3Disabled), liveWorkItem: t3Disabled, features: [] },
+          ]}
+          boardLocale={locale}
+          mutationBusy={false}
+          onLandLine={noopCardCallbacks.onLandLine}
+          onDispatchIntent={() => {}}
+          onDispatchM8={async () => ({ ok: true, kind: "opened" })}
+        />,
+      );
+      expect(disabledBoardHtml).not.toContain('data-action="open-merge-line"');
+      const disabledNoteIdx = disabledBoardHtml.indexOf('data-merge-line-disabled="confirmation_required"');
+      const disabledCard2Idx = disabledBoardHtml.indexOf('data-work-item-id="task-2"');
+      expect(disabledNoteIdx).toBeGreaterThan(-1);
+      expect(disabledCard2Idx).toBeGreaterThan(disabledNoteIdx);
+      expect(disabledBoardHtml.slice(disabledCard2Idx)).toContain('data-merge-prominence="primary"');
+    }
   });
 });

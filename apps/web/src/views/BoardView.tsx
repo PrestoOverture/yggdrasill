@@ -161,7 +161,11 @@ import {
   type TakeBackMergeFn,
 } from "./PendingMerge.js";
 import { isCheckedAgain } from "../state/pending-merge.js";
-import { isTopOfReadyLine, type LandLineFn } from "../state/merge-line.js";
+import {
+  groupReadyEntriesIntoLines,
+  isTopOfReadyLine,
+  type LandLineFn,
+} from "../state/merge-line.js";
 import { resolveBoardReadyMergeNote } from "../state/merge-note.js";
 import { buildCoordinatorTrouble, heldMessageIds, type CoordinatorStartStore } from "../state/coordinator-trouble.js";
 import { describeCoordinatorActivity } from "../state/m8-coordinator.js";
@@ -171,9 +175,11 @@ import {
   BoardM8DecisionCard,
   BoardM8InterruptedCard,
   BoardM8ReadyCard,
+  BoardM8ReadyLineGroup,
   BoardM8RebuildingCard,
   TaskConfirmationsContext,
   type BoardM8DispatchFn,
+  type BoardM8ReadyLineEntry,
 } from "./BoardM8Cards.js";
 import { buildBoardInterruptedTasks } from "../state/board-m8.js";
 import { taskConfirmationsByCardId } from "../state/task-confirmation.js";
@@ -804,44 +810,92 @@ export function L0AttentionRail({
                   {rail.readyToMerge?.title ?? boardStrings.board.m8.titles.readyToMerge}
                 </h3>
                 <div className="board-m8-ready-list">
-                  {readyItems.map(ready => {
-                    const liveItem = workItemsById?.get(ready.workItemId);
-                    const mergeRefusal = liveItem
-                      ? getActiveMergeRefusal(liveItem, conversationEntries, {
-                          candidateSha: ready.candidateSha,
-                        })
-                      : null;
-                    const mergeRebuild = liveItem
-                      ? getActiveMergeRebuild(liveItem, conversationEntries)
-                      : null;
-                    return (
-                      <BoardM8ReadyCard
-                        key={ready.workItemId}
-                        item={ready}
-                        liveWorkItem={liveItem}
-                        features={ready.features}
-                        boardLocale={rail.boardLocale}
-                        mutationBusy={mutationBusy}
-                        mergeRefusal={mergeRefusal}
-                        mergeRebuild={mergeRebuild}
-                        mergeFallback={liveItem ? liveItem.mergeFallback : ready.mergeFallback}
-                        mergeNote={resolveBoardReadyMergeNote(ready, liveItem)}
-                        isLanding={liveItem?.state === "landing"}
-                        isTopOfLine={isTopOfReadyLine(
-                          ready.workItemId,
-                          workItemsById ? [...workItemsById.values()] : readyItems,
-                        )}
-                        commitSubject={resolveReadyCommitSubject(liveItem)}
-                        canEditCommit={Boolean(liveItem && !disconnected && canEditCommitMessage(liveItem))}
-                        mergeBlockedByCommitEdit={Boolean(unsavedCommitTaskIds?.has(ready.workItemId))}
-                        unsavedCommitTaskIds={unsavedCommitTaskIds}
-                        onOpenCommitEdit={onOpenTask ? () => onOpenTask(ready.workItemId, "land") : undefined}
-                        onLandLine={onLandLine}
-                        onDispatchIntent={onDispatchIntent}
-                        onDispatchM8={dispatchM8}
-                      />
-                    );
-                  })}
+                  {(() => {
+                    const lineScope = workItemsById ? [...workItemsById.values()] : readyItems;
+                    const toEntry = (ready: (typeof readyItems)[number]): BoardM8ReadyLineEntry => {
+                      const liveItem = workItemsById?.get(ready.workItemId);
+                      return {
+                        item: ready,
+                        liveWorkItem: liveItem,
+                        features: ready.features,
+                        mergeRefusal: liveItem
+                          ? getActiveMergeRefusal(liveItem, conversationEntries, {
+                              candidateSha: ready.candidateSha,
+                            })
+                          : null,
+                        mergeRebuild: liveItem
+                          ? getActiveMergeRebuild(liveItem, conversationEntries)
+                          : null,
+                        mergeFallback: liveItem ? liveItem.mergeFallback : ready.mergeFallback,
+                        mergeNote: resolveBoardReadyMergeNote(ready, liveItem),
+                        isLanding: liveItem?.state === "landing",
+                        commitSubject: resolveReadyCommitSubject(liveItem),
+                        canEditCommit: Boolean(
+                          liveItem && !disconnected && canEditCommitMessage(liveItem),
+                        ),
+                        mergeBlockedByCommitEdit: Boolean(
+                          unsavedCommitTaskIds?.has(ready.workItemId),
+                        ),
+                        onOpenCommitEdit: onOpenTask
+                          ? () => onOpenTask(ready.workItemId, "land")
+                          : undefined,
+                      };
+                    };
+                    const grouped = groupReadyEntriesIntoLines(readyItems, ready => {
+                      const liveItem = workItemsById?.get(ready.workItemId);
+                      return {
+                        id: ready.workItemId,
+                        number: liveItem?.number ?? ready.number,
+                        buildsOnWorkItemId:
+                          liveItem?.buildsOn?.workItemId ?? ready.buildsOn?.workItemId,
+                        mergeFirst: liveItem?.mergeFirst ?? ready.mergeFirst,
+                      };
+                    });
+                    return grouped.map(group => {
+                      if (group.kind === "line") {
+                        const entries = group.items.map(toEntry);
+                        const topId = group.topItem.workItemId;
+                        return (
+                          <BoardM8ReadyLineGroup
+                            key={`ready-line-${topId}`}
+                            entries={entries}
+                            isTopOfLine={isTopOfReadyLine(topId, lineScope)}
+                            boardLocale={rail.boardLocale}
+                            mutationBusy={mutationBusy}
+                            unsavedCommitTaskIds={unsavedCommitTaskIds}
+                            onLandLine={onLandLine}
+                            onDispatchIntent={onDispatchIntent}
+                            onDispatchM8={dispatchM8}
+                          />
+                        );
+                      }
+                      const entry = toEntry(group.item);
+                      return (
+                        <BoardM8ReadyCard
+                          key={entry.item.workItemId}
+                          item={entry.item}
+                          liveWorkItem={entry.liveWorkItem}
+                          features={entry.features}
+                          boardLocale={rail.boardLocale}
+                          mutationBusy={mutationBusy}
+                          mergeRefusal={entry.mergeRefusal}
+                          mergeRebuild={entry.mergeRebuild}
+                          mergeFallback={entry.mergeFallback}
+                          mergeNote={entry.mergeNote}
+                          isLanding={entry.isLanding}
+                          isTopOfLine={isTopOfReadyLine(entry.item.workItemId, lineScope)}
+                          commitSubject={entry.commitSubject}
+                          canEditCommit={entry.canEditCommit}
+                          mergeBlockedByCommitEdit={entry.mergeBlockedByCommitEdit}
+                          unsavedCommitTaskIds={unsavedCommitTaskIds}
+                          onOpenCommitEdit={entry.onOpenCommitEdit}
+                          onLandLine={onLandLine}
+                          onDispatchIntent={onDispatchIntent}
+                          onDispatchM8={dispatchM8}
+                        />
+                      );
+                    });
+                  })()}
                   {extraRebuildingItems.map(({ workItem, rebuild }) => (
                     <BoardM8RebuildingCard
                       key={`rebuilding-${workItem.id}`}
@@ -1211,60 +1265,138 @@ export function L1FeatureRail({
                   onContinueTask={onMessageTask}
                 />
               ))}
-              {waitingForYou.map(entry =>
-                entry.kind === "decision" ? (
-                  <BoardM8DecisionCard
-                    key={`decision-${entry.decision.cardId}`}
-                    decision={entry.decision}
-                    features={entry.decision.otherFeatures}
-                    featurePrefix={rail.waitingForYou!.alsoAffectsTitle}
-                    needsYouTitle={rail.waitingForYou!.needsYouTitle}
-                    coordinatorTitle={rail.waitingForYou!.coordinatorTitle}
-                    boardLocale={rail.boardLocale}
-                    mutationBusy={mutationBusy}
-                    onDispatchIntent={onDispatchIntent}
-                    onDispatchM8={dispatchM8}
-                  />
-                ) : (() => {
-                  const liveItem = workItemsById?.get(entry.ready.workItemId);
-                  const mergeRefusal = liveItem
-                    ? getActiveMergeRefusal(liveItem, conversationEntries, {
-                        candidateSha: entry.ready.candidateSha,
-                      })
-                    : null;
-                  const mergeRebuild = liveItem
-                    ? getActiveMergeRebuild(liveItem, conversationEntries)
-                    : null;
+              {(() => {
+                const lineScope = workItemsById
+                  ? [...workItemsById.values()]
+                  : rail.waitingForYou!.ready;
+                const readyEntries = waitingForYou.flatMap(entry =>
+                  entry.kind === "ready" ? [entry.ready] : [],
+                );
+                const groupedReady = groupReadyEntriesIntoLines(readyEntries, ready => {
+                  const liveItem = workItemsById?.get(ready.workItemId);
+                  return {
+                    id: ready.workItemId,
+                    number: liveItem?.number ?? ready.number,
+                    buildsOnWorkItemId:
+                      liveItem?.buildsOn?.workItemId ?? ready.buildsOn?.workItemId,
+                    mergeFirst: liveItem?.mergeFirst ?? ready.mergeFirst,
+                  };
+                });
+                const lineByFirstId = new Map<
+                  string,
+                  Extract<(typeof groupedReady)[number], { kind: "line" }>
+                >();
+                const groupedMemberIds = new Set<string>();
+                for (const group of groupedReady) {
+                  if (group.kind !== "line") continue;
+                  const firstListed = readyEntries.find(r =>
+                    group.items.some(member => member.workItemId === r.workItemId),
+                  );
+                  if (firstListed) {
+                    lineByFirstId.set(firstListed.workItemId, group);
+                  }
+                  for (const member of group.items) {
+                    groupedMemberIds.add(member.workItemId);
+                  }
+                }
+                const toEntry = (
+                  ready: (typeof readyEntries)[number],
+                ): BoardM8ReadyLineEntry => {
+                  const liveItem = workItemsById?.get(ready.workItemId);
+                  return {
+                    item: ready,
+                    liveWorkItem: liveItem,
+                    features: ready.otherFeatures,
+                    featurePrefix: rail.waitingForYou!.alsoAffectsTitle,
+                    mergeRefusal: liveItem
+                      ? getActiveMergeRefusal(liveItem, conversationEntries, {
+                          candidateSha: ready.candidateSha,
+                        })
+                      : null,
+                    mergeRebuild: liveItem
+                      ? getActiveMergeRebuild(liveItem, conversationEntries)
+                      : null,
+                    mergeFallback: liveItem ? liveItem.mergeFallback : ready.mergeFallback,
+                    mergeNote: resolveBoardReadyMergeNote(ready, liveItem),
+                    isLanding: liveItem?.state === "landing",
+                    commitSubject: resolveReadyCommitSubject(liveItem),
+                    canEditCommit: Boolean(
+                      liveItem && !disconnected && canEditCommitMessage(liveItem),
+                    ),
+                    mergeBlockedByCommitEdit: Boolean(
+                      unsavedCommitTaskIds?.has(ready.workItemId),
+                    ),
+                    onOpenCommitEdit: onOpenTask
+                      ? () => onOpenTask(ready.workItemId, "land")
+                      : undefined,
+                  };
+                };
+
+                return waitingForYou.map(entry => {
+                  if (entry.kind === "decision") {
+                    return (
+                      <BoardM8DecisionCard
+                        key={`decision-${entry.decision.cardId}`}
+                        decision={entry.decision}
+                        features={entry.decision.otherFeatures}
+                        featurePrefix={rail.waitingForYou!.alsoAffectsTitle}
+                        needsYouTitle={rail.waitingForYou!.needsYouTitle}
+                        coordinatorTitle={rail.waitingForYou!.coordinatorTitle}
+                        boardLocale={rail.boardLocale}
+                        mutationBusy={mutationBusy}
+                        onDispatchIntent={onDispatchIntent}
+                        onDispatchM8={dispatchM8}
+                      />
+                    );
+                  }
+                  const lineGroup = lineByFirstId.get(entry.ready.workItemId);
+                  if (lineGroup) {
+                    const topId = lineGroup.topItem.workItemId;
+                    return (
+                      <BoardM8ReadyLineGroup
+                        key={`ready-line-${topId}`}
+                        entries={lineGroup.items.map(toEntry)}
+                        isTopOfLine={isTopOfReadyLine(topId, lineScope)}
+                        boardLocale={rail.boardLocale}
+                        mutationBusy={mutationBusy}
+                        unsavedCommitTaskIds={unsavedCommitTaskIds}
+                        onLandLine={onLandLine}
+                        onDispatchIntent={onDispatchIntent}
+                        onDispatchM8={dispatchM8}
+                      />
+                    );
+                  }
+                  if (groupedMemberIds.has(entry.ready.workItemId)) {
+                    return null;
+                  }
+                  const readyEntry = toEntry(entry.ready);
                   return (
                     <BoardM8ReadyCard
-                      key={`ready-${entry.ready.workItemId}`}
-                      item={entry.ready}
-                      liveWorkItem={liveItem}
-                      features={entry.ready.otherFeatures}
-                      featurePrefix={rail.waitingForYou!.alsoAffectsTitle}
+                      key={`ready-${readyEntry.item.workItemId}`}
+                      item={readyEntry.item}
+                      liveWorkItem={readyEntry.liveWorkItem}
+                      features={readyEntry.features}
+                      featurePrefix={readyEntry.featurePrefix}
                       boardLocale={rail.boardLocale}
                       mutationBusy={mutationBusy}
-                      mergeRefusal={mergeRefusal}
-                      mergeRebuild={mergeRebuild}
-                      mergeFallback={liveItem ? liveItem.mergeFallback : entry.ready.mergeFallback}
-                      mergeNote={resolveBoardReadyMergeNote(entry.ready, liveItem)}
-                      isLanding={liveItem?.state === "landing"}
-                      isTopOfLine={isTopOfReadyLine(
-                        entry.ready.workItemId,
-                        workItemsById ? [...workItemsById.values()] : rail.waitingForYou!.ready,
-                      )}
-                      commitSubject={resolveReadyCommitSubject(liveItem)}
-                      canEditCommit={Boolean(liveItem && !disconnected && canEditCommitMessage(liveItem))}
-                      mergeBlockedByCommitEdit={Boolean(unsavedCommitTaskIds?.has(entry.ready.workItemId))}
+                      mergeRefusal={readyEntry.mergeRefusal}
+                      mergeRebuild={readyEntry.mergeRebuild}
+                      mergeFallback={readyEntry.mergeFallback}
+                      mergeNote={readyEntry.mergeNote}
+                      isLanding={readyEntry.isLanding}
+                      isTopOfLine={isTopOfReadyLine(readyEntry.item.workItemId, lineScope)}
+                      commitSubject={readyEntry.commitSubject}
+                      canEditCommit={readyEntry.canEditCommit}
+                      mergeBlockedByCommitEdit={readyEntry.mergeBlockedByCommitEdit}
                       unsavedCommitTaskIds={unsavedCommitTaskIds}
-                      onOpenCommitEdit={onOpenTask ? () => onOpenTask(entry.ready.workItemId, "land") : undefined}
+                      onOpenCommitEdit={readyEntry.onOpenCommitEdit}
                       onLandLine={onLandLine}
                       onDispatchIntent={onDispatchIntent}
                       onDispatchM8={dispatchM8}
                     />
                   );
-                })(),
-              )}
+                });
+              })()}
             </div>
           </section>
         )}
@@ -2212,44 +2344,91 @@ export function EmptyBoardWaitingRail({
           >
             <h3 className="board-rail-section-title">{emptyM8.readyTitle}</h3>
             <div className="board-m8-ready-list">
-              {readyItems.map(ready => {
-                const liveItem = workItemsById.get(ready.workItemId);
-                const mergeRefusal = liveItem
-                  ? getActiveMergeRefusal(liveItem, conversationEntries, {
-                      candidateSha: ready.candidateSha,
-                    })
-                  : null;
-                const mergeRebuild = liveItem
-                  ? getActiveMergeRebuild(liveItem, conversationEntries)
-                  : null;
-                return (
-                  <BoardM8ReadyCard
-                    key={ready.workItemId}
-                    item={ready}
-                    liveWorkItem={liveItem}
-                    features={[]}
-                    boardLocale={emptyM8.boardLocale}
-                    mutationBusy={mutationBusy}
-                    mergeRefusal={mergeRefusal}
-                    mergeRebuild={mergeRebuild}
-                    mergeFallback={liveItem ? liveItem.mergeFallback : ready.mergeFallback}
-                    mergeNote={resolveBoardReadyMergeNote(ready, liveItem)}
-                    isLanding={liveItem?.state === "landing"}
-                    isTopOfLine={isTopOfReadyLine(
-                      ready.workItemId,
-                      [...workItemsById.values()],
-                    )}
-                    commitSubject={resolveReadyCommitSubject(liveItem)}
-                    canEditCommit={Boolean(liveItem && !disconnected && canEditCommitMessage(liveItem))}
-                    mergeBlockedByCommitEdit={Boolean(unsavedCommitTaskIds?.has(ready.workItemId))}
-                    unsavedCommitTaskIds={unsavedCommitTaskIds}
-                    onOpenCommitEdit={onOpenTask ? () => onOpenTask(ready.workItemId, "land") : undefined}
-                    onLandLine={onLandLine}
-                    onDispatchIntent={noopIntent}
-                    onDispatchM8={dispatchM8}
-                  />
-                );
-              })}
+              {(() => {
+                const lineScope = [...workItemsById.values()];
+                const toEntry = (ready: (typeof readyItems)[number]): BoardM8ReadyLineEntry => {
+                  const liveItem = workItemsById.get(ready.workItemId);
+                  return {
+                    item: ready,
+                    liveWorkItem: liveItem,
+                    features: [],
+                    mergeRefusal: liveItem
+                      ? getActiveMergeRefusal(liveItem, conversationEntries, {
+                          candidateSha: ready.candidateSha,
+                        })
+                      : null,
+                    mergeRebuild: liveItem
+                      ? getActiveMergeRebuild(liveItem, conversationEntries)
+                      : null,
+                    mergeFallback: liveItem ? liveItem.mergeFallback : ready.mergeFallback,
+                    mergeNote: resolveBoardReadyMergeNote(ready, liveItem),
+                    isLanding: liveItem?.state === "landing",
+                    commitSubject: resolveReadyCommitSubject(liveItem),
+                    canEditCommit: Boolean(
+                      liveItem && !disconnected && canEditCommitMessage(liveItem),
+                    ),
+                    mergeBlockedByCommitEdit: Boolean(
+                      unsavedCommitTaskIds?.has(ready.workItemId),
+                    ),
+                    onOpenCommitEdit: onOpenTask
+                      ? () => onOpenTask(ready.workItemId, "land")
+                      : undefined,
+                  };
+                };
+                const grouped = groupReadyEntriesIntoLines(readyItems, ready => {
+                  const liveItem = workItemsById.get(ready.workItemId);
+                  return {
+                    id: ready.workItemId,
+                    number: liveItem?.number ?? ready.number,
+                    buildsOnWorkItemId:
+                      liveItem?.buildsOn?.workItemId ?? ready.buildsOn?.workItemId,
+                    mergeFirst: liveItem?.mergeFirst ?? ready.mergeFirst,
+                  };
+                });
+                return grouped.map(group => {
+                  if (group.kind === "line") {
+                    const topId = group.topItem.workItemId;
+                    return (
+                      <BoardM8ReadyLineGroup
+                        key={`ready-line-${topId}`}
+                        entries={group.items.map(toEntry)}
+                        isTopOfLine={isTopOfReadyLine(topId, lineScope)}
+                        boardLocale={emptyM8.boardLocale}
+                        mutationBusy={mutationBusy}
+                        unsavedCommitTaskIds={unsavedCommitTaskIds}
+                        onLandLine={onLandLine}
+                        onDispatchIntent={noopIntent}
+                        onDispatchM8={dispatchM8}
+                      />
+                    );
+                  }
+                  const entry = toEntry(group.item);
+                  return (
+                    <BoardM8ReadyCard
+                      key={entry.item.workItemId}
+                      item={entry.item}
+                      liveWorkItem={entry.liveWorkItem}
+                      features={entry.features}
+                      boardLocale={emptyM8.boardLocale}
+                      mutationBusy={mutationBusy}
+                      mergeRefusal={entry.mergeRefusal}
+                      mergeRebuild={entry.mergeRebuild}
+                      mergeFallback={entry.mergeFallback}
+                      mergeNote={entry.mergeNote}
+                      isLanding={entry.isLanding}
+                      isTopOfLine={isTopOfReadyLine(entry.item.workItemId, lineScope)}
+                      commitSubject={entry.commitSubject}
+                      canEditCommit={entry.canEditCommit}
+                      mergeBlockedByCommitEdit={entry.mergeBlockedByCommitEdit}
+                      unsavedCommitTaskIds={unsavedCommitTaskIds}
+                      onOpenCommitEdit={entry.onOpenCommitEdit}
+                      onLandLine={onLandLine}
+                      onDispatchIntent={noopIntent}
+                      onDispatchM8={dispatchM8}
+                    />
+                  );
+                });
+              })()}
               {extraRebuildingItems.map(({ workItem, rebuild }) => (
                 <BoardM8RebuildingCard
                   key={`rebuilding-${workItem.id}`}

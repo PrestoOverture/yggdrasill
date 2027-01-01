@@ -182,6 +182,7 @@ export type ConversationTaskRowProps = {
   mergeBlockedByCommitEdit?: boolean;
   unsavedCommitTaskIds?: ReadonlySet<string>;
   isTopOfLine?: boolean;
+  hideLineMergeButton?: boolean;
   landConfirmation: PendingLandConfirmation | null;
   onOpenTask: (workItemId: string, tab?: "thread" | "diff" | "checks" | "land") => void;
   onShowApproval?: (cardId: string) => void;
@@ -203,6 +204,7 @@ export function ConversationTaskRow({
   mergeBlockedByCommitEdit = false,
   unsavedCommitTaskIds,
   isTopOfLine = true,
+  hideLineMergeButton = false,
   landConfirmation,
   onOpenTask,
   onShowApproval,
@@ -278,9 +280,12 @@ export function ConversationTaskRow({
   );
   const activeMergeLine =
     row.canMerge && !row.isMerging && isTopOfLine ? workItem?.mergeLine : undefined;
-  const enabledMergeLine = activeMergeLine?.enabled ? activeMergeLine : null;
+  const enabledMergeLine =
+    !hideLineMergeButton && activeMergeLine?.enabled ? activeMergeLine : null;
   const disabledMergeLine = activeMergeLine && !activeMergeLine.enabled ? activeMergeLine : null;
-  const openLineCandidates = resolveOpenMergeLineCandidates(openedLineSnapshot, activeMergeLine);
+  const openLineCandidates = enabledMergeLine
+    ? resolveOpenMergeLineCandidates(openedLineSnapshot, enabledMergeLine)
+    : null;
   const lineBlockedByUnsaved = hasUnsavedCommitInLine(activeMergeLine, unsavedCommitTaskIds);
   const stopResult =
     !row.isMerging && !lineBusy && workItem?.state !== "landed"

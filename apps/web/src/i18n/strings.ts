@@ -74,6 +74,7 @@ export const STRINGS_EN = {
     mergeLineButton: (firstNumber: number, lastNumber: number) =>
       `Merge #${firstNumber} to #${lastNumber}`,
     mergeLineBusy: "Merging line…",
+    readyLineTitle: (count: number) => `${count} Tasks, merged in order`,
     mergeLineHeading: (count: number) => `${count} commits in order`,
     mergeLineConfirm: (firstNumber: number, lastNumber: number) =>
       `Merge #${firstNumber} to #${lastNumber}`,
@@ -1982,6 +1983,7 @@ export const STRINGS_ZH: StringsCatalog = {
     mergeLineButton: (firstNumber: number, lastNumber: number) =>
       `合并 #${firstNumber} 到 #${lastNumber}`,
     mergeLineBusy: "正在依次合并…",
+    readyLineTitle: (count: number) => `${count} 个任务，按顺序合并`,
     mergeLineHeading: (count: number) => `按顺序合并 ${count} 个任务`,
     mergeLineConfirm: (firstNumber: number, lastNumber: number) =>
       `合并 #${firstNumber} 到 #${lastNumber}`,

@@ -9,6 +9,7 @@ import type {
 } from "@ygg/protocol";
 import { getStrings, STRINGS, type StringsCatalog, type UiLocale } from "../i18n/strings.js";
 import { formatMergeRefusalReason } from "./m8-tasks.js";
+import { isCheckedAgain } from "./pending-merge.js";
 
 export type LandLineFn = (
   taskId: string,
@@ -227,6 +228,155 @@ export function resolveOpenMergeLineCandidates(
   if (!openedSnapshot || !liveMergeLine || !liveMergeLine.enabled) return null;
   if (!areMergeLineCandidatesSame(openedSnapshot, liveMergeLine.candidates)) return null;
   return liveMergeLine.candidates;
+}
+
+/**
+ * Formats the Ready bar / Board rail line header title
+ * (e.g. "3 Tasks, merged in order" / "3 个任务，按顺序合并").
+ */
+export function formatReadyLineTitle(
+  count: number,
+  localeOrStrings?: UiLocale | StringsCatalog,
+): string {
+  const strings = resolveStrings(localeOrStrings);
+  return strings.chain.readyLineTitle(count);
+}
+
+export type ReadyLineMeta = {
+  id: string;
+  number: number;
+  buildsOnWorkItemId?: string;
+  mergeFirst?: number;
+};
+
+export type ReadyLineGroup<T> =
+  | { kind: "single"; item: T }
+  | { kind: "line"; items: readonly T[]; lowestItem: T; topItem: T };
+
+/**
+ * Groups Ready entries that actively stack on each other (`mergeFirst` set and prerequisite
+ * present in `items`) into ordered bottom-to-top line groups. Entries without another line
+ * member in `items` remain `{ kind: "single" }` so Tasks outside a line render unchanged.
+ */
+export function groupReadyEntriesIntoLines<T>(
+  items: readonly T[],
+  getMeta: (item: T) => ReadyLineMeta,
+): ReadyLineGroup<T>[] {
+  if (items.length === 0) return [];
+
+  const entries = items.map(item => ({ item, meta: getMeta(item) }));
+  const byId = new Map<string, (typeof entries)[number]>();
+  const byNumber = new Map<number, (typeof entries)[number]>();
+  for (const entry of entries) {
+    byId.set(entry.meta.id, entry);
+    if (!byNumber.has(entry.meta.number)) {
+      byNumber.set(entry.meta.number, entry);
+    }
+  }
+
+  const parentById = new Map<string, string>();
+  const childrenById = new Map<string, string[]>();
+
+  for (const entry of entries) {
+    if (entry.meta.mergeFirst === undefined) continue;
+    const parent =
+      (entry.meta.buildsOnWorkItemId ? byId.get(entry.meta.buildsOnWorkItemId) : undefined) ??
+      byNumber.get(entry.meta.mergeFirst);
+    if (!parent || parent.meta.id === entry.meta.id) continue;
+    parentById.set(entry.meta.id, parent.meta.id);
+    const list = childrenById.get(parent.meta.id);
+    if (list) list.push(entry.meta.id);
+    else childrenById.set(parent.meta.id, [entry.meta.id]);
+  }
+
+  for (const list of childrenById.values()) {
+    list.sort((a, b) => (byId.get(a)!.meta.number ?? 0) - (byId.get(b)!.meta.number ?? 0));
+  }
+
+  const visited = new Set<string>();
+  const groups: ReadyLineGroup<T>[] = [];
+
+  for (const entry of entries) {
+    if (visited.has(entry.meta.id)) continue;
+
+    // Walk up to the lowest member present in `items` (guarding against any cycle).
+    let rootId = entry.meta.id;
+    const seenUp = new Set<string>([rootId]);
+    while (true) {
+      const parentId = parentById.get(rootId);
+      if (!parentId || seenUp.has(parentId)) break;
+      seenUp.add(parentId);
+      rootId = parentId;
+    }
+
+    // Collect the chain from bottom to top.
+    const chain: T[] = [];
+    const queue: string[] = [rootId];
+    while (queue.length > 0) {
+      const currentId = queue.shift()!;
+      if (visited.has(currentId)) continue;
+      visited.add(currentId);
+      const current = byId.get(currentId);
+      if (!current) continue;
+      chain.push(current.item);
+      const kids = childrenById.get(currentId);
+      if (kids) {
+        for (const kid of kids) {
+          if (!visited.has(kid)) queue.push(kid);
+        }
+      }
+    }
+
+    if (chain.length >= 2) {
+      groups.push({
+        kind: "line",
+        items: chain,
+        lowestItem: chain[0]!,
+        topItem: chain[chain.length - 1]!,
+      });
+    } else if (chain.length === 1) {
+      groups.push({ kind: "single", item: chain[0]! });
+    }
+  }
+
+  return groups;
+}
+
+/**
+ * Returns the Task IDs for which the Ready bar currently displays an enabled whole-line
+ * Merge button, so transcript rows (`ConversationTaskRow`) don't repeat the same button.
+ */
+export function getReadyBarLineButtonTaskIds(
+  readyItems: readonly WorkItem[],
+  hasLandLineHandler: boolean,
+): ReadonlySet<string> {
+  if (!hasLandLineHandler || readyItems.length === 0) return new Set();
+  const shown = new Set<string>();
+  const groups = groupReadyEntriesIntoLines(readyItems, item => ({
+    id: item.id,
+    number: item.number,
+    buildsOnWorkItemId: item.buildsOn?.workItemId,
+    mergeFirst: item.mergeFirst,
+  }));
+
+  for (const group of groups) {
+    if (group.kind === "line") {
+      const anyBlockedState = group.items.some(
+        item => item.state === "landing" || Boolean(item.pendingMerge) || isCheckedAgain(item),
+      );
+      if (!anyBlockedState && group.topItem.mergeLine?.enabled) {
+        shown.add(group.topItem.id);
+      }
+    } else {
+      const item = group.item;
+      const blockedState =
+        item.state === "landing" || Boolean(item.pendingMerge) || isCheckedAgain(item);
+      if (!blockedState && item.mergeLine?.enabled && isTopOfReadyLine(item.id, readyItems)) {
+        shown.add(item.id);
+      }
+    }
+  }
+  return shown;
 }
 
 /**
