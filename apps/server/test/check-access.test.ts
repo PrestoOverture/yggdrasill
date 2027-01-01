@@ -214,7 +214,8 @@ confinedTest("every confined role can stop its own processes and nobody else's",
         console.log(spawn("/bin/sleep", ["120"], { detached: true, stdio: "ignore" }).pid); process.exit();')
       kill -0 $child $grandchild || echo "cannot see its own"
       kill -TERM -$grandchild || echo "cannot stop the grandchild"
-      pkill -f ${marker} 2>/dev/null
+      # On a busy machine the shell that waits for sleep can miss a signal.
+      for i in $(seq 100); do pkill -f ${marker} 2>/dev/null; kill -0 $child 2>/dev/null || break; sleep 0.1; done
       wait $child; [ $? -gt 128 ] || echo "child kept running"
       sleep 0.1; kill -0 $grandchild 2>/dev/null && echo "grandchild kept running"
       for signal in 0 TERM KILL; do kill -$signal ${outsider.pid} 2>/dev/null && echo "sent $signal"; done
