@@ -912,3 +912,51 @@ export function UnsavedCommitEditNotice({
     </div>
   );
 }
+
+export function CommitSubjectLine({
+  subject,
+  canEdit = false,
+  compact = false,
+  locale,
+  onEdit,
+}: {
+  subject: string | null | undefined;
+  canEdit?: boolean;
+  compact?: boolean;
+  locale?: UiLocale;
+  onEdit?: () => void;
+}) {
+  const trimmed = subject?.trim();
+  if (!trimmed) return null;
+  const strings = getStrings(locale).task.commit;
+  return (
+    <div
+      className={`m8-commit-subject-line ${compact ? "is-compact" : ""}`}
+      data-commit-subject-line="true"
+    >
+      <span className="m8-commit-subject-label">{strings.subjectInlineLabel}</span>
+      <span
+        className="m8-commit-subject-text"
+        data-commit-subject={trimmed}
+        title={trimmed}
+      >
+        {trimmed}
+      </span>
+      {canEdit && onEdit && (
+        <button
+          type="button"
+          className="m8-commit-subject-edit"
+          data-action="open-commit-edit"
+          title={strings.editSubjectTitle}
+          aria-label={strings.editSubjectTitle}
+          onClick={event => {
+            event.stopPropagation();
+            onEdit();
+          }}
+        >
+          {strings.editButton}
+        </button>
+      )}
+    </div>
+  );
+}

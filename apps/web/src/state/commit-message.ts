@@ -79,6 +79,17 @@ export function canEditCommitMessage(workItem: WorkItem): boolean {
   );
 }
 
+/**
+ * Returns the single-commit subject for a Ready Task when present, or `null`
+ * for legacy candidates without a commit message.
+ */
+export function resolveReadyCommitSubject(
+  workItem: Pick<WorkItem, "commit"> | null | undefined,
+): string | null {
+  const subject = workItem?.commit?.subject?.trim();
+  return subject ? subject : null;
+}
+
 export function createCommitMessageDraft(commit: WorkItemCommit): CommitMessageDraft {
   return {
     editing: true,

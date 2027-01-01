@@ -4,8 +4,10 @@ import { STRINGS } from "../i18n/strings.js";
 import type { PendingLandConfirmation } from "../state/m8-checks.js";
 import { getActiveMergeRebuild, getActiveMergeRefusal } from "../state/m8-tasks.js";
 import { isCheckedAgain, waitingMergeText } from "../state/pending-merge.js";
+import { canEditCommitMessage, resolveReadyCommitSubject } from "../state/commit-message.js";
 import type { ReadyLine } from "../state/waiting.js";
 import {
+  CommitSubjectLine,
   LandConfirmationBox,
   MergeRebuildNotice,
   MergeRefusalNotice,
@@ -49,6 +51,8 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
         const pending = merging ? undefined : item.pendingMerge;
         const checkedAgain = !merging && !pending && isCheckedAgain(item);
         const mergeBlockedByCommitEdit = Boolean(props.unsavedCommitTaskIds?.has(item.id));
+        const commitSubject = !merging && !pending && !checkedAgain ? resolveReadyCommitSubject(item) : null;
+        const canEditCommit = !props.disconnected && canEditCommitMessage(item);
         return (
           <li
             key={item.id}
@@ -98,6 +102,14 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
                 </>
               )}
             </div>
+            {commitSubject && (
+              <CommitSubjectLine
+                subject={commitSubject}
+                canEdit={canEditCommit}
+                compact
+                onEdit={() => props.onOpenTask(item.id, "land")}
+              />
+            )}
             {mergeBlockedByCommitEdit && !merging && !pending && !checkedAgain && (
               <UnsavedCommitEditNotice
                 compact

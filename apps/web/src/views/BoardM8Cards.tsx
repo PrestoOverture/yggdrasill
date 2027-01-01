@@ -24,6 +24,7 @@ import {
 import { decodeBasicHtmlEntities } from "../state/markdown.js";
 import type { ActiveMergeRebuild, ActiveMergeRefusal } from "../state/m8-tasks.js";
 import {
+  CommitSubjectLine,
   DiffFlagChips,
   LandConfirmationBox,
   MergeRebuildNotice,
@@ -327,6 +328,8 @@ export function BoardM8ReadyCard({
   mergeRebuild = null,
   mergeFallback,
   isLanding = false,
+  commitSubject = null,
+  canEditCommit = false,
   mergeBlockedByCommitEdit = false,
   onOpenCommitEdit,
   onDispatchIntent,
@@ -341,6 +344,8 @@ export function BoardM8ReadyCard({
   mergeRefusal?: ActiveMergeRefusal | null;
   mergeRebuild?: ActiveMergeRebuild | null;
   isLanding?: boolean;
+  commitSubject?: string | null;
+  canEditCommit?: boolean;
   mergeBlockedByCommitEdit?: boolean;
   onOpenCommitEdit?: () => void;
   onDispatchIntent: (intent: BoardIntent) => void;
@@ -518,6 +523,16 @@ export function BoardM8ReadyCard({
       )}
 
       {!isMerging && !visibleRefusal && <MergeFallbackLine fallback={mergeFallback} locale={boardLocale} />}
+
+      {commitSubject && (
+        <CommitSubjectLine
+          subject={commitSubject}
+          canEdit={Boolean(canEditCommit && !disabledAll && !visibleRebuild && onOpenCommitEdit)}
+          compact
+          locale={boardLocale}
+          onEdit={onOpenCommitEdit}
+        />
+      )}
 
       {mergeBlockedByCommitEdit && !isMerging && !visibleRebuild && (
         <UnsavedCommitEditNotice

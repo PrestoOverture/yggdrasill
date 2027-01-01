@@ -33,6 +33,7 @@ import {
   readCachedModelDisplayNames,
   removeWorkerDraftRow,
   resolveEffectiveCoordinatorChoice,
+  resolveImplicitFirstWorkerPreview,
   resolveModelDisplayName,
   shouldCouldNotCheckStartOpen,
   updateWorkerDraftRow,
@@ -432,6 +433,30 @@ export function AgentSettingsPanel({
 
   const isAutonomousWorkers =
     scope === "project" && resolveWorkerAutonomy(projectSettings) === "autonomous";
+
+  const implicitFirstWorker = useMemo(
+    () =>
+      resolveImplicitFirstWorkerPreview({
+        scope,
+        draft,
+        savedAppSettings,
+        projectSettings,
+        conversation,
+        entriesByProfileId: viewModel.entriesByProfileId,
+        cachedModelNames,
+        locale: uiLocale,
+      }),
+    [
+      scope,
+      draft,
+      savedAppSettings,
+      projectSettings,
+      conversation,
+      viewModel.entriesByProfileId,
+      cachedModelNames,
+      uiLocale,
+    ],
+  );
 
   const activeError = error ?? checksState.listError;
 
@@ -857,9 +882,30 @@ export function AgentSettingsPanel({
             </div>
 
             {draft.workers.length === 0 ? (
-              <p className="m8-workers-empty-note" data-coordinator-only="true">
-                <strong>{STRINGS.agents.coordinatorOnly}</strong> — {STRINGS.agents.coordinatorOnlyHint}
-              </p>
+              implicitFirstWorker ? (
+                <p
+                  className="m8-workers-empty-note m8-workers-first-preview"
+                  data-first-worker-preview="true"
+                  data-first-worker-profile={implicitFirstWorker.profileId}
+                  title={
+                    implicitFirstWorker.modelId &&
+                    implicitFirstWorker.modelId !== implicitFirstWorker.modelName
+                      ? STRINGS.agents.modelIdTooltip(
+                          implicitFirstWorker.modelName,
+                          implicitFirstWorker.modelId,
+                        )
+                      : undefined
+                  }
+                >
+                  <strong>{implicitFirstWorker.label}</strong> —{" "}
+                  {STRINGS.agents.firstWorkerOnSaveHint}
+                </p>
+              ) : (
+                <p className="m8-workers-empty-note" data-coordinator-only="true">
+                  <strong>{STRINGS.agents.coordinatorOnly}</strong> —{" "}
+                  {STRINGS.agents.coordinatorOnlyHint}
+                </p>
+              )
             ) : (
               <div className="m8-worker-list">
                 {draft.workers.map((row, index) => {

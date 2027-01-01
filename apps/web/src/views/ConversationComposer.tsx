@@ -18,6 +18,10 @@ import type {
 } from "@ygg/protocol";
 import { getStrings, STRINGS } from "../i18n/strings.js";
 import { resolveEffectiveCoordinatorChoice } from "../state/agent-settings.js";
+import {
+  maxConversationSeq,
+  selectBoardCoordinatorReply,
+} from "../state/board-reply.js";
 import type { DraftStore } from "../state/draft-store.js";
 import type { ComposerAnchorChip } from "../state/m8-anchors.js";
 import {
@@ -235,6 +239,9 @@ export type ConversationComposerProps = {
   focusNonce?: number;
   onBeforeSend?: () => void;
   beforeComposer?: ReactNode;
+  onOpenConversation?: () => void;
+  boardReplyAfterSeq?: number | null;
+  onBoardReplyAfterSeqChange?: (seq: number | null) => void;
 };
 
 export function ConversationComposer({
@@ -261,6 +268,9 @@ export function ConversationComposer({
   focusNonce = 0,
   onBeforeSend,
   beforeComposer,
+  onOpenConversation,
+  boardReplyAfterSeq,
+  onBoardReplyAfterSeqChange,
 }: ConversationComposerProps) {
   const uiLocale = useUiLocale();
   const strings = getStrings(uiLocale);
@@ -279,6 +289,17 @@ export function ConversationComposer({
   const [sending, setSending] = useState(false);
   const [focused, setFocused] = useState(false);
   const [sentNotice, setSentNotice] = useState<string | null>(null);
+  const [localBoardReplyAfterSeq, setLocalBoardReplyAfterSeq] = useState<number | null>(null);
+
+  const effectiveBoardReplyAfterSeq =
+    boardReplyAfterSeq !== undefined ? boardReplyAfterSeq : localBoardReplyAfterSeq;
+
+  function updateBoardReplyAfterSeq(next: number | null) {
+    onBoardReplyAfterSeqChange?.(next);
+    if (boardReplyAfterSeq === undefined) {
+      setLocalBoardReplyAfterSeq(next);
+    }
+  }
 
   const internalTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const textareaRef = externalTextareaRef ?? internalTextareaRef;
@@ -342,6 +363,9 @@ export function ConversationComposer({
       changedRefusal: undefined,
     }));
     setSentNotice(null);
+    if (boardReplyAfterSeq === undefined) {
+      setLocalBoardReplyAfterSeq(null);
+    }
   }, [projectId, coordinatorKey]);
 
   const needsCoordinator = !hasCoordinator || Boolean(composer.coordinatorRequired);
@@ -391,9 +415,13 @@ export function ConversationComposer({
     opts: { bypassYesGuard?: boolean; route?: SendConversationMessageRequest["route"] } = {},
   ) {
     if (!text || sending || sendingKept || needsCoordinator) return;
+    const preSendSeq = maxConversationSeq(entries);
     composerConfirm?.clear();
     setSending(true);
     setSentNotice(null);
+    if (isBoard) {
+      updateBoardReplyAfterSeq(null);
+    }
     onBeforeSend?.();
     setComposer(prev => ({ ...prev, sendError: null }));
     try {
@@ -437,6 +465,7 @@ export function ConversationComposer({
             ? strings.board.composer.sentToTask(routedTask)
             : strings.board.composer.sentToCoordinator,
         );
+        updateBoardReplyAfterSeq(routedTask === null ? preSendSeq : null);
       }
       if (result.status === "coordinator_changed") textareaRef.current?.focus();
       if (result.status === "point_to_approval") {
@@ -492,6 +521,10 @@ export function ConversationComposer({
   const coordinatorActivity = isBoard
     ? describeCoordinatorActivity(activeCoordinator, disconnected, uiLocale)
     : null;
+  const boardReply = useMemo(
+    () => (isBoard ? selectBoardCoordinatorReply(entries, effectiveBoardReplyAfterSeq) : null),
+    [isBoard, entries, effectiveBoardReplyAfterSeq],
+  );
 
   const hasDraft = composer.draft.length > 0 || composerAnchors.length > 0;
   const isExpanded = !isBoard || focused || hasDraft;
@@ -664,7 +697,60 @@ export function ConversationComposer({
         </CoordinatorNotice>
       )}
 
-      {isBoard && sentNotice && (
+      {isBoard && boardReply ? (
+        <div
+          className="board-composer-reply"
+          role="status"
+          data-board-composer-reply="true"
+          data-reply-kind={boardReply.kind}
+          data-reply-entry-id={boardReply.entryId}
+          data-reply-streaming={boardReply.streaming ? "true" : undefined}
+        >
+          <span
+            className={`m8-tone-dot ${
+              (boardReply.streaming || Boolean(coordinatorActivity)) && !disconnected
+                ? "is-animated"
+                : ""
+            }`}
+            data-tone={
+              boardReply.kind === "question"
+                ? "warning"
+                : coordinatorActivity
+                  ? coordinatorActivity.tone
+                  : "active"
+            }
+            aria-hidden="true"
+          />
+          <span className="board-composer-reply-label">
+            {boardReply.kind === "question"
+              ? strings.board.composer.coordinatorQuestionLabel
+              : strings.board.composer.coordinatorReplyLabel}
+          </span>
+          <span className="board-composer-reply-text" title={boardReply.preview}>
+            {boardReply.preview}
+            {boardReply.streaming && !disconnected && (
+              <span
+                className="stream-caret"
+                aria-label={strings.conversation.streamingLabel}
+              />
+            )}
+          </span>
+          {onOpenConversation && (
+            <button
+              type="button"
+              className="board-composer-reply-link"
+              data-action="open-conversation"
+              onClick={() => {
+                updateBoardReplyAfterSeq(null);
+                setSentNotice(null);
+                onOpenConversation();
+              }}
+            >
+              {strings.board.composer.openConversation}
+            </button>
+          )}
+        </div>
+      ) : isBoard && sentNotice ? (
         <div className="board-composer-status" role="status" data-board-composer-status="true">
           <span
             className="m8-tone-dot"
@@ -675,7 +761,7 @@ export function ConversationComposer({
             {coordinatorActivity ? `${sentNotice} · ${coordinatorActivity.label}` : sentNotice}
           </span>
         </div>
-      )}
+      ) : null}
 
       {destinationChip && !needsCoordinator && (
         <ComposerDestinationChipBar

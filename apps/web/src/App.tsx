@@ -2089,6 +2089,7 @@ export function App({
                 connectionStatus={connectionStatus}
                 isDemoMode={demoEnabled}
                 onSendMessage={handleSendConversationMessage}
+                onOpenConversation={() => handleChangeMode("chat")}
                 onRemoveAnchor={target => {
                   if (!selectedProjectId) return;
                   draftStore.setAnchors(

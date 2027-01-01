@@ -15,6 +15,7 @@ import type { ConversationCardEntry, TaskOutcome, WorkItem, WorkItemDetailRespon
 import { wasForceLanded } from "../state/m8-acceptance.js";
 import { MergeFallbackLine, WaitingMergeLine, type TakeBackMergeFn } from "./PendingMerge.js";
 import { formatTaskRebuildingDetail } from "../state/m8-tasks.js";
+import { canEditCommitMessage, resolveReadyCommitSubject } from "../state/commit-message.js";
 import { stripCheckOutput } from "../state/terminal-text.js";
 import { STRINGS } from "../i18n/strings.js";
 import { WaitingTime } from "./WaitingTime.js";
@@ -56,6 +57,7 @@ import {
 import {
   AcceptanceEvidence,
   CheckStatusPill,
+  CommitSubjectLine,
   ConflictMarkersEvidence,
   DiffFlagChips,
   FailedCheckEvidenceRow,
@@ -540,6 +542,24 @@ export function ConversationCardView({
               taskId={card.workItemId}
               pendingMerge={cardPendingMerge}
               onTakeBack={callbacks.onTakeBackMerge}
+            />
+          )}
+
+          {!actions.isSettled && !cardPendingMerge && (
+            <CommitSubjectLine
+              subject={
+                resolveReadyCommitSubject(liveWorkItem) ??
+                card.candidate.commit?.subject ??
+                null
+              }
+              canEdit={Boolean(
+                actions.canLand &&
+                  !busy &&
+                  liveWorkItem &&
+                  canEditCommitMessage(liveWorkItem),
+              )}
+              compact
+              onEdit={() => callbacks.onOpenTask(card.workItemId, "land")}
             />
           )}
 
