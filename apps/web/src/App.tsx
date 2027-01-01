@@ -37,7 +37,11 @@ import {
   fetchBrowserSession,
   type PickDirectoryResult,
 } from "./api/client.js";
-import { createHttpM8Client } from "./api/m8-client.js";
+import {
+  createHttpM8Client,
+  type UpdateCommitMessageResult,
+} from "./api/m8-client.js";
+import type { CommitMessageDraft } from "./state/commit-message.js";
 import { createM8StubRuntime, type DemoConfig } from "./api/m8-stub.js";
 import {
   connectSocketController,
@@ -253,6 +257,12 @@ export function App({
   const [sidebarCollapsedInChat, setSidebarCollapsedInChat] = useState(false);
   const [sidebarDrawerOpen, setSidebarDrawerOpen] = useState(false);
   const [taskDraftsById, setTaskDraftsById] = useState<Readonly<Record<string, string>>>({});
+  const [commitDraftsById, setCommitDraftsById] = useState<
+    Readonly<Record<string, CommitMessageDraft>>
+  >({});
+  const [commitRecheckingById, setCommitRecheckingById] = useState<
+    Readonly<Record<string, boolean>>
+  >({});
 
   const [agents, setAgents] = useState<readonly CoordinatorAgentInfo[]>([]);
   const [profiles, setProfiles] = useState<readonly (Profile | PublicProfile)[]>([]);
@@ -817,6 +827,19 @@ export function App({
     [activeM8State?.workItems],
   );
 
+  // A later run of the same Task is not a recheck of the edited message.
+  useEffect(() => {
+    const finished = (activeM8State?.workItems ?? []).filter(
+      item => commitRecheckingById[item.id] && item.state !== "working" && item.state !== "queued",
+    );
+    if (finished.length === 0) return;
+    setCommitRecheckingById(prev => {
+      const next = { ...prev };
+      for (const item of finished) delete next[item.id];
+      return next;
+    });
+  }, [activeM8State?.workItems, commitRecheckingById]);
+
   const mode = getProjectMode(preferences, selectedProjectId);
 
   const seenReplySeq = useSyncExternalStore(
@@ -882,6 +905,20 @@ export function App({
   const handleChangeTaskDraft = useCallback((taskId: string, draft: string) => {
     setTaskDraftsById(prev => updateTaskMessageDraft(prev, taskId, draft));
   }, []);
+
+  const handleChangeCommitMessageDraft = useCallback(
+    (taskId: string, draft: CommitMessageDraft | null) => {
+      setCommitDraftsById(prev => {
+        if (!draft) {
+          if (!(taskId in prev)) return prev;
+          const { [taskId]: _removed, ...rest } = prev;
+          return rest;
+        }
+        return { ...prev, [taskId]: draft };
+      });
+    },
+    [],
+  );
 
   const handleBoardNavChange = useCallback((nextNav: BoardNavState) => {
     setActiveBoardNav(prev => (boardNavEquals(prev, nextNav) ? prev : nextNav));
@@ -1464,6 +1501,42 @@ export function App({
     ]);
   }
 
+  async function handleUpdateCommitMessage(
+    taskId: string,
+    payload: { candidateSha: string; subject: string; body?: string },
+  ): Promise<UpdateCommitMessageResult> {
+    if (!m8 || !selectedProjectId) {
+      return { status: "refused", code: "other", message: "M8 API unavailable" };
+    }
+    const projectId = selectedProjectId;
+    const res = await m8.updateWorkItemCommitMessage(projectId, taskId, payload);
+    if (res.status === "accepted") {
+      setCommitRecheckingById(prev => ({ ...prev, [taskId]: true }));
+      updateProjectM8State(projectId, state => applyRestWorkItem(state, res.workItem));
+      if (rightPanel?.kind === "task" && rightPanel.taskId === taskId) {
+        void loadTaskDetail(projectId, taskId, false);
+      }
+      setM8BoardRefreshTick(tick => tick + 1);
+      return res;
+    }
+    if (
+      res.code === "candidate_changed" ||
+      res.code === "task_not_ready" ||
+      res.code === "queued_follow_up" ||
+      res.code === "host_check_running"
+    ) {
+      void m8.listWorkItems(projectId).then(list =>
+        updateProjectM8State(projectId, state =>
+          applyWorkItemsSnapshot(state, list, { onlyWhenNotSyncing: true }),
+        ),
+      ).catch(() => {});
+      if (rightPanel?.kind === "task" && rightPanel.taskId === taskId) {
+        void loadTaskDetail(projectId, taskId, false);
+      }
+    }
+    return res;
+  }
+
   function handleAskAgentFromBoard(_promptText: string, anchor?: BoardAnchorSelection) {
     if (!selectedProjectId) return;
     if (anchor) {
@@ -1530,11 +1603,18 @@ export function App({
       onRebaseRetest: cardCallbacks.onRebaseRetestTask,
       onLand: cardCallbacks.onLandTask,
       onRunHostCheck: cardCallbacks.onRunHostCheckTask,
+      onUpdateCommitMessage: handleUpdateCommitMessage,
       cardCallbacks,
       connectionStatus,
       isDemoMode: demoEnabled,
       messageDraft: taskDraftsById[workItem.id] ?? "",
       onChangeMessageDraft: handleChangeTaskDraft,
+      commitMessageDraft: commitDraftsById[workItem.id] ?? null,
+      onChangeCommitMessageDraft: handleChangeCommitMessageDraft,
+      commitMessageRechecking: Boolean(
+        commitRecheckingById[workItem.id] &&
+          (workItem.state === "working" || workItem.state === "queued"),
+      ),
     });
   }
 

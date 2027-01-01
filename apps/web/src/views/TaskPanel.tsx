@@ -1,6 +1,19 @@
-import { useMemo, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import type { BoardScene } from "@ygg/protocol";
+import type { UpdateCommitMessageResult } from "../api/m8-client.js";
 import { candidateFrozenBindingRev } from "../state/board-truth.js";
+import {
+  buildCommitMessagePayload,
+  buildCommitPreview,
+  canEditCommitMessage,
+  createCommitMessageDraft,
+  formatCommitMessageRefusal,
+  formatCommitMessageThrownError,
+  isCommitMessageDirty,
+  isCommitMessageMergeBlocked,
+  type CommitMessageDraft,
+  type FormattedCommitMessageError,
+} from "../state/commit-message.js";
 import { FrozenBindingNote } from "./BoardTruth.js";
 import type {
   AgentEvent,
@@ -123,12 +136,19 @@ export type TaskPanelProps = {
   onRebaseRetest: (taskId: string, candidateSha: string) => Promise<void>;
   onLand: LandTaskFn;
   onRunHostCheck?: RunHostCheckFn;
+  onUpdateCommitMessage?: (
+    taskId: string,
+    payload: { candidateSha: string; subject: string; body?: string },
+  ) => Promise<UpdateCommitMessageResult>;
   cardCallbacks: CardActionCallbacks;
   connectionStatus?: ConnectionStatus;
   isDemoMode?: boolean;
   initialConfirmDiscard?: boolean;
   messageDraft?: string;
   onChangeMessageDraft?: (taskId: string, draft: string) => void;
+  commitMessageDraft?: CommitMessageDraft | null;
+  onChangeCommitMessageDraft?: (taskId: string, draft: CommitMessageDraft | null) => void;
+  commitMessageRechecking?: boolean;
 };
 
 function renderDiffLines(diff: string) {
@@ -337,6 +357,7 @@ export function TaskPanel({
   onRebaseRetest,
   onLand,
   onRunHostCheck,
+  onUpdateCommitMessage,
   cardCallbacks,
   taskOutcomes,
   connectionStatus = "Connected",
@@ -344,6 +365,9 @@ export function TaskPanel({
   initialConfirmDiscard = false,
   messageDraft: controlledMessageDraft,
   onChangeMessageDraft,
+  commitMessageDraft: controlledCommitDraft,
+  onChangeCommitMessageDraft,
+  commitMessageRechecking: controlledCommitRechecking,
 }: TaskPanelProps) {
   const [repeatClickGuard] = useState(createRepeatClickGuard);
   const [localMessageDraft, setLocalMessageDraft] = useState("");
@@ -356,6 +380,31 @@ export function TaskPanel({
       setLocalMessageDraft(next);
     }
   };
+  const [localCommitDraft, setLocalCommitDraft] = useState<CommitMessageDraft | null>(null);
+  const isCommitDraftControlled =
+    controlledCommitDraft !== undefined && onChangeCommitMessageDraft !== undefined;
+  const commitDraft = isCommitDraftControlled ? controlledCommitDraft : localCommitDraft;
+  const setCommitDraft = (next: CommitMessageDraft | null) => {
+    if (isCommitDraftControlled) {
+      onChangeCommitMessageDraft(workItem.id, next);
+    } else {
+      setLocalCommitDraft(next);
+    }
+  };
+  const [commitSaving, setCommitSaving] = useState(false);
+  const [commitError, setCommitError] = useState<FormattedCommitMessageError | null>(null);
+  const [localCommitRechecking, setLocalCommitRechecking] = useState(false);
+  const isTaskTerminal =
+    workItem.state === "landed" || workItem.state === "cancelled" || workItem.state === "discarded";
+  const isTaskRebuilding = workItem.state === "working" || workItem.state === "queued";
+  const commitRechecking =
+    isTaskRebuilding && Boolean(controlledCommitRechecking || localCommitRechecking);
+
+  useEffect(() => {
+    if (!isTaskRebuilding && localCommitRechecking) {
+      setLocalCommitRechecking(false);
+    }
+  }, [isTaskRebuilding, localCommitRechecking]);
   const [actionBusy, setActionBusy] = useState(false);
   const [landBusy, setLandBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -550,6 +599,38 @@ export function TaskPanel({
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       void submitMessage(false);
+    }
+  }
+
+  const commitPreview = useMemo(
+    () => buildCommitPreview(workItem, detail, { detailLoading, locale: uiLocale }),
+    [workItem, detail, detailLoading, uiLocale],
+  );
+  const canEditCommit = canEditCommitMessage(workItem);
+  const showCommitEditor = Boolean(commitDraft?.editing && !isTaskTerminal);
+  const commitDirty = isCommitMessageDirty(commitDraft, workItem.commit);
+  const mergeBlockedByCommitEdit = isCommitMessageMergeBlocked(workItem, commitDraft);
+
+  async function submitCommitMessage() {
+    if (!commitDraft || commitSaving || !workItem.candidateSha || !onUpdateCommitMessage) return;
+    setCommitSaving(true);
+    setCommitError(null);
+    try {
+      const result = await onUpdateCommitMessage(
+        workItem.id,
+        buildCommitMessagePayload(workItem.candidateSha, commitDraft),
+      );
+      if (result.status === "accepted") {
+        setCommitDraft(null);
+        setCommitError(null);
+        setLocalCommitRechecking(true);
+      } else {
+        setCommitError(formatCommitMessageRefusal(result, uiLocale));
+      }
+    } catch (err) {
+      setCommitError(formatCommitMessageThrownError(err, uiLocale));
+    } finally {
+      setCommitSaving(false);
     }
   }
 
@@ -1038,6 +1119,209 @@ export function TaskPanel({
 
         {activeTab === "land" && (
           <div className="m8-task-land">
+            {(commitPreview || showCommitEditor) && (
+              <div
+                className="m8-commit-preview-card"
+                data-commit-preview={commitPreview?.kind ?? "editing"}
+              >
+                <div className="m8-commit-preview-head">
+                  <div className="m8-commit-preview-title">
+                    <span className="m8-section-mini-label">
+                      {commitPreview?.kind === "legacy"
+                        ? STRINGS.task.commit.legacyHeading
+                        : STRINGS.task.commit.heading}
+                    </span>
+                    {commitPreview?.kind === "single" && (
+                      <span className="m8-commit-count-pill" data-commit-count="1">
+                        {commitPreview.countLabel}
+                      </span>
+                    )}
+                    {commitPreview?.kind === "legacy" && commitPreview.commits.length > 0 && (
+                      <span className="m8-commit-count-pill" data-commit-count={commitPreview.commits.length}>
+                        {STRINGS.task.commit.legacyCount(commitPreview.commits.length)}
+                      </span>
+                    )}
+                    <span className="m8-commit-target-note">
+                      {workItem.state === "landed"
+                        ? STRINGS.task.commit.addedToTarget(workItem.targetBranch || "main")
+                        : STRINGS.task.commit.onTarget(workItem.targetBranch || "main")}
+                    </span>
+                  </div>
+                  {commitPreview?.kind === "single" && commitPreview.canEdit && !showCommitEditor && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-subtle"
+                      data-action="edit-commit-message"
+                      disabled={actionBusy}
+                      onClick={() => {
+                        setCommitError(null);
+                        setCommitDraft(createCommitMessageDraft(workItem.commit!));
+                      }}
+                    >
+                      {STRINGS.task.commit.editButton}
+                    </button>
+                  )}
+                </div>
+
+                {showCommitEditor && commitDraft ? (
+                  <div className="m8-commit-editor" data-commit-editor="true">
+                    <label className="m8-commit-field">
+                      <span className="m8-commit-field-label">{STRINGS.task.commit.subjectLabel}</span>
+                      <input
+                        type="text"
+                        className="m8-commit-subject-input"
+                        data-commit-input="subject"
+                        value={commitDraft.subject}
+                        disabled={commitSaving}
+                        placeholder={STRINGS.task.commit.subjectPlaceholder}
+                        aria-invalid={commitError?.subjectError ? "true" : undefined}
+                        onChange={event => {
+                          setCommitDraft({ ...commitDraft, subject: event.target.value });
+                          if (commitError?.subjectError) {
+                            setCommitError({ ...commitError, subjectError: null });
+                          }
+                        }}
+                      />
+                      {commitError?.subjectError && (
+                        <span className="m8-commit-field-error" role="alert" data-commit-error="subject">
+                          {commitError.subjectError}
+                        </span>
+                      )}
+                    </label>
+
+                    <label className="m8-commit-field">
+                      <span className="m8-commit-field-label">{STRINGS.task.commit.bodyLabel}</span>
+                      <textarea
+                        className="m8-commit-body-input"
+                        data-commit-input="body"
+                        rows={4}
+                        value={commitDraft.body}
+                        disabled={commitSaving}
+                        placeholder={STRINGS.task.commit.bodyPlaceholder}
+                        aria-invalid={commitError?.bodyError ? "true" : undefined}
+                        onChange={event => {
+                          setCommitDraft({ ...commitDraft, body: event.target.value });
+                          if (commitError?.bodyError) {
+                            setCommitError({ ...commitError, bodyError: null });
+                          }
+                        }}
+                      />
+                      {commitError?.bodyError && (
+                        <span className="m8-commit-field-error" role="alert" data-commit-error="body">
+                          {commitError.bodyError}
+                        </span>
+                      )}
+                    </label>
+
+                    <p className="m8-commit-recheck-note" data-commit-save-notice="true">
+                      {STRINGS.task.commit.saveRecheckNotice}
+                    </p>
+
+                    {commitError?.formError && (
+                      <div className="inline-error m8-commit-form-error" role="alert" data-commit-error="form">
+                        {commitError.formError}
+                      </div>
+                    )}
+
+                    <div className="m8-commit-editor-actions">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        data-action="save-commit-message"
+                        disabled={commitSaving || !canEditCommit || !commitDirty}
+                        onClick={() => void submitCommitMessage()}
+                      >
+                        {commitSaving
+                          ? STRINGS.task.commit.savingButton
+                          : STRINGS.task.commit.saveButton}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-subtle"
+                        data-action="cancel-commit-message"
+                        disabled={commitSaving}
+                        onClick={() => {
+                          setCommitDraft(null);
+                          setCommitError(null);
+                        }}
+                      >
+                        {STRINGS.task.commit.cancelEditButton}
+                      </button>
+                    </div>
+                  </div>
+                ) : commitPreview?.kind === "single" ? (
+                  <div className="m8-commit-message-view">
+                    <p className="m8-commit-subject" data-commit-subject="true">
+                      {commitPreview.subject}
+                    </p>
+                    {commitPreview.body && (
+                      <pre className="m8-commit-body" data-commit-body="true">
+                        {commitPreview.body}
+                      </pre>
+                    )}
+                  </div>
+                ) : commitPreview?.kind === "legacy" ? (
+                  <div className="m8-commit-legacy" data-commit-legacy="true">
+                    {commitPreview.loading ? (
+                      <p className="muted-note">{STRINGS.task.commit.legacyLoading}</p>
+                    ) : commitPreview.commits.length > 0 ? (
+                      <ul className="m8-commit-legacy-list">
+                        {commitPreview.commits.map(entry => (
+                          <li key={entry.sha} className="m8-commit-legacy-item">
+                            <code className="board-sha" title={entry.sha}>
+                              {entry.shortSha}
+                            </code>
+                            <span className="m8-commit-legacy-subject">{entry.subject}</span>
+                            <span className="m8-commit-legacy-author">{entry.authorText}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="muted-note">{STRINGS.task.commit.legacyEmpty}</p>
+                    )}
+                    {commitPreview.boardChanged && (
+                      <p className="m8-commit-notice" data-commit-notice="legacy-board">
+                        {STRINGS.task.commit.legacyBoardChangedNotice}
+                      </p>
+                    )}
+                  </div>
+                ) : null}
+
+                {commitPreview?.kind === "single" && (
+                  <>
+                    <div className="m8-commit-meta">
+                      <div className="m8-kv-row">
+                        <span>{STRINGS.task.commit.authorLabel}</span>
+                        <span className="m8-commit-author" data-commit-author="true">
+                          {commitPreview.authorText}
+                        </span>
+                      </div>
+                      {commitPreview.committerText && (
+                        <div className="m8-kv-row">
+                          <span>{STRINGS.task.commit.committerLabel}</span>
+                          <span className="m8-commit-committer" data-commit-committer="true">
+                            {commitPreview.committerText}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {commitPreview.identityFallback && (
+                      <p className="m8-commit-notice is-warning" data-commit-notice="identity-fallback">
+                        {STRINGS.task.commit.identityFallbackNotice}
+                      </p>
+                    )}
+
+                    {commitPreview.signingRequested && (
+                      <p className="m8-commit-notice is-warning" data-commit-notice="signing-requested">
+                        {STRINGS.task.commit.signingRequestedNotice}
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
             <div className="m8-land-summary-card">
               <div className="m8-section-mini-label">{STRINGS.task.landTitle}</div>
               <div className="m8-kv-list">
@@ -1182,6 +1466,19 @@ export function TaskPanel({
                       {STRINGS.task.actions.landing}
                     </button>
                   </div>
+                ) : commitRechecking && !activeMergeRebuild?.cardEntryId ? (
+                  <div
+                    className="m8-merge-rebuild-notice"
+                    role="status"
+                    data-commit-rechecking="true"
+                  >
+                    <strong className="m8-merge-rebuild-label">
+                      {STRINGS.task.commit.recheckingTitle}
+                    </strong>
+                    <p className="m8-merge-rebuild-reason">
+                      {STRINGS.task.commit.recheckingBody}
+                    </p>
+                  </div>
                 ) : activeMergeRebuild ? (
                   <MergeRebuildNotice rebuild={activeMergeRebuild} />
                 ) : workItem.state === "landed" ? (
@@ -1201,72 +1498,81 @@ export function TaskPanel({
               )}
 
               {actions.canLand && actions.landCandidateSha && (
-                <div className="m8-land-actions">
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={actionBusy}
-                    onClick={() => {
-                      setPendingHostCheckConfirm(null);
-                      const initialConfirm = getInitialLandConfirmation(
-                        workItem.checks,
-                        actions.landCandidateSha!,
-                        workItemDiffFlags,
-                        workItem.hostCheck,
-                        workItem.state,
-                        workItem.acceptance,
-                      );
-                      if (initialConfirm) {
-                        setPendingLandConfirm({
-                          workItemId: workItem.id,
-                          confirmation: initialConfirm,
-                        });
-                        return;
-                      }
-                      void runTaskAction(
-                        async () => {
-                          const { pendingConfirmation } = await executeLandAttempt({
-                            workItemId: workItem.id,
-                            candidateSha: actions.landCandidateSha!,
-                            checks: workItem.checks,
-                            diffFlags: workItemDiffFlags,
-                            hostCheck: workItem.hostCheck,
-                            liveWorkItem: workItem,
-                            onLand,
-                          });
-                          setPendingLandConfirm(
-                            pendingConfirmation
-                              ? { workItemId: workItem.id, confirmation: pendingConfirmation }
-                              : null,
-                          );
-                        },
-                        { isLand: true },
-                      );
-                    }}
-                  >
-                    {landBusy || actionBusy ? STRINGS.task.actions.landing : STRINGS.task.actions.land}
-                  </button>
-                  {actions.canRunHostCheck && actions.hostCheckCandidateSha && (
+                <>
+                  {mergeBlockedByCommitEdit && (
+                    <p className="m8-commit-merge-blocked" role="status" data-merge-blocked="unsaved-commit-message">
+                      {STRINGS.task.commit.unsavedBlocksMerge}
+                    </p>
+                  )}
+                  <div className="m8-land-actions">
                     <button
                       type="button"
-                      className="btn btn-subtle"
-                      disabled={actionBusy}
+                      className="btn btn-primary"
+                      disabled={actionBusy || commitSaving || mergeBlockedByCommitEdit}
+                      title={mergeBlockedByCommitEdit ? STRINGS.task.commit.unsavedBlocksMerge : undefined}
                       onClick={() => {
-                        setPendingLandConfirm(null);
-                        const confirm = createHostCheckConfirmation(
-                          workItem,
-                          actions.hostCheckCandidateSha!,
+                        if (mergeBlockedByCommitEdit) return;
+                        setPendingHostCheckConfirm(null);
+                        const initialConfirm = getInitialLandConfirmation(
+                          workItem.checks,
+                          actions.landCandidateSha!,
                           workItemDiffFlags,
+                          workItem.hostCheck,
+                          workItem.state,
+                          workItem.acceptance,
                         );
-                        setPendingHostCheckConfirm(
-                          confirm ? { workItemId: workItem.id, confirmation: confirm } : null,
+                        if (initialConfirm) {
+                          setPendingLandConfirm({
+                            workItemId: workItem.id,
+                            confirmation: initialConfirm,
+                          });
+                          return;
+                        }
+                        void runTaskAction(
+                          async () => {
+                            const { pendingConfirmation } = await executeLandAttempt({
+                              workItemId: workItem.id,
+                              candidateSha: actions.landCandidateSha!,
+                              checks: workItem.checks,
+                              diffFlags: workItemDiffFlags,
+                              hostCheck: workItem.hostCheck,
+                              liveWorkItem: workItem,
+                              onLand,
+                            });
+                            setPendingLandConfirm(
+                              pendingConfirmation
+                                ? { workItemId: workItem.id, confirmation: pendingConfirmation }
+                                : null,
+                            );
+                          },
+                          { isLand: true },
                         );
                       }}
                     >
-                      {STRINGS.checks.runHostCheckButton}
+                      {landBusy || actionBusy ? STRINGS.task.actions.landing : STRINGS.task.actions.land}
                     </button>
-                  )}
-                </div>
+                    {actions.canRunHostCheck && actions.hostCheckCandidateSha && (
+                      <button
+                        type="button"
+                        className="btn btn-subtle"
+                        disabled={actionBusy}
+                        onClick={() => {
+                          setPendingLandConfirm(null);
+                          const confirm = createHostCheckConfirmation(
+                            workItem,
+                            actions.hostCheckCandidateSha!,
+                            workItemDiffFlags,
+                          );
+                          setPendingHostCheckConfirm(
+                            confirm ? { workItemId: workItem.id, confirmation: confirm } : null,
+                          );
+                        }}
+                      >
+                        {STRINGS.checks.runHostCheckButton}
+                      </button>
+                    )}
+                  </div>
+                </>
               )}
 
               <MergeRefusalNotice refusal={activeMergeRefusal} />

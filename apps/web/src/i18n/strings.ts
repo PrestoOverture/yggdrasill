@@ -930,6 +930,63 @@ export const STRINGS_EN = {
     discardConfirmCancel: "Cancel",
     candidateChangedNotice:
       "The candidate SHA changed on the server. The Task panel has refreshed with the latest state.",
+    commit: {
+      heading: "Commit",
+      oneCommit: "1 commit",
+      onTarget: (branch: string) => `on ${branch}`,
+      addedToTarget: (branch: string) => `added to ${branch}`,
+      authorLabel: "Author",
+      committerLabel: "Committer",
+      editButton: "Edit",
+      subjectLabel: "Subject",
+      subjectPlaceholder: "Short summary of the change",
+      bodyLabel: "Body (optional)",
+      bodyPlaceholder: "Additional details for the commit message",
+      saveRecheckNotice:
+        "Saving rebuilds and runs the checks again. Click Merge once it's ready.",
+      saveButton: "Update message and recheck",
+      savingButton: "Updating…",
+      cancelEditButton: "Cancel",
+      unsavedBlocksMerge:
+        "Save or cancel your commit message edit before merging.",
+      recheckingTitle: "Checking with the updated commit message",
+      recheckingBody:
+        "Rebuilding and running checks again. Click Merge once it's ready.",
+      identityFallbackNotice:
+        "No Git user name or email is configured for this repository. Yggdrasill's default identity is used for this commit.",
+      signingRequestedNotice:
+        "This repository asks for signed commits, but Merge creates an unsigned commit.",
+      legacyHeading: "Commits in this earlier candidate",
+      legacyCount: (count: number) => `${count} ${count === 1 ? "commit" : "commits"}`,
+      legacyLoading: "Loading commits…",
+      legacyEmpty: "Built by an earlier version; commit details are unavailable.",
+      legacyBoardChangedNotice:
+        "This earlier candidate also updates .yggdrasill/board.json.",
+      errors: {
+        subjectEmpty: "Enter a commit subject.",
+        subjectTooLong: (max: number) => `Keep the subject within ${max} characters.`,
+        subjectControlChars: "Use a single line without control characters.",
+        bodyTooLong: (max: number) => `Keep the body within ${max.toLocaleString("en-US")} characters.`,
+        bodyControlChars: "Remove control characters from the body.",
+        internalIdentifiers: "Remove internal identifiers such as Task #1 or Ygg-Task.",
+        invalidGeneric: "Check the commit message and try again.",
+        candidateChangedNew:
+          "This Task has a newer candidate. Review the latest state, then save your message again.",
+        candidateChangedNone:
+          "This candidate is no longer current. Wait until the Task is Ready again, then try again.",
+        taskNotReady:
+          "This Task is no longer Ready, so the commit message can't be changed right now.",
+        queuedFollowUp:
+          "A follow-up message is waiting for the worker. Let it finish before changing the commit message.",
+        hostCheckRunning:
+          "A host check is running for this Task. Wait for it to finish, then save your message again.",
+        privateCommitMessage:
+          "Remove private data, secrets, or internal identifiers from the commit message, then try again.",
+        notFound:
+          "This Task could not be found. Reopen a Task from the project and try again.",
+        saveFailed: "Could not update the commit message. Try again.",
+      },
+    },
   },
   checks: {
     outcomes: {
@@ -1532,6 +1589,14 @@ export const STRINGS_EN = {
     commitTo: (branch: string) => `Commit to ${branch}`,
     committing: "Committing…",
     pendingHint: (branch: string) => `The Board has edits that are not on ${branch} yet`,
+    pendingCountHint: (branch: string, count: number) =>
+      `${count} Board ${count === 1 ? "edit is" : "edits are"} not on ${branch} yet`,
+    boardMenu: "Board menu",
+    localOnlyTitle: "Only on this computer",
+    localOnlyNote: "The Board stays local until you share it.",
+    shareBoard: "Share Board",
+    sharingBoard: "Sharing…",
+    shareBoardHint: (branch: string) => `Commit .yggdrasill/board.json to ${branch}`,
     refused: (reason: string) => `Not done: ${reason}`,
     refusals: {
       paths: (paths: string) => `Local changes are in the way: ${paths}. Commit or move them, then try again.`,
@@ -2473,6 +2538,52 @@ export const STRINGS_ZH: StringsCatalog = {
     discardConfirmProceed: "确认丢弃",
     discardConfirmCancel: "取消",
     candidateChangedNotice: "服务端候选 SHA 已变更，任务面板已刷新为最新状态。",
+    commit: {
+      heading: "提交内容",
+      oneCommit: "1 条提交",
+      onTarget: (branch: string) => `将合入 ${branch}`,
+      addedToTarget: (branch: string) => `已合入 ${branch}`,
+      authorLabel: "作者",
+      committerLabel: "提交者",
+      editButton: "编辑",
+      subjectLabel: "主题",
+      subjectPlaceholder: "简短概括这次改动",
+      bodyLabel: "正文（可选）",
+      bodyPlaceholder: "补充提交信息细节",
+      saveRecheckNotice: "保存后会重新构建并运行检查，就绪后再点击“合并”。",
+      saveButton: "更新提交信息并重检",
+      savingButton: "正在更新…",
+      cancelEditButton: "取消",
+      unsavedBlocksMerge: "请先保存或取消提交信息的修改，再合并。",
+      recheckingTitle: "正在用新的提交信息重新检查",
+      recheckingBody: "正在重新构建并运行检查，就绪后再点击“合并”。",
+      identityFallbackNotice:
+        "当前仓库还没有配置 Git 用户名或邮箱，这条提交会使用 Yggdrasill 的默认身份。",
+      signingRequestedNotice:
+        "当前仓库开启了提交签名要求，但合并创建的提交不会签名。",
+      legacyHeading: "旧版候选包含的提交",
+      legacyCount: (count: number) => `${count} 条提交`,
+      legacyLoading: "正在加载提交列表…",
+      legacyEmpty: "这是旧版本构建的候选提交，暂无提交明细。",
+      legacyBoardChangedNotice: "这个旧版候选还会改动 .yggdrasill/board.json。",
+      errors: {
+        subjectEmpty: "请填写提交主题。",
+        subjectTooLong: (max: number) => `提交主题不能超过 ${max} 个字符。`,
+        subjectControlChars: "主题只能写一行，且不能包含控制字符。",
+        bodyTooLong: (max: number) => `提交正文不能超过 ${max} 个字符。`,
+        bodyControlChars: "提交正文不能包含控制字符。",
+        internalIdentifiers: "请去掉像 Task #1 或 Ygg-Task 这样的内部编号。",
+        invalidGeneric: "请检查提交信息后再试。",
+        candidateChangedNew: "这个任务已经有了新的候选提交。查看最新状态后，再保存你的提交信息。",
+        candidateChangedNone: "当前候选提交已失效。请等任务再次就绪后再试。",
+        taskNotReady: "任务目前不在就绪状态，暂时不能修改提交信息。",
+        queuedFollowUp: "有一条后续消息正在等 Worker 处理，等它完成后再修改提交信息。",
+        hostCheckRunning: "本机完整检查正在运行，等检查完成后再保存你的提交信息。",
+        privateCommitMessage: "请去掉提交信息里的私密内容、密钥或内部编号，然后再试。",
+        notFound: "找不到这个任务，请从项目中重新打开任务后再试。",
+        saveFailed: "没能更新提交信息，请再试一次。",
+      },
+    },
   },
   checks: {
     outcomes: {
@@ -3052,6 +3163,14 @@ export const STRINGS_ZH: StringsCatalog = {
     commitTo: (branch: string) => `提交到 ${branch}`,
     committing: "正在提交…",
     pendingHint: (branch: string) => `看板的改动还没有进入 ${branch}`,
+    pendingCountHint: (branch: string, count: number) =>
+      `看板有 ${count} 项改动还没有进入 ${branch}`,
+    boardMenu: "看板菜单",
+    localOnlyTitle: "仅保存在这台电脑上",
+    localOnlyNote: "看板只留在这台电脑上，共享后其他克隆才能看到。",
+    shareBoard: "共享看板",
+    sharingBoard: "正在共享…",
+    shareBoardHint: (branch: string) => `将 .yggdrasill/board.json 提交到 ${branch}`,
     refused: (reason: string) => `没有完成：${reason}`,
     refusals: {
       paths: (paths: string) => `这些本地改动挡住了：${paths}。提交或移走后再试。`,
