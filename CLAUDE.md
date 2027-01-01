@@ -7,7 +7,7 @@ Claude plans and reviews; it does not write product code (a few-line fix found i
 | Seat | `delegate_task` target | Owns |
 |---|---|---|
 | Codex | `codex` / `gpt-6.3-astra`, `reasoningEffort: high` (`xhigh` for roundtables and protocol / security-sensitive work) | Backend: `apps/server`, `packages/protocol` |
-| Gemini | `antigravity` / `gemini-4-neon`; `gemini-pro-orchestrator-neon` for large multi-screen frontend tasks | Frontend: `apps/web` |
+| Gemini | `antigravity` / `gemini-4-neon` for building; `gemini-4-carbon` for roundtables. Never the Orchestrator models | Frontend: `apps/web` |
 | Claude | — | OpenSpec changes, review, merge, archive |
 
 `packages/protocol` is the contract between the two sides. Codex owns it; a protocol change lands before the frontend task that uses it.
