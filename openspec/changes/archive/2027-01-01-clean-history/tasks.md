@@ -24,6 +24,6 @@ Findings and screenshots: `acceptance/report.md`.
 
 ## 3. Claude: review and acceptance
 
-- [ ] 3.1 Review each diff and rerun the checks in the worktree and on `main`
+- [x] 3.1 Review each diff and rerun the checks in the worktree and on `main`
 - [x] 3.2 README in both languages: what a Merge writes and when the Board is shared
 - [x] 3.3 Live check with real agents with `acceptance/scenarios.md`; record it in `acceptance/`

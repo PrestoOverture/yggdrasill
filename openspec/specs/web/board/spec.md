@@ -237,7 +237,7 @@ At L0 the Board SHALL show "N Tasks merged" as its own line, separate from the M
 - **THEN** it is in the list while the Merged filter does not count its features
 
 ### Requirement: Unpublished Board edits
-With unpublished Board edits the header SHALL show a quiet badge offering "Commit to <branch>". One click publishes once, and the action is disabled while it runs. A refusal shows the reason and the blocking path next to the badge and keeps the edits pending. A published Board shows no badge.
+If the branch has a Board file and there are unpublished edits, the header SHALL show a quiet badge offering "Commit to <branch>". One click publishes once, and the action is disabled while it runs. A refusal shows the reason and the blocking path and keeps the edits pending. A published Board shows no badge. Without a Board file there is no badge: sharing the Board is an item in a menu that says the Board is only on this computer.
 
 #### Scenario: Double click
 - **WHEN** the person double-clicks "Commit to main"
@@ -246,6 +246,10 @@ With unpublished Board edits the header SHALL show a quiet badge offering "Commi
 #### Scenario: Local file in the way
 - **WHEN** the tracked Board file has uncommitted local changes
 - **THEN** the refusal names that file and the badge stays
+
+#### Scenario: Board never shared
+- **WHEN** a new project's Board has edits and the branch has no Board file
+- **THEN** the header shows no badge, and the menu offers to share the Board in the repository
 
 ### Requirement: Diverged Board
 When the Board has diverged the badge SHALL turn amber and open the two versions with their revisions and three choices: keep the Board edits, use the branch version, or ask the coordinator to reconcile. Nothing is chosen for the person, and closing the panel changes nothing.

@@ -147,11 +147,15 @@ A person SHALL be able to move a feature to an allocated place or the next place
 - **THEN** the displaced feature takes the original branch and place of the moving feature
 
 ### Requirement: Publication state
-The Board SHALL report agreement for identical snapshots, count local revisions still awaiting publication and report divergence for independent, conflicting branch edits. Divergence SHALL include available revisions, with zero for deletion.
+The Board SHALL report whether the branch has a Board file. If it does, it reports agreement for identical snapshots, counts local revisions still awaiting publication and reports divergence, with the available revisions, for independent, conflicting branch edits.
 
 #### Scenario: Equal revision numbers
 - **WHEN** a hand commit gives the tracked Board different content at the same revision as the local Board
 - **THEN** the scene still reports divergence
+
+#### Scenario: Never shared
+- **WHEN** a project's branch never had a Board file
+- **THEN** the scene reports a local Board and no divergence
 
 ### Requirement: Publication safeguards
 Publication and divergence resolution SHALL require the branch, branch tip, local Board tip and revision the person inspected. A stale choice SHALL fail with a conflict.
@@ -161,11 +165,15 @@ Publication and divergence resolution SHALL require the branch, branch tip, loca
 - **THEN** the server rejects the request and preserves the newer edit
 
 ### Requirement: Explicit publication
-A person SHALL be able to publish pending edits in one Board-only commit. The server SHALL refuse an unsafe checkout update and identify overlapping local changes. Unrelated staged changes stay staged.
+A person SHALL be able to publish pending edits in one Board-only commit under their own Git identity for the repository. The server SHALL refuse an unsafe checkout update and identify overlapping local changes. Unrelated staged changes stay staged.
 
 #### Scenario: Unpublished work overlaps
 - **WHEN** the person has uncommitted edits to the tracked Board
 - **THEN** publication reports the blocking path and leaves the local Board pending
+
+#### Scenario: Author of the publication
+- **WHEN** the repository has a Git user name and email and the person shares the Board
+- **THEN** the commit names that person as author and committer
 
 ### Requirement: Resolving divergence
 For diverged versions the server SHALL offer keeping local edits pending or adopting the branch version. Both choices retain both histories and leave the Git branch unchanged. Divergence blocks direct publication and new integration.
@@ -173,13 +181,6 @@ For diverged versions the server SHALL offer keeping local edits pending or adop
 #### Scenario: Keep local edits
 - **WHEN** the person chooses the local Board
 - **THEN** the next scene offers publication against the current branch tip
-
-### Requirement: Publication through Merge
-Integration SHALL pin the target branch’s local Board when present and include it in the candidate before checks. Confined, host and control checks use the pinned settings. Merge publishes that snapshot with the candidate in the same commit.
-
-#### Scenario: Edit after Ready
-- **WHEN** a Board edit arrives after the candidate is Ready and the target stays unchanged
-- **THEN** the candidate remains usable and merging it leaves the later edit pending
 
 ### Requirement: Edit summaries
 Agent writes SHALL accept an optional nonblank single-line summary of at most 120 characters for local history. The server derives a default from the operation or batch and applies session redaction to the subject.
@@ -227,3 +228,10 @@ While a browser is connected, the server SHALL notice within a few seconds when 
 #### Scenario: Nothing changes
 - **WHEN** a browser stays connected and the branch doesn't move
 - **THEN** no notice is sent and no Git process is started for this purpose
+
+### Requirement: Board file deleted from the branch
+When the branch no longer has the Board file, the Board SHALL count as local: its edits stay, nothing is diverged, and Merges work. The file returns only when the person commits it again.
+
+#### Scenario: Removed by hand
+- **WHEN** the person deletes the tracked Board file in a commit of their own
+- **THEN** the Board shows the local edits and the next Merge works and doesn't bring the file back

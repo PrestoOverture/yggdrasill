@@ -14,18 +14,22 @@ Before building a candidate the server SHALL reject regular text files where the
 - **THEN** that line alone does not block integration
 
 ### Requirement: Integration candidate
-The server SHALL build a commit in a fresh detached worktree with the current recorded branch tip as first parent and the committed worker tip as second parent when a merge is needed. It keeps the worker branch unchanged, compares the candidate to the tested target and retains candidate commits for History.
+The server SHALL merge the worker's commit into the current branch tip in a fresh detached worktree and make the result one commit with that tip as its only parent. It keeps the worker's branch unchanged, compares the candidate to the tested target and retains candidate and worker commits for History. A candidate built before this rule lands as it was checked.
 
 #### Scenario: Concurrent work
 - **WHEN** another Task has already advanced the target
 - **THEN** integration includes that target before checking this worker's changes
 
+#### Scenario: Several worker turns
+- **WHEN** a Task with three worker turns is merged
+- **THEN** the branch gains one commit
+
 ### Requirement: Pinned Board
-Integration SHALL refuse a diverged Board. It captures the target branch's local Board revision or falls back to the tested target. A local Board snapshot is included in the candidate before checking it. Later local Board edits alone neither invalidate Ready nor trigger a rebuild. Merge publishes the checked snapshot and leaves subsequent edits pending.
+Integration SHALL capture the target branch's local Board, or the tested target's without one, and refuse a diverged Board. Checks and evidence use this pin. The candidate leaves the branch's Board file as the target has it. Later Board edits alone neither invalidate Ready nor trigger a rebuild.
 
 #### Scenario: Edit after Ready
 - **WHEN** the coordinator adds a feature after checks finish and the target stays put
-- **THEN** Merge retains the checked Board and the newer edit stays local
+- **THEN** Merge keeps the results for the checked Board and the newer edit stays local
 
 ### Requirement: Lockfile conflicts
 If only bun.lock, bun.lockb, package-lock.json, yarn.lock or pnpm-lock.yaml conflict, the server SHALL attempt regeneration from the target versions alongside merged package manifests. It requires regular inputs and uses confined setup, scratch caches, the pinned timeout and disabled lifecycle scripts. It stages only regenerated locks, notes the rebuild and checks a fresh checkout. Unsupported conflicts or regeneration failure follow ordinary repair.
@@ -130,7 +134,7 @@ For a recorded checkout update without a committed advance the server SHALL reve
 - **THEN** recovery refuses to overwrite that edit
 
 ### Requirement: Merged cleanup
-The server SHALL close the merged worker and retry cleanup at startup. It removes a verified managed checkout only after checking that the candidate contains the recorded worker tip. It deletes the branch only at that tip. Ignored files don't keep the checkout. Startup doesn't wait for the removal. Uncommitted files, hidden index entries, moved branches and unverifiable checkouts are kept with a logged reason. History remains.
+The server SHALL close the merged worker and retry cleanup at startup. It removes a managed checkout only when the candidate's record names exactly the recorded worker commit and the candidate landed, and deletes the branch only at that commit. Ignored files don't keep the checkout. Uncommitted files, hidden index entries, moved branches and unverifiable checkouts are kept with a logged reason. Startup doesn't wait. History remains.
 
 #### Scenario: Installed dependencies
 - **WHEN** a merged worker's checkout holds only committed work and ignored files
@@ -139,6 +143,10 @@ The server SHALL close the merged worker and retry cleanup at startup. It remove
 #### Scenario: Dirty worker checkout
 - **WHEN** it also contains a file that is neither committed nor ignored
 - **THEN** cleanup leaves it in place
+
+#### Scenario: Missing record
+- **WHEN** the record of the landed candidate is missing
+- **THEN** cleanup leaves the checkout and logs why
 
 ### Requirement: Recovery covers the whole update
 Merge SHALL record the checkout update durably before its first change to the index or files. After a restart, an update that changed nothing needs no recovery and no attention. While a Git command from before the restart still runs, recovery waits for it briefly. If its lock remains, recovery refuses and names the lock and the next step.
@@ -212,9 +220,38 @@ The merge in the worker's checkout SHALL take the Board file from the target. Gu
 - **WHEN** the target deleted a file that the worker changed
 - **THEN** the guidance names the file and the worker decides whether it stays
 
-### Requirement: Commit subjects
-Worker commits SHALL be titled with the Task's title and number, and integration commits as the merge of that Task. Internal identifiers stay out of the subject. The body of an integration commit carries them as trailers.
+### Requirement: Commit message of a Task
+The landed commit SHALL carry the message the worker wrote for the whole change, or the person's edit of it. Without one the server derives a short subject from the changed paths. The message contains no internal identifiers, is limited in length, and is refused with control characters.
 
-#### Scenario: Reading the history
-- **WHEN** the person reads the one-line log after a merge
-- **THEN** each commit names its Task by title and number
+#### Scenario: English repository, Chinese request
+- **WHEN** the person asks in Chinese for a fix in a repository whose subjects read like `fix: …`
+- **THEN** the landed commit has an English subject in that style, while the Task's title stays Chinese
+
+#### Scenario: No message
+- **WHEN** the worker wrote no message
+- **THEN** the subject names what changed, from the changed paths
+
+### Requirement: Commit identity
+Author and committer of a landed commit SHALL be the identity Git is configured with for the person's repository. Without one the server uses its own and the Task says so. The Task also says when the repository asks for signed commits, because landed commits aren't signed.
+
+#### Scenario: Repository with its own address
+- **WHEN** the repository sets another address than the global configuration
+- **THEN** the landed commit carries the repository's address
+
+### Requirement: Editing the commit message
+The person SHALL be able to change the message of a Ready Task. The server then builds and checks a new candidate, keeps the approval under the conditions that hold for any rebuild, and waits for a Merge click. The edit stays through rebuilds for a moved target and ends when the worker's commit changes.
+
+#### Scenario: Corrected subject
+- **WHEN** the person changes the subject of an approved Ready Task
+- **THEN** the checks run again, and the Task is Ready with the new subject and without a new review
+
+#### Scenario: Worker continues
+- **WHEN** the worker changes the Task after the person's edit
+- **THEN** the new candidate carries the worker's new message
+
+### Requirement: Candidate record
+The server SHALL keep a private record for each candidate that ties it to its Task, attempt, target, worker commit and pinned Board. The record can't change, and no two builds share a commit. It never reaches a branch of the person.
+
+#### Scenario: Identical rebuild
+- **WHEN** a Task is rebuilt without any change in content within the same second
+- **THEN** the new candidate is another commit and the old card can't be merged
