@@ -35,6 +35,7 @@ import {
   type PendingHostCheckConfirmation,
   type PendingLandConfirmation,
 } from "../state/m8-checks.js";
+import { normalizeMergeNote } from "../state/merge-note.js";
 import { stripCheckOutput, stripControlCodes } from "../state/terminal-text.js";
 
 export function CheckStatusPill({
@@ -909,6 +910,31 @@ export function UnsavedCommitEditNotice({
           {strings.openEditLink}
         </button>
       )}
+    </div>
+  );
+}
+
+export function MergeNote({
+  note,
+  locale,
+  compact = false,
+}: {
+  note: string | null | undefined;
+  locale?: UiLocale;
+  compact?: boolean;
+}) {
+  const text = normalizeMergeNote(note);
+  if (!text) return null;
+  const label = getStrings(locale).checks.review.mergeNoteLabel;
+  return (
+    <div
+      className={`m8-merge-note ${compact ? "is-compact" : ""}`}
+      role="note"
+      aria-label={label}
+      data-merge-note="true"
+    >
+      <strong className="m8-merge-note-label">{label}</strong>
+      <p className="m8-merge-note-text">{text}</p>
     </div>
   );
 }

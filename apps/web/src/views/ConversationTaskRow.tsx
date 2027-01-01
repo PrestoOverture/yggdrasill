@@ -8,9 +8,11 @@ import {
   type WorkerTooltipPlacement,
 } from "../state/worker-mark.js";
 import { canEditCommitMessage, resolveReadyCommitSubject } from "../state/commit-message.js";
+import { resolveWorkItemMergeNote } from "../state/merge-note.js";
 import {
   CommitSubjectLine,
   LandConfirmationBox,
+  MergeNote,
   MergeRebuildNotice,
   MergeRefusalNotice,
   UnsavedCommitEditNotice,
@@ -196,6 +198,10 @@ export function ConversationTaskRow({
     (row.canMerge || row.isMerging) && !row.pendingMerge
       ? resolveReadyCommitSubject(workItem)
       : null;
+  const mergeNote =
+    (row.canMerge || row.isMerging) && !row.pendingMerge
+      ? resolveWorkItemMergeNote(workItem)
+      : null;
   const canEditCommit = Boolean(
     row.canMerge &&
       !landBusy &&
@@ -356,6 +362,15 @@ export function ConversationTaskRow({
           </div>
         )}
       </div>
+
+      {mergeNote && (
+        <div
+          className="m8-live-task-merge-note"
+          onClick={event => event.stopPropagation()}
+        >
+          <MergeNote note={mergeNote} compact />
+        </div>
+      )}
 
       {commitSubject && (
         <div

@@ -64,6 +64,7 @@ import {
   type DemoBoardOptions,
   type DemoCoordinatorTrouble,
 } from "./m8-stub-board.js";
+import { getUiLocale, type UiLocale } from "../i18n/strings.js";
 import type { CoordinatorAgentInfo } from "../state/m8-coordinator.js";
 import {
   isAffirmativeApprovalText,
@@ -118,6 +119,45 @@ const TROUBLE_PROJECT = "records";
 const DEMO_START_MS = 400;
 const DEMO_SLOW_START_MS = 10_000;
 const DEMO_ARRIVE_MS = 10_000;
+
+export const DEMO_MERGE_NOTE = {
+  en: "Back up records.db before merging; the new search index upgrades the file on next start.",
+  zh: "合并前请先备份 records.db；下次启动会自动升级索引文件。",
+} as const;
+
+function getDemoMergeNote(locale: UiLocale = getUiLocale()): string {
+  return locale === "zh" ? DEMO_MERGE_NOTE.zh : DEMO_MERGE_NOTE.en;
+}
+
+function isDemoMergeNote(note: string | undefined): boolean {
+  return note === DEMO_MERGE_NOTE.en || note === DEMO_MERGE_NOTE.zh;
+}
+
+function localizeDemoWorkItem(item: WorkItem): WorkItem {
+  const verdict = item.reviewVerdict;
+  if (!verdict || !isDemoMergeNote(verdict.mergeNote)) return item;
+  const note = getDemoMergeNote();
+  if (verdict.mergeNote === note) return item;
+  return { ...item, reviewVerdict: { ...verdict, mergeNote: note } };
+}
+
+function localizeDemoEntry(entry: ConversationEntry): ConversationEntry {
+  if (entry.kind !== "card" || entry.card.kind !== "task_ready") return entry;
+  const verdict = entry.card.candidate.reviewVerdict;
+  if (!verdict || !isDemoMergeNote(verdict.mergeNote)) return entry;
+  const note = getDemoMergeNote();
+  if (verdict.mergeNote === note) return entry;
+  return {
+    ...entry,
+    card: {
+      ...entry.card,
+      candidate: {
+        ...entry.card.candidate,
+        reviewVerdict: { ...verdict, mergeNote: note },
+      },
+    },
+  };
+}
 const DEMO_API_ERROR = "API Error: 400 The request was rejected.";
 const DEMO_REFUSED_MODEL = "Could not start the coordinator: the agent refused the selected model.";
 const DEMO_QUOTA_RESET_MS = 60_000;
@@ -1902,6 +1942,7 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       reviewVerdict: {
         outcome: "approved",
         summary: "Matches the brief and covers empty-query edge cases without unrelated edits.",
+        mergeNote: getDemoMergeNote(),
       },
       reworkCount: 0,
     },
@@ -3356,6 +3397,7 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
           reviewVerdict: {
             outcome: "approved",
             summary: "Matches the brief and covers empty-query edge cases without unrelated edits.",
+            mergeNote: getDemoMergeNote(),
           },
           reworkCount: 0,
         },
@@ -4983,7 +5025,7 @@ function buildRichDemoDiff(): string {
     const section = compileBoardSceneM8(
       entry.baseScene,
       {
-        revision, workItems, cards, tasks, includeWorkStatus: true,
+        revision, workItems: workItems.map(localizeDemoWorkItem), cards, tasks, includeWorkStatus: true,
         independentAcceptance: boardOptions.verified !== "off",
         ...(boardOptions.merged === "clone" && {
           finishedFeatureIds: view.features
@@ -5015,7 +5057,7 @@ function buildRichDemoDiff(): string {
       const limit = query?.limit ?? 100;
       const eligible =
         beforeSeq !== undefined ? all.filter(entry => entry.seq < beforeSeq) : all;
-      const pageEntries = eligible.slice(Math.max(0, eligible.length - limit));
+      const pageEntries = eligible.slice(Math.max(0, eligible.length - limit)).map(localizeDemoEntry);
       const oldestSeq = pageEntries[0]?.seq ?? null;
       const hasMore = oldestSeq !== null && eligible.some(entry => entry.seq < oldestSeq);
       const pendingDecisions = all.filter(
@@ -5507,7 +5549,9 @@ function buildRichDemoDiff(): string {
     },
 
     async listWorkItems(projectId) {
-      const items = [...getProjectWorkItems(projectId)].sort((a, b) => a.number - b.number);
+      const items = [...getProjectWorkItems(projectId)]
+        .map(localizeDemoWorkItem)
+        .sort((a, b) => a.number - b.number);
       return {
         revision: projectRevisions.get(projectId) ?? 0,
         workItems: items,
@@ -5516,15 +5560,18 @@ function buildRichDemoDiff(): string {
 
     async getWorkItemDetail(projectId, taskId) {
       const items = getProjectWorkItems(projectId);
-      const workItem = items.find(item => item.id === taskId);
-      if (!workItem) throw new Error(`Task ${taskId} not found`);
+      const rawWorkItem = items.find(item => item.id === taskId);
+      if (!rawWorkItem) throw new Error(`Task ${taskId} not found`);
+      const workItem = localizeDemoWorkItem(rawWorkItem);
       const entries = getProjectEntries(projectId);
-      const cards = entries.filter(
-        (entry): entry is ConversationCardEntry =>
-          entry.kind === "card" &&
-          (entry.card.workItemId === taskId ||
-            (entry.card.kind === "task_routed" && entry.card.previousWorkItemId === taskId)),
-      );
+      const cards = entries
+        .filter(
+          (entry): entry is ConversationCardEntry =>
+            entry.kind === "card" &&
+            (entry.card.workItemId === taskId ||
+              (entry.card.kind === "task_routed" && entry.card.previousWorkItemId === taskId)),
+        )
+        .map(entry => localizeDemoEntry(entry) as ConversationCardEntry);
       const legacy =
         workItem.candidateSha && !workItem.commit
           ? {

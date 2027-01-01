@@ -5,13 +5,14 @@ import {
   compileBoardScene,
   compileBoardSceneM8,
   type BoardView as BoardViewData,
+  type ConversationCardEntry,
   type ConversationEntry,
   type PendingDecisionEntry,
   type Project,
   type ProjectConversation,
   type WorkItem,
 } from "@ygg/protocol";
-import { createM8StubRuntime, parseDemoConfig } from "../api/m8-stub.js";
+import { createM8StubRuntime, DEMO_MERGE_NOTE, parseDemoConfig } from "../api/m8-stub.js";
 import { getStrings, setUiLocale, type UiLocale } from "../i18n/strings.js";
 import {
   BoardView,
@@ -21,12 +22,16 @@ import {
   L0AttentionRail,
   L1FeatureRail,
 } from "../views/BoardView.js";
+import { MergeNote } from "../views/CheckEvidence.js";
 import { ConversationComposer } from "../views/ConversationComposer.js";
+import { ConversationTaskRow } from "../views/ConversationTaskRow.js";
 import { ConversationView } from "../views/ConversationView.js";
-import type { CardActionCallbacks } from "../views/ConversationCardView.js";
+import { ConversationCardView, type CardActionCallbacks } from "../views/ConversationCardView.js";
 import { MiddleHeader } from "../views/MiddleHeader.js";
 import { AgentSettingsPanel } from "../views/AgentSettingsPanel.js";
+import { ReadyTaskLines } from "../views/ReadyTaskLines.js";
 import { SidebarContent } from "../views/Sidebar.js";
+import { TaskPanel } from "../views/TaskPanel.js";
 import {
   buildBranchRailViewModel,
   buildEmptyBoardM8,
@@ -50,6 +55,13 @@ import {
   type ComposerDraftState,
 } from "./m8-cards.js";
 import { describeCoordinatorActivity } from "./m8-coordinator.js";
+import { deriveTaskRowViewModel } from "./m8-legibility.js";
+import {
+  normalizeMergeNote,
+  resolveBoardReadyMergeNote,
+  resolveReadyCardMergeNote,
+  resolveWorkItemMergeNote,
+} from "./merge-note.js";
 import { shouldCouldNotCheckStartOpen } from "./agent-settings.js";
 import { classifyWorkItemGroup, groupWorkItemsForSidebar } from "./m8-tasks.js";
 import { setProjectMode, getProjectMode, type UiPreferences } from "./preferences.js";
@@ -1121,6 +1133,348 @@ describe("3.3 Agents that couldn't be checked start collapsed", () => {
       const expandedTag = /<details[^>]*data-agent-group="could-not-check"[^>]*>/.exec(expandedHtml)?.[0];
       expect(expandedTag).toBeDefined();
       expect(expandedTag).toContain("open");
+    });
+  }
+});
+
+describe("3.1 Note before Merge in all places (SC7b)", () => {
+  const noopCardCallbacks: CardActionCallbacks = {
+    onOpenTask: () => {},
+    onResolveApproval: async () => {},
+    onAnswerQuestion: async () => {},
+    onReassignRoute: async () => {},
+    onLandTask: async () => ({ status: "accepted" }),
+    onRebaseRetestTask: async () => {},
+    onRunHostCheckTask: async () => {},
+    onCancelTask: async () => {},
+    onDiscardTask: async () => {},
+  };
+
+  test("pure helpers normalize notes and guard fallback by candidateSha", () => {
+    expect(normalizeMergeNote(undefined)).toBeNull();
+    expect(normalizeMergeNote(null)).toBeNull();
+    expect(normalizeMergeNote("   \n\t ")).toBeNull();
+    expect(normalizeMergeNote("  Back up data.db first.  ")).toBe("Back up data.db first.");
+
+    const shaA = "a".repeat(40);
+    const shaB = "b".repeat(40);
+    const liveTask = {
+      candidateSha: shaA,
+      reviewVerdict: { outcome: "approved" as const, summary: "Looks good", mergeNote: "Back up first." },
+    };
+    expect(resolveWorkItemMergeNote(liveTask)).toBe("Back up first.");
+    expect(resolveWorkItemMergeNote({ reviewVerdict: { outcome: "approved", summary: "No note" } })).toBeNull();
+
+    // Board Ready entry prefers its own note, falls back only for the same candidateSha
+    expect(
+      resolveBoardReadyMergeNote(
+        { candidateSha: shaA, reviewVerdict: { code: "approved", text: "Approved", summary: "OK", mergeNote: "Board note" } },
+        liveTask,
+      ),
+    ).toBe("Board note");
+    expect(resolveBoardReadyMergeNote({ candidateSha: shaA }, liveTask)).toBe("Back up first.");
+    expect(resolveBoardReadyMergeNote({ candidateSha: shaB }, liveTask)).toBeNull();
+
+    // task_ready card prefers its own candidate note, falls back only for the same candidateSha
+    const readyCard = (sha: string, mergeNote?: string) => ({
+      kind: "task_ready" as const,
+      workItemId: "task-25",
+      taskNumber: 25,
+      candidate: {
+        baseSha: shaB,
+        tipSha: sha,
+        targetSha: shaB,
+        candidateSha: sha,
+        diffStat: "1 file changed",
+        checks: { outcome: "unavailable" as const, candidateSha: sha, reason: "none" },
+        reviewVerdict: { outcome: "approved" as const, summary: "OK", ...(mergeNote ? { mergeNote } : {}) },
+      },
+    });
+    expect(resolveReadyCardMergeNote(readyCard(shaA, "Card note"), liveTask)).toBe("Card note");
+    expect(resolveReadyCardMergeNote(readyCard(shaA), liveTask)).toBe("Back up first.");
+    expect(resolveReadyCardMergeNote(readyCard(shaB), liveTask)).toBeNull();
+  });
+
+  test("MergeNote renders plain text only (never HTML or Markdown), preserves 300 chars, and renders nothing when absent", () => {
+    expect(markup(<MergeNote note={undefined} />)).toBe("");
+    expect(markup(<MergeNote note="   " />)).toBe("");
+
+    const hostile = `<img src=x onerror=alert(1)> **bold** [link](https://example.com) \`code\``;
+    const hostileHtml = markup(<MergeNote note={hostile} locale="en" />);
+    expect(hostileHtml).toContain('data-merge-note="true"');
+    expect(hostileHtml).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    expect(hostileHtml).toContain("**bold** [link](https://example.com) `code`");
+    expect(hostileHtml).not.toContain("<img");
+    expect(hostileHtml).not.toContain("<a ");
+    expect(hostileHtml).not.toContain("<code>");
+
+    const maxNote = "Back up the database before merging. ".repeat(9).slice(0, 300);
+    expect(maxNote.length).toBe(300);
+    const maxHtml = markup(<MergeNote note={maxNote} locale="en" />);
+    expect(maxHtml).toContain(maxNote);
+  });
+
+  for (const locale of ["en", "zh"] as const satisfies readonly UiLocale[]) {
+    test(`demo stub and every Merge surface show the note without blocking Merge (${locale})`, async () => {
+      setUiLocale(locale);
+      const strings = getStrings(locale);
+      const expectedNote = DEMO_MERGE_NOTE[locale];
+      if (locale === "zh") {
+        expect(strings.checks.review.mergeNoteLabel).not.toContain("说");
+        expect(expectedNote).not.toContain("说");
+      }
+
+      const stub = createM8StubRuntime();
+      const [itemsRes, convRes, detail25, detail26, boardSceneRes, profilesRes] = await Promise.all([
+        stub.m8.listWorkItems("records"),
+        stub.m8.getConversation("records"),
+        stub.m8.getWorkItemDetail("records", "task-25"),
+        stub.m8.getWorkItemDetail("records", "task-26"),
+        stub.api.getBoardScene("records"),
+        stub.api.listProfiles(),
+      ]);
+      expect(boardSceneRes.status).toBe("ok");
+      if (boardSceneRes.status !== "ok") return;
+
+      const task25 = itemsRes.workItems.find(item => item.id === "task-25")!;
+      const task26 = itemsRes.workItems.find(item => item.id === "task-26")!;
+      const workItemsById = new Map(itemsRes.workItems.map(item => [item.id, item] as const));
+
+      // Demo stub carries mergeNote on task-25 across WorkItem, Board Ready entry, and task_ready card
+      expect(task25.reviewVerdict?.mergeNote).toBe(expectedNote);
+      expect(task26.reviewVerdict?.mergeNote).toBeUndefined();
+      const boardReady25 = boardSceneRes.scene.m8?.ready.find(r => r.workItemId === "task-25");
+      expect(boardReady25?.reviewVerdict?.mergeNote).toBe(expectedNote);
+      const readyCard25 = convRes.entries.find(
+        (entry): entry is ConversationCardEntry =>
+          entry.kind === "card" && entry.card.kind === "task_ready" && entry.card.workItemId === "task-25",
+      )!;
+      const readyCard26 = convRes.entries.find(
+        (entry): entry is ConversationCardEntry =>
+          entry.kind === "card" && entry.card.kind === "task_ready" && entry.card.workItemId === "task-26",
+      )!;
+      expect(readyCard25.card.kind === "task_ready" && readyCard25.card.candidate.reviewVerdict?.mergeNote).toBe(
+        expectedNote,
+      );
+
+      // 1. Board L0 rail: note appears above Merge for task-25, Merge stays enabled, and task-26 has no note
+      const l0Html = markup(
+        <L0AttentionRail
+          rail={buildL0RailViewModel(boardSceneRes.scene, undefined, workItemsById)}
+          workItemsById={workItemsById}
+          conversationEntries={convRes.entries}
+          onDispatchIntent={() => {}}
+          onOpenTask={() => {}}
+        />,
+      );
+      const l0Card25Start = l0Html.indexOf('data-work-item-id="task-25"');
+      const l0Card25 = l0Html.slice(l0Card25Start, l0Html.indexOf("</article>", l0Card25Start));
+      expect(l0Card25).toContain('data-merge-note="true"');
+      expect(l0Card25).toContain(strings.checks.review.mergeNoteLabel);
+      expect(l0Card25).toContain(expectedNote);
+      expect(l0Card25.indexOf('data-merge-note="true"')).toBeLessThan(
+        l0Card25.indexOf('class="board-m8-ready-actions"'),
+      );
+      expect(l0Card25).not.toMatch(/<button[^>]*btn-primary[^>]*disabled/);
+      expect(l0Card25).not.toContain('type="checkbox"');
+
+      const l0Card26Start = l0Html.indexOf('data-work-item-id="task-26"');
+      const l0Card26 = l0Html.slice(l0Card26Start, l0Html.indexOf("</article>", l0Card26Start));
+      expect(l0Card26).not.toContain('data-merge-note="true"');
+
+      // 2. Board L1 rail (lookup feature)
+      const l1Vm = buildL1RailViewModel(boardSceneRes.scene, "lookup", workItemsById)!;
+      const l1Html = markup(
+        <L1FeatureRail
+          rail={l1Vm}
+          mutationBusy={false}
+          workItemsById={workItemsById}
+          conversationEntries={convRes.entries}
+          onDispatchIntent={() => {}}
+          onOpenTask={() => {}}
+          onJumpToSession={() => {}}
+        />,
+      );
+      const l1Card25Start = l1Html.indexOf('data-work-item-id="task-25"');
+      const l1Card25 = l1Html.slice(l1Card25Start, l1Html.indexOf("</article>", l1Card25Start));
+      expect(l1Card25).toContain('data-merge-note="true"');
+      expect(l1Card25).toContain(expectedNote);
+      expect(l1Card25.indexOf('data-merge-note="true"')).toBeLessThan(
+        l1Card25.indexOf('class="board-m8-ready-actions"'),
+      );
+      expect(l1Card25).not.toMatch(/<button[^>]*btn-primary[^>]*disabled/);
+
+      // 3. Empty Board waiting rail
+      const emptyBoardHtml = markup(
+        <EmptyBoardWaitingRail
+          workItems={[task25, task26]}
+          pendingDecisions={[]}
+          conversation={makeConversation("empty-repo")}
+          onOpenTask={() => {}}
+        />,
+      );
+      const emptyCard25Start = emptyBoardHtml.indexOf('data-work-item-id="task-25"');
+      const emptyCard25 = emptyBoardHtml.slice(
+        emptyCard25Start,
+        emptyBoardHtml.indexOf("</article>", emptyCard25Start),
+      );
+      expect(emptyCard25).toContain('data-merge-note="true"');
+      expect(emptyCard25).toContain(expectedNote);
+      expect(emptyCard25.indexOf('data-merge-note="true"')).toBeLessThan(
+        emptyCard25.indexOf('class="board-m8-ready-actions"'),
+      );
+
+      // 4. Task panel Merge tab
+      const mergeTab25Html = markup(
+        <TaskPanel
+          workItem={detail25.workItem}
+          detail={detail25}
+          detailLoading={false}
+          detailError={null}
+          workerEvents={[]}
+          workItems={itemsRes.workItems}
+          activeTab="land"
+          onChangeTab={() => {}}
+          onBoardMode={false}
+          onClose={() => {}}
+          onSendMessage={async () => {}}
+          onCancel={async () => {}}
+          onDiscard={async () => {}}
+          onRebaseRetest={async () => {}}
+          onLand={async () => ({ status: "accepted" })}
+          cardCallbacks={noopCardCallbacks}
+        />,
+      );
+      expect(mergeTab25Html).toContain('data-merge-note="true"');
+      expect(mergeTab25Html).toContain(expectedNote);
+      expect(mergeTab25Html.indexOf('data-merge-note="true"')).toBeLessThan(
+        mergeTab25Html.indexOf('class="m8-land-actions"'),
+      );
+      expect(mergeTab25Html).not.toMatch(/<div class="m8-land-actions"><button[^>]*disabled/);
+
+      const mergeTab26Html = markup(
+        <TaskPanel
+          workItem={detail26.workItem}
+          detail={detail26}
+          detailLoading={false}
+          detailError={null}
+          workerEvents={[]}
+          workItems={itemsRes.workItems}
+          activeTab="land"
+          onChangeTab={() => {}}
+          onBoardMode={false}
+          onClose={() => {}}
+          onSendMessage={async () => {}}
+          onCancel={async () => {}}
+          onDiscard={async () => {}}
+          onRebaseRetest={async () => {}}
+          onLand={async () => ({ status: "accepted" })}
+          cardCallbacks={noopCardCallbacks}
+        />,
+      );
+      expect(mergeTab26Html).not.toContain('data-merge-note="true"');
+
+      // 5. Conversation inline Ready Task row
+      const row25 = deriveTaskRowViewModel({
+        workItemId: "task-25",
+        taskNumber: task25.number,
+        item: task25,
+        createdAt: task25.createdAt,
+        lifecycleCards: [readyCard25.card],
+        profiles: profilesRes.data,
+      });
+      const row26 = deriveTaskRowViewModel({
+        workItemId: "task-26",
+        taskNumber: task26.number,
+        item: task26,
+        createdAt: task26.createdAt,
+        lifecycleCards: [readyCard26.card],
+        profiles: profilesRes.data,
+      });
+      const row25Html = markup(
+        <ConversationTaskRow
+          row={row25}
+          workItem={task25}
+          disconnected={false}
+          landBusy={false}
+          landConfirmation={null}
+          onOpenTask={() => {}}
+          onLandClick={() => {}}
+          onConfirmLand={() => {}}
+          onCancelLand={() => {}}
+        />,
+      );
+      expect(row25Html).toContain('data-merge-note="true"');
+      expect(row25Html).toContain(expectedNote);
+      expect(row25Html).not.toMatch(/<button[^>]*m8-live-task-merge-btn[^>]*disabled/);
+
+      const row26Html = markup(
+        <ConversationTaskRow
+          row={row26}
+          workItem={task26}
+          disconnected={false}
+          landBusy={false}
+          landConfirmation={null}
+          onOpenTask={() => {}}
+          onLandClick={() => {}}
+          onConfirmLand={() => {}}
+          onCancelLand={() => {}}
+        />,
+      );
+      expect(row26Html).not.toContain('data-merge-note="true"');
+
+      // 6. Conversation Ready tray (ReadyTaskLines)
+      const trayHtml = markup(
+        <ReadyTaskLines
+          items={[task25, task26]}
+          entries={convRes.entries}
+          disconnected={false}
+          landBusyTaskId={null}
+          confirmation={null}
+          error={null}
+          onOpenTask={() => {}}
+          onLandClick={() => {}}
+          onConfirmLand={() => {}}
+          onCancelLand={() => {}}
+        />,
+      );
+      const tray25Start = trayHtml.indexOf('data-tray-ready="task-25"');
+      const tray25 = trayHtml.slice(tray25Start, trayHtml.indexOf("</li>", tray25Start));
+      expect(tray25).toContain('data-merge-note="true"');
+      expect(tray25).toContain(expectedNote);
+      expect(tray25.indexOf('data-merge-note="true"')).toBeLessThan(
+        tray25.indexOf("m8-tray-merge-btn"),
+      );
+      expect(tray25).not.toMatch(/<button[^>]*m8-tray-merge-btn[^>]*disabled/);
+
+      const tray26Start = trayHtml.indexOf('data-tray-ready="task-26"');
+      const tray26 = trayHtml.slice(tray26Start, trayHtml.indexOf("</li>", tray26Start));
+      expect(tray26).not.toContain('data-merge-note="true"');
+      expect(tray26).not.toContain("m8-tray-ready-note-actions");
+
+      // 7. Conversation / Thread task_ready card
+      const card25Html = markup(
+        <ConversationCardView
+          entry={readyCard25}
+          workItemsById={workItemsById}
+          callbacks={noopCardCallbacks}
+        />,
+      );
+      expect(card25Html).toContain('data-merge-note="true"');
+      expect(card25Html).toContain(expectedNote);
+      expect(card25Html.indexOf('data-merge-note="true"')).toBeLessThan(
+        card25Html.indexOf('class="m8-card-actions"'),
+      );
+      expect(card25Html).not.toMatch(/<div class="m8-card-actions"><button[^>]*disabled/);
+
+      const card26Html = markup(
+        <ConversationCardView
+          entry={readyCard26}
+          workItemsById={workItemsById}
+          callbacks={noopCardCallbacks}
+        />,
+      );
+      expect(card26Html).not.toContain('data-merge-note="true"');
     });
   }
 });

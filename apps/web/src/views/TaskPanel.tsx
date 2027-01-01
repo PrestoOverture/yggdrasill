@@ -84,6 +84,7 @@ import {
   type PendingDiscardConfirmation,
 } from "../state/m8-tasks.js";
 import { analyzeApprovalCommand } from "../state/m8-legibility.js";
+import { resolveWorkItemMergeNote } from "../state/merge-note.js";
 import { useUiLocale } from "./LanguageSwitcher.js";
 import {
   formatSendError,
@@ -107,6 +108,7 @@ import {
   HostCheckRunningPill,
   HostCheckStatusPill,
   LandConfirmationBox,
+  MergeNote,
   MergeRebuildNotice,
   MergeRefusalNotice,
   UnsavedCommitEditNotice,
@@ -1726,11 +1728,14 @@ export function TaskPanel({
 
               {!actions.canLand && !workItem.hostCheckRunning && !workItem.pendingMerge && (
                 workItem.state === "landing" ? (
-                  <div className="m8-land-actions">
-                    <button type="button" className="btn btn-primary" disabled>
-                      {STRINGS.task.actions.landing}
-                    </button>
-                  </div>
+                  <>
+                    <MergeNote note={resolveWorkItemMergeNote(workItem)} />
+                    <div className="m8-land-actions">
+                      <button type="button" className="btn btn-primary" disabled>
+                        {STRINGS.task.actions.landing}
+                      </button>
+                    </div>
+                  </>
                 ) : commitRechecking && !activeMergeRebuild?.cardEntryId ? (
                   <div
                     className="m8-merge-rebuild-notice"
@@ -1767,6 +1772,7 @@ export function TaskPanel({
                   {mergeBlockedByCommitEdit && (
                     <UnsavedCommitEditNotice onOpenEdit={focusCommitEditor} />
                   )}
+                  <MergeNote note={resolveWorkItemMergeNote(workItem)} />
                   <div className="m8-land-actions">
                     <button
                       type="button"

@@ -5,10 +5,12 @@ import type { PendingLandConfirmation } from "../state/m8-checks.js";
 import { getActiveMergeRebuild, getActiveMergeRefusal } from "../state/m8-tasks.js";
 import { isCheckedAgain, waitingMergeText } from "../state/pending-merge.js";
 import { canEditCommitMessage, resolveReadyCommitSubject } from "../state/commit-message.js";
+import { resolveWorkItemMergeNote } from "../state/merge-note.js";
 import type { ReadyLine } from "../state/waiting.js";
 import {
   CommitSubjectLine,
   LandConfirmationBox,
+  MergeNote,
   MergeRebuildNotice,
   MergeRefusalNotice,
   UnsavedCommitEditNotice,
@@ -53,6 +55,29 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
         const mergeBlockedByCommitEdit = Boolean(props.unsavedCommitTaskIds?.has(item.id));
         const commitSubject = !merging && !pending && !checkedAgain ? resolveReadyCommitSubject(item) : null;
         const canEditCommit = !props.disconnected && canEditCommitMessage(item);
+        const mergeNote = !pending && !checkedAgain ? resolveWorkItemMergeNote(item) : null;
+        const mergeButton = (
+          <button
+            key="merge"
+            type="button"
+            className="btn btn-xs btn-primary m8-tray-merge-btn"
+            disabled={
+              props.disconnected ||
+              merging ||
+              mergeBlockedByCommitEdit ||
+              (item.state === "ready" && Boolean(item.hostCheckRunning))
+            }
+            title={
+              mergeBlockedByCommitEdit ? STRINGS.task.commit.unsavedBlocksMerge : undefined
+            }
+            onClick={() => {
+              if (mergeBlockedByCommitEdit) return;
+              props.onLandClick(item);
+            }}
+          >
+            {merging ? STRINGS.legibility.states.merging : STRINGS.legibility.merge}
+          </button>
+        );
         return (
           <li
             key={item.id}
@@ -79,30 +104,27 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
               ) : (
                 <>
                   <WaitingTime since={item.state === "ready" ? item.readyAt : undefined} />
-                  <button
-                    key="merge"
-                    type="button"
-                    className="btn btn-xs btn-primary m8-tray-merge-btn"
-                    disabled={
-                      props.disconnected ||
-                      merging ||
-                      mergeBlockedByCommitEdit ||
-                      (item.state === "ready" && Boolean(item.hostCheckRunning))
-                    }
-                    title={
-                      mergeBlockedByCommitEdit ? STRINGS.task.commit.unsavedBlocksMerge : undefined
-                    }
-                    onClick={() => {
-                      if (mergeBlockedByCommitEdit) return;
-                      props.onLandClick(item);
-                    }}
-                  >
-                    {merging ? STRINGS.legibility.states.merging : STRINGS.legibility.merge}
-                  </button>
+                  {!mergeNote && mergeButton}
                 </>
               )}
             </div>
-            {commitSubject && (
+            {mergeNote && (
+              <>
+                <MergeNote note={mergeNote} compact />
+                <div className="m8-tray-ready-note-actions">
+                  {commitSubject && (
+                    <CommitSubjectLine
+                      subject={commitSubject}
+                      canEdit={canEditCommit}
+                      compact
+                      onEdit={() => props.onOpenTask(item.id, "land")}
+                    />
+                  )}
+                  {mergeButton}
+                </div>
+              </>
+            )}
+            {!mergeNote && commitSubject && (
               <CommitSubjectLine
                 subject={commitSubject}
                 canEdit={canEditCommit}
