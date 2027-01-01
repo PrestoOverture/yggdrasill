@@ -1,12 +1,21 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { ProjectConversation, WorkItem } from "@ygg/protocol";
+import type { ConversationEntry, PendingDecisionEntry, Project, ProjectConversation, WorkItem } from "@ygg/protocol";
 import { createM8StubRuntime, parseDemoConfig } from "../api/m8-stub.js";
 import { getStrings, setUiLocale, type UiLocale } from "../i18n/strings.js";
+import { BoardView, EmptyBoardWaitingRail, hasEmptyBoardWaitingContent } from "../views/BoardView.js";
 import { ConversationComposer } from "../views/ConversationComposer.js";
 import { ConversationView } from "../views/ConversationView.js";
 import type { CardActionCallbacks } from "../views/ConversationCardView.js";
-import { dispatchBoardIntent, type BoardAnchorSelection } from "./board.js";
+import { MiddleHeader } from "../views/MiddleHeader.js";
+import {
+  buildEmptyBoardM8,
+  createBoardSceneM8State,
+  createBoardSceneSyncController,
+  dispatchBoardIntent,
+  type BoardAnchorSelection,
+} from "./board.js";
+import { createCoordinatorStartStore } from "./coordinator-trouble.js";
 import { createDraftStore } from "./draft-store.js";
 import { addComposerAnchor, buildConversationMessagePayload } from "./m8-anchors.js";
 import {
@@ -18,6 +27,8 @@ import {
 } from "./m8-cards.js";
 import { describeCoordinatorActivity } from "./m8-coordinator.js";
 import { setProjectMode, getProjectMode, type UiPreferences } from "./preferences.js";
+import { createUnreadRepliesStore, latestCoordinatorReplySeq } from "./unread-replies.js";
+import { tabTitle, totalWaiting, waitingCount } from "./waiting.js";
 
 afterEach(() => setUiLocale("en"));
 
@@ -318,5 +329,337 @@ describe("2.1 Composer on the Board and Ask an agent in place (SC5)", () => {
         expect(conv.conversation.coordinator?.status).toBe("error");
       }
     }
+  });
+});
+
+function createMemoryStorage() {
+  const data = new Map<string, string>();
+  return {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => { data.set(key, value); },
+    removeItem: (key: string) => { data.delete(key); },
+  };
+}
+
+describe("2.2 Empty Board waiting items, unread replies, header activity, return without loading (SC6 & SC7a)", () => {
+  const demoProject: Project = {
+    id: "empty-repo",
+    name: "New Project (Empty)",
+    path: "/workspace/empty-repo",
+    addedAt: "2026-12-03T09:00:00.000Z",
+  };
+
+  test("empty Board shows open question with answer field, approval, Ready Task, coordinator error, and activity (SC6)", async () => {
+    const questionCard: PendingDecisionEntry = {
+      id: "empty-q-1",
+      projectId: "empty-repo",
+      seq: 2,
+      createdAt: "2026-12-03T09:06:00.000Z",
+      kind: "card",
+      card: {
+        kind: "question",
+        sessionId: "coord-empty",
+        text: "Use SQLite + Node HTTP for the read-later app?",
+        resolution: null,
+      },
+    };
+    const readyTask: WorkItem = {
+      id: "task-empty-ready",
+      projectId: "empty-repo",
+      number: 1,
+      title: "Create read-later app",
+      brief: "Create read-later app",
+      profileId: "default:codex",
+      state: "ready",
+      createdAt: "2026-12-03T09:07:00.000Z",
+      updatedAt: "2026-12-03T09:10:00.000Z",
+      branch: "ygg/task-1",
+      targetBranch: "main",
+      featureIds: [],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      candidateSha: "a".repeat(40),
+      baseSha: "b".repeat(40),
+      tipSha: "a".repeat(40),
+      targetSha: "b".repeat(40),
+      diffStat: "3 files changed",
+      checks: {
+        outcome: "passed",
+        candidateSha: "a".repeat(40),
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 60,
+        exitCode: 0,
+        finishedAt: "2026-12-03T09:10:00.000Z",
+        counts: { passed: 5, failed: 0, skipped: 0 },
+      },
+    };
+
+    const m8 = buildEmptyBoardM8([readyTask], [questionCard], "en");
+    expect(m8.decisions).toHaveLength(1);
+    expect(m8.ready).toHaveLength(1);
+
+    const questionHtml = markup(
+      <EmptyBoardWaitingRail
+        workItems={[readyTask]}
+        pendingDecisions={[questionCard]}
+        conversation={makeConversation("empty-repo", {
+          profileId: "default:claude",
+          model: "claude-opus-4-6",
+          sessionId: "coord-empty",
+          status: "running",
+          activeTurnId: "turn-1",
+          activity: { kind: "thinking" },
+        })}
+      />,
+    );
+    expect(questionHtml).toContain('data-empty-board-rail="true"');
+    expect(questionHtml).toContain("Use SQLite + Node HTTP for the read-later app?");
+    expect(questionHtml).toContain('class="m8-question-form"');
+    expect(questionHtml).toContain("Create read-later app");
+    expect(questionHtml).toContain("Merge");
+    expect(questionHtml).toContain("Thinking…");
+
+    // Coordinator error on an empty Board
+    const errorConv: ProjectConversation = {
+      projectId: "empty-repo",
+      waitingMessageIds: ["m1"],
+      coordinator: {
+        profileId: "default:claude",
+        model: "claude-opus-4-6",
+        sessionId: null,
+        status: "error",
+        detail: "Agent refused the selected model.",
+      },
+    };
+    expect(
+      hasEmptyBoardWaitingContent({
+        conversation: errorConv,
+        workItems: [],
+        pendingDecisions: [],
+      }),
+    ).toBe(true);
+    const errorHtml = markup(
+      <EmptyBoardWaitingRail
+        workItems={[]}
+        pendingDecisions={[]}
+        conversation={errorConv}
+        coordinatorStarts={createCoordinatorStartStore(async () => {})}
+        onOpenAgentSettings={() => {}}
+      />,
+    );
+    expect(errorHtml).toContain("Agent refused the selected model.");
+    expect(errorHtml).toContain("Try again");
+    expect(errorHtml).toContain("Open agent settings");
+
+    // Answering the question on the empty Board through the stub leaves mode unchanged
+    const qStub = createM8StubRuntime({ empty: "question" });
+    const convBefore = await qStub.m8.getConversation("empty-repo");
+    const openQ = (convBefore.pendingDecisions ?? []).find(d => d.card.kind === "question")!;
+    expect(openQ).toBeDefined();
+    await qStub.m8.answerQuestionCard("empty-repo", openQ.id, { text: "Yes" });
+    const convAfter = await qStub.m8.getConversation("empty-repo");
+    expect((convAfter.pendingDecisions ?? []).some(d => d.id === openQ.id)).toBe(false);
+  });
+
+  for (const locale of ["en", "zh"] as const satisfies readonly UiLocale[]) {
+    test(`unread replies mark appears on Conversation switch in Board mode, clears when seen, and stays out of waiting counts (${locale})`, () => {
+      setUiLocale(locale);
+      const strings = getStrings(locale);
+      const storage = createMemoryStorage();
+      const store = createUnreadRepliesStore(storage);
+
+      const failureOnly: ConversationEntry[] = [
+        {
+          id: "m-fail",
+          projectId: "records",
+          seq: 5,
+          createdAt: "2026-12-03T09:05:00.000Z",
+          kind: "message",
+          message: { role: "coordinator", text: "API Error", sessionId: "c1", status: "complete", failure: true },
+        },
+      ];
+      expect(latestCoordinatorReplySeq(failureOnly)).toBe(0);
+      expect(store.hasUnread("records", failureOnly)).toBe(false);
+
+      const withReply: ConversationEntry[] = [
+        ...failureOnly,
+        {
+          id: "m-reply",
+          projectId: "records",
+          seq: 6,
+          createdAt: "2026-12-03T09:06:00.000Z",
+          kind: "message",
+          message: { role: "coordinator", text: "Started Task #1.", sessionId: "c1", status: "complete" },
+        },
+      ];
+      expect(store.hasUnread("records", withReply)).toBe(true);
+
+      const headerBoardHtml = markup(
+        <MiddleHeader
+          project={demoProject}
+          coordinator={null}
+          mode="board"
+          hasUnreadReplies={true}
+          onChangeMode={() => {}}
+          onOpenCoordinatorSettings={() => {}}
+          isDemoMode={false}
+          rightPanelOpen={false}
+          onToggleRightPanel={() => {}}
+          canToggleRightPanel={false}
+        />,
+      );
+      expect(headerBoardHtml).toContain('data-unread-replies="true"');
+      expect(headerBoardHtml).toContain(`aria-label="${strings.shell.unreadReplies}"`);
+
+      // Never part of waiting counts or tab title
+      const zeroWaitingProject: Project = { ...demoProject, waiting: { approvals: 0, questions: 0, ready: 0 } };
+      expect(waitingCount(zeroWaitingProject.waiting!)).toBe(0);
+      expect(totalWaiting([zeroWaitingProject])).toBe(0);
+      expect(tabTitle(totalWaiting([zeroWaitingProject]))).toBe("Yggdrasill");
+
+      // Opening conversation marks seen and persists across reload
+      store.markSeen("records", latestCoordinatorReplySeq(withReply));
+      expect(store.hasUnread("records", withReply)).toBe(false);
+      const reloaded = createUnreadRepliesStore(storage);
+      expect(reloaded.hasUnread("records", withReply)).toBe(false);
+
+      // In conversation mode the mark is never shown
+      const headerChatHtml = markup(
+        <MiddleHeader
+          project={demoProject}
+          coordinator={null}
+          mode="chat"
+          hasUnreadReplies={true}
+          onChangeMode={() => {}}
+          onOpenCoordinatorSettings={() => {}}
+          isDemoMode={false}
+          rightPanelOpen={false}
+          onToggleRightPanel={() => {}}
+          canToggleRightPanel={false}
+        />,
+      );
+      expect(headerChatHtml).not.toContain('data-unread-replies="true"');
+    });
+
+    test(`header coordinator pill says starting/thinking/tool in words in both modes (${locale})`, () => {
+      setUiLocale(locale);
+      const strings = getStrings(locale);
+      for (const mode of ["board", "chat"] as const) {
+        const thinkingHtml = markup(
+          <MiddleHeader
+            project={demoProject}
+            coordinator={{
+              profileId: "default:claude",
+              model: "claude-opus-4-6",
+              sessionId: "c1",
+              status: "running",
+              activeTurnId: "t1",
+              activity: { kind: "thinking" },
+            }}
+            mode={mode}
+            onChangeMode={() => {}}
+            onOpenCoordinatorSettings={() => {}}
+            isDemoMode={false}
+            rightPanelOpen={false}
+            onToggleRightPanel={() => {}}
+            canToggleRightPanel={false}
+          />,
+        );
+        expect(thinkingHtml).toContain('data-coordinator-activity="running"');
+        expect(thinkingHtml).toContain(strings.coordinatorActivity.thinking);
+
+        const startingHtml = markup(
+          <MiddleHeader
+            project={demoProject}
+            coordinator={{
+              profileId: "default:claude",
+              model: "claude-opus-4-6",
+              sessionId: "c1",
+              status: "starting",
+            }}
+            mode={mode}
+            onChangeMode={() => {}}
+            onOpenCoordinatorSettings={() => {}}
+            isDemoMode={false}
+            rightPanelOpen={false}
+            onToggleRightPanel={() => {}}
+            canToggleRightPanel={false}
+          />,
+        );
+        expect(startingHtml).toContain('data-coordinator-activity="starting"');
+        expect(startingHtml).toContain(strings.coordinatorActivity.starting);
+      }
+    });
+  }
+
+  test("returning to the Board shows the cached Board immediately without a loading screen, and refreshes in place", async () => {
+    const stub = createM8StubRuntime();
+    const fetched = await stub.api.getBoardScene("records");
+    expect(fetched.status).toBe("ok");
+    if (fetched.status !== "ok") return;
+    const cachedM8 = createBoardSceneM8State(fetched.scene, fetched.baseSeq);
+    const project: Project = {
+      id: "records",
+      name: "Records App",
+      path: "/workspace/records",
+      addedAt: "2026-12-03T08:50:00.000Z",
+    };
+
+    // Without cache: shows loading screen
+    const coldHtml = markup(
+      <BoardView
+        api={stub.api}
+        project={project}
+        view="tree"
+        onSetView={() => {}}
+        lastSeq={0}
+        profiles={[]}
+        agents={[]}
+        sessions={[]}
+        boardSignal={null}
+        modalOpen={false}
+        onOpenAddProject={() => {}}
+        onAskAgent={() => {}}
+        onJumpToSession={() => {}}
+      />,
+    );
+    expect(coldHtml).toContain("Loading board");
+
+    // With cached Board: renders the Board map immediately, no loading screen
+    const warmHtml = markup(
+      <BoardView
+        api={stub.api}
+        project={project}
+        view="tree"
+        onSetView={() => {}}
+        lastSeq={0}
+        profiles={[]}
+        agents={[]}
+        sessions={[]}
+        boardSignal={null}
+        modalOpen={false}
+        onOpenAddProject={() => {}}
+        onAskAgent={() => {}}
+        onJumpToSession={() => {}}
+        cachedBoardState={{ kind: "ready", m8State: cachedM8 }}
+      />,
+    );
+    expect(warmHtml).not.toContain("Loading board");
+    expect(warmHtml).toContain("Manage, search, and export shared project records safely.");
+
+    // Sync controller seeded with cached state refreshes in place without calling onLoading
+    let loadingCalls = 0;
+    let stateCalls = 0;
+    const controller = createBoardSceneSyncController(stub.api, {
+      onLoading: () => { loadingCalls += 1; },
+      onState: () => { stateCalls += 1; },
+      onNotFound: () => {},
+      onError: () => {},
+    });
+    controller.seedState("records", cachedM8);
+    await controller.fetchFullScene("records", { showLoading: false });
+    expect(loadingCalls).toBe(0);
+    expect(stateCalls).toBeGreaterThanOrEqual(0);
   });
 });

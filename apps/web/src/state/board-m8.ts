@@ -1,5 +1,6 @@
 import {
   boardM8SignalSchema,
+  compileBoardSceneM8,
   type BoardIntent,
   type BoardM8Decision,
   type BoardM8Intent,
@@ -7,11 +8,13 @@ import {
   type BoardM8Ready,
   type BoardM8Signal,
   type BoardM8Upcoming,
+  type BoardM8WithoutFeature,
   type BoardScene,
   type BoardSceneBase,
   type BoardSceneM8RefreshResponse,
   type ConversationMessageEntry,
   type M8ServerUpdate,
+  type PendingDecisionEntry,
   type ResolveApprovalCardResponse,
   type WorkItem,
   type WorkItemCandidateChanged,
@@ -155,9 +158,77 @@ export type BoardSceneSyncOptions<Handle = ReturnType<typeof setTimeout>> = {
   timers?: BoardSceneSyncTimers<Handle>;
 };
 
+export type CachedBoardProjectState =
+  | { kind: "ready"; m8State: BoardSceneM8State }
+  | { kind: "not_found"; message: string };
+
+export type EmptyBoardM8ViewModel = {
+  boardLocale: UiLocale;
+  title: string;
+  needsYouTitle: string;
+  projectWideTitle: string;
+  coordinatorTitle: string;
+  readyTitle: string;
+  decisions: readonly BoardM8Decision[];
+  ready: readonly BoardM8Ready[];
+  withoutFeature: readonly BoardM8WithoutFeature[];
+};
+
+const EMPTY_BOARD_MAP: Pick<BoardScene, "map"> = {
+  map: {
+    trunk: "",
+    trunkNode: {
+      rect: { x: 0, y: 0, w: 0, h: 0 },
+      status: { code: "untested", text: "" },
+      salience: "normal",
+      intents: [],
+    },
+    bounds: { x: 0, y: 0, w: 0, h: 0 },
+    branches: [],
+    features: [],
+    edges: [],
+    freePlaces: [],
+    intents: [],
+  },
+};
+
+/**
+ * Builds the M8 waiting items (open approvals/questions, Ready Tasks, and running/waiting Tasks)
+ * when a project has no Board file yet, using the protocol's M8 compiler on an empty map.
+ */
+export function buildEmptyBoardM8(
+  workItems: readonly WorkItem[],
+  pendingDecisions: readonly PendingDecisionEntry[],
+  locale: UiLocale = getUiLocale(),
+): EmptyBoardM8ViewModel {
+  const strings = getStrings(locale);
+  const compiled = compileBoardSceneM8(
+    EMPTY_BOARD_MAP,
+    {
+      revision: 0,
+      workItems,
+      cards: pendingDecisions,
+      includeWorkStatus: true,
+    },
+    locale,
+  );
+  return {
+    boardLocale: locale,
+    title: strings.board.railTitles.attention,
+    needsYouTitle: strings.board.m8.titles.needsYou,
+    projectWideTitle: strings.board.m8.titles.projectWide,
+    coordinatorTitle: strings.board.m8.titles.coordinator,
+    readyTitle: strings.board.m8.titles.readyToMerge,
+    decisions: compiled.decisions.map(decision => localizeBoardM8Decision(decision, locale)),
+    ready: compiled.ready.map(entry => localizeBoardM8Ready(entry, locale)),
+    withoutFeature: compiled.withoutFeature ?? [],
+  };
+}
+
 export type BoardSceneSyncController = {
   getState: () => BoardSceneM8State | null;
   setActiveProject: (projectId: string | null) => void;
+  seedState: (projectId: string, state: BoardSceneM8State) => void;
   applyLocalScene: (projectId: string, scene: BoardScene) => void;
   fetchFullScene: (projectId: string, options?: { showLoading?: boolean }) => Promise<void>;
   refreshM8: (projectId: string, options?: { fresh?: boolean }) => Promise<void>;
@@ -869,6 +940,14 @@ export function createBoardSceneSyncController<Handle = ReturnType<typeof setTim
     m8RefreshToken += 1;
   }
 
+  function seedState(projectId: string, state: BoardSceneM8State) {
+    cancelRetry();
+    activeProjectId = projectId;
+    heldState = state;
+    fullFetchToken += 1;
+    m8RefreshToken += 1;
+  }
+
   function applyLocalScene(projectId: string, scene: BoardScene) {
     if (activeProjectId !== projectId) return;
     const prev = heldState;
@@ -980,6 +1059,7 @@ export function createBoardSceneSyncController<Handle = ReturnType<typeof setTim
   return {
     getState: () => heldState,
     setActiveProject,
+    seedState,
     applyLocalScene,
     fetchFullScene,
     refreshM8,

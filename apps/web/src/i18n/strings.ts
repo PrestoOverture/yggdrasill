@@ -475,6 +475,7 @@ export const STRINGS_EN = {
       conversation: "Conversation",
       board: "Board",
     },
+    unreadReplies: "Unread coordinator replies",
     connection: {
       Connected: "Connected",
       Connecting: "Connecting…",
@@ -2014,6 +2015,7 @@ export const STRINGS_ZH: StringsCatalog = {
       conversation: "对话",
       board: "看板",
     },
+    unreadReplies: "主 Agent 有新回复",
     connection: {
       Connected: "已连接",
       Connecting: "连接中…",

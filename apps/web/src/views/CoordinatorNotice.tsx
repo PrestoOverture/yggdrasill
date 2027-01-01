@@ -9,6 +9,7 @@ import {
   type CoordinatorStartStore,
 } from "../state/coordinator-trouble.js";
 import { formatConfigurationChanges, formatNotConfirmed } from "../state/coordinator-confirm.js";
+import { describeCoordinatorActivity } from "../state/m8-coordinator.js";
 import { AgentQuotaHint } from "./AgentQuotaHint.js";
 import { useCoordinatorConfirm } from "./ConfirmChangedCoordinator.js";
 
@@ -71,13 +72,24 @@ export function CoordinatorNotice({
     ? trouble : null;
 
   if (!shown) {
-    if (placement === "rail" && !disconnected && conversation?.coordinator?.status === "starting") {
-      return (
-        <div className="m8-coordinator-inactive-note coordinator-notice is-rail" role="status">
-          <span className="m8-tone-dot" data-tone="active" aria-hidden="true" />
-          <span>{strings.coordinatorActivity.starting}</span>
-        </div>
-      );
+    if (placement === "rail") {
+      const activity = describeCoordinatorActivity(conversation?.coordinator, disconnected, locale);
+      if (activity) {
+        return (
+          <div
+            className="m8-coordinator-inactive-note coordinator-notice is-rail"
+            role="status"
+            data-coordinator-activity={activity.status}
+          >
+            <span
+              className={`m8-tone-dot ${activity.animated ? "is-animated" : ""}`}
+              data-tone={activity.tone}
+              aria-hidden="true"
+            />
+            <span>{activity.label}</span>
+          </div>
+        );
+      }
     }
     const coordinator = conversation?.coordinator;
     if (placement === "note" && !disconnected && coordinator?.errorCode &&

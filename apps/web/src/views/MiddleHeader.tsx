@@ -2,9 +2,14 @@ import { useContext } from "react";
 import type { AgentChoice, Project, ProjectCoordinator } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import { buildCoordinatorTrouble, coordinatorReason } from "../state/coordinator-trouble.js";
-import { describeCoordinatorInactiveState, formatLimitTime } from "../state/m8-coordinator.js";
+import {
+  describeCoordinatorActivity,
+  describeCoordinatorInactiveState,
+  formatLimitTime,
+} from "../state/m8-coordinator.js";
 import type { ViewMode } from "../state/preferences.js";
 import { CoordinatorConfirmContext } from "./ConfirmChangedCoordinator.js";
+import { useUiLocale } from "./LanguageSwitcher.js";
 
 type MiddleHeaderProps = {
   project: Project | null;
@@ -14,6 +19,7 @@ type MiddleHeaderProps = {
   coordinatorModelId?: string | null;
   coordinatorProfileName?: string | null;
   mode: ViewMode;
+  hasUnreadReplies?: boolean;
   onChangeMode: (mode: ViewMode) => void;
   onOpenCoordinatorSettings: () => void;
   isDemoMode: boolean;
@@ -43,6 +49,7 @@ export function MiddleHeader({
   coordinatorModelId = null,
   coordinatorProfileName = null,
   mode,
+  hasUnreadReplies = false,
   onChangeMode,
   onOpenCoordinatorSettings,
   isDemoMode,
@@ -51,9 +58,11 @@ export function MiddleHeader({
   onToggleRightPanel,
   canToggleRightPanel,
 }: MiddleHeaderProps) {
+  const uiLocale = useUiLocale();
   // The profile's name as the notice in the conversation gives it.
   const profileName = useContext(CoordinatorConfirmContext)?.profileName || coordinatorProfileName;
   const inactiveCoordinator = disconnected ? null : describeCoordinatorInactiveState(coordinator, undefined, profileName);
+  const activeCoordinator = describeCoordinatorActivity(coordinator, disconnected, uiLocale);
   const trouble = !disconnected && coordinator?.status === "error" ? buildCoordinatorTrouble({ coordinator }) : null;
   const errorLabel = STRINGS.coordinatorTrouble.errorStatus;
   const resets = trouble?.quota?.resetsAt && formatLimitTime(trouble.quota.resetsAt, { reset: true });
@@ -79,11 +88,13 @@ export function MiddleHeader({
       ? inactiveCoordinator.headerTitle
       : trouble
         ? `${STRINGS.coordinator.statusPrefix}: ${errorLabel}${errorReason ? ` — ${errorReason}` : ""}`
-        : coordinator
-        ? `${STRINGS.coordinator.statusPrefix}: ${STRINGS.task.timeline.sessionStatus[coordinator.status]}`
-        : effectiveChoice
-          ? STRINGS.agents.openAgentSettings
-          : undefined;
+        : activeCoordinator
+          ? `${STRINGS.coordinator.statusPrefix}: ${activeCoordinator.label}`
+          : coordinator
+            ? `${STRINGS.coordinator.statusPrefix}: ${STRINGS.task.timeline.sessionStatus[coordinator.status]}`
+            : effectiveChoice
+              ? STRINGS.agents.openAgentSettings
+              : undefined;
   const pillTitle =
     resolvedModelId && !pillText.includes(resolvedModelId)
       ? baseCoordinatorTitle
@@ -107,7 +118,7 @@ export function MiddleHeader({
             title={pillTitle}
           >
             <span
-              className="m8-tone-dot"
+              className={`m8-tone-dot ${activeCoordinator?.animated ? "is-animated" : ""}`}
               data-tone={
                 disconnected
                   ? "muted"
@@ -117,13 +128,11 @@ export function MiddleHeader({
                       ? "muted"
                       : inactiveCoordinator
                         ? inactiveCoordinator.tone
-                        : coordinator.status === "running"
-                          ? "active"
+                        : activeCoordinator
+                          ? activeCoordinator.tone
                           : coordinator.status === "error"
                             ? "danger"
-                            : coordinator.status === "awaiting_approval"
-                              ? "warning"
-                              : "positive"
+                            : "positive"
               }
               aria-hidden="true"
             />
@@ -131,6 +140,14 @@ export function MiddleHeader({
             {inactiveCoordinator && (
               <span className="m8-coordinator-pill-status" data-coordinator-inactive="true">
                 {inactiveCoordinator.headerStatus}
+              </span>
+            )}
+            {activeCoordinator && (
+              <span
+                className="m8-coordinator-pill-status is-active"
+                data-coordinator-activity={activeCoordinator.status}
+              >
+                {activeCoordinator.label}
               </span>
             )}
             {trouble && (
@@ -150,7 +167,16 @@ export function MiddleHeader({
             className={`segmented-btn ${mode === "chat" ? "is-active" : ""}`}
             onClick={() => onChangeMode("chat")}
           >
-            {STRINGS.shell.modes.conversation}
+            <span>{STRINGS.shell.modes.conversation}</span>
+            {mode === "board" && hasUnreadReplies && (
+              <span
+                className="m8-unread-dot"
+                data-unread-replies="true"
+                role="img"
+                aria-label={STRINGS.shell.unreadReplies}
+                title={STRINGS.shell.unreadReplies}
+              />
+            )}
           </button>
           <button
             type="button"

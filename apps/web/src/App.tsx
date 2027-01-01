@@ -89,6 +89,7 @@ import {
 } from "./state/m8-anchors.js";
 import { findWorkItemIdsNeedingFalsificationDiff } from "./state/m8-checks.js";
 import { createDraftStore } from "./state/draft-store.js";
+import { createUnreadRepliesStore, latestCoordinatorReplySeq } from "./state/unread-replies.js";
 import {
   browserNotificationEnv,
   createTabPresence,
@@ -162,6 +163,7 @@ import { CoordinatorConfirmContext } from "./views/ConfirmChangedCoordinator.js"
 import {
   createBoardM8IntentHandlersFromClient,
   shouldRefreshBoardForM8Update,
+  type CachedBoardProjectState,
 } from "./state/board-m8.js";
 import { ConnectionBanner } from "./views/ConnectionBanner.js";
 import type { CardActionCallbacks, TaskPanelTab } from "./views/ConversationCardView.js";
@@ -289,8 +291,15 @@ export function App({
     () => createDraftStore(readBrowserStorage(), demoEnabled ? "demo." : ""),
     [demoEnabled],
   );
+  const unreadRepliesStore = useMemo(
+    () => createUnreadRepliesStore(readBrowserStorage(), demoEnabled ? "demo." : ""),
+    [demoEnabled],
+  );
   const [boardScenesByProject, setBoardScenesByProject] = useState<
     Readonly<Record<string, BoardScene | null>>
+  >({});
+  const [boardCacheByProject, setBoardCacheByProject] = useState<
+    Readonly<Record<string, CachedBoardProjectState>>
   >({});
   const [m8BoardRefreshTick, setM8BoardRefreshTick] = useState(0);
   const [targetBoardAnchor, setTargetBoardAnchor] = useState<{
@@ -809,6 +818,23 @@ export function App({
   );
 
   const mode = getProjectMode(preferences, selectedProjectId);
+
+  const seenReplySeq = useSyncExternalStore(
+    unreadRepliesStore.subscribe,
+    () => (selectedProjectId ? unreadRepliesStore.getSeenSeq(selectedProjectId) : 0),
+    () => 0,
+  );
+  const activeEntries = activeM8State?.entries ?? [];
+  const activeConvLoaded = (activeM8State?.conversationSnapshotRev ?? -1) >= 0;
+  useEffect(() => {
+    if (!selectedProjectId || mode !== "chat" || !activeConvLoaded) return;
+    const latestSeq = latestCoordinatorReplySeq(activeEntries);
+    if (latestSeq > 0) unreadRepliesStore.markSeen(selectedProjectId, latestSeq);
+  }, [activeConvLoaded, activeEntries, mode, selectedProjectId, unreadRepliesStore]);
+  const hasUnreadReplies =
+    mode === "board" &&
+    Boolean(selectedProjectId) &&
+    latestCoordinatorReplySeq(activeEntries) > seenReplySeq;
 
   const agentNames = useMemo(
     () => new Map(agents.map(agent => [agent.id, agent.name])),
@@ -1855,6 +1881,7 @@ export function App({
           coordinatorModelId={coordinatorHeaderModelId}
           coordinatorProfileName={coordinatorProfileName}
           mode={mode}
+          hasUnreadReplies={hasUnreadReplies}
           onChangeMode={handleChangeMode}
           onOpenCoordinatorSettings={() => openAgentSettings("project")}
           isDemoMode={demoEnabled}
@@ -1973,6 +2000,12 @@ export function App({
                     prev[selectedProjectId] === scene
                       ? prev
                       : { ...prev, [selectedProjectId]: scene },
+                  );
+                }}
+                cachedBoardState={selectedProjectId ? (boardCacheByProject[selectedProjectId] ?? null) : null}
+                onBoardCacheChange={(projId, state) => {
+                  setBoardCacheByProject(prev =>
+                    prev[projId] === state ? prev : { ...prev, [projId]: state },
                   );
                 }}
               />

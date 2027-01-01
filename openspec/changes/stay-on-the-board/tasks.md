@@ -10,7 +10,7 @@
 ## 2. Gemini: the Board as the place to work
 
 - [x] 2.1 Composer on the Board and "Ask an agent" in place, with demo states; tests for Success Condition 5
-- [ ] 2.2 Waiting items on an empty Board, unread replies, activity in the header, return without a loading screen; tests for Success Condition 6 and the first part of 7
+- [x] 2.2 Waiting items on an empty Board, unread replies, activity in the header, return without a loading screen; tests for Success Condition 6 and the first part of 7
 - [ ] 2.3 Up next, "Working now"; tests for Success Condition 8
 - [ ] 2.4 Run the full checks; all green
 
