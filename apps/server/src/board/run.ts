@@ -1,16 +1,15 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { constants, type BigIntStats } from "node:fs";
-import { mkdir, mkdtemp, open, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import {
   DEFAULT_TEST_TIMEOUT_SEC, testTimeoutSecSchema, type Board, type BoardRun, type RunningBoardRun, type RunningBoardVerify,
 } from "@ygg/protocol";
 import { noBrowserEnv } from "../no-browser.js";
-import { boardDir, boardPath, isMissing } from "./files.js";
+import { boardDir, boardPath } from "./files.js";
 import { BoardError, git, gitLine, parsePorcelainDirtyFiles, repositoryEnv, type Repository } from "./git.js";
 import { recordedResults, validateReport } from "./junit.js";
-import { createReportFolder, readReports } from "./reports.js";
+import { createReportFolder, readReports, reportStamp } from "./reports.js";
 import { appendBoardRun, boardStatePath } from "./state.js";
 
 export class BoardRunConflictError extends BoardError {
@@ -134,32 +133,6 @@ export function runCommand(command: string | readonly [string, ...string[]], cwd
   });
 }
 
-function fileStamp(info: BigIntStats): string {
-  if (!info.isFile()) throw new BoardError(422, "JUnit report must be a file");
-  return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
-}
-
-export async function reportStamp(path: string): Promise<string | undefined> {
-  try {
-    return fileStamp(await stat(path, { bigint: true }));
-  } catch (error) {
-    if (!isMissing(error)) throw error;
-  }
-}
-
-export async function readChangedReport(path: string, before: string | undefined): Promise<string | undefined> {
-  // A check can replace the report path. Inspect the opened file and avoid blocking on a FIFO.
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(error => {
-    if (!isMissing(error)) throw error;
-  });
-  if (!file) return;
-  try {
-    if (fileStamp(await file.stat({ bigint: true })) !== before) return await file.readFile("utf8");
-  } finally {
-    await file.close();
-  }
-}
-
 function resolveBoardTestTimeout(
   board: Pick<Board, "testTimeoutSec">,
   overrideTimeoutMs?: number,
@@ -210,22 +183,19 @@ export async function startBoardTestRun(
       temporaryDir = await mkdtemp(join(directory, "junit-"));
       const report = configuredReport ?? join(temporaryDir, "report.xml");
       const reportDir = await createReportFolder(join(temporaryDir, "reports"));
-      const before = await reportStamp(report);
+      const before = await reportStamp(report).catch(() => undefined);
       const [commit, status] = await Promise.all([
         gitLine(root, "rev-parse", "--verify", "HEAD"),
         git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all"),
       ]);
       const dirtyFiles = parsePorcelainDirtyFiles(status);
-      const outcome = await runCommand(testCommand, cwd, report, timeoutMs, { reportDir });
+      const outcome = await runCommand(testCommand, cwd, report, timeoutMs, { reportDir: reportDir.path });
       const headAfter = await gitLine(root, "rev-parse", "--verify", "HEAD").catch(() => commit);
       const headChanged = commit !== headAfter;
       const dirty = dirtyFiles.length > 0 || headChanged;
-      const { report: junit, problem } = await validateReport(() => readReports(root, board.testCwd, reportDir, async () => {
-        const safeReport = board.junitPath === undefined
-          ? await boardPath(repo.commonDir, relative(repo.commonDir, report))
-          : await boardPath(repo.root, board.junitPath);
-        return readChangedReport(safeReport, before);
-      }), root, board.testCwd, bindings, board.language);
+      const { report: junit, problem } = await validateReport(() => readReports(root, board.testCwd, reportDir, before,
+        () => board.junitPath === undefined ? boardPath(repo.commonDir, relative(repo.commonDir, report))
+          : boardPath(repo.root, board.junitPath)), root, board.testCwd, bindings, board.language);
       // Results that match no sample don't make a passing command a failed run.
       const reportError = problem?.kind === "unmatched" ? undefined : problem?.text;
       const error = outcome.timedOut ? undefined : outcome.error ?? reportError;

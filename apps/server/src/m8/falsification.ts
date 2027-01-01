@@ -95,7 +95,7 @@ export async function falsifyCandidate(project: Project, candidate: WorkItemCand
       ...falsificationRecord(date, "skipped", "Automatic falsification is disabled"),
       reasonCode: "auto_falsify_disabled" as const,
     };
-    if (checks.outcome === "unavailable") return falsificationRecord(date, "skipped", "There is no confined candidate check");
+    if (checks.outcome === "unavailable") return falsificationRecord(date, "skipped", checks.detail ?? "There is no confined candidate check");
     if (diffFlags?.testEntryPointsChanged) {
       return falsificationRecord(date, "declined", "The candidate changes test entry points or runner configuration");
     }
