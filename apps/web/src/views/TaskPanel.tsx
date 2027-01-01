@@ -87,6 +87,15 @@ import {
   type PendingDiscardConfirmation,
 } from "../state/m8-tasks.js";
 import { analyzeApprovalCommand } from "../state/m8-legibility.js";
+import {
+  buildLandLinePayload,
+  formatDependencyWait,
+  getTaskBuildsOnDisplay,
+  hasUnsavedCommitInLine,
+  isTopOfReadyLine,
+  resolveOpenMergeLineCandidates,
+  type LandLineFn,
+} from "../state/merge-line.js";
 import { resolveWorkItemMergeNote } from "../state/merge-note.js";
 import { useUiLocale } from "./LanguageSwitcher.js";
 import {
@@ -124,6 +133,13 @@ import {
   type CardActionCallbacks,
   type TaskPanelTab,
 } from "./ConversationCardView.js";
+import {
+  MergeLineDisabledNote,
+  MergeLinePreviewList,
+  MergeLineStopNotice,
+  MergeLineTriggerButton,
+  OnTopOfBadge,
+} from "./MergeLineControls.js";
 
 export type TaskPanelProps = {
   workItem: WorkItem;
@@ -150,7 +166,9 @@ export type TaskPanelProps = {
   onDiscard: (taskId: string) => Promise<void>;
   onRebaseRetest: (taskId: string, candidateSha: string) => Promise<void>;
   onLand: LandTaskFn;
+  onLandLine?: LandLineFn;
   onRunHostCheck?: RunHostCheckFn;
+  unsavedCommitTaskIds?: ReadonlySet<string>;
   onUpdateCommitMessage?: (
     taskId: string,
     payload: { candidateSha: string; subject: string; body?: string },
@@ -390,7 +408,9 @@ export function TaskPanel({
   onDiscard,
   onRebaseRetest,
   onLand,
+  onLandLine,
   onRunHostCheck,
+  unsavedCommitTaskIds,
   onUpdateCommitMessage,
   cardCallbacks,
   taskOutcomes,
@@ -415,17 +435,26 @@ export function TaskPanel({
       setLocalPanelWide(prev => !prev);
     }
   };
+  const [diffScope, setDiffScope] = useState<"task" | "line">("task");
   const [diffFoldOverrides, setDiffFoldOverrides] = useState<Readonly<Record<string, boolean>>>({});
   const [highlightedDiffFileId, setHighlightedDiffFileId] = useState<string | null>(null);
   const diffSectionRefs = useRef<Map<string, HTMLElement>>(new Map());
   const commitEditorRef = useRef<HTMLDivElement | null>(null);
   const commitSubjectRef = useRef<HTMLInputElement | null>(null);
-  const parsedDiff = useMemo(() => parseUnifiedDiff(detail?.diff), [detail?.diff]);
+  const hasLineDiff = Boolean(detail?.lineDiff);
+  const activeDiffScope: "task" | "line" = hasLineDiff ? diffScope : "task";
+  const activeDiffText =
+    activeDiffScope === "line" && detail?.lineDiff ? detail.lineDiff.diff : detail?.diff;
+  const parsedDiff = useMemo(() => parseUnifiedDiff(activeDiffText), [activeDiffText]);
+
+  useEffect(() => {
+    setDiffScope("task");
+  }, [workItem.id, hasLineDiff]);
 
   useEffect(() => {
     setDiffFoldOverrides({});
     setHighlightedDiffFileId(null);
-  }, [detail?.diff]);
+  }, [activeDiffText]);
 
   function handleJumpToDiffFile(file: ParsedDiffFile) {
     setDiffFoldOverrides(prev => expandDiffFile(prev, file.id));
@@ -481,12 +510,20 @@ export function TaskPanel({
   const [continueBusy, setContinueBusy] = useState(false);
   const continueInFlightRef = useRef(false);
   const [landBusy, setLandBusy] = useState(false);
+  const [openedLineSnapshot, setOpenedLineSnapshot] = useState<
+    readonly { workItemId: string; candidateSha: string }[] | null
+  >(null);
+  const [lineBusy, setLineBusy] = useState(false);
+  const [lineError, setLineError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [messageErrorCanRetry, setMessageErrorCanRetry] = useState(false);
 
   useEffect(() => {
     continueInFlightRef.current = false;
     setContinueBusy(false);
+    setOpenedLineSnapshot(null);
+    setLineBusy(false);
+    setLineError(null);
     setActionError(null);
     setMessageErrorCanRetry(false);
   }, [workItem.id]);
@@ -507,7 +544,30 @@ export function TaskPanel({
   const uiLocale = useUiLocale();
   const disconnected = isConnectionDisconnected(connectionStatus, isDemoMode);
   const runHostCheck = onRunHostCheck ?? cardCallbacks.onRunHostCheckTask;
+  const landLineFn = onLandLine ?? cardCallbacks.onLandLine;
   const actions = useMemo(() => getWorkItemActions(workItem), [workItem]);
+  const buildsOnDisplay = useMemo(() => {
+    const raw = getTaskBuildsOnDisplay(workItem);
+    if (!raw) return null;
+    if (raw.workItemId) return raw;
+    const match = workItems.find(item => item.number === raw.taskNumber);
+    return match ? { ...raw, workItemId: match.id } : raw;
+  }, [workItem, workItems]);
+  const isTopOfLine = useMemo(
+    () => isTopOfReadyLine(workItem.id, workItems),
+    [workItem.id, workItems],
+  );
+  const activeMergeLine =
+    actions.canLand && workItem.state === "ready" && isTopOfLine ? workItem.mergeLine : undefined;
+  const enabledMergeLine = activeMergeLine?.enabled ? activeMergeLine : null;
+  const disabledMergeLine = activeMergeLine && !activeMergeLine.enabled ? activeMergeLine : null;
+  const openLineCandidates = resolveOpenMergeLineCandidates(openedLineSnapshot, activeMergeLine);
+  const effectiveUnsavedTaskIds = useMemo(() => {
+    if (unsavedCommitTaskIds) return unsavedCommitTaskIds;
+    return undefined;
+  }, [unsavedCommitTaskIds]);
+  const stopResult =
+    !landBusy && !lineBusy && workItem.state !== "landed" ? workItem.mergeLineResult : undefined;
   const taskCards = detail?.cards ?? [];
   const taskMessages = detail?.messages ?? [];
   const mergedRefusalEntries = useMemo(() => {
@@ -718,6 +778,38 @@ export function TaskPanel({
   const showCommitEditor = Boolean(commitDraft?.editing && !isTaskTerminal);
   const commitDirty = isCommitMessageDirty(commitDraft, workItem.commit);
   const mergeBlockedByCommitEdit = isCommitMessageMergeBlocked(workItem, commitDraft);
+  const lineBlockedByUnsaved =
+    mergeBlockedByCommitEdit || hasUnsavedCommitInLine(activeMergeLine, effectiveUnsavedTaskIds);
+
+  async function handleConfirmMergeLine() {
+    if (
+      !landLineFn ||
+      !openLineCandidates ||
+      disconnected ||
+      actionBusy ||
+      lineBusy ||
+      commitSaving ||
+      lineBlockedByUnsaved
+    ) {
+      return;
+    }
+    const payload = buildLandLinePayload(openLineCandidates);
+    setLineBusy(true);
+    setLineError(null);
+    try {
+      await landLineFn(workItem.id, payload.candidates);
+      setOpenedLineSnapshot(null);
+    } catch (err) {
+      setLineError(
+        localizeDraftServerMessage(
+          err instanceof Error ? err.message : STRINGS.conversation.sendFailedGeneric,
+          uiLocale,
+        ),
+      );
+    } finally {
+      setLineBusy(false);
+    }
+  }
 
   function focusCommitEditor() {
     commitEditorRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -841,6 +933,12 @@ export function TaskPanel({
           <code>{workItem.branch}</code>
           <span aria-hidden="true">→</span>
           <code>{workItem.targetBranch}</code>
+          {buildsOnDisplay && (
+            <OnTopOfBadge
+              buildsOn={buildsOnDisplay}
+              onOpenTask={id => cardCallbacks.onOpenTask(id, "thread")}
+            />
+          )}
           {headerBase && (
             <span
               className="m8-task-panel-base"
@@ -1014,6 +1112,11 @@ export function TaskPanel({
                       <strong>{STRINGS.task.blockedHeading}:</strong>{" "}
                       {formatBlockedDependencyDetail(dependencyBlocker)}
                     </>
+                  ) : workItem.wait.reason === "dependency" && workItem.wait.dependency ? (
+                    <>
+                      <strong>{STRINGS.task.waitHeading}:</strong>{" "}
+                      {formatDependencyWait(workItem.wait.dependency)}
+                    </>
                   ) : (
                     <>
                       <strong>{STRINGS.task.waitHeading}:</strong> {stripControlCodes(workItem.wait.detail)}
@@ -1110,7 +1213,54 @@ export function TaskPanel({
         )}
 
         {activeTab === "diff" && (
-          <div className="m8-task-diff" data-diff-panel="true">
+          <div
+            className="m8-task-diff"
+            data-diff-panel="true"
+            data-active-diff-scope={activeDiffScope}
+          >
+            {hasLineDiff && detail?.lineDiff && (
+              <div
+                className="m8-diff-scope-bar"
+                role="group"
+                aria-label={STRINGS.chain.diffScope.label}
+                data-diff-scope-bar="true"
+              >
+                <div className="m8-diff-scope-tabs">
+                  <button
+                    type="button"
+                    className={`btn btn-xs ${activeDiffScope === "task" ? "btn-primary" : "btn-subtle"}`}
+                    data-diff-scope="task"
+                    aria-pressed={activeDiffScope === "task"}
+                    onClick={() => setDiffScope("task")}
+                  >
+                    {STRINGS.chain.diffScope.thisTask}
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-xs ${activeDiffScope === "line" ? "btn-primary" : "btn-subtle"}`}
+                    data-diff-scope="line"
+                    aria-pressed={activeDiffScope === "line"}
+                    onClick={() => setDiffScope("line")}
+                  >
+                    {STRINGS.chain.diffScope.wholeLine}
+                  </button>
+                </div>
+                <p className="m8-diff-scope-caption" data-diff-scope-caption="true">
+                  {activeDiffScope === "line"
+                    ? STRINGS.chain.diffScope.showingWholeLine(
+                        workItem.number,
+                        workItem.targetBranch || "main",
+                        formatShortSha(detail.lineDiff.baseSha),
+                      )
+                    : buildsOnDisplay || workItem.buildsOn
+                      ? STRINGS.chain.diffScope.showingTaskOnTopOf(
+                          workItem.number,
+                          (buildsOnDisplay ?? workItem.buildsOn)!.taskNumber,
+                        )
+                      : STRINGS.chain.diffScope.showingTaskAlone(workItem.number)}
+                </p>
+              </div>
+            )}
             {parsedDiff.files.length === 0 ? (
               <>
                 {workItem.diffStat && (
@@ -1620,6 +1770,20 @@ export function TaskPanel({
 
               {actions.canLand && actions.landCandidateSha && (
                 <>
+                  {buildsOnDisplay && (
+                    <div className="m8-merge-first-box" data-merge-first={buildsOnDisplay.taskNumber}>
+                      <span>{STRINGS.chain.mergeFirstExplain(buildsOnDisplay.taskNumber)}</span>
+                      {buildsOnDisplay.workItemId && (
+                        <button
+                          type="button"
+                          className="m8-merge-first-link"
+                          onClick={() => cardCallbacks.onOpenTask(buildsOnDisplay.workItemId!, "thread")}
+                        >
+                          {STRINGS.boardEvidence.taskRef(buildsOnDisplay.taskNumber)}
+                        </button>
+                      )}
+                    </div>
+                  )}
                   {mergeBlockedByCommitEdit && (
                     <UnsavedCommitEditNotice onOpenEdit={focusCommitEditor} />
                   )}
@@ -1628,10 +1792,22 @@ export function TaskPanel({
                     <button
                       type="button"
                       className="btn btn-primary"
-                      disabled={actionBusy || commitSaving || mergeBlockedByCommitEdit}
-                      title={mergeBlockedByCommitEdit ? STRINGS.task.commit.unsavedBlocksMerge : undefined}
+                      disabled={
+                        actions.mergeFirst !== null ||
+                        actionBusy ||
+                        lineBusy ||
+                        commitSaving ||
+                        mergeBlockedByCommitEdit
+                      }
+                      title={
+                        actions.mergeFirst !== null
+                          ? STRINGS.chain.mergeFirst(actions.mergeFirst)
+                          : mergeBlockedByCommitEdit
+                            ? STRINGS.task.commit.unsavedBlocksMerge
+                            : undefined
+                      }
                       onClick={() => {
-                        if (mergeBlockedByCommitEdit) return;
+                        if (actions.mergeFirst !== null || mergeBlockedByCommitEdit) return;
                         setPendingHostCheckConfirm(null);
                         const initialConfirm = getInitialLandConfirmation(
                           workItem.checks,
@@ -1669,8 +1845,32 @@ export function TaskPanel({
                         );
                       }}
                     >
-                      {landBusy || actionBusy ? STRINGS.task.actions.landing : STRINGS.task.actions.land}
+                      {landBusy || actionBusy
+                        ? STRINGS.task.actions.landing
+                        : actions.mergeFirst !== null
+                          ? STRINGS.chain.mergeFirst(actions.mergeFirst)
+                          : STRINGS.task.actions.land}
                     </button>
+                    {enabledMergeLine && landLineFn && (
+                      <MergeLineTriggerButton
+                        mergeLine={enabledMergeLine}
+                        open={openLineCandidates !== null}
+                        busy={lineBusy}
+                        disabled={disconnected || actionBusy || commitSaving}
+                        size="md"
+                        onToggle={() => {
+                          setLineError(null);
+                          setOpenedLineSnapshot(prev =>
+                            resolveOpenMergeLineCandidates(prev, enabledMergeLine)
+                              ? null
+                              : enabledMergeLine.candidates.map(({ workItemId, candidateSha }) => ({
+                                  workItemId,
+                                  candidateSha,
+                                })),
+                          );
+                        }}
+                      />
+                    )}
                     {actions.canRunHostCheck && actions.hostCheckCandidateSha && (
                       <button
                         type="button"
@@ -1692,8 +1892,25 @@ export function TaskPanel({
                       </button>
                     )}
                   </div>
+                  {openLineCandidates && (
+                    <MergeLinePreviewList
+                      candidates={openLineCandidates}
+                      busy={lineBusy}
+                      disabled={disconnected}
+                      blockedNote={lineBlockedByUnsaved ? STRINGS.chain.mergeLineUnsavedBlock : null}
+                      error={lineError}
+                      onConfirm={() => void handleConfirmMergeLine()}
+                      onClose={() => {
+                        setOpenedLineSnapshot(null);
+                        setLineError(null);
+                      }}
+                    />
+                  )}
+                  {disabledMergeLine && <MergeLineDisabledNote mergeLine={disabledMergeLine} />}
                 </>
               )}
+
+              {stopResult?.stopped && <MergeLineStopNotice result={stopResult} />}
 
               <MergeRefusalNotice refusal={activeMergeRefusal} />
               {actions.canLand && <MergeRebuildNotice rebuild={activeMergeRebuild} />}

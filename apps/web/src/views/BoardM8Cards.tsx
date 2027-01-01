@@ -22,8 +22,17 @@ import {
   type DispatchBoardM8IntentResult,
   type L1ComingUpViewModel,
 } from "../state/board-m8.js";
+import { localizeDraftServerMessage } from "../state/board-draft.js";
 import { decodeBasicHtmlEntities } from "../state/markdown.js";
 import { formatDiffStat } from "../state/diff-stat.js";
+import {
+  buildLandLinePayload,
+  formatDependencyWait,
+  getTaskBuildsOnDisplay,
+  hasUnsavedCommitInLine,
+  resolveOpenMergeLineCandidates,
+  type LandLineFn,
+} from "../state/merge-line.js";
 import { normalizeMergeNote } from "../state/merge-note.js";
 import { executeTaskContinue, type ActiveMergeRebuild, type ActiveMergeRefusal } from "../state/m8-tasks.js";
 import type { ConnectionStatus } from "../state/reconnect.js";
@@ -37,6 +46,13 @@ import {
   UnsavedCommitEditNotice,
 } from "./CheckEvidence.js";
 import { ApprovalDecisionPanel, QuestionAnswerForm } from "./M8DecisionControls.js";
+import {
+  MergeLineDisabledNote,
+  MergeLinePreviewList,
+  MergeLineStopNotice,
+  MergeLineTriggerButton,
+  OnTopOfBadge,
+} from "./MergeLineControls.js";
 import { MarkdownText } from "./MarkdownText.js";
 import { WaitingTime } from "./WaitingTime.js";
 
@@ -447,6 +463,7 @@ export function BoardM8InterruptedCard({
 
 export function BoardM8ReadyCard({
   item,
+  liveWorkItem,
   features,
   featurePrefix,
   boardLocale,
@@ -456,16 +473,20 @@ export function BoardM8ReadyCard({
   mergeFallback,
   mergeNote = null,
   isLanding = false,
+  isTopOfLine = true,
   commitSubject = null,
   canEditCommit = false,
   mergeBlockedByCommitEdit = false,
+  unsavedCommitTaskIds,
   onOpenCommitEdit,
+  onLandLine,
   onDispatchIntent,
   onDispatchM8,
 }: {
   mergeFallback?: MergeFallback;
   mergeNote?: string | null;
   item: BoardM8Ready;
+  liveWorkItem?: WorkItem;
   features: readonly BoardFeatureLinkViewModel[];
   featurePrefix?: string;
   boardLocale?: UiLocale;
@@ -473,10 +494,13 @@ export function BoardM8ReadyCard({
   mergeRefusal?: ActiveMergeRefusal | null;
   mergeRebuild?: ActiveMergeRebuild | null;
   isLanding?: boolean;
+  isTopOfLine?: boolean;
   commitSubject?: string | null;
   canEditCommit?: boolean;
   mergeBlockedByCommitEdit?: boolean;
+  unsavedCommitTaskIds?: ReadonlySet<string>;
   onOpenCommitEdit?: () => void;
+  onLandLine?: LandLineFn;
   onDispatchIntent: (intent: BoardIntent) => void;
   onDispatchM8: BoardM8DispatchFn;
 }) {
@@ -485,15 +509,22 @@ export function BoardM8ReadyCard({
   const [error, setError] = useState<string | null>(null);
   const [accepted, setAccepted] = useState<Partial<Record<BoardM8ConfirmationFlag, boolean>>>({});
   const [serverConfirmation, setServerConfirmation] = useState<PendingLandConfirmation | null>(null);
+  const [openedLineSnapshot, setOpenedLineSnapshot] = useState<
+    readonly { workItemId: string; candidateSha: string }[] | null
+  >(null);
+  const [lineBusy, setLineBusy] = useState(false);
+  const [lineError, setLineError] = useState<string | null>(null);
 
   useEffect(() => {
     setAccepted({});
     setServerConfirmation(null);
+    setOpenedLineSnapshot(null);
+    setLineError(null);
     setError(null);
   }, [item.workItemId, item.candidateSha]);
 
   const isMerging = busy || isLanding;
-  const disabledAll = isMerging || mutationBusy;
+  const disabledAll = isMerging || lineBusy || mutationBusy;
   const allConfirmed = hasAcceptedAllBoardConfirmations(item.requiredConfirmations, accepted);
   const visibleRefusal =
     !isMerging && !mergeRebuild && mergeRefusal && mergeRefusal.candidateSha === item.candidateSha
@@ -501,6 +532,41 @@ export function BoardM8ReadyCard({
       : null;
   const visibleRebuild = !isMerging ? mergeRebuild : null;
   const effectiveMergeNote = normalizeMergeNote(mergeNote ?? item.reviewVerdict?.mergeNote);
+  const buildsOn = getTaskBuildsOnDisplay(liveWorkItem ?? item);
+  const mergeFirst = liveWorkItem?.mergeFirst ?? item.mergeFirst ?? null;
+  const activeMergeLine =
+    !isMerging && !visibleRebuild && isTopOfLine
+      ? (liveWorkItem?.mergeLine ?? item.mergeLine)
+      : undefined;
+  const enabledMergeLine = activeMergeLine?.enabled ? activeMergeLine : null;
+  const disabledMergeLine = activeMergeLine && !activeMergeLine.enabled ? activeMergeLine : null;
+  const openLineCandidates = resolveOpenMergeLineCandidates(openedLineSnapshot, activeMergeLine);
+  const lineBlockedByUnsaved =
+    mergeBlockedByCommitEdit || hasUnsavedCommitInLine(activeMergeLine, unsavedCommitTaskIds);
+  const stopResult =
+    !isMerging && !lineBusy && liveWorkItem?.state !== "landed"
+      ? (liveWorkItem?.mergeLineResult ?? item.mergeLineResult)
+      : undefined;
+
+  async function handleConfirmMergeLine() {
+    if (!onLandLine || !openLineCandidates || disabledAll || lineBlockedByUnsaved) return;
+    const payload = buildLandLinePayload(openLineCandidates);
+    setLineBusy(true);
+    setLineError(null);
+    try {
+      await onLandLine(item.workItemId, payload.candidates);
+      setOpenedLineSnapshot(null);
+    } catch (err) {
+      setLineError(
+        localizeDraftServerMessage(
+          err instanceof Error ? err.message : strings.board.m8.actionFailedFallback,
+          boardLocale,
+        ),
+      );
+    } finally {
+      setLineBusy(false);
+    }
+  }
 
   async function runMerge(extraConfirm?: LandConfirmOptions) {
     if (disabledAll || mergeBlockedByCommitEdit) return;
@@ -558,6 +624,28 @@ export function BoardM8ReadyCard({
         )}
       </div>
       <BoardWaitingRow since={item.since} locale={boardLocale} />
+      {buildsOn && (
+        <div className="board-m8-on-top-row">
+          <OnTopOfBadge
+            buildsOn={buildsOn}
+            locale={boardLocale}
+            compact
+            onOpenTask={
+              buildsOn.workItemId
+                ? workItemId =>
+                    void onDispatchM8({
+                      intent: {
+                        code: "open_task",
+                        params: { workItemId },
+                        enabled: true,
+                        disabledReason: null,
+                      },
+                    })
+                : undefined
+            }
+          />
+        </div>
+      )}
 
       <BoardM8FeatureChips
         features={features}
@@ -688,20 +776,51 @@ export function BoardM8ReadyCard({
           disabled={
             disabledAll ||
             Boolean(visibleRebuild) ||
+            mergeFirst !== null ||
             mergeBlockedByCommitEdit ||
             !item.mergeIntent.enabled ||
             !allConfirmed
           }
           title={
-            mergeBlockedByCommitEdit
-              ? strings.task.commit.unsavedBlocksMerge
-              : (localizeBoardDisabledReason(item.mergeIntent.disabledReason, boardLocale) ??
-                (!allConfirmed ? strings.board.m8.acceptConfirmationsHint : undefined))
+            mergeFirst !== null
+              ? strings.chain.mergeFirst(mergeFirst)
+              : mergeBlockedByCommitEdit
+                ? strings.task.commit.unsavedBlocksMerge
+                : (localizeBoardDisabledReason(item.mergeIntent.disabledReason, boardLocale) ??
+                  (!allConfirmed ? strings.board.m8.acceptConfirmationsHint : undefined))
           }
-          onClick={() => void runMerge()}
+          onClick={() => {
+            if (mergeFirst !== null) return;
+            void runMerge();
+          }}
         >
-          {isMerging ? strings.task.actions.landing : strings.task.actions.land}
+          {isMerging
+            ? strings.task.actions.landing
+            : mergeFirst !== null
+              ? strings.chain.mergeFirst(mergeFirst)
+              : strings.task.actions.land}
         </button>
+        {enabledMergeLine && onLandLine && (
+          <MergeLineTriggerButton
+            mergeLine={enabledMergeLine}
+            open={openLineCandidates !== null}
+            busy={lineBusy}
+            disabled={isMerging || mutationBusy}
+            locale={boardLocale}
+            size="sm"
+            onToggle={() => {
+              setLineError(null);
+              setOpenedLineSnapshot(prev =>
+                resolveOpenMergeLineCandidates(prev, enabledMergeLine)
+                  ? null
+                  : enabledMergeLine.candidates.map(({ workItemId, candidateSha }) => ({
+                      workItemId,
+                      candidateSha,
+                    })),
+              );
+            }}
+          />
+        )}
         <button
           type="button"
           className="btn btn-sm btn-ghost"
@@ -712,6 +831,29 @@ export function BoardM8ReadyCard({
           {strings.board.m8.diffLinkLabel}
         </button>
       </div>
+
+      {openLineCandidates && (
+        <MergeLinePreviewList
+          candidates={openLineCandidates}
+          busy={lineBusy}
+          disabled={mutationBusy}
+          blockedNote={lineBlockedByUnsaved ? strings.chain.mergeLineUnsavedBlock : null}
+          error={lineError}
+          locale={boardLocale}
+          compact
+          onConfirm={() => void handleConfirmMergeLine()}
+          onClose={() => {
+            setOpenedLineSnapshot(null);
+            setLineError(null);
+          }}
+        />
+      )}
+      {disabledMergeLine && (
+        <MergeLineDisabledNote mergeLine={disabledMergeLine} locale={boardLocale} compact />
+      )}
+      {stopResult?.stopped && (
+        <MergeLineStopNotice result={stopResult} locale={boardLocale} compact />
+      )}
 
       <MergeRefusalNotice refusal={visibleRefusal} locale={boardLocale} compact />
       <MergeRebuildNotice rebuild={visibleRebuild} locale={boardLocale} compact />
@@ -828,6 +970,10 @@ export function BoardM8ComingUpSection({
             </div>
             {item.blocker ? (
               <div className="board-m8-coming-up-blocker">{item.blocker.text}</div>
+            ) : item.dependency ? (
+              <div className="board-m8-coming-up-blocker">
+                {formatDependencyWait(item.dependency, boardLocale)}
+              </div>
             ) : (
               item.dependsOnNumbers.length > 0 && (
                 <div className="board-m8-coming-up-blocker">

@@ -1,5 +1,6 @@
 import type { BoardM8WithoutFeature, WorkItem } from "@ygg/protocol";
 import { getStrings, type UiLocale } from "../i18n/strings.js";
+import { formatDependencyWait } from "../state/merge-line.js";
 import {
   formatTaskActivity,
   resolveTaskActivity,
@@ -112,6 +113,10 @@ export function WithoutFeatureSection({
               )}
               {task.blocker ? (
                 <div className="board-m8-coming-up-blocker">{task.blocker.text}</div>
+              ) : task.dependency ? (
+                <div className="board-m8-coming-up-blocker">
+                  {formatDependencyWait(task.dependency, locale)}
+                </div>
               ) : (
                 task.state.code === "waiting" && task.dependsOnNumbers.length > 0 && (
                   <div className="board-m8-coming-up-blocker">

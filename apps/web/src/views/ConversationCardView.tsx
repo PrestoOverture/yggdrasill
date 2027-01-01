@@ -16,6 +16,7 @@ import { wasForceLanded } from "../state/m8-acceptance.js";
 import { MergeFallbackLine, WaitingMergeLine, type TakeBackMergeFn } from "./PendingMerge.js";
 import { formatTaskRebuildingDetail } from "../state/m8-tasks.js";
 import { canEditCommitMessage, resolveReadyCommitSubject } from "../state/commit-message.js";
+import type { LandLineFn } from "../state/merge-line.js";
 import { resolveReadyCardMergeNote } from "../state/merge-note.js";
 import { stripCheckOutput } from "../state/terminal-text.js";
 import { localizeDraftServerMessage } from "../state/board-draft.js";
@@ -90,6 +91,7 @@ export type CardActionCallbacks = {
     target: ReassignRouteTarget,
   ) => Promise<void>;
   onLandTask: LandTaskFn;
+  onLandLine?: LandLineFn;
   onTakeBackMerge?: TakeBackMergeFn;
   onRunHostCheckTask: RunHostCheckFn;
   onRebaseRetestTask: (taskId: string, candidateSha: string) => Promise<void>;
@@ -632,7 +634,9 @@ export function ConversationCardView({
             >
               {landBusy || liveWorkItem?.state === "landing"
                 ? STRINGS.task.actions.landing
-                : STRINGS.cards.landButton}
+                : actions.mergeFirst !== undefined
+                  ? STRINGS.chain.mergeFirst(actions.mergeFirst)
+                  : STRINGS.cards.landButton}
             </button>}
             {actions.canRunHostCheck && (
               <button

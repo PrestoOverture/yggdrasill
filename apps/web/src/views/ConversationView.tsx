@@ -74,6 +74,7 @@ import type { CoordinatorStartStore } from "../state/coordinator-trouble.js";
 import { isCoordinatorChanged } from "../state/coordinator-confirm.js";
 import type { DraftStore } from "../state/draft-store.js";
 import { readyLines } from "../state/waiting.js";
+import { isTopOfReadyLine } from "../state/merge-line.js";
 import {
   adjustScrollTopAfterPrepend,
   createConversationScrollState,
@@ -831,6 +832,8 @@ export function ConversationView({
                     connectionStatus={connectionStatus}
                     landBusy={landBusyTaskId === item.row.workItemId}
                     mergeBlockedByCommitEdit={Boolean(unsavedCommitTaskIds?.has(item.row.workItemId))}
+                    unsavedCommitTaskIds={unsavedCommitTaskIds}
+                    isTopOfLine={isTopOfReadyLine(item.row.workItemId, workItems)}
                     landConfirmation={
                       landOrigin === "row" && visibleLandConfirm?.workItemId === item.row.workItemId
                         ? visibleLandConfirm.confirmation
@@ -842,6 +845,7 @@ export function ConversationView({
                     onLandClick={wi => void handleLandRowClick(wi, "row")}
                     onConfirmLand={(confirm, wi) => void handleConfirmRowLand(confirm, wi)}
                     onCancelLand={() => setPendingLandConfirm(null)}
+                    onLandLine={cardCallbacks.onLandLine}
                     onTakeBack={cardCallbacks.onTakeBackMerge}
                   />
                 );
@@ -1129,6 +1133,7 @@ export function ConversationView({
                   onLandClick={wi => void handleLandRowClick(wi, "tray")}
                   onConfirmLand={(confirm, wi) => void handleConfirmRowLand(confirm, wi)}
                   onCancelLand={() => setPendingLandConfirm(null)}
+                  onLandLine={cardCallbacks.onLandLine}
                   onTakeBack={cardCallbacks.onTakeBackMerge}
                 />
               ) : null}

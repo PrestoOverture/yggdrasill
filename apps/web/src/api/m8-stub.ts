@@ -10,6 +10,8 @@ import {
   compileBoardScene,
   compileBoardSceneM8,
   conversationEntrySchema,
+  landLineRequestSchema,
+  landLineResponseSchema,
   parseTaskAddress,
   pickDirectoryResponseSchema,
   profileCheckResultSchema,
@@ -128,27 +130,70 @@ export const DEMO_MERGE_NOTE = {
   zh: "合并前请先备份 records.db；下次启动会自动升级索引文件。",
 } as const;
 
+const DEMO_CHAIN_NOTES = {
+  c2: {
+    en: "Parser module only; no schema migration yet.",
+    zh: "仅新增解析模块，不改动现有数据结构。",
+  },
+  c3: {
+    en: "Rebuilds the local search index on next start.",
+    zh: "下次启动时会自动重建本地检索索引。",
+  },
+  c4: {
+    en: "Back up records.db before merging.",
+    zh: "合并前请先备份 records.db。",
+  },
+} as const;
+
 function getDemoMergeNote(locale: UiLocale = getUiLocale()): string {
   return locale === "zh" ? DEMO_MERGE_NOTE.zh : DEMO_MERGE_NOTE.en;
 }
 
-function isDemoMergeNote(note: string | undefined): boolean {
-  return note === DEMO_MERGE_NOTE.en || note === DEMO_MERGE_NOTE.zh;
+function localizeNoteText(note: string | undefined, locale: UiLocale = getUiLocale()): string | undefined {
+  if (!note) return note;
+  if (note === DEMO_MERGE_NOTE.en || note === DEMO_MERGE_NOTE.zh) {
+    return locale === "zh" ? DEMO_MERGE_NOTE.zh : DEMO_MERGE_NOTE.en;
+  }
+  for (const pair of Object.values(DEMO_CHAIN_NOTES)) {
+    if (note === pair.en || note === pair.zh) {
+      return locale === "zh" ? pair.zh : pair.en;
+    }
+  }
+  return note;
 }
 
 function localizeDemoWorkItem(item: WorkItem): WorkItem {
+  const locale = getUiLocale();
+  let next = item;
   const verdict = item.reviewVerdict;
-  if (!verdict || !isDemoMergeNote(verdict.mergeNote)) return item;
-  const note = getDemoMergeNote();
-  if (verdict.mergeNote === note) return item;
-  return { ...item, reviewVerdict: { ...verdict, mergeNote: note } };
+  if (verdict?.mergeNote) {
+    const localized = localizeNoteText(verdict.mergeNote, locale);
+    if (localized !== verdict.mergeNote) {
+      next = { ...next, reviewVerdict: { ...verdict, mergeNote: localized } };
+    }
+  }
+  if (next.mergeLine?.enabled) {
+    let changed = false;
+    const candidates = next.mergeLine.candidates.map(candidate => {
+      const localized = localizeNoteText(candidate.mergeNote, locale);
+      if (localized !== candidate.mergeNote) {
+        changed = true;
+        return { ...candidate, mergeNote: localized };
+      }
+      return candidate;
+    });
+    if (changed) {
+      next = { ...next, mergeLine: { enabled: true, candidates } };
+    }
+  }
+  return next;
 }
 
 function localizeDemoEntry(entry: ConversationEntry): ConversationEntry {
   if (entry.kind !== "card" || entry.card.kind !== "task_ready") return entry;
   const verdict = entry.card.candidate.reviewVerdict;
-  if (!verdict || !isDemoMergeNote(verdict.mergeNote)) return entry;
-  const note = getDemoMergeNote();
+  if (!verdict?.mergeNote) return entry;
+  const note = localizeNoteText(verdict.mergeNote);
   if (verdict.mergeNote === note) return entry;
   return {
     ...entry,
@@ -4197,6 +4242,8 @@ function buildRichDemoDiff(): string {
   ].join("\n");
 }
 
+  const lineDiffsByTaskId = new Map<string, { baseSha: string; candidateSha: string; diff: string }>();
+
   const diffsByTaskId = new Map<string, string>([
     [
       "task-1",
@@ -4854,6 +4901,356 @@ function buildRichDemoDiff(): string {
     }
   }
   if (boardOptions.setup === "new") delete appAgentSettings.orchestration.workers;
+
+  if (boardOptions.chain) {
+    const chainCommitAuthor = { name: "Alex Chen", email: "alex@example.com" };
+    const chainChecks = (candidateSha: string, finishedAt: string, partial = false) =>
+      partial
+        ? {
+            outcome: "partial" as const,
+            candidateSha,
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 900,
+            exitCode: 0 as const,
+            finishedAt,
+            counts: { passed: 14, failed: 0, skipped: 2 },
+          }
+        : {
+            outcome: "passed" as const,
+            candidateSha,
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 900,
+            exitCode: 0 as const,
+            finishedAt,
+            counts: { passed: 16, failed: 0, skipped: 0 },
+          };
+
+    const diffC2 = [
+      "diff --git a/src/parser.ts b/src/parser.ts",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/src/parser.ts",
+      "@@ -0,0 +1,8 @@",
+      "+export type QueryToken = { field: string; value: string };",
+      "+export function parseQuery(raw: string): QueryToken[] {",
+      "+  return raw.trim().split(/\\s+/).flatMap(part => {",
+      "+    const idx = part.indexOf(\":\");",
+      "+    if (idx <= 0) return [];",
+      "+    return [{ field: part.slice(0, idx), value: part.slice(idx + 1) }];",
+      "+  });",
+      "+}",
+    ].join("\n");
+    const diffC3 = [
+      "diff --git a/src/query-index.ts b/src/query-index.ts",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/src/query-index.ts",
+      "@@ -0,0 +1,8 @@",
+      "+import type { QueryToken } from \"./parser.js\";",
+      "+export function buildFieldIndex(tokens: readonly QueryToken[]): Map<string, string[]> {",
+      "+  const index = new Map<string, string[]>();",
+      "+  for (const token of tokens) {",
+      "+    index.set(token.field, [...(index.get(token.field) ?? []), token.value]);",
+      "+  }",
+      "+  return index;",
+      "+}",
+    ].join("\n");
+    const diffC4 = [
+      "diff --git a/src/filter.ts b/src/filter.ts",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/src/filter.ts",
+      "@@ -0,0 +1,7 @@",
+      "+import { buildFieldIndex } from \"./query-index.js\";",
+      "+import { parseQuery } from \"./parser.js\";",
+      "+export function filterByQuery(raw: string, values: readonly string[]): string[] {",
+      "+  const index = buildFieldIndex(parseQuery(raw));",
+      "+  const tag = index.get(\"tag\")?.[0];",
+      "+  return tag ? values.filter(v => v.includes(tag)) : [...values];",
+      "+}",
+      "diff --git a/test/filter.test.ts b/test/filter.test.ts",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/test/filter.test.ts",
+      "@@ -0,0 +1,6 @@",
+      "+import { expect, test } from \"bun:test\";",
+      "+import { filterByQuery } from \"../src/filter.js\";",
+      "+test(\"filters by tag token\", () => {",
+      "+  expect(filterByQuery(\"tag:ops\", [\"ops-1\", \"dev-2\"])).toEqual([\"ops-1\"]);",
+      "+});",
+    ].join("\n");
+
+    diffsByTaskId.set("chain-2", diffC2);
+    diffsByTaskId.set("chain-3", diffC3);
+    diffsByTaskId.set("chain-4", diffC4);
+    lineDiffsByTaskId.set("chain-3", {
+      baseSha: SHA_E,
+      candidateSha: SHA_23,
+      diff: [diffC2, diffC3].join("\n"),
+    });
+    lineDiffsByTaskId.set("chain-4", {
+      baseSha: SHA_E,
+      candidateSha: SHA_24,
+      diff: [diffC2, diffC3, diffC4].join("\n"),
+    });
+
+    const isConfirm = boardOptions.chain === "confirm";
+    const c2ReadyAt = "2026-12-04T08:40:00.000Z";
+    const c3ReadyAt = "2026-12-04T08:50:00.000Z";
+    const c4ReadyAt = "2026-12-04T09:00:00.000Z";
+
+    const chain2 = workItemSchema.parse({
+      id: "chain-2",
+      projectId: "records",
+      number: 2,
+      title: "Add structured query parser",
+      brief: "Parse field:value query tokens for record search.",
+      profileId: "default:codex",
+      branch: "ygg/task-2",
+      targetBranch: "main",
+      featureIds: ["lookup"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-04T08:30:00.000Z",
+      updatedAt: c2ReadyAt,
+      readyAt: c2ReadyAt,
+      state: "ready",
+      baseSha: SHA_E,
+      tipSha: SHA_22,
+      targetSha: SHA_E,
+      candidateSha: SHA_22,
+      diffStat: "1 file changed, 8 insertions(+)",
+      commit: {
+        subject: "feat: add structured query parser",
+        body: "Parses field:value tokens without altering existing lookup behavior.",
+        author: chainCommitAuthor,
+        committer: chainCommitAuthor,
+        identityFallback: false,
+        signingRequested: false,
+      },
+      checks: chainChecks(SHA_22, c2ReadyAt),
+      reviewVerdict: {
+        outcome: "approved",
+        summary: "Clean parser implementation with clear token boundaries.",
+        mergeNote: DEMO_CHAIN_NOTES.c2.en,
+      },
+    });
+
+    const chain3 = workItemSchema.parse({
+      id: "chain-3",
+      projectId: "records",
+      number: 3,
+      title: "Index parsed query fields",
+      brief: "Build an in-memory field index on top of the structured query parser.",
+      profileId: "default:codex",
+      branch: "ygg/task-3",
+      targetBranch: "main",
+      featureIds: ["lookup"],
+      dependsOn: ["chain-2"],
+      buildsOn: { workItemId: "chain-2", taskNumber: 2, candidateSha: SHA_22 },
+      mergeFirst: 2,
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-04T08:42:00.000Z",
+      updatedAt: c3ReadyAt,
+      readyAt: c3ReadyAt,
+      state: "ready",
+      baseSha: SHA_22,
+      tipSha: SHA_23,
+      targetSha: SHA_22,
+      candidateSha: SHA_23,
+      diffStat: "1 file changed, 8 insertions(+)",
+      commit: {
+        subject: "feat: index parsed query fields",
+        author: chainCommitAuthor,
+        committer: chainCommitAuthor,
+        identityFallback: false,
+        signingRequested: false,
+      },
+      checks: chainChecks(SHA_23, c3ReadyAt, isConfirm),
+      reviewVerdict: {
+        outcome: "approved",
+        summary: "Builds cleanly on #2's parser tokens.",
+        mergeNote: DEMO_CHAIN_NOTES.c3.en,
+      },
+    });
+
+    const chain4 = workItemSchema.parse({
+      id: "chain-4",
+      projectId: "records",
+      number: 4,
+      title: "Filter records using query index",
+      brief: "Use the field index from #3 to filter records by tag tokens.",
+      profileId: "default:claude",
+      branch: "ygg/task-4",
+      targetBranch: "main",
+      featureIds: ["csv"],
+      dependsOn: ["chain-3"],
+      buildsOn: { workItemId: "chain-3", taskNumber: 3, candidateSha: SHA_23 },
+      mergeFirst: 3,
+      mergeLine: isConfirm
+        ? {
+            enabled: false,
+            taskNumber: 3,
+            code: "confirmation_required",
+            reason: "Task #3 requires confirmation before merging.",
+          }
+        : {
+            enabled: true,
+            candidates: [
+              {
+                workItemId: "chain-2",
+                taskNumber: 2,
+                candidateSha: SHA_22,
+                title: chain2.title,
+                subject: "feat: add structured query parser",
+                mergeNote: DEMO_CHAIN_NOTES.c2.en,
+              },
+              {
+                workItemId: "chain-3",
+                taskNumber: 3,
+                candidateSha: SHA_23,
+                title: chain3.title,
+                subject: "feat: index parsed query fields",
+                mergeNote: DEMO_CHAIN_NOTES.c3.en,
+              },
+              {
+                workItemId: "chain-4",
+                taskNumber: 4,
+                candidateSha: SHA_24,
+                title: "Filter records using query index",
+                subject: "feat: filter records with the query index",
+                mergeNote: DEMO_CHAIN_NOTES.c4.en,
+              },
+            ],
+          },
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-04T08:52:00.000Z",
+      updatedAt: c4ReadyAt,
+      readyAt: c4ReadyAt,
+      state: "ready",
+      baseSha: SHA_23,
+      tipSha: SHA_24,
+      targetSha: SHA_23,
+      candidateSha: SHA_24,
+      diffStat: "2 files changed, 13 insertions(+)",
+      commit: {
+        subject: "feat: filter records with the query index",
+        author: chainCommitAuthor,
+        committer: chainCommitAuthor,
+        identityFallback: false,
+        signingRequested: false,
+      },
+      checks: chainChecks(SHA_24, c4ReadyAt),
+      reviewVerdict: {
+        outcome: "approved",
+        summary: "Adds tag filtering with focused unit coverage.",
+        mergeNote: DEMO_CHAIN_NOTES.c4.en,
+      },
+    });
+
+    const chain5 = workItemSchema.parse({
+      id: "chain-5",
+      projectId: "records",
+      number: 5,
+      title: "Export filtered matches to CSV",
+      brief: "Export records matched by the query filter once #4 has merged.",
+      profileId: "default:codex",
+      branch: "ygg/task-5",
+      targetBranch: "main",
+      featureIds: ["csv"],
+      dependsOn: ["chain-4"],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-04T09:02:00.000Z",
+      updatedAt: "2026-12-04T09:02:00.000Z",
+      state: "waiting",
+      wait: {
+        reason: "dependency",
+        dependency: { code: "merge", workItemId: "chain-4", taskNumber: 4 },
+        detail: "Waiting for #4 to merge",
+        owner: { kind: "work_item", workItemId: "chain-4" },
+        since: "2026-12-04T09:02:00.000Z",
+        nextCheckAt: "2026-12-04T09:07:00.000Z",
+      },
+    });
+
+    workItemsByProject.set("records", [chain2, chain3, chain4, chain5]);
+    entriesByProject.set("records", [
+      conversationEntrySchema.parse({
+        id: "chain-msg-user",
+        projectId: "records",
+        seq: 1,
+        createdAt: "2026-12-04T08:28:00.000Z",
+        kind: "message",
+        message: {
+          role: "user",
+          text: "Add structured query parsing, indexing, filtering, and CSV export in order.",
+          anchors: [],
+        },
+      }),
+      conversationEntrySchema.parse({
+        id: "chain-card-2",
+        projectId: "records",
+        seq: 2,
+        createdAt: "2026-12-04T08:30:00.000Z",
+        kind: "card",
+        card: {
+          kind: "task_created",
+          workItemId: "chain-2",
+          taskNumber: 2,
+          title: chain2.title,
+          featureIds: ["lookup"],
+          overlappingWorkItemIds: [],
+        },
+      }),
+      conversationEntrySchema.parse({
+        id: "chain-card-3",
+        projectId: "records",
+        seq: 3,
+        createdAt: "2026-12-04T08:42:00.000Z",
+        kind: "card",
+        card: {
+          kind: "task_created",
+          workItemId: "chain-3",
+          taskNumber: 3,
+          title: chain3.title,
+          featureIds: ["lookup"],
+          overlappingWorkItemIds: [],
+        },
+      }),
+      conversationEntrySchema.parse({
+        id: "chain-card-4",
+        projectId: "records",
+        seq: 4,
+        createdAt: "2026-12-04T08:52:00.000Z",
+        kind: "card",
+        card: {
+          kind: "task_created",
+          workItemId: "chain-4",
+          taskNumber: 4,
+          title: chain4.title,
+          featureIds: ["csv"],
+          overlappingWorkItemIds: [],
+        },
+      }),
+      conversationEntrySchema.parse({
+        id: "chain-card-5",
+        projectId: "records",
+        seq: 5,
+        createdAt: "2026-12-04T09:02:00.000Z",
+        kind: "card",
+        card: {
+          kind: "task_created",
+          workItemId: "chain-5",
+          taskNumber: 5,
+          title: chain5.title,
+          featureIds: ["csv"],
+          overlappingWorkItemIds: [],
+        },
+      }),
+    ]);
+  }
   // The one project whose coordinator the URL broke, and how. Cleared once it runs again.
   let trouble: DemoCoordinatorTrouble | undefined =
     boardOptions.coordinator === "none" || boardOptions.coordinator === "offline" ? undefined : boardOptions.coordinator;
@@ -5075,7 +5472,7 @@ function buildRichDemoDiff(): string {
     const idx = items.findIndex(existing => existing.id === item.id);
     if (idx >= 0) items[idx] = item;
     else items.push(item);
-    emit({ type: "m8_work_item", revision: rev, workItem: item });
+    emit({ type: "m8_work_item", revision: rev, workItem: localizeDemoWorkItem(item) });
     emitBoardM8(item.projectId, rev);
   }
 
@@ -5179,10 +5576,12 @@ function buildRichDemoDiff(): string {
       }
     }
     const revision = projectRevisions.get(projectId) ?? 0;
+    const localizedWorkItems = workItems.map(localizeDemoWorkItem);
+    const localizedById = new Map(localizedWorkItems.map(item => [item.id, item] as const));
     const section = compileBoardSceneM8(
       entry.baseScene,
       {
-        revision, workItems: workItems.map(localizeDemoWorkItem), cards, tasks, includeWorkStatus: true,
+        revision, workItems: localizedWorkItems, cards, tasks, includeWorkStatus: true,
         independentAcceptance: boardOptions.verified !== "off",
         ...(boardOptions.merged === "clone" && {
           finishedFeatureIds: view.features
@@ -5193,6 +5592,12 @@ function buildRichDemoDiff(): string {
       },
       entry.language,
     );
+    for (const ready of section.ready) {
+      const live = localizedById.get(ready.workItemId);
+      if (!live) continue;
+      if (live.mergeLine) ready.mergeLine = live.mergeLine;
+      if (live.mergeLineResult) ready.mergeLineResult = live.mergeLineResult;
+    }
     const scene = applyBoardSceneM8(entry.baseScene, section);
     return boardSceneM8RefreshResponseSchema.parse({
       base: entry.base,
@@ -5762,12 +6167,14 @@ function buildRichDemoDiff(): string {
               legacyBoardChanged: true,
             }
           : {};
+      const lineDiff = lineDiffsByTaskId.get(taskId);
       return {
         revision: projectRevisions.get(projectId) ?? 0,
         workItem,
         messages: [...(taskMessagesByTaskId.get(taskId) ?? [])],
         cards,
         diff: diffsByTaskId.get(taskId) ?? null,
+        ...(lineDiff && workItem.candidateSha === lineDiff.candidateSha ? { lineDiff } : {}),
         ...legacy,
       };
     },
@@ -5819,6 +6226,55 @@ function buildRichDemoDiff(): string {
           }),
           rev,
         );
+        // Upper Tasks building on this candidate leave Ready and wait for it to be checked again.
+        const affectedIds = new Set<string>([task.id]);
+        for (const other of getProjectWorkItems(projectId)) {
+          if (
+            (other.state === "ready" || other.state === "reviewing") &&
+            other.buildsOn &&
+            affectedIds.has(other.buildsOn.workItemId)
+          ) {
+            affectedIds.add(other.id);
+            const {
+              candidateSha: _oc,
+              targetSha: _ot,
+              tipSha: _otip,
+              diffStat: _ods,
+              diffFlags: _odf,
+              checks: _ochk,
+              hostCheck: _ohc,
+              hostCheckRunning: _ohcr,
+              falsification: _of,
+              reviewVerdict: _orv,
+              baseBehindBy: _obb,
+              landRefusal: _olr,
+              mergeLine: _oml,
+              mergeLineResult: _omlr,
+              mergeFirst: _omf,
+              ...otherRest
+            } = other;
+            updateWorkItem(
+              workItemSchema.parse({
+                ...otherRest,
+                state: "waiting",
+                wait: {
+                  reason: "dependency",
+                  dependency: {
+                    code: "changed",
+                    workItemId: task.id,
+                    taskNumber: task.number,
+                  },
+                  detail: `Waiting for #${task.number} to be checked again`,
+                  owner: { kind: "work_item", workItemId: task.id },
+                  since: now,
+                  nextCheckAt: now,
+                },
+                updatedAt: now,
+              }),
+              nextRev(projectId),
+            );
+          }
+        }
       } else if (task.state === "interrupted") {
         const {
           candidateSha: _c,
@@ -6020,6 +6476,13 @@ function buildRichDemoDiff(): string {
       }
       if (task.hostCheckRunning) {
         throw new ApiClientError(409, "A host check is already running for this Task");
+      }
+      if (task.mergeFirst !== undefined) {
+        throw new ApiClientError(
+          409,
+          `Merge #${task.mergeFirst} first`,
+          "merge_first",
+        );
       }
       const rev = nextRev(projectId);
       const now = nextDemoTimestamp(projectId);
@@ -6227,6 +6690,13 @@ function buildRichDemoDiff(): string {
       if (task.hostCheckRunning) {
         throw new ApiClientError(409, "A host check is already running for this Task");
       }
+      if (task.mergeFirst !== undefined) {
+        throw new ApiClientError(
+          409,
+          `Merge #${task.mergeFirst} first`,
+          "merge_first",
+        );
+      }
       const failed = Boolean(task.acceptance && acceptanceResult(task.acceptance)?.outcome !== "pass");
       if (failed && !payload.confirmAcceptanceFailed) {
         return {
@@ -6366,7 +6836,13 @@ function buildRichDemoDiff(): string {
       }
 
       const {
-        detail: _clearedDetail, landRefusal: _clearedRefusal, mergeFallback: _clearedFallback, ...landableTask
+        detail: _clearedDetail,
+        landRefusal: _clearedRefusal,
+        mergeFallback: _clearedFallback,
+        mergeFirst: _clearedMergeFirst,
+        mergeLine: _clearedMergeLine,
+        mergeLineResult: _clearedMergeLineResult,
+        ...landableTask
       } = task;
       const landed = workItemSchema.parse({
         ...landableTask,
@@ -6380,6 +6856,33 @@ function buildRichDemoDiff(): string {
         if (view) emit({ type: "board", projectId, rev: ++view.boardRev });
       }
       updateWorkItem(landed, rev);
+
+      // Clear mergeFirst on any Task directly built on this landed candidate, and trim mergeLine.
+      for (const other of getProjectWorkItems(projectId)) {
+        if (other.id === landed.id) continue;
+        let nextOther = other;
+        let changedOther = false;
+        if (other.buildsOn?.workItemId === landed.id && other.mergeFirst !== undefined) {
+          const { mergeFirst: _mf, ...restOther } = nextOther;
+          nextOther = workItemSchema.parse({ ...restOther, updatedAt: now });
+          changedOther = true;
+        }
+        if (nextOther.mergeLine?.enabled) {
+          const remaining = nextOther.mergeLine.candidates.filter(c => c.workItemId !== landed.id);
+          if (remaining.length !== nextOther.mergeLine.candidates.length) {
+            const { mergeLine: _ml, ...restOther } = nextOther;
+            nextOther = workItemSchema.parse({
+              ...restOther,
+              ...(remaining.length >= 2 ? { mergeLine: { enabled: true, candidates: remaining } } : {}),
+              updatedAt: now,
+            });
+            changedOther = true;
+          }
+        }
+        if (changedOther) {
+          updateWorkItem(nextOther, nextRev(projectId));
+        }
+      }
 
       const entries = getProjectEntries(projectId);
       const landedCard: ConversationCardEntry = {
@@ -6398,6 +6901,168 @@ function buildRichDemoDiff(): string {
       };
       appendEntry(projectId, landedCard, rev);
       return { status: "accepted", workItem: landed };
+    },
+
+    async landLine(projectId, taskId, payload) {
+      const parsed = landLineRequestSchema.parse(payload);
+      const items = getProjectWorkItems(projectId);
+      const top = items.find(item => item.id === taskId);
+      if (!top) throw new ApiClientError(404, `Task ${taskId} not found`);
+      if (parsed.candidates.at(-1)?.workItemId !== taskId) {
+        throw new ApiClientError(400, "Last candidate must match taskId");
+      }
+
+      const now = nextDemoTimestamp(projectId);
+      const merged: { workItemId: string; taskNumber: number; candidateSha: string }[] = [];
+      let stopped:
+        | {
+            workItemId: string;
+            taskNumber: number;
+            candidateSha: string;
+            code:
+              | "candidate_changed"
+              | "not_ready"
+              | "confirmation_required"
+              | "target_moved"
+              | "land_refused"
+              | "interrupted";
+            reason: string;
+            refusal?: {
+              kind: "local_changes";
+              paths: string[];
+              more: number;
+              hasTracked: boolean;
+            };
+          }
+        | undefined;
+
+      for (let idx = 0; idx < parsed.candidates.length; idx += 1) {
+        const entry = parsed.candidates[idx]!;
+        const live = getProjectWorkItems(projectId).find(item => item.id === entry.workItemId);
+        if (!live || live.state !== "ready") {
+          stopped = {
+            workItemId: entry.workItemId,
+            taskNumber: live?.number ?? top.number,
+            candidateSha: entry.candidateSha,
+            code: "not_ready",
+            reason: "Task is no longer Ready.",
+          };
+          break;
+        }
+        if (live.candidateSha !== entry.candidateSha) {
+          stopped = {
+            workItemId: live.id,
+            taskNumber: live.number,
+            candidateSha: entry.candidateSha,
+            code: "candidate_changed",
+            reason: "Candidate changed.",
+          };
+          break;
+        }
+        if (boardOptions.chain === "stop" && idx === 1) {
+          stopped = {
+            workItemId: live.id,
+            taskNumber: live.number,
+            candidateSha: live.candidateSha,
+            code: "land_refused",
+            reason:
+              "The checkout has local changes in src/query-index.ts. Commit or move these changes, then click Merge again.",
+            refusal: {
+              kind: "local_changes",
+              paths: ["src/query-index.ts"],
+              more: 0,
+              hasTracked: true,
+            },
+          };
+          break;
+        }
+
+        const rev = nextRev(projectId);
+        const {
+          detail: _cd,
+          landRefusal: _cr,
+          mergeFallback: _cf,
+          mergeFirst: _cmf,
+          mergeLine: _cml,
+          mergeLineResult: _cmlr,
+          ...rest
+        } = live;
+        const landed = workItemSchema.parse({
+          ...rest,
+          state: "landed",
+          landedAt: now,
+          updatedAt: now,
+        });
+        updateWorkItem(landed, rev);
+        const entries = getProjectEntries(projectId);
+        appendEntry(
+          projectId,
+          {
+            id: `card-${++nextCardCounter}`,
+            projectId,
+            seq: (entries.at(-1)?.seq ?? 0) + 1,
+            createdAt: now,
+            kind: "card",
+            card: {
+              kind: "task_landed",
+              workItemId: landed.id,
+              taskNumber: landed.number,
+              candidateSha: landed.candidateSha!,
+              targetBranch: landed.targetBranch,
+            },
+          },
+          rev,
+        );
+        merged.push({
+          workItemId: landed.id,
+          taskNumber: landed.number,
+          candidateSha: landed.candidateSha!,
+        });
+
+        for (const other of getProjectWorkItems(projectId)) {
+          if (other.buildsOn?.workItemId === landed.id && other.mergeFirst !== undefined) {
+            const { mergeFirst: _mf, ...otherRest } = other;
+            updateWorkItem(workItemSchema.parse({ ...otherRest, updatedAt: now }), nextRev(projectId));
+          } else if (
+            other.state === "waiting" &&
+            other.wait.reason === "dependency" &&
+            other.wait.dependency?.workItemId === landed.id
+          ) {
+            const { wait: _w, ...otherRest } = other;
+            updateWorkItem(
+              workItemSchema.parse({ ...otherRest, state: "queued", updatedAt: now }),
+              nextRev(projectId),
+            );
+          }
+        }
+      }
+
+      const result = landLineResponseSchema.parse({
+        merged,
+        ...(stopped ? { stopped } : {}),
+        at: now,
+      });
+
+      const latestTop = getProjectWorkItems(projectId).find(item => item.id === taskId);
+      if (latestTop && latestTop.state === "ready") {
+        const mergedIds = new Set(merged.map(m => m.workItemId));
+        const remaining =
+          latestTop.mergeLine?.enabled
+            ? latestTop.mergeLine.candidates.filter(c => !mergedIds.has(c.workItemId))
+            : [];
+        const { mergeLine: _oldMl, ...topRest } = latestTop;
+        updateWorkItem(
+          workItemSchema.parse({
+            ...topRest,
+            ...(remaining.length >= 2 ? { mergeLine: { enabled: true, candidates: remaining } } : {}),
+            mergeLineResult: result,
+            updatedAt: now,
+          }),
+          nextRev(projectId),
+        );
+      }
+
+      return result;
     },
 
     async updateWorkItemCommitMessage(projectId, taskId, payload) {

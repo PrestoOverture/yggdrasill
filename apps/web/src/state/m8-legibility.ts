@@ -50,6 +50,11 @@ import {
   type TaskActivityByWorkItem,
 } from "./task-activity.js";
 import { stripCheckOutput } from "./terminal-text.js";
+import {
+  formatDependencyWait,
+  getTaskBuildsOnDisplay,
+  type BuildsOnDisplay,
+} from "./merge-line.js";
 
 export const LIFECYCLE_CARD_KINDS = new Set<ConversationCard["kind"]>([
   "task_created",
@@ -147,6 +152,9 @@ export type TaskRowViewModel = {
   attemptLabel: string | null;
   canContinue: boolean;
   canMerge: boolean;
+  /** Present while the lower Task this builds on still has to merge. */
+  buildsOn: BuildsOnDisplay | null;
+  mergeFirst: number | null;
   /** Set while a remembered Merge click waits. */
   pendingMerge: PendingMerge | null;
   /** The click was taken back and the checks run again. */
@@ -1441,9 +1449,23 @@ export function deriveTaskRowViewModel(params: {
   let statusLabel: string = strings.legibility.states.working;
   let animated = false;
 
-  if (state === "queued" || (item?.state === "waiting" && item.wait.reason === "dependency")) {
+  if (state === "queued") {
     tone = "queued";
     statusLabel = strings.legibility.states.queued;
+  } else if (item?.state === "waiting" && item.wait.reason === "dependency") {
+    if (item.wait.blocker) {
+      tone = "needs_you";
+      statusLabel = strings.task.blockedByPrerequisite(
+        item.wait.blocker.taskNumber,
+        item.wait.blocker.state,
+      );
+    } else if (item.wait.dependency) {
+      tone = "queued";
+      statusLabel = formatDependencyWait(item.wait.dependency, strings);
+    } else {
+      tone = "queued";
+      statusLabel = strings.legibility.states.queued;
+    }
   } else if (needsYouKind !== null) {
     tone = "needs_you";
     statusLabel = needsYouLabel ?? strings.legibility.states.waiting;
@@ -1612,6 +1634,8 @@ export function deriveTaskRowViewModel(params: {
     attemptLabel,
     canContinue: state === "interrupted" && !item?.hostCheckRunning,
     canMerge: state === "ready" && !pendingMerge,
+    buildsOn: getTaskBuildsOnDisplay(item),
+    mergeFirst: item?.mergeFirst ?? null,
     pendingMerge,
     checkedAgain,
     mergeFallback: item?.mergeFallback ?? null,

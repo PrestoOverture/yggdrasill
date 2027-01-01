@@ -55,6 +55,7 @@ export type CardActionState =
       kind: "task_ready";
       isSettled: boolean;
       canLand: boolean;
+      mergeFirst?: number;
       needsChecksUnavailableConfirm: boolean;
       needsPartialChecksConfirm: boolean;
       partialSkippedCount: number | null;
@@ -611,9 +612,14 @@ export function deriveCardActions(
         }
       } else if (hostCheckRunning) {
         disabledReason = STRINGS.cards.hostCheckRunningReason;
+      } else if (workItem?.mergeFirst !== undefined) {
+        disabledReason = STRINGS.chain.mergeFirst(workItem.mergeFirst);
       }
+      const mergeFirst = candidateMatches ? workItem?.mergeFirst : undefined;
       const baseBehind =
-        candidateMatches && !waitingMerge && workItem?.state === "ready" ? (workItem.baseBehindBy ?? 0) : 0;
+        candidateMatches && !waitingMerge && mergeFirst === undefined && workItem?.state === "ready"
+          ? (workItem.baseBehindBy ?? 0)
+          : 0;
       const liveHostCheck = candidateMatches
         ? (workItem?.hostCheck ?? card.candidate.hostCheck)
         : undefined;
@@ -636,7 +642,8 @@ export function deriveCardActions(
       return {
         kind: "task_ready",
         isSettled: !candidateMatches,
-        canLand: candidateMatches && !hostCheckRunning && !waitingMerge,
+        canLand: candidateMatches && !hostCheckRunning && !waitingMerge && mergeFirst === undefined,
+        ...(mergeFirst !== undefined ? { mergeFirst } : {}),
         needsChecksUnavailableConfirm:
           candidateMatches && !hostCheckRunning && card.candidate.checks.outcome === "unavailable",
         needsPartialChecksConfirm: isPartialChecks,

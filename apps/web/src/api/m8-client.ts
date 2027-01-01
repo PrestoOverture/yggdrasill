@@ -7,8 +7,11 @@ import {
   checksUnavailableConfirmationRequiredSchema,
   conversationMessageEntrySchema,
   coordinatorConfigurationChangedSchema,
+  landLineRequestSchema,
+  landLineResponseSchema,
   landWorkItemRequestSchema,
   m8InvalidRequestBodySchema,
+  mergeFirstRefusedSchema,
   messageWorkItemRequestSchema,
   partialChecksConfirmationRequiredSchema,
   projectConversationResponseSchema,
@@ -37,6 +40,8 @@ import {
   type AnswerQuestionCardRequest,
   type ChecksUnavailableConfirmationRequired,
   type ConversationMessageEntry,
+  type LandLineRequest,
+  type LandLineResponse,
   type LandWorkItemRequest,
   type MessageWorkItemRequest,
   type PartialChecksConfirmationRequired,
@@ -64,6 +69,7 @@ import {
   type WorkItemMessage,
 } from "@ygg/protocol";
 import { ApiClientError } from "./client.js";
+import { getStrings } from "../i18n/strings.js";
 
 export type SelectCoordinatorResult =
   | { status: "ok"; data: SelectCoordinatorResponse }
@@ -175,6 +181,11 @@ export interface M8Client {
     taskId: string,
     payload: LandWorkItemRequest,
   ): Promise<LandWorkItemResult>;
+  landLine(
+    projectId: string,
+    taskId: string,
+    payload: LandLineRequest,
+  ): Promise<LandLineResponse>;
   updateWorkItemCommitMessage(
     projectId: string,
     taskId: string,
@@ -423,6 +434,14 @@ export function createHttpM8Client(token: string | null, options: HttpM8ClientOp
       );
       const raw = await parseJsonBody(response);
       if (response.status === 409) {
+        const mergeFirst = mergeFirstRefusedSchema.safeParse(raw);
+        if (mergeFirst.success) {
+          throw new ApiClientError(
+            409,
+            getStrings().chain.mergeFirst(mergeFirst.data.buildsOn.taskNumber),
+            "merge_first",
+          );
+        }
         const changed = workItemCandidateChangedSchema.safeParse(raw);
         if (changed.success) {
           return { status: "candidate_changed", error: changed.data };
@@ -449,6 +468,14 @@ export function createHttpM8Client(token: string | null, options: HttpM8ClientOp
       );
       const raw = await parseJsonBody(response);
       if (response.status === 409) {
+        const mergeFirst = mergeFirstRefusedSchema.safeParse(raw);
+        if (mergeFirst.success) {
+          throw new ApiClientError(
+            409,
+            getStrings().chain.mergeFirst(mergeFirst.data.buildsOn.taskNumber),
+            "merge_first",
+          );
+        }
         const changed = workItemCandidateChangedSchema.safeParse(raw);
         if (changed.success) {
           return { status: "candidate_changed", error: changed.data };
@@ -487,6 +514,14 @@ export function createHttpM8Client(token: string | null, options: HttpM8ClientOp
       );
       const raw = await parseJsonBody(response);
       if (response.status === 409) {
+        const mergeFirst = mergeFirstRefusedSchema.safeParse(raw);
+        if (mergeFirst.success) {
+          throw new ApiClientError(
+            409,
+            getStrings().chain.mergeFirst(mergeFirst.data.buildsOn.taskNumber),
+            "merge_first",
+          );
+        }
         const confirmation = checksUnavailableConfirmationRequiredSchema.safeParse(raw);
         if (confirmation.success) {
           return { status: "confirmation_required", confirmation: confirmation.data };
@@ -516,6 +551,18 @@ export function createHttpM8Client(token: string | null, options: HttpM8ClientOp
         );
       }
       return { status: "accepted", workItem: workItemSchema.parse(raw) };
+    },
+
+    async landLine(projectId, taskId, payload) {
+      const body = landLineRequestSchema.parse(payload);
+      const raw = await requestJson(
+        `${projectBase(projectId)}/tasks/${encodeURIComponent(taskId)}/land-line`,
+        {
+          method: "POST",
+          body: JSON.stringify(body),
+        },
+      );
+      return landLineResponseSchema.parse(raw);
     },
 
     async updateWorkItemCommitMessage(projectId, taskId, payload) {

@@ -66,6 +66,70 @@ export const STRINGS_EN = {
       interrupted: "the Task stopped before it could merge",
     },
   },
+  chain: {
+    onTopOf: (taskNumber: number) => `On top of #${taskNumber}`,
+    mergeFirst: (taskNumber: number) => `Merge #${taskNumber} first`,
+    mergeFirstExplain: (taskNumber: number) =>
+      `Builds on #${taskNumber}. Merge #${taskNumber} first.`,
+    mergeLineButton: (firstNumber: number, lastNumber: number) =>
+      `Merge #${firstNumber} to #${lastNumber}`,
+    mergeLineBusy: "Merging line…",
+    mergeLineHeading: (count: number) => `${count} commits in order`,
+    mergeLineConfirm: (firstNumber: number, lastNumber: number) =>
+      `Merge #${firstNumber} to #${lastNumber}`,
+    mergeLineClose: "Close",
+    mergeLineUnsavedBlock:
+      "Save or cancel your commit message edit before merging the line.",
+    dependencyWait: {
+      ready: (taskNumber: number) => `Waiting for #${taskNumber} to be Ready`,
+      merge: (taskNumber: number) => `Waiting for #${taskNumber} to merge`,
+      changed: (taskNumber: number) => `#${taskNumber} changed; waiting for checks`,
+      line_full: (taskNumber: number) => `Line full · waiting for #${taskNumber} to merge`,
+      project_full: (taskNumber: number) =>
+        `Project limit reached · waiting for #${taskNumber} to merge`,
+      blocked: (taskNumber: number) => `Blocked by #${taskNumber}`,
+    },
+    disabled: {
+      confirmation_required: (taskNumber: number) =>
+        `Can't merge the line in one click: #${taskNumber} needs confirmation.`,
+      not_ready: (taskNumber: number) =>
+        `Can't merge the line yet: #${taskNumber} isn't Ready.`,
+      not_approved: (taskNumber: number) =>
+        `Can't merge the line yet: #${taskNumber} isn't approved.`,
+      base_changed: (taskNumber: number) =>
+        `Can't merge the line yet: #${taskNumber} needs a rebuild.`,
+      busy: (taskNumber: number) =>
+        `Can't merge the line right now: #${taskNumber} is busy.`,
+    },
+    stop: {
+      title: "Line merge stopped",
+      mergedSome: (numbers: readonly number[]) =>
+        `Merged ${numbers.map(n => `#${n}`).join(", ")}.`,
+      mergedNone: "Nothing merged.",
+      stoppedAt: (taskNumber: number, reason: string) =>
+        `Stopped at #${taskNumber}: ${reason}`,
+      reasons: {
+        candidate_changed: "its candidate changed; review it and click Merge again.",
+        not_ready: "it is no longer Ready.",
+        confirmation_required: "it needs your confirmation.",
+        target_moved: "the target branch moved; click Merge again once it's ready.",
+        interrupted: "the merge was interrupted.",
+        land_refused_fallback: "Merge was refused.",
+      },
+      restReady: "The rest stays Ready and needs a new click.",
+    },
+    diffScope: {
+      label: "Diff scope",
+      thisTask: "This Task",
+      wholeLine: "Whole line",
+      showingTaskOnTopOf: (taskNumber: number, belowNumber: number) =>
+        `Showing #${taskNumber}'s changes alone, on top of #${belowNumber}.`,
+      showingTaskAlone: (taskNumber: number) =>
+        `Showing #${taskNumber}'s changes alone.`,
+      showingWholeLine: (taskNumber: number, targetBranch: string, shortBaseSha: string) =>
+        `Showing the whole line up to #${taskNumber} against ${targetBranch} (@${shortBaseSha}).`,
+    },
+  },
   waiting: {
     minutes: (minutes: number) => `waiting ${minutes} min`,
     hours: (hours: number, minutes: number) => minutes ? `waiting ${hours} h ${minutes} min` : `waiting ${hours} h`,
@@ -1908,6 +1972,68 @@ export const STRINGS_ZH: StringsCatalog = {
       worker_changed: "worker 不得不做了改动",
       new_message: "任务收到了新消息",
       interrupted: "任务在合并前停下了",
+    },
+  },
+  chain: {
+    onTopOf: (taskNumber: number) => `基于 #${taskNumber}`,
+    mergeFirst: (taskNumber: number) => `先合并 #${taskNumber}`,
+    mergeFirstExplain: (taskNumber: number) =>
+      `基于 #${taskNumber}，需要先合并 #${taskNumber}。`,
+    mergeLineButton: (firstNumber: number, lastNumber: number) =>
+      `合并 #${firstNumber} 到 #${lastNumber}`,
+    mergeLineBusy: "正在依次合并…",
+    mergeLineHeading: (count: number) => `按顺序合并 ${count} 个任务`,
+    mergeLineConfirm: (firstNumber: number, lastNumber: number) =>
+      `合并 #${firstNumber} 到 #${lastNumber}`,
+    mergeLineClose: "关闭",
+    mergeLineUnsavedBlock: "请先保存或取消提交信息的修改，再合并整条线。",
+    dependencyWait: {
+      ready: (taskNumber: number) => `等待 #${taskNumber} 就绪`,
+      merge: (taskNumber: number) => `等待 #${taskNumber} 合并`,
+      changed: (taskNumber: number) => `#${taskNumber} 有改动，等待重新检查`,
+      line_full: (taskNumber: number) => `连续任务已满 · 等待 #${taskNumber} 合并`,
+      project_full: (taskNumber: number) => `项目待合并数已满 · 等待 #${taskNumber} 合并`,
+      blocked: (taskNumber: number) => `被 #${taskNumber} 阻塞`,
+    },
+    disabled: {
+      confirmation_required: (taskNumber: number) =>
+        `不能一次合并整条线：#${taskNumber} 需要确认。`,
+      not_ready: (taskNumber: number) =>
+        `暂时不能一次合并：#${taskNumber} 尚未就绪。`,
+      not_approved: (taskNumber: number) =>
+        `暂时不能一次合并：#${taskNumber} 尚未通过审查。`,
+      base_changed: (taskNumber: number) =>
+        `暂时不能一次合并：#${taskNumber} 需要重新构建。`,
+      busy: (taskNumber: number) =>
+        `暂时不能一次合并：#${taskNumber} 正在处理中。`,
+    },
+    stop: {
+      title: "依次合并已停下",
+      mergedSome: (numbers: readonly number[]) =>
+        `已合并 ${numbers.map(n => `#${n}`).join("、")}。`,
+      mergedNone: "尚未合并任何任务。",
+      stoppedAt: (taskNumber: number, reason: string) =>
+        `在 #${taskNumber} 处停下：${reason}`,
+      reasons: {
+        candidate_changed: "候选提交已有变化，请查看后再点合并。",
+        not_ready: "它已不再就绪。",
+        confirmation_required: "它需要单独确认。",
+        target_moved: "目标分支已有新提交，就绪后再点合并。",
+        interrupted: "合并被中断。",
+        land_refused_fallback: "合并被拒绝。",
+      },
+      restReady: "其余任务仍处于就绪状态，需要重新点击合并。",
+    },
+    diffScope: {
+      label: "改动范围",
+      thisTask: "仅此任务",
+      wholeLine: "整条线改动",
+      showingTaskOnTopOf: (taskNumber: number, belowNumber: number) =>
+        `当前显示 #${taskNumber} 在 #${belowNumber} 基础上的改动。`,
+      showingTaskAlone: (taskNumber: number) =>
+        `当前显示 #${taskNumber} 自身的改动。`,
+      showingWholeLine: (taskNumber: number, targetBranch: string, shortBaseSha: string) =>
+        `当前显示截至 #${taskNumber} 整条线相对于 ${targetBranch}（@${shortBaseSha}）的全部改动。`,
     },
   },
   waiting: {
