@@ -15,16 +15,25 @@
 - [ ] 2.2b A session keeps its conversation across a new connection and a server restart, as Claude Code and Codex do: its state folder in the server's data lives as long as the session, for accounts and for the built-in entry. Group 1 starts every connection with an empty folder and reports "Context could not be restored"
 - [ ] 2.3 Sign-in and sign-out through `agy`; tests for Success Condition 7
 - [ ] 2.4 The probe with an account folder, and the result in `design.md`
+- [ ] 2.4b From `acceptance/report-1.md`: the CLI's own reads of its tool descriptions don't appear as tool calls, and a tool of Yggdrasill is shown by its name instead of "MCP Tool …" (finding 4)
 - [ ] 2.5 Run the server and protocol checks; all green
 
 ## 3. Gemini: accounts in Settings (after group 2 is merged)
 
 - [ ] 3.1 Account entries, adding one, the sign-in steps and signing out, in the demo too; tests for Success Condition 9
-- [ ] 3.2 Gaps that the review of group 1 finds in Settings and the Task row
 - [ ] 3.3 Run the web checks; all green
+
+## 3a. Gemini: findings of the first live run (`acceptance/report-1.md`; can start now)
+
+- [ ] 3a.1 An interrupted Task offers **Continue**, in all places that show it, with a text in the interface's language (finding 2)
+- [ ] 3a.2 Changing coordinator and worker in one save keeps the worker's model (finding 9): reproduce it first
+- [ ] 3a.3 English in the Chinese interface: the Profiles tab, "Coordinator is busy", the interrupted and lost-context notes, Antigravity's mode name; long model names readable; the candidate SHA inside its card (findings 4, 5, 6, 7)
+- [ ] 3a.4 Simple Markdown in question cards (finding 10)
+- [ ] 3a.5 Run the web checks; all green
 
 ## 4. Claude: review and acceptance
 
 - [ ] 4.1 Review each group, rerun the checks and the probe
+- [x] 4.1b Fix by Claude: an Antigravity coordinator asked before each of Yggdrasill's own tools, 21 times in one run (finding 1); now none, tried with the real `agy`
 - [ ] 4.2 Live run with `acceptance/scenarios.md`; record it in `acceptance/`. The person does the Google sign-in
 - [ ] 4.3 README in both languages
