@@ -14,7 +14,7 @@
 - [x] 2.2 The account folder in the start options of every role and of the check; who can read it; tests for Success Condition 8
 - [x] 2.2b A session keeps its conversation across a new connection and a server restart, as Claude Code and Codex do: its state folder in the server's data lives as long as the session, for accounts and for the built-in entry. Group 1 starts every connection with an empty folder and reports "Context could not be restored"
 - [x] 2.3 Sign-in and sign-out through `agy`; tests for Success Condition 7
-- [ ] 2.4 The probe with an account folder, and the result in `design.md`. The probe accepts such a profile (tested with the fake agent) and passes for the built-in one. Left for the lead, after the person signs in: `YGG_NO_FOLDER_PICKER=1 bun run probe:worker -- --profile <account profile ID> --data-dir <the server's data dir>`
+- [x] 2.4 The probe with an account folder, and the result in `design.md`. The probe accepts such a profile (tested with the fake agent) and passes for the built-in one and for a signed-in account: `YGG_NO_FOLDER_PICKER=1 bun run probe:worker -- --profile <account profile ID> --data-dir <the server's data dir>`
 - [x] 2.4b From `acceptance/report-1.md`: the CLI's own reads of its tool descriptions don't appear as tool calls, and a tool of Yggdrasill is shown by its name instead of "MCP Tool …" (finding 4)
 - [x] 2.5 Run the server and protocol checks; all green
 - [x] 2.6 From Codex's review of groups 1 and 2, each with a test that fails first:
@@ -40,7 +40,7 @@
 
 ## 4. Claude: review and acceptance
 
-- [ ] 4.1 Review each group, rerun the checks and the probe
+- [x] 4.1 Review each group, rerun the checks and the probe
 - [x] 4.1b Fix by Claude: an Antigravity coordinator asked before each of Yggdrasill's own tools, 21 times in one run (finding 1); now none, tried with the real `agy`
-- [ ] 4.2 Live run with `acceptance/scenarios.md`; record it in `acceptance/`. The person does the Google sign-in
+- [x] 4.2 Live run with `acceptance/scenarios.md`; record it in `acceptance/`. The person does the Google sign-in
 - [x] 4.3 README in both languages

@@ -49,7 +49,7 @@ After every connection, and at startup, the server removes the link or the file 
 
 One sign-in per profile, in memory only. The server shows a link only after strict parsing, and accepts a code or the callback address with this link's `state`. agy's output is used only to find the link and to name a failure. The login runs in the profile check sandbox. Its process ownership stops it at the end and after a crash. Success requires exit 0 and an authenticated ACP check. Retry an inconclusive check once within the original deadline. Cancellation and expiry also stop verification.
 
-Keep `--gemini-dir` at the same path throughout, in case agy records it. Each attempt gets that path empty and exclusively. The database flag `signedIn` commits the attempt after verification. Until then ordinary checks report signed out without opening the folder. Remove unconfirmed folders after failure, cancellation or expiry and on server startup. The fake agent exercised login, both checks, restart and use of the same path. A real login, check, new session and restart with file storage still need the person's live run.
+Keep `--gemini-dir` at the same path throughout, in case agy records it. Each attempt gets that path empty and exclusively. The database flag `signedIn` commits the attempt after verification. Until then ordinary checks report signed out without opening the folder. Remove unconfirmed folders after failure, cancellation or expiry and on server startup. The fake agent exercised login, both checks, restart and use of the same path. A real login, check, new sessions and a restart passed on 2027-01-02 (`acceptance/report-3.md`).
 
 An unauthenticated check clears the flag. An inconclusive one leaves the account and conversations alone. Before another login starts, stop the old idle processes and remove all session state for that profile, including saved IDs. A working session still blocks sign-in and sign-out. Require the flag at prompt acceptance and worker selection, even for a connected session or a saved pool. Keep the saved choices and omit signed-out accounts from the coordinator's list.
 
@@ -59,7 +59,9 @@ The exceptions added for accounts and conversations are those above. No service,
 
 ## Qualification of the built-in profile after the account work, 2027-01-01
 
-Same command, all checks PASS (GitHub CLI installed). The probe closes its session, which removes its state folder. For a profile with its own sign-in, check 7 also passes when the Keychain tool can't run. Check 9 lets an Antigravity worker `stat` the server data folder and still requires that it can't list it or `stat` a file in it. The run with a signed-in account is still open.
+Same command, all checks PASS (GitHub CLI installed). The probe closes its session, which removes its state folder. For a profile with its own sign-in, check 7 also passes when the Keychain tool can't run. Check 9 lets an Antigravity worker `stat` the server data folder and still requires that it can't list it or `stat` a file in it.
+
+On 2027-01-02 the probe also passed, 13 of 13, for a profile with its own sign-in, on the data folder of a running server.
 
 ## Qualification on 2027-01-01
 
