@@ -3,7 +3,7 @@ import type { Board, BoardView, TestIdentity } from "@ygg/protocol";
 import { inspectTestBinding, testTemplates } from "./body-hash.js";
 import { boardPath, loadBoard } from "./files.js";
 import { createGitReader, gitFields, isBoardMetadataPath, readCommittedSource } from "./git.js";
-import { boundTestMatcher, testTemplateMatcher } from "./junit.js";
+import { boundTestMatcher, testTemplateMatcher, type ReportedTest } from "./junit.js";
 import { coverageGap } from "./view.js";
 
 // Only literal suggestions cross the prompt boundary. Never interpolate a package script.
@@ -44,19 +44,20 @@ export async function runnerRecipes(root: string) {
 }
 
 /** Whether the file already declared this result's test before the Merge. */
-function declared(file: string, source: string, name: string): boolean {
+function declared(result: ReportedTest, source: string): boolean {
+  const { file, name, caseName } = result;
   const binding = inspectTestBinding(file, source, name);
   if (!("suggestions" in binding) && (binding.verified || binding.bodyHash)) return true;
-  if (testTemplates(file, source).some(test => testTemplateMatcher(test.name, test.title)?.({ file, name, status: "passed" }))) {
+  if (testTemplates(file, source).some(test => testTemplateMatcher(test.name, test.title)?.(result))) {
     return true;
   }
   // A source this server can't read in full is searched for the title as written.
-  return !("suggestions" in binding) && source.includes(name.slice(name.lastIndexOf(" > ") + 1).trim());
+  return !("suggestions" in binding) && source.includes(caseName ?? name.slice(name.lastIndexOf(" > ") + 1).trim());
 }
 
 /** The tests that a Merge added and that no sample of the Board uses, in the order of the report. */
 async function addedTests(root: string, targetSha: string, candidateSha: string, changed: ReadonlySet<string>,
-  tests: TestIdentity[], board: Board) {
+  tests: ReportedTest[], board: Board) {
   const sources = new Map<string, Promise<string | undefined>>();
   function read(sha: string, file: string) {
     const key = JSON.stringify([sha, file]);
@@ -68,11 +69,11 @@ async function addedTests(root: string, targetSha: string, candidateSha: string,
   const used = await Promise.all(board.features.flatMap(feature => feature.samples)
     .flatMap(sample => sample.test && changed.has(sample.test.file) ? [sample.test] : [])
     .map(async test => ({ ...test, matches: await boundTestMatcher(test, () => read(candidateSha, test.file)) })));
-  const unused = tests.filter(({ file, name }) => changed.has(file) && !used.some(test => test.file === file &&
-    (test.name === name || test.matches?.({ file, name, status: "passed" }))));
+  const unused = tests.filter(result => changed.has(result.file) && !used.some(test => test.file === result.file &&
+    (test.name === result.name || test.matches?.(result))));
   const added = await Promise.all(unused.map(async test => {
     const text = await read(targetSha, test.file);
-    return text === undefined || !declared(test.file, text, test.name);
+    return text === undefined || !declared(test, text);
   }));
   return unused.filter((_, index) => added[index]);
 }
@@ -88,8 +89,8 @@ export type BoardUpkeep = {
   recipes: string[];
 };
 
-function distinctTests(tests: TestIdentity[]) {
-  return [...new Map(tests.map(({ file, name }) => [JSON.stringify([file, name]), { file, name }])).values()];
+function distinctTests(tests: ReportedTest[]) {
+  return [...new Map(tests.map(test => [JSON.stringify([test.file, test.name]), test])).values()];
 }
 
 export function combineUpkeep(previous: BoardUpkeep | undefined, next: BoardUpkeep): BoardUpkeep {
@@ -102,7 +103,7 @@ export function combineUpkeep(previous: BoardUpkeep | undefined, next: BoardUpke
 }
 
 export async function boardUpkeep(root: string, taskNumber: number, targetSha: string, candidateSha: string,
-  tests: TestIdentity[], redact: (value: string) => string = value => value,
+  tests: ReportedTest[], redact: (value: string) => string = value => value,
   featureIds: string[] = []): Promise<BoardUpkeep | undefined> {
   const read = createGitReader(root);
   const paths = gitFields(await read("diff", "--name-only", "-z", "--no-renames", targetSha, candidateSha, "--"))

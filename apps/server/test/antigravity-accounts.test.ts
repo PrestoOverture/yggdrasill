@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ProfileSignIn, PublicProfile } from "@ygg/protocol";
+import * as folders from "../src/agents/antigravity-folders.js";
 import { linkAntigravitySignIn, openAntigravityFolder } from "../src/agents/antigravity-folders.js";
 import { loadAgentRegistry } from "../src/agents/registry.js";
 import { gitLine, openRepository } from "../src/board/git.js";
@@ -776,11 +777,13 @@ sandboxTest("a conversation whose folder is gone is replaced, also when the firs
   } finally { await h.close(); }
 }, 30000);
 
-for (const [failing, variable] of [["session/load", "FAKE_AGY_LOAD_FAIL"], ["the start of agy", "FAKE_AGY_START_FAIL"]]) {
-sandboxTest(`an interrupted Task can retry after ${failing} failed, with its undelivered message and original conversation`, async () => {
+for (const failing of ["session/load", "the start of agy", "opening the folder", "linking the account", "folder replacement"]) {
+sandboxTest(`a restarted Task handles ${failing} failure before delivering a follow-up`, async () => {
   const h = await setup();
+  let restore: (() => void) | undefined;
   try {
-    const profileId = "default:antigravity";
+    const profileId = failing === "linking the account" ? await h.account("Worker") : "default:antigravity";
+    if (failing === "linking the account") await h.signIn(profileId);
     const id = crypto.randomUUID();
     const projectId = h.project.id;
     const at = new Date().toISOString();
@@ -803,13 +806,33 @@ sandboxTest(`an interrupted Task can retry after ${failing} failed, with its und
     const session = () => h.store.getSession(sessionId)!;
     const original = session().agentSessionId;
     await h.restart();
-    h.env[variable] = "1";
+    const folder = join(h.dataDir, "antigravity/sessions", sessionId);
+    if (failing === "folder replacement") {
+      await rm(folder, { recursive: true });
+      await writeFile(folder, "replaced");
+    } else if (failing === "opening the folder" || failing === "linking the account") {
+      const method = failing === "opening the folder" ? "openAntigravityFolder" : "linkAntigravitySignIn";
+      const spy = spyOn(folders, method).mockRejectedValueOnce(Object.assign(new Error("Temporary disk error"), { code: "EIO" }));
+      restore = () => spy.mockRestore();
+    } else {
+      const variable = failing === "session/load" ? "FAKE_AGY_LOAD_FAIL" : "FAKE_AGY_START_FAIL";
+      h.env[variable] = "1";
+      restore = () => { delete h.env[variable]; };
+    }
     const message = (text: string) => h.call("POST", `/api/projects/${projectId}/tasks/${id}/message`, { text });
     expect((await message("Add one more")).status).toBe(202);
     await until(() => ["failed", "interrupted"].includes(task().state));
-    expect(task().state).toBe("interrupted");
+    if (failing === "folder replacement") {
+      expect(task().state).toBe("failed");
+      expect(task().detail).toContain("An Antigravity folder was replaced");
+      return;
+    }
+    expect(task().state, task().detail).toBe("interrupted");
+    expect(h.store.m8.messages.list(projectId).map(m => m.delivery)).toEqual(["queued"]);
+    expect((await stat(folder)).isDirectory()).toBeTrue();
     expect(session()).toMatchObject({ status: "error", agentSessionId: original });
-    delete h.env[variable];
+    restore?.();
+    restore = undefined;
     expect((await message("Continue")).status).toBe(202);
     await until(() => task().state === "ready", 20000);
     expect(session().agentSessionId).toBe(original);
@@ -817,6 +840,6 @@ sandboxTest(`an interrupted Task can retry after ${failing} failed, with its und
     expect(prompts).toHaveLength(2);
     expect(prompts[1]).toContain("Add one more");
     expect(prompts[1]).toContain("Continue");
-  } finally { await h.close(); }
+  } finally { restore?.(); await h.close(); }
 }, 60000);
 }

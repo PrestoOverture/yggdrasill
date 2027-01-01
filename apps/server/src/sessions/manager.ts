@@ -11,7 +11,7 @@ import {
   antigravityAccountLogin, antigravityBypass, antigravityEffectiveMode, antigravityLaunch, antigravityLogin, antigravityUnknownModel,
 } from "../agents/antigravity.js";
 import {
-  dropAntigravitySignIn, linkAntigravitySignIn, openAntigravityFolder, removeAntigravityFolder, sweepAntigravitySessions,
+  dropAntigravitySignIn, linkAntigravitySignIn, openAntigravityFolder, removeAntigravityFolder, sweepAntigravitySessions, UnsafeAntigravityFolder,
 } from "../agents/antigravity-folders.js";
 import { isQuotaFailure, quotaReset, spawnAcp } from "../agents/acp/adapter.js";
 import { createRedactor } from "../agents/acp/updates.js";
@@ -72,7 +72,7 @@ export interface SessionManager {
   setMode(sessionId: string, modeId: string): Promise<void>;
   applyWorkerAutonomy(projectId: string, autonomy: WorkerAutonomy): void;
   resolveApproval(sessionId: string, request: ResolveApprovalRequest): Promise<void>;
-  resume(sessionId: string): Promise<SessionInfo>;
+  resume(sessionId: string, workerCheckout?: string): Promise<SessionInfo>;
   close(sessionId: string): Promise<void>;
   list(projectId?: string): SessionInfo[];
   listPendingApprovals(): InboxItem[];
@@ -467,24 +467,22 @@ export function createSessionManager({
         // A connection that is still closing, or the sweep at startup, would remove what this one needs.
         await swept;
         await closed(owner => owner.id === id);
+        // Even opening the folder or linking the account can fail before agy gets to load the conversation.
+        loadingConversation = restoring && !!agentSessionId;
         const folder = await openAntigravityFolder(dataDir, "sessions", id);
         state = { folder: folder.path, account: config.ownSignIn };
         kept = folder.existed;
         forget = () => forgetState(id, folder.path, requireMcp && !role);
-        if (config.ownSignIn) state.signIn = await linkAntigravitySignIn(dataDir, folder.path, session.profileId);
-        else await dropAntigravitySignIn(folder.path);
       }
-      if (restoring && antigravity && agentSessionId) {
-        if (kept) {
-          // agy has no verified "conversation gone" error. Whatever stops this start until the conversation
-          // is loaded may pass, so its ID stays and a Task waits for another try.
-          loadingConversation = true;
-        } else {
-          // Its folder is gone, and the conversation with it. Forget the ID, or a failed start would leave
-          // it to be asked of the new folder from now on.
-          agentSessionId = undefined;
-          store.saveSession({ ...get(id), agentSessionId });
-        }
+      if (restoring && antigravity && agentSessionId && !kept) {
+        // Its folder is gone. Forget the ID before another operation can fail and leave it for the new folder.
+        loadingConversation = false;
+        agentSessionId = undefined;
+        store.saveSession({ ...get(id), agentSessionId });
+      }
+      if (state && dataDir) {
+        if (config.ownSignIn) state.signIn = await linkAntigravitySignIn(dataDir, state.folder, session.profileId);
+        else await dropAntigravitySignIn(state.folder);
       }
       if (role && dataDir) boundary = await confine(role, session.cwd, store.getProject(session.projectId)!.path, dataDir, id, {
         agentId: session.agentId, command: config.command, args: config.args, env: config.effectiveEnv, fixtureHome: workerFixtureHome,
@@ -778,7 +776,7 @@ export function createSessionManager({
         }
       }
       if (published && !stopping && get(id).status === "closed") throw new ApiError(409, "Session was closed");
-      if (loadingConversation && role === "task-worker") {
+      if (loadingConversation && role === "task-worker" && !(error instanceof UnsafeAntigravityFolder)) {
         throw new ApiError(failure.status, failure.message, undefined, "conversation_load_failed");
       }
       throw failure;
@@ -887,7 +885,7 @@ export function createSessionManager({
     return start(session, config, false, requireMcp, managed?.startupSignal);
   }
 
-  async function resume(id: string): Promise<SessionInfo> {
+  async function resume(id: string, workerCheckout?: string): Promise<SessionInfo> {
     const session = get(id);
     const existing = live.get(id);
     if (session.status === "starting" || session.status === "closed" ||
@@ -895,7 +893,9 @@ export function createSessionManager({
       throw new ApiError(409, "Session cannot be resumed in its current state");
     }
     if (existing?.ownSignIn) requireAccount(session.profileId);
-    if (existing && session.status === "idle" && existing.launchAutonomy === workerAutonomyFor(session)) return session;
+    // The running worker's write permissions still name its launch path, even if Git moved the checkout.
+    if (existing && session.status === "idle" && existing.launchAutonomy === workerAutonomyFor(session) &&
+        (workerCheckout === undefined || workerCheckout === session.cwd)) return session;
 
     const config = launch(session.profileId, session.model);
     if (session.role === "coordinator") throw new ApiError(409, "Select the coordinator in the project conversation");

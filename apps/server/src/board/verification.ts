@@ -107,7 +107,7 @@ export async function makeBoardVerification(root: string, board: Board | undefin
       declarations = testTemplates(file, source);
       templates.set(file, declarations);
     }
-    const expanded = declarations.filter(({ name, title }) => testTemplateMatcher(name, title)?.({ ...result, status: "passed" }));
+    const expanded = declarations.filter(({ name, title }) => testTemplateMatcher(name, title)?.(result));
     return expanded.length === 1 ? { ...result, bodyHash: bodyHash(file, source, expanded[0].name) } : result;
   }));
   return { ...falsification, cases, id, source: "revert", commit, candidateSha: commit, workItemId, observations };

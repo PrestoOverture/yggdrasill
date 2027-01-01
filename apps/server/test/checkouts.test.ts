@@ -212,3 +212,25 @@ mergeTest("after a move a resumed Task uses its own checkout even if the old pat
   expect(await exists(join(other, "resumed.txt"))).toBeFalse();
   expect(await exists(join(moved, "resumed.txt"))).toBeTrue();
 });
+
+mergeTest("a connected worker follows its checkout and cannot write to a new checkout at the old path", async h => {
+  const id = h.queued("Move", "Work");
+  const old = h.worktree(id);
+  await h.worker("echo first > first.txt");
+  const server = await h.start();
+  const ready = await server.state(1, "ready");
+  const moved = join(await checkoutsRoot(), "moved", id);
+  await mkdir(dirname(moved));
+  await h.git("worktree", "move", old, moved);
+  await h.git("clone", "--quiet", "--local", "--no-hardlinks", h.root, old);
+  await h.worker(`echo "in $(pwd)"
+    echo wrong > '${old}/wrong.txt' || echo denied
+    echo mine > more.txt`);
+  await server.message(1, "Once more");
+  const next = await server.when(1, "the follow-up", item =>
+    item.state === "failed" || (item.state === "ready" && item.candidateSha !== ready.candidateSha));
+  expect(await exists(join(old, "wrong.txt"))).toBeFalse();
+  expect(await server.output(1)).toContain(`in ${moved}\ndenied`);
+  expect(next.state, next.detail).toBe("ready");
+  expect(await exists(join(moved, "more.txt"))).toBeTrue();
+});

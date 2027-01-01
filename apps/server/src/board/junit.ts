@@ -180,7 +180,9 @@ function splitTestName(name: string, caseName?: string) {
   return { suite: name.slice(0, name.length - title.length), title };
 }
 
-export function testTemplateMatcher(name: string, caseName?: string): ((result: TestResult) => boolean) | undefined {
+export type ReportedTest = Pick<TestResult, "file" | "name" | "caseName">;
+
+export function testTemplateMatcher(name: string, caseName?: string): ((result: ReportedTest) => boolean) | undefined {
   const { suite, title } = splitTestName(name, caseName);
   const parts = [""];
   let start = 0;

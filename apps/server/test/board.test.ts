@@ -1712,6 +1712,32 @@ test("upkeep uses the merged declarations for suite templates and literal dollar
   });
 });
 
+test("upkeep uses the reported case title when a parameter contains the suite separator", async () => {
+  await withRepository(async ({ root }) => {
+    const file = "cart.test.ts";
+    const sample = { id: "bound", layer: "intent", text: "Keeps", test: { file, name: "cart > keeps %s" } };
+    await write(root, ".yggdrasill/board.json", JSON.stringify({ version: 1, rev: 1,
+      features: [{ id: "cart", title: "Cart", paths: [], behaviours: [], samples: [sample] }] }));
+    const previous = 'describe("cart", () => { test.each(["a > b"])("saves %s", () => {}); });';
+    await write(root, file, previous);
+    const target = await commit(root, "Before");
+    await write(root, file, previous + '\ndescribe("cart", () => { test.each(["a > b"])("keeps %s", () => {}); });');
+    const candidate = await commit(root, "Add bound cases");
+    const cases = parseJUnit(`<testsuite name="cart" file="${file}">
+      <testcase name="keeps a &gt; b"/><testcase name="saves a &gt; b"/></testsuite>`, root);
+    const upkeep = await boardUpkeep(root, 1, target, candidate, cases);
+    expect(upkeep?.merges).toEqual([{ taskNumber: 1, candidateSha: candidate }]);
+    expect(upkeep?.publicTests).toEqual(["cart > keeps a > b", "cart > saves a > b"].map(name => ({ file, name })));
+
+    // Vitest puts the suite in the name. A nested suite must not match the outer template.
+    const vitest = parseJUnit(`<testsuite name="${file}">
+      <testcase classname="${file}" name="cart &gt; keeps x"/>
+      <testcase classname="${file}" name="cart &gt; keeps a &gt; b"/></testsuite>`, root);
+    expect((await boardUpkeep(root, 2, target, candidate, vitest))?.merges[0].newTests)
+      .toEqual([{ file, name: "cart > keeps a > b" }]);
+  });
+});
+
 test("upkeep counts the omitted new tests for each Merge after deduplication", async () => {
   await withRepository(async ({ root }) => {
     const target = await commit(root, "Before");
