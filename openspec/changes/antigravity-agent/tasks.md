@@ -27,8 +27,8 @@
 
 ## 3. Gemini: accounts in Settings (after group 2 is merged)
 
-- [ ] 3.1 Account entries, adding one, the sign-in steps and signing out, in the demo too; tests for Success Condition 9
-- [ ] 3.3 Run the web checks; all green
+- [x] 3.1 Account entries, adding one, the sign-in steps and signing out, in the demo too; tests for Success Condition 9
+- [x] 3.3 Run the web checks; all green
 
 ## 3a. Gemini: findings of the first live run (`acceptance/report-1.md`; can start now)
 

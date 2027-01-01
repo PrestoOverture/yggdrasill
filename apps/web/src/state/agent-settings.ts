@@ -18,6 +18,7 @@ import type {
 } from "@ygg/protocol";
 import { getStrings, type UiLocale } from "../i18n/strings.js";
 import { ApiClientError } from "../api/client.js";
+import { extractSignInErrorCode, localizeSignInError } from "./antigravity-accounts.js";
 import { localizeDraftServerMessage } from "./board-draft.js";
 import {
   deriveUnavailableAgentsWithoutProfile,
@@ -41,6 +42,7 @@ export type AgentProfileStatus =
   | "logged_in"
   | "unverified"
   | "needs_login"
+  | "signed_out"
   | "unavailable";
 
 export type AgentRowStatus = AgentProfileStatus | "not_set";
@@ -58,6 +60,7 @@ export type AgentSelectOption = {
   entry: AgentProfileEntry;
   selectable: boolean;
   checking: boolean;
+  signedOut?: boolean;
 };
 
 export type SettingsCloseTrigger = "escape" | "backdrop" | "close_button";
@@ -167,7 +170,7 @@ export type AppAgentSaveResult =
 /** The server presumes that these can be the coordinator while their check is missing or failed. */
 const PRESUMED_COORDINATOR_AGENTS = new Set(["claude", "codex"]);
 
-const AUTONOMOUS_ELIGIBLE_FALLBACK_AGENTS = new Set(["claude", "codex"]);
+const AUTONOMOUS_ELIGIBLE_FALLBACK_AGENTS = new Set(["claude", "codex", "antigravity"]);
 const MANUAL_WORKER_MODES = new Set(["default", "plan", "read-only"]);
 
 export type ImplicitFirstWorkerPreview = {
@@ -180,13 +183,19 @@ export type ImplicitFirstWorkerPreview = {
 
 /**
  * Mirrors the server's `canWork` rule (`manualWorkerMode(agentId, defaultMode) !== undefined`):
- * Claude Code and Codex can always start as a worker; other adapters need a manual mode.
+ * Claude Code, Codex, and Antigravity can always start as a worker; other adapters need a manual mode.
  */
 export function canProfileWorkAsFirstWorker(
   profile: Pick<Profile | PublicProfile, "agentId" | "defaultMode"> | null | undefined,
 ): boolean {
   if (!profile) return false;
-  if (profile.agentId === "claude" || profile.agentId === "codex") return true;
+  if (
+    profile.agentId === "claude" ||
+    profile.agentId === "codex" ||
+    profile.agentId === "antigravity"
+  ) {
+    return true;
+  }
   return Boolean(profile.defaultMode && MANUAL_WORKER_MODES.has(profile.defaultMode));
 }
 
@@ -403,6 +412,8 @@ export function getAgentProfileStatusLabel(
       return s.agents.statusChecking;
     case "needs_login":
       return s.agents.statusNeedsLogin;
+    case "signed_out":
+      return s.agents.antigravityAccounts.signedOutStatus;
     case "unavailable":
       return s.agents.statusUnavailable;
   }
@@ -640,12 +651,15 @@ export function deriveAgentSettingsViewModel(params: {
     const inFlight = checkingProfileIds.has(profile.id) || queuedProfileIds.has(profile.id);
     const checkError = errorsByProfileId.get(profile.id);
     const autonomousEligible = isAgentAutonomousEligible(profile.agentId, agent);
+    const ownSignInSignedOut = Boolean(
+      profile.ownSignIn && (profile.signedIn !== true || check?.auth === "unauthenticated"),
+    );
 
-    const isChecking = installed && (inFlight || (!check && !checkError));
+    const isChecking = installed && !ownSignInSignedOut && (inFlight || (!check && !checkError));
     const hasFinishedCheck = installed && !inFlight && check !== undefined;
     // An error of a later request is newer than the result it couldn't replace.
     const requestError = checkError !== check?.error ? checkError : undefined;
-    const failure = installed && check?.auth !== "unauthenticated"
+    const failure = installed && !ownSignInSignedOut && check?.auth !== "unauthenticated"
       ? resolveCheckFailure(requestError ? undefined : check, requestError, locale) : null;
     const presumed = PRESUMED_COORDINATOR_AGENTS.has(profile.agentId);
 
@@ -661,6 +675,12 @@ export function deriveAgentSettingsViewModel(params: {
     if (!installed) {
       status = "unavailable";
       auth = null;
+      mcp = false;
+    } else if (ownSignInSignedOut) {
+      // Accounts with their own sign-in stay out of the collapsed "Needs login" group
+      // and cannot be chosen until signed in.
+      status = "signed_out";
+      auth = "unauthenticated";
       mcp = false;
     } else if (isChecking) {
       status = "checking";
@@ -739,7 +759,15 @@ export function deriveAgentSettingsViewModel(params: {
       continue;
     }
 
-    installedProfileIds.push(profile.id);
+    if (!ownSignInSignedOut) {
+      installedProfileIds.push(profile.id);
+    }
+
+    if (ownSignInSignedOut) {
+      coordinatorOptions.push({ entry, selectable: false, checking: false, signedOut: true });
+      workerOptions.push({ entry, selectable: false, checking: false, signedOut: true });
+      continue;
+    }
 
     if (isChecking) {
       checkingList.push(entry);
@@ -1207,7 +1235,11 @@ export function findInstalledProfileIds(
   if (agents.length === 0) return [];
   const availableByAgentId = new Map(agents.map(agent => [agent.id, agent.available]));
   return profiles
-    .filter(profile => availableByAgentId.get(profile.agentId) === true)
+    .filter(
+      profile =>
+        availableByAgentId.get(profile.agentId) === true &&
+        !(profile.ownSignIn && profile.signedIn !== true),
+    )
     .map(profile => profile.id);
 }
 
@@ -1431,6 +1463,25 @@ export function createProfileChecksController(params: {
       await runChecks(installedIds, modelsByProfileId);
     },
 
+    async refreshChecks(): Promise<void> {
+      if (disposed) return;
+      try {
+        const checks = await params.listProfileChecks();
+        if (disposed) return;
+        const next = new Map<string, ProfileCheckResult>();
+        for (const check of checks) {
+          next.set(check.profileId, check);
+        }
+        state = {
+          ...state,
+          checksByProfileId: next,
+        };
+        emit();
+      } catch {
+        // Keep existing cached checks on transient failure.
+      }
+    },
+
     invalidateProfile(profileId: string): void {
       if (!state.checksByProfileId.has(profileId)) return;
       const next = new Map(state.checksByProfileId);
@@ -1524,6 +1575,12 @@ export async function executeAppAgentSettingsSave(params: {
       response,
     };
   } catch (err) {
+    if (extractSignInErrorCode(err)) {
+      return {
+        ok: false,
+        error: localizeSignInError(err, params.locale),
+      };
+    }
     return {
       ok: false,
       error:
@@ -1598,6 +1655,12 @@ export async function executeProjectAgentSettingsSave(params: {
       notice: s.agents.savedProjectAgentsNotice,
     };
   } catch (err) {
+    if (extractSignInErrorCode(err)) {
+      return {
+        status: "error",
+        error: localizeSignInError(err, params.locale),
+      };
+    }
     return {
       status: "error",
       error:
@@ -1651,6 +1714,12 @@ export async function completeConfirmedProjectCoordinatorSwitch(params: {
       notice: s.agents.savedProjectAgentsNotice,
     };
   } catch (err) {
+    if (extractSignInErrorCode(err)) {
+      return {
+        status: "error",
+        error: localizeSignInError(err, params.locale),
+      };
+    }
     return {
       status: "error",
       error:
