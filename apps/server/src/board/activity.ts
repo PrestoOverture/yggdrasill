@@ -119,10 +119,19 @@ export async function readBoardActivity(
       observed.set(id, sources);
     }
   }
+  const tasks = store.m8.tasks.list(projectId);
+  // A Task that names features works on only those. What else its worker touches is observed, not active.
+  const named = new Map(tasks.flatMap(({ item }) => {
+    const own = new Set(item.featureIds.filter(id => features.some(feature => feature.id === id)));
+    return item.sessionId && own.size ? [[item.sessionId, own] as const] : [];
+  }));
+  const active: Activity = new Map([...observed].flatMap(([id, sources]) => {
+    const working = sources.filter(source => named.get(source.sessionId)?.has(id) ?? true);
+    return working.length ? [[id, working] as const] : [];
+  }));
   // Declared scope also lights up unmapped features. Never attribute it to a tool or diff.
-  const active = new Map(observed);
   const bySession = new Map(sessions.map(session => [session.id, session]));
-  for (const { item } of store.m8.tasks.list(projectId)) {
+  for (const { item } of tasks) {
     if (!item.sessionId || !["working", "reviewing", "landing"].includes(item.state)) continue;
     const session = bySession.get(item.sessionId);
     if (!session) continue;

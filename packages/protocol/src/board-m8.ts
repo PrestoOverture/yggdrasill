@@ -131,9 +131,11 @@ export const boardM8WithoutFeatureSchema = taskRefSchema.extend({
   ...prerequisites,
 });
 
-const featureTaskRef = { featureId: id, task: taskRefSchema };
+/** A landed Task, with the time of its Merge if known. */
+const mergedTaskRefSchema = taskRefSchema.extend({ mergedAt: z.iso.datetime().optional() });
 export const boardM8WorkingSchema = z.strictObject({
-  ...featureTaskRef,
+  featureId: id,
+  task: taskRefSchema,
   declared: z.boolean(),
   observed: z.boolean(),
   executing: z.boolean(),
@@ -141,7 +143,9 @@ export const boardM8WorkingSchema = z.strictObject({
   /** The person clicked Merge. The Task merges by itself once its rebuild passes. */
   pendingMerge: pendingMergeSchema.optional(),
 }).refine(ref => ref.declared || ref.observed, "Working scope must be declared or observed");
-export const boardM8MergedSchema = z.strictObject(featureTaskRef);
+export const boardM8MergedSchema = z.strictObject({ featureId: id, task: mergedTaskRefSchema });
+/** Features a Task touches besides the ones it names. They count in no filter because of it. */
+export const boardM8AlsoTouchedSchema = z.strictObject({ workItemId: id, featureIds: z.array(id).min(1) });
 
 const featureCount = z.int().nonnegative();
 export const boardM8FilterCountsSchema = z.strictObject({
@@ -175,8 +179,10 @@ export const boardSceneM8Schema = z.object({
   filterFeatureIds: z.object({
     working: z.array(id), planned: z.array(id), merged: z.array(id), problems: z.array(id), verified: z.array(id),
   }).optional(),
-  mergedTasks: z.array(taskRefSchema).optional(),
+  mergedTasks: z.array(mergedTaskRefSchema).optional(),
   touched: z.array(boardM8MergedSchema).optional(),
+  /** For running, failed, interrupted and landed Tasks that name features, by number. */
+  alsoTouched: z.array(boardM8AlsoTouchedSchema).optional(),
   problems: z.array(z.object({
     kind: z.enum(["failure", "acceptance", "failed_task", "parked_task", "runner_error", "report_problem"]),
     featureIds: z.array(id), task: taskRefSchema.optional(), text: z.string().optional(),
@@ -216,6 +222,7 @@ export type BoardM8Upcoming = z.infer<typeof boardM8UpcomingSchema>;
 export type BoardM8WithoutFeature = z.infer<typeof boardM8WithoutFeatureSchema>;
 export type BoardM8Working = z.infer<typeof boardM8WorkingSchema>;
 export type BoardM8Merged = z.infer<typeof boardM8MergedSchema>;
+export type BoardM8AlsoTouched = z.infer<typeof boardM8AlsoTouchedSchema>;
 export type BoardM8FilterCounts = z.infer<typeof boardM8FilterCountsSchema>;
 export type BoardSceneM8 = z.infer<typeof boardSceneM8Schema>;
 export type BoardM8Markers = z.infer<typeof boardM8MarkersSchema>;
@@ -506,6 +513,7 @@ export function compileBoardSceneM8(
   const working: BoardM8Working[] = [];
   const withoutFeature: BoardM8WithoutFeature[] = [];
   const mergedTasks = [], touched: BoardM8Merged[] = [];
+  const alsoTouched: BoardM8AlsoTouched[] = [];
   const problems: NonNullable<BoardSceneM8["problems"]> = [];
   for (const feature of features) {
     const featureIds = [feature.featureId];
@@ -521,15 +529,25 @@ export function compileBoardSceneM8(
   for (const item of byNumber) {
     const facts = context(item.id);
     const task = taskRef(item, text);
-    const featureIds = visible(linked(item));
+    // A Task that names features works on and builds only those. One that names none is linked by what it touches.
+    const named = onBoard(item.featureIds);
+    const counted = (ids: readonly string[]) => visible(ids).filter(id => !named.length || named.includes(id));
+    const also = (ids: readonly string[]) => {
+      const others = named.length ? visible(ids).filter(id => !named.includes(id)) : [];
+      if (others.length) alsoTouched.push({ workItemId: item.id, featureIds: others });
+    };
+    const featureIds = counted(linked(item));
     const blockedBy = item.state === "reviewing" ? item.blockedBy : undefined;
     const executing = facts?.executing === true && !item.stall && !blockedBy;
-    if ((isRunning(item) || isUpcoming(item)) && !linked(item).length) {
+    // A running Task that only names deferred features has no row among the features, so it is listed here too.
+    const unlisted = isRunning(item) && !featureIds.length && visible(linked(item)).length > 0;
+    if ((isRunning(item) || isUpcoming(item)) && (!linked(item).length || unlisted)) {
       withoutFeature.push({
         ...task, state: { code: item.state, text: text.state[item.state] }, executing: isRunning(item) && executing,
         ...(blockedBy && { blockedBy }), ...(item.pendingMerge && { pendingMerge: item.pendingMerge }), ...prerequisitesOf(item),
       });
     }
+    if (isRunning(item) || item.state === "failed" || item.state === "interrupted") also(linked(item));
     if (item.state === "failed" || item.state === "interrupted") {
       if (item.state === "failed") failedTasks++;
       problems.push({ kind: item.state === "failed" ? "failed_task" : "parked_task", featureIds, task });
@@ -554,17 +572,24 @@ export function compileBoardSceneM8(
     }
     if (item.state === "landed") {
       const touchedIds = facts?.touchedFeatureIds ?? facts?.mergedFeatureIds;
+      const landed = { ...task, mergedAt: item.landedAt };
+      // The coordinator marked the feature complete at exactly this candidate, also if the Task didn't name it.
+      const completedBy = (featureId: string) => {
+        const scope = active.get(featureId)?.scope;
+        return scope?.state === "complete" && scope.candidateSha === item.candidateSha;
+      };
       if (touchedIds) {
-        mergedTasks.push(task);
+        mergedTasks.push(landed);
+        also(touchedIds.filter(featureId => !completedBy(featureId)));
         if (facts?.acceptanceFailed) problems.push({ kind: "acceptance", task, featureIds: [] });
       }
       for (const featureId of visible(touchedIds ?? [])) {
         const { scope } = active.get(featureId)!;
         // A feature that a later Task completed again keeps the earlier Tasks that were made to build it.
-        const complete = scope?.state === "complete" &&
-          (scope.candidateSha === item.candidateSha || item.featureIds.includes(featureId));
-        const qualifies = scope?.state !== "partial" && (complete || facts?.mergedFeatureIds?.includes(featureId));
-        (qualifies ? merged : touched).push({ featureId, task });
+        const complete = scope?.state === "complete" && item.featureIds.includes(featureId);
+        const qualifies = completedBy(featureId) || (counted([featureId]).length > 0 && scope?.state !== "partial" &&
+          (complete || facts?.mergedFeatureIds?.includes(featureId)));
+        (qualifies ? merged : touched).push({ featureId, task: landed });
       }
     } else if (isRunning(item)) {
       const declared = new Set(item.featureIds);
@@ -594,7 +619,7 @@ export function compileBoardSceneM8(
   const untestedFeatureIds = features.filter(f => f.status.code === "untested").map(f => f.featureId);
   const zh = text === TEXT.zh;
   return {
-    ...section, working, withoutFeature, merged, mergedTasks, touched, problems, filterFeatureIds, filterCounts,
+    ...section, working, withoutFeature, merged, mergedTasks, touched, alsoTouched, problems, filterFeatureIds, filterCounts,
     ...(!health && candidateHealth && { checkHealth: candidateHealth.health }),
     verifiedAvailable: Boolean(snapshot.independentAcceptance) ||
       base.map.features.some(feature => feature.samples.some(sample => sample.status.code === "passed_verified")),

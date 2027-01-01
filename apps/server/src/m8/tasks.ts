@@ -705,7 +705,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       return `${waiting.length} messages are waiting for this Task. Act on all of them in this turn. ` +
         `Where two differ, follow the one sent later.\n\n${list}`;
     }
-    const brief = `Task #${item.number}: ${item.title}\n\n${item.brief}\n\nWork only in the Task worktree. Use get_board to read the Board and ask_question for decisions from the person. Leave your changes unstaged. Do not run git add, commit, or push, even if repository instructions ask you to. Git metadata is read-only. The server stages and commits your changes at turn end. ${commitGuidance}`;
+    const brief = `Task #${item.number}: ${item.title}\n\n${item.brief}\n\nWork only in the Task worktree. Use get_board to read the Board and ask_question for decisions from the person. Add nothing a person can click that leads nowhere: what the brief doesn't ask for is left out or says it isn't there yet. Leave your changes unstaged and do not run git add, commit, or push, even if repository instructions ask you to: Git metadata is read-only, and the server stages and commits your changes at turn end. ${commitGuidance}`;
     if (!list) return brief;
     return `${brief}\n\nThe Task got these messages after the brief above was written. They override the brief wherever they differ, ` +
       `and a later message overrides an earlier one. Build the changed version from the start.\n\n${list}`;
@@ -853,11 +853,12 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
             ...latest, workerFinished: false, readyAt: undefined, pendingReady: undefined,
             pendingAcceptance: undefined, acceptanceResult: undefined, acceptanceRebuild: undefined,
             integrationRepairSent, started: true, activeDelivery: queued[0]?.id ?? taskId, unfinished: undefined,
-            integrationBlocked: undefined, approval: undefined, workerCommitMessage: undefined,
+            integrationBlocked: undefined, approval: undefined, workerCommitMessage: undefined, wasReady: undefined,
           }, {
             ...clearCandidate, mergeLineResult: undefined, state: "working", lastActivityAt: date(), detail: undefined,
-            // Only the first turn sets it. A Task saved before this field existed has already started, and gets none.
-            ...(!latest.started && { workStartedAt: date() }),
+            // The first turn sets it, and the first one after Ready anew, so that waiting doesn't count as work.
+            // A Task saved before this field existed has already started, and gets none until it was Ready.
+            ...((!latest.started || latest.wasReady || latest.readyAt) && { workStartedAt: date() }),
             ...(latest.started && own.length && { attemptReason: findings ? "review" : "message" }),
           }));
           if (latest.integrationBlocked) refreshDependents(tx, latest.item);
@@ -1443,7 +1444,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         if (!allowed()) return;
         const latest = current();
         projectState.write(projectId, tx => {
-          const ready = settleClick(update({ ...latest, readyAt: date(), integrationReport: undefined, pendingReady: undefined }, {
+          const ready = settleClick(update({ ...latest, readyAt: date(), wasReady: true, integrationReport: undefined, pendingReady: undefined }, {
             ...evidence, state: "ready", baseBehindBy: baseBehindBy || undefined, detail: undefined,
           }));
           if (falsification) db.falsifications.save(id, candidateSha, targetSha, integrationId, falsification);
