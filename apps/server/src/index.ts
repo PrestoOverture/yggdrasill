@@ -56,7 +56,7 @@ export function startServer(options: {
     redact: (sessionId, text): string => sessions.redact(sessionId, text),
   });
   const sessions = createSessionManager({
-    store: options.store, registry, profiles, hub, mcp, dataDir: options.dataDir, agentEnvironment: options.agentEnvironment,
+    store: options.store, registry, profiles, hub, mcp, ownsDataDir: true, dataDir: options.dataDir, agentEnvironment: options.agentEnvironment,
     launchToken: token, checkTimeoutMs: options.checkTimeoutMs, signInTimeoutMs: options.signInTimeoutMs,
   });
   const runs = createRunEngine({ store: options.store, sessions, hub });

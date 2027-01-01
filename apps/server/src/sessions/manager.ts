@@ -146,7 +146,7 @@ async function checkedCwd(path: string): Promise<string> {
 }
 
 export function createSessionManager({
-  store, registry, profiles, hub = createWebSocketHub(store), mcp, dataDir, agentEnvironment = process.env,
+  store, registry, profiles, hub = createWebSocketHub(store), mcp, dataDir, ownsDataDir = false, agentEnvironment = process.env,
   workerFixtureHome, checkTimeoutMs, signInTimeoutMs, beforeWorkerLaunch, onPermissionRequest, launchToken,
 }: {
   store: Store;
@@ -155,6 +155,8 @@ export function createSessionManager({
   hub?: ReturnType<typeof createWebSocketHub>;
   mcp?: McpService;
   dataDir?: string;
+  /** Only the server with the complete session database may sweep this directory at startup. */
+  ownsDataDir?: boolean;
   agentEnvironment?: NodeJS.ProcessEnv;
   workerFixtureHome?: string;
   checkTimeoutMs?: number;
@@ -191,7 +193,7 @@ export function createSessionManager({
     await (over ? removeAntigravityFolder(dataDir, "sessions", id) : folder ? dropAntigravitySignIn(folder) : Promise.resolve())
       .catch(() => console.warn("Could not clean up the state folder of an Antigravity session"));
   }
-  const swept = dataDir
+  const swept = ownsDataDir && dataDir
     ? sweepAntigravitySessions(dataDir, id => (store.getSession(id)?.status ?? "closed") === "closed") : undefined;
 
   function get(id: string): SessionInfo {
