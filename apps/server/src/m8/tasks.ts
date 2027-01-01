@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { MAX_CHANGED_TEST_FILES, workItemCandidateSchema, workItemCommitMessageSchema } from "@ygg/protocol";
 import type {
   AgentEvent, BoardM8TaskContext, BoardRun, CreateWorkItemRequest, LandRefusalDetails, LandWorkItemRequest, MergeFallback, Project, SessionMode, TaskFailure, TaskOutcomeCaughtBy,
-  ReassignWorkItemResponse, UpdateWorkItemCommitMessageRequest, WorkItemCommitMessage, WorkItem, WorkItemCandidate, WorkItemCheck, WorkItemMessage, WorkItemReviewVerdict, WorkItemWait,
+  ReassignWorkItemResponse, TaskCandidateRef, UpdateWorkItemCommitMessageRequest, WorkItemCommitMessage, WorkItem, WorkItemCandidate, WorkItemCheck, WorkItemMessage, WorkItemReviewVerdict, WorkItemWait,
 } from "@ygg/protocol";
 import { changedBindingRev, makeAcceptanceLand } from "../acceptance/board-evidence.js";
 import { exposesPackage, type createAcceptancePackages, type PackageVersion } from "../acceptance/packages.js";
@@ -67,6 +67,16 @@ export function checkSummary(check: WorkItemCheck | undefined, candidateSha: str
     failureKind: "failureKind" in check ? check.failureKind : undefined,
     setupOutcome: check.setup?.outcome,
   };
+}
+
+class MergeFirstError extends ApiError {
+  constructor(readonly buildsOn: TaskCandidateRef) {
+    super(409, `Merge #${buildsOn.taskNumber} first`, undefined, "merge_first");
+  }
+
+  override toResponse() {
+    return Response.json({ error: this.message, code: this.code, buildsOn: this.buildsOn }, { status: this.status });
+  }
 }
 
 class CandidateActionError extends ApiError {
@@ -1281,8 +1291,14 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const record = check(project.id, taskId, host
       ? "The host check did not start because this Task could not be found. Open a Task from the project and try again."
       : undefined);
-    if (record.item.mergeFirst && (action === "land" || action === "rebase")) {
-      throw new ApiError(409, `Merge #${record.item.mergeFirst} first`);
+    // Check the durable pin before any confirmation, refusal card, remembered click or moved-target rebuild.
+    const { buildsOn, targetBranch } = record.item;
+    if (buildsOn && (action === "land" || action === "rebase")) {
+      const lower = db.tasks.get(project.id, buildsOn.workItemId)?.item;
+      if (lower?.state !== "landed") throw new MergeFirstError(buildsOn);
+      if (lower.candidateSha !== buildsOn.candidateSha || lower.targetBranch !== targetBranch) {
+        throw new ApiError(409, `Task #${buildsOn.taskNumber} merged with a different base. This Task needs a rebuild.`);
+      }
     }
     if (record.item.candidateSha !== sha) {
       throw new CandidateActionError(host
@@ -1412,6 +1428,14 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         baseBehindBy: undefined,
       });
       tx.task(landed);
+      // Unlock direct children in the same transaction as the landing, even during worker turns or review.
+      // Keep buildsOn for the checked attempt. A replacement commit never unlocks its predecessors' children.
+      for (const child of db.tasks.byField(project.id, "$.item.buildsOn.workItemId", item.id)) {
+        if (child.item.buildsOn?.candidateSha === item.candidateSha && child.item.targetBranch === item.targetBranch &&
+            child.item.mergeFirst && !terminalStates.has(child.item.state)) {
+          tx.task(update(child, { mergeFirst: undefined }));
+        }
+      }
       if (upkeep) coordinator.upkeepWake(landed, upkeep);
       const override = record.landOverride ?? (record.review ? "unreviewed" : undefined);
       db.outcomes.append(landed, date(), "landed", override === "acceptance_failed" ? "acceptance" : undefined, override);
@@ -2080,7 +2104,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     return {
       ...(item.stall?.reason === "ready_overdue" && { readyOverdueSince: item.stall.since }),
       ...(acceptanceFailed(record) && { acceptanceFailed: true }),
-      ...((hasFollowUp(record) || (record.acceptanceRebuild && !record.acceptanceRebuild.decision) ||
+      ...((item.mergeFirst || hasFollowUp(record) || (record.acceptanceRebuild && !record.acceptanceRebuild.decision) ||
         stopping.has(item.id) || landings.has(item.id)) && { mergeBlocked: true }),
     };
   }

@@ -10,7 +10,7 @@ import {
   type BoardScene, DEFAULT_CONVERSATION_PAGE_SIZE, acceptanceFailedConfirmationRequiredSchema, acceptanceStatusOutputSchema, apiErrorSchema, boardSampleSceneSchema,
   boardSceneSchema, boardVerifyResponseSchema, boardViewSchema, checksUnavailableConfirmationRequiredSchema, conversationMessageEntrySchema,
   eventEnvelopeSchema, m8InvalidRequestBodySchema,
-  MAX_MESSAGE_TEXT_LENGTH, m8ServerMessageSchema, projectConversationResponseSchema, projectSchema, projectSettingsResponseSchema, reportProblem,
+  MAX_MESSAGE_TEXT_LENGTH, m8ServerMessageSchema, mergeFirstRefusedSchema, projectConversationResponseSchema, projectSchema, projectSettingsResponseSchema, reportProblem,
   partialChecksConfirmationRequiredSchema, providerChangeConfirmationRequiredSchema, reassignWorkItemResponseSchema, resolveApprovalCardResponseSchema,
   selectCoordinatorResponseSchema, sessionInfoSchema, stopCoordinatorTurnResponseSchema, taskUnavailableSchema, taskOutcomesResponseSchema, unreviewedConfirmationRequiredSchema,
   workItemCandidateChangedSchema, workItemDetailResponseSchema, workItemListResponseSchema,
@@ -2385,6 +2385,45 @@ sandboxTest("landing closes the worker and disposes its scratch while retaining 
     expect(h.store.replayEvents(0, sessionId).some(({ event }) => event.kind === "agent_message")).toBeTrue();
   } finally { await h.close(); }
 }, testTimeout);
+
+sandboxTest("Merge and rebase of an upper Task refuse every confirmation until the exact lower candidate lands", async () => {
+  const h = await harness({ reviewMode: "scripted" });
+  try {
+    const head = await h.configureChecks("true");
+    await h.select();
+    await h.create({ title: "Lower", brief: "file:lower.txt" });
+    await approveReview(h, await h.item(1, item => item.state === "reviewing"));
+    const lower = await h.ready(1);
+    await h.create({ title: "Upper", brief: "file:upper.txt", dependsOn: [lower.id] });
+    const reviewing = await h.item(2, item => item.state === "reviewing");
+    const path = h.taskPath(reviewing);
+    const candidateSha = reviewing.candidateSha!;
+    const buildsOn = { workItemId: lower.id, taskNumber: 1, candidateSha: lower.candidateSha };
+    const overrides = { confirmChecksUnavailable: true, confirmPartialChecks: true, confirmUnreviewed: true, confirmAcceptanceFailed: true };
+    async function refuse(action: string, confirmation = {}) {
+      const response = await h.api("POST", `${path}/${action}`, 409, { candidateSha, ...confirmation });
+      expect(mergeFirstRefusedSchema.parse(response)).toEqual({ code: "merge_first", error: "Merge #1 first", buildsOn });
+    }
+    await refuse("land", overrides);
+    await approveReview(h, reviewing);
+    const ready = await h.ready(2);
+    const before = await h.list();
+    await refuse("land");
+    await refuse("land", overrides);
+    await refuse("rebase-retest");
+    expect(await h.list()).toEqual(before);
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(head);
+    expect((await h.boardScene()).scene.m8?.ready[1]).toMatchObject({
+      buildsOn, mergeFirst: 1, mergeIntent: { enabled: false, disabledReason: "Merge #1 first" },
+    });
+    await h.land(lower);
+    await h.item(1, item => item.state === "landed");
+    expect(await h.ready(2)).not.toHaveProperty("mergeFirst");
+    await h.land(ready);
+    expect(await h.item(2, item => item.state === "landed")).toMatchObject({ candidateSha, buildsOn });
+    expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(candidateSha);
+  } finally { await h.close(); }
+}, 40_000);
 
 sandboxTest("a dependent is reviewed against just the checked Task below and stops on a changed parent across restart", async () => {
   const h = await harness();

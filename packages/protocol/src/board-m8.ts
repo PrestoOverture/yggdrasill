@@ -293,6 +293,7 @@ const TEXT = {
     },
     hostCheckRunning: "A host check is running.",
     mergeBlocked: "Open the Task to see what blocks Merge.",
+    mergeFirst: (number: number) => `Merge #${number} first`,
   },
   zh: {
     titles: {
@@ -326,6 +327,7 @@ const TEXT = {
     },
     hostCheckRunning: "主机检查正在运行。",
     mergeBlocked: "打开任务查看阻止合并的原因。",
+    mergeFirst: (number: number) => `请先合并 #${number}`,
   },
 };
 type M8Text = typeof TEXT.en;
@@ -376,9 +378,12 @@ function readyEntry(item: ReadyItem, featureIds: string[], context: BoardM8TaskC
   const flags = boardMergeConfirmationSchema.options.filter(flag => required[flag]);
   const counts = checks.outcome === "unavailable" ? undefined : checks.counts;
   const run = item.acceptance?.patch;
-  const disabledReason = item.hostCheckRunning ? text.hostCheckRunning : context?.mergeBlocked ? text.mergeBlocked : null;
+  const disabledReason = item.mergeFirst ? text.mergeFirst(item.mergeFirst) :
+    item.hostCheckRunning ? text.hostCheckRunning : context?.mergeBlocked ? text.mergeBlocked : null;
   return {
     ...taskRef(item, text), featureIds, ...(item.readyAt && { since: item.readyAt }), candidateSha, diffStat: item.diffStat,
+    ...(item.buildsOn && { buildsOn: item.buildsOn }),
+    ...(item.mergeFirst && { mergeFirst: item.mergeFirst }),
     ...(item.boardRefSha && { boardRefSha: item.boardRefSha }),
     ...(item.boardRev !== undefined && { boardRev: item.boardRev }),
     ...(frozenBindingRev != null && { frozenBindingRev }),
@@ -467,9 +472,10 @@ export function compileBoardSceneM8(
   const ready = byNumber.flatMap(item => item.state === "ready"
     ? [readyEntry(item, linked(item), context(item.id), text)] : []);
 
-  const prerequisitesOf = (item: WorkItem): Pick<BoardM8Upcoming, "blocker" | "dependsOnNumbers"> => {
+  const prerequisitesOf = (item: WorkItem): Pick<BoardM8Upcoming, "blocker" | "dependency" | "dependsOnNumbers"> => {
     const blocker = item.state === "waiting" ? item.wait.blocker : undefined;
     return {
+      ...(item.state === "waiting" && item.wait.dependency && { dependency: item.wait.dependency }),
       ...(blocker && { blocker: {
         workItemId: blocker.workItemId, taskNumber: blocker.taskNumber, state: blocker.state,
         text: text.blocker(blocker.taskNumber, blocker.state),
