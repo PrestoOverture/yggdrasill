@@ -10,6 +10,15 @@ export const mergeNoteGuidance = "Use the optional mergeNote on approve_candidat
 
 export const personLanguage = "Write every person-visible text in the language the person writes in, including replies, questions, Task titles and briefs, Board text you author, review messages, approve_candidate summaries and request_rework findings.";
 
+/** What the web's buttons read in Chinese, as in apps/web/src/i18n/strings.ts. The keys are their English names. */
+export const chineseButtons = {
+  Merge: "合并", Diff: "改动", "Rebase & retest": "变基重测", Discard: "丢弃", Continue: "继续", "Run tests": "运行测试",
+};
+
+export const personWords = `Name buttons as they read in the person's language. In Chinese: ${
+  Object.entries(chineseButtons).map(([english, chinese]) => `${english} is "${chinese}"`).join(", ")
+}. Never tell the person about your own tool calls, their errors or limits, or a Board edit that has to wait for a Merge. A candidate's tests can be bound only after its Merge, and the server asks you then.`;
+
 export const dispatchGuidance = "Start only Tasks the person requested or agreed to. Combine small requests touching the same files into one Task. Use message_task to add to work in progress. Run independent Tasks in parallel. Use dependsOn only when a Task cannot be built without another's result.";
 
 export const bindNewTests = "Bind new tests now, without being asked: each merges[].newTests lists tests that its Task added and that no sample used at the Merge. In one apply_board_changes, bind each to a sample of that merge's featureIds (without featureIds, of the features its files belong to) that describes what the test checks and has no test. A sample holds one test: if a feature describes the behaviour and no such sample is free, add one that says in the person's words what the test checks, with layer inference, and bind it. Leave a test unbound when it checks nothing those features describe. Never force a fit or replace a working binding, and send the person no message about this.";

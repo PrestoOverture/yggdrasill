@@ -81,3 +81,7 @@ The server works out each Merge's `newTests`: results in files the Merge changed
 It goes with the one update that each Merge already queues, so it happens once per Merge.
 
 More samples without hidden proof make the Board's "unverified" counts larger. What that label means is the person's open question (`openspec/ideas.md`).
+
+## Words the person knows
+
+Guidance only, one short sentence set in `m8/alignment.ts`, with the Chinese button names copied from `apps/web/src/i18n/strings.ts` (a test keeps them equal). It goes into the briefing, each review and server wake, and the `create_task` description, which every model request carries. The person's own messages are passed on unchanged.
