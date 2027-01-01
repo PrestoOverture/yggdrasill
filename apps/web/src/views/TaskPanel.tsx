@@ -27,6 +27,7 @@ import type {
   WorkItemDetailResponse,
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
+import { formatDiffStat } from "../state/diff-stat.js";
 import { readCachedModelDisplayNames } from "../state/agent-settings.js";
 import type { AgentCatalogEntry } from "../state/catalog.js";
 import { singleCommand, stripControlCodes } from "../state/terminal-text.js";
@@ -1064,7 +1065,7 @@ export function TaskPanel({
                 {workItem.diffStat && (
                   <div className="m8-task-section">
                     <div className="m8-section-mini-label">{STRINGS.task.diffStatHeading}</div>
-                    <pre className="m8-diffstat-box">{workItem.diffStat}</pre>
+                    <pre className="m8-diffstat-box">{formatDiffStat(workItem.diffStat)}</pre>
                   </div>
                 )}
                 <p className="muted-note" data-diff-empty="true">
@@ -1385,222 +1386,19 @@ export function TaskPanel({
 
         {activeTab === "land" && (
           <div className="m8-task-land">
-            {(commitPreview || showCommitEditor) && (
-              <div
-                className="m8-commit-preview-card"
-                data-commit-preview={commitPreview?.kind ?? "editing"}
-              >
-                <div className="m8-commit-preview-head">
-                  <div className="m8-commit-preview-title">
-                    <span className="m8-section-mini-label">
-                      {commitPreview?.kind === "legacy"
-                        ? STRINGS.task.commit.legacyHeading
-                        : STRINGS.task.commit.heading}
-                    </span>
-                    {commitPreview?.kind === "single" && (
-                      <span className="m8-commit-count-pill" data-commit-count="1">
-                        {commitPreview.countLabel}
-                      </span>
-                    )}
-                    {commitPreview?.kind === "legacy" && commitPreview.commits.length > 0 && (
-                      <span className="m8-commit-count-pill" data-commit-count={commitPreview.commits.length}>
-                        {STRINGS.task.commit.legacyCount(commitPreview.commits.length)}
-                      </span>
-                    )}
-                    <span className="m8-commit-target-note">
-                      {workItem.state === "landed"
-                        ? STRINGS.task.commit.addedToTarget(workItem.targetBranch || "main")
-                        : STRINGS.task.commit.onTarget(workItem.targetBranch || "main")}
-                    </span>
-                  </div>
-                  {commitPreview?.kind === "single" && commitPreview.canEdit && !showCommitEditor && (
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-subtle"
-                      data-action="edit-commit-message"
-                      disabled={actionBusy}
-                      onClick={() => {
-                        setCommitError(null);
-                        setCommitDraft(createCommitMessageDraft(workItem.commit!));
-                      }}
-                    >
-                      {STRINGS.task.commit.editButton}
-                    </button>
-                  )}
-                </div>
-
-                {showCommitEditor && commitDraft ? (
-                  <div ref={commitEditorRef} className="m8-commit-editor" data-commit-editor="true">
-                    <label className="m8-commit-field">
-                      <span className="m8-commit-field-label">{STRINGS.task.commit.subjectLabel}</span>
-                      <input
-                        ref={commitSubjectRef}
-                        type="text"
-                        className="m8-commit-subject-input"
-                        data-commit-input="subject"
-                        value={commitDraft.subject}
-                        disabled={commitSaving}
-                        placeholder={STRINGS.task.commit.subjectPlaceholder}
-                        aria-invalid={commitError?.subjectError ? "true" : undefined}
-                        onChange={event => {
-                          setCommitDraft({ ...commitDraft, subject: event.target.value });
-                          if (commitError?.subjectError) {
-                            setCommitError({ ...commitError, subjectError: null });
-                          }
-                        }}
-                      />
-                      {commitError?.subjectError && (
-                        <span className="m8-commit-field-error" role="alert" data-commit-error="subject">
-                          {commitError.subjectError}
-                        </span>
-                      )}
-                    </label>
-
-                    <label className="m8-commit-field">
-                      <span className="m8-commit-field-label">{STRINGS.task.commit.bodyLabel}</span>
-                      <textarea
-                        className="m8-commit-body-input"
-                        data-commit-input="body"
-                        rows={4}
-                        value={commitDraft.body}
-                        disabled={commitSaving}
-                        placeholder={STRINGS.task.commit.bodyPlaceholder}
-                        aria-invalid={commitError?.bodyError ? "true" : undefined}
-                        onChange={event => {
-                          setCommitDraft({ ...commitDraft, body: event.target.value });
-                          if (commitError?.bodyError) {
-                            setCommitError({ ...commitError, bodyError: null });
-                          }
-                        }}
-                      />
-                      {commitError?.bodyError && (
-                        <span className="m8-commit-field-error" role="alert" data-commit-error="body">
-                          {commitError.bodyError}
-                        </span>
-                      )}
-                    </label>
-
-                    <p className="m8-commit-recheck-note" data-commit-save-notice="true">
-                      {STRINGS.task.commit.saveRecheckNotice}
-                    </p>
-
-                    {commitError?.formError && (
-                      <div className="inline-error m8-commit-form-error" role="alert" data-commit-error="form">
-                        {commitError.formError}
-                      </div>
-                    )}
-
-                    <div className="m8-commit-editor-actions">
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary"
-                        data-action="save-commit-message"
-                        disabled={commitSaving || !canEditCommit || !commitDirty}
-                        onClick={() => void submitCommitMessage()}
-                      >
-                        {commitSaving
-                          ? STRINGS.task.commit.savingButton
-                          : STRINGS.task.commit.saveButton}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-subtle"
-                        data-action="cancel-commit-message"
-                        disabled={commitSaving}
-                        onClick={() => {
-                          setCommitDraft(null);
-                          setCommitError(null);
-                        }}
-                      >
-                        {STRINGS.task.commit.cancelEditButton}
-                      </button>
-                    </div>
-                  </div>
-                ) : commitPreview?.kind === "single" ? (
-                  <div className="m8-commit-message-view">
-                    <p className="m8-commit-subject" data-commit-subject="true">
-                      {commitPreview.subject}
-                    </p>
-                    {commitPreview.body && (
-                      <pre className="m8-commit-body" data-commit-body="true">
-                        {commitPreview.body}
-                      </pre>
-                    )}
-                  </div>
-                ) : commitPreview?.kind === "legacy" ? (
-                  <div className="m8-commit-legacy" data-commit-legacy="true">
-                    {commitPreview.loading ? (
-                      <p className="muted-note">{STRINGS.task.commit.legacyLoading}</p>
-                    ) : commitPreview.commits.length > 0 ? (
-                      <ul className="m8-commit-legacy-list">
-                        {commitPreview.commits.map(entry => (
-                          <li key={entry.sha} className="m8-commit-legacy-item">
-                            <code className="board-sha" title={entry.sha}>
-                              {entry.shortSha}
-                            </code>
-                            <span className="m8-commit-legacy-subject">{entry.subject}</span>
-                            <span className="m8-commit-legacy-author">{entry.authorText}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className="muted-note">{STRINGS.task.commit.legacyEmpty}</p>
-                    )}
-                    {commitPreview.boardChanged && (
-                      <p className="m8-commit-notice" data-commit-notice="legacy-board">
-                        {STRINGS.task.commit.legacyBoardChangedNotice}
-                      </p>
-                    )}
-                  </div>
-                ) : null}
-
-                {commitPreview?.kind === "single" && (
-                  <>
-                    <div className="m8-commit-meta">
-                      <div className="m8-kv-row">
-                        <span>{STRINGS.task.commit.authorLabel}</span>
-                        <span className="m8-commit-author" data-commit-author="true">
-                          {commitPreview.authorText}
-                        </span>
-                      </div>
-                      {commitPreview.committerText && (
-                        <div className="m8-kv-row">
-                          <span>{STRINGS.task.commit.committerLabel}</span>
-                          <span className="m8-commit-committer" data-commit-committer="true">
-                            {commitPreview.committerText}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-
-                    {commitPreview.identityFallback && (
-                      <p className="m8-commit-notice is-warning" data-commit-notice="identity-fallback">
-                        {STRINGS.task.commit.identityFallbackNotice}
-                      </p>
-                    )}
-
-                    {commitPreview.signingRequested && (
-                      <p className="m8-commit-notice is-warning" data-commit-notice="signing-requested">
-                        {STRINGS.task.commit.signingRequestedNotice}
-                      </p>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
-
             <div className="m8-land-summary-card">
               <div className="m8-section-mini-label">{STRINGS.task.landTitle}</div>
               <div className="m8-kv-list">
                 <div className="m8-kv-row">
                   <span>{STRINGS.task.landTargetBranch}</span>
-                  <code>{workItem.targetBranch}</code>
-                </div>
-                <div className="m8-kv-row">
-                  <span>{STRINGS.task.landCandidateSha}</span>
-                  <code className="m8-full-sha">
-                    {workItem.candidateSha ?? "—"}
-                  </code>
+                  <span className="m8-land-checks-value">
+                    <code>{workItem.targetBranch}</code>
+                    {workItem.candidateSha && (
+                      <code className="board-sha" title={workItem.candidateSha}>
+                        {formatShortSha(workItem.candidateSha)}
+                      </code>
+                    )}
+                  </span>
                 </div>
                 {workItem.checks && (
                   <div className="m8-kv-row">
@@ -1643,7 +1441,9 @@ export function TaskPanel({
 
               <DiffFlagChips diffFlags={workItemDiffFlags} />
 
-              {workItem.diffStat && <pre className="m8-diffstat-box">{workItem.diffStat}</pre>}
+              {workItem.diffStat && (
+                <pre className="m8-diffstat-box">{formatDiffStat(workItem.diffStat)}</pre>
+              )}
 
               {workItem.hostCheckRunning && (
                 <div
@@ -1889,6 +1689,225 @@ export function TaskPanel({
                 />
               )}
             </div>
+
+            {(commitPreview || showCommitEditor) && (
+              <div
+                className="m8-commit-preview-card"
+                data-commit-preview={commitPreview?.kind ?? "editing"}
+              >
+                <div className="m8-commit-preview-head">
+                  <div className="m8-commit-preview-title">
+                    <span className="m8-section-mini-label">
+                      {commitPreview?.kind === "legacy"
+                        ? STRINGS.task.commit.legacyHeading
+                        : STRINGS.task.commit.heading}
+                    </span>
+                    {commitPreview?.kind === "single" && (
+                      <span className="m8-commit-count-pill" data-commit-count="1">
+                        {commitPreview.countLabel}
+                      </span>
+                    )}
+                    {commitPreview?.kind === "legacy" && commitPreview.commits.length > 0 && (
+                      <span className="m8-commit-count-pill" data-commit-count={commitPreview.commits.length}>
+                        {STRINGS.task.commit.legacyCount(commitPreview.commits.length)}
+                      </span>
+                    )}
+                    <span className="m8-commit-target-note">
+                      {workItem.state === "landed"
+                        ? STRINGS.task.commit.addedToTarget(workItem.targetBranch || "main")
+                        : STRINGS.task.commit.onTarget(workItem.targetBranch || "main")}
+                    </span>
+                  </div>
+                  {commitPreview?.kind === "single" && commitPreview.canEdit && !showCommitEditor && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-subtle"
+                      data-action="edit-commit-message"
+                      disabled={actionBusy}
+                      onClick={() => {
+                        setCommitError(null);
+                        setCommitDraft(createCommitMessageDraft(workItem.commit!));
+                      }}
+                    >
+                      {STRINGS.task.commit.editButton}
+                    </button>
+                  )}
+                </div>
+
+                {showCommitEditor && commitDraft ? (
+                  <div ref={commitEditorRef} className="m8-commit-editor" data-commit-editor="true">
+                    <label className="m8-commit-field">
+                      <span className="m8-commit-field-label">{STRINGS.task.commit.subjectLabel}</span>
+                      <input
+                        ref={commitSubjectRef}
+                        type="text"
+                        className="m8-commit-subject-input"
+                        data-commit-input="subject"
+                        value={commitDraft.subject}
+                        disabled={commitSaving}
+                        placeholder={STRINGS.task.commit.subjectPlaceholder}
+                        aria-invalid={commitError?.subjectError ? "true" : undefined}
+                        onChange={event => {
+                          setCommitDraft({ ...commitDraft, subject: event.target.value });
+                          if (commitError?.subjectError) {
+                            setCommitError({ ...commitError, subjectError: null });
+                          }
+                        }}
+                      />
+                      {commitError?.subjectError && (
+                        <span className="m8-commit-field-error" role="alert" data-commit-error="subject">
+                          {commitError.subjectError}
+                        </span>
+                      )}
+                    </label>
+
+                    <label className="m8-commit-field">
+                      <span className="m8-commit-field-label">{STRINGS.task.commit.bodyLabel}</span>
+                      <textarea
+                        className="m8-commit-body-input"
+                        data-commit-input="body"
+                        rows={4}
+                        value={commitDraft.body}
+                        disabled={commitSaving}
+                        placeholder={STRINGS.task.commit.bodyPlaceholder}
+                        aria-invalid={commitError?.bodyError ? "true" : undefined}
+                        onChange={event => {
+                          setCommitDraft({ ...commitDraft, body: event.target.value });
+                          if (commitError?.bodyError) {
+                            setCommitError({ ...commitError, bodyError: null });
+                          }
+                        }}
+                      />
+                      {commitError?.bodyError && (
+                        <span className="m8-commit-field-error" role="alert" data-commit-error="body">
+                          {commitError.bodyError}
+                        </span>
+                      )}
+                    </label>
+
+                    <p className="m8-commit-recheck-note" data-commit-save-notice="true">
+                      {STRINGS.task.commit.saveRecheckNotice}
+                    </p>
+
+                    {commitError?.formError && (
+                      <div className="inline-error m8-commit-form-error" role="alert" data-commit-error="form">
+                        {commitError.formError}
+                      </div>
+                    )}
+
+                    <div className="m8-commit-editor-actions">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        data-action="save-commit-message"
+                        disabled={commitSaving || !canEditCommit || !commitDirty}
+                        onClick={() => void submitCommitMessage()}
+                      >
+                        {commitSaving
+                          ? STRINGS.task.commit.savingButton
+                          : STRINGS.task.commit.saveButton}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-subtle"
+                        data-action="cancel-commit-message"
+                        disabled={commitSaving}
+                        onClick={() => {
+                          setCommitDraft(null);
+                          setCommitError(null);
+                        }}
+                      >
+                        {STRINGS.task.commit.cancelEditButton}
+                      </button>
+                    </div>
+                  </div>
+                ) : commitPreview?.kind === "single" ? (
+                  <div className="m8-commit-message-view">
+                    <p className="m8-commit-subject" data-commit-subject="true">
+                      {commitPreview.subject}
+                    </p>
+                    {commitPreview.body && (
+                      <pre className="m8-commit-body" data-commit-body="true">
+                        {commitPreview.body}
+                      </pre>
+                    )}
+                  </div>
+                ) : commitPreview?.kind === "legacy" ? (
+                  <div className="m8-commit-legacy" data-commit-legacy="true">
+                    {commitPreview.loading ? (
+                      <p className="muted-note">{STRINGS.task.commit.legacyLoading}</p>
+                    ) : commitPreview.commits.length > 0 ? (
+                      <ul className="m8-commit-legacy-list">
+                        {commitPreview.commits.map(entry => (
+                          <li key={entry.sha} className="m8-commit-legacy-item">
+                            <code className="board-sha" title={entry.sha}>
+                              {entry.shortSha}
+                            </code>
+                            <span className="m8-commit-legacy-subject">{entry.subject}</span>
+                            <span className="m8-commit-legacy-author">{entry.authorText}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="muted-note">{STRINGS.task.commit.legacyEmpty}</p>
+                    )}
+                    {commitPreview.boardChanged && (
+                      <p className="m8-commit-notice" data-commit-notice="legacy-board">
+                        {STRINGS.task.commit.legacyBoardChangedNotice}
+                      </p>
+                    )}
+                  </div>
+                ) : null}
+
+                {commitPreview?.kind === "single" && (
+                  <>
+                    <div className="m8-commit-meta">
+                      <div className="m8-kv-row">
+                        <span>{STRINGS.task.commit.authorLabel}</span>
+                        <span className="m8-commit-author" data-commit-author="true">
+                          {commitPreview.authorText}
+                        </span>
+                      </div>
+                      {commitPreview.committerText && (
+                        <div className="m8-kv-row">
+                          <span>{STRINGS.task.commit.committerLabel}</span>
+                          <span className="m8-commit-committer" data-commit-committer="true">
+                            {commitPreview.committerText}
+                          </span>
+                        </div>
+                      )}
+                      {workItem.candidateSha && (
+                        <div className="m8-kv-row">
+                          <span>{STRINGS.task.landCandidateSha}</span>
+                          <code className="m8-full-sha">{workItem.candidateSha}</code>
+                        </div>
+                      )}
+                    </div>
+
+                    {commitPreview.identityFallback && (
+                      <p className="m8-commit-notice is-warning" data-commit-notice="identity-fallback">
+                        {STRINGS.task.commit.identityFallbackNotice}
+                      </p>
+                    )}
+
+                    {commitPreview.signingRequested && (
+                      <p className="m8-commit-notice is-warning" data-commit-notice="signing-requested">
+                        {STRINGS.task.commit.signingRequestedNotice}
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            {!(commitPreview?.kind === "single") && workItem.candidateSha && (
+              <div className="m8-land-summary-card m8-land-details-card">
+                <div className="m8-kv-row">
+                  <span>{STRINGS.task.landCandidateSha}</span>
+                  <code className="m8-full-sha">{workItem.candidateSha}</code>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

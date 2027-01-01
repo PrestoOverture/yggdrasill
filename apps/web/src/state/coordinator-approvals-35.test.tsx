@@ -455,18 +455,18 @@ describe("35.2 SC4: coded notices are localized with an English fallback", () =>
 
   test("ZH mode note on the thread status line and session detail, including default STRINGS proxy and compound notices", () => {
     expect(formatModeNote(modeEvent.kind === "status" ? modeEvent.modeNote : undefined, STRINGS_ZH)).toBe(
-      "有效模式：自主（bypassPermissions）",
+      "有效模式：自主",
     );
     expect(formatModeNote({ code: "effective_mode", mode: "default" }, STRINGS_EN)).toBe("Effective mode: Ask");
     expect(formatModeNote({ code: "effective_mode", mode: "custom-mode" }, STRINGS_ZH)).toBe("有效模式：custom-mode");
 
-    // Default STRINGS proxy in ZH must still emit fullwidth parentheses (never ASCII parens).
+    // Default STRINGS proxy in ZH omits raw mode IDs when a translated autonomy label exists.
     setUiLocale("zh");
     expect(formatModeNote({ code: "effective_mode", mode: "bypassPermissions" })).toBe(
-      "有效模式：自主（bypassPermissions）",
+      "有效模式：自主",
     );
     expect(formatModeNote({ code: "effective_mode", mode: "bypassPermissions" }, STRINGS)).toBe(
-      "有效模式：自主（bypassPermissions）",
+      "有效模式：自主",
     );
     expect(formatModeNote({ code: "effective_mode", mode: "default" }, STRINGS)).toBe(
       "有效模式：询问",
@@ -474,10 +474,10 @@ describe("35.2 SC4: coded notices are localized with an English fallback", () =>
 
     const vm = deriveSessionViewModel(session, [modeEvent]);
     const notice = vm.items.find(item => item.kind === "status_notice");
-    expect(notice && notice.kind === "status_notice" ? notice.detail : null).toBe("有效模式：自主（bypassPermissions）");
-    expect(vm.statusDetail).toBe("有效模式：自主（bypassPermissions）");
+    expect(notice && notice.kind === "status_notice" ? notice.detail : null).toBe("有效模式：自主");
+    expect(vm.statusDetail).toBe("有效模式：自主");
 
-    // Compound context-loss + mode note keeps both parts in ZH and EN.
+    // Compound context-loss + mode note keeps both parts in ZH and EN without raw mode IDs.
     const compoundEvent: AgentEvent = {
       kind: "status",
       status: "idle",
@@ -487,20 +487,20 @@ describe("35.2 SC4: coded notices are localized with an English fallback", () =>
     const zhCompoundVm = deriveSessionViewModel(session, [compoundEvent]);
     const zhCompoundNotice = zhCompoundVm.items.find(item => item.kind === "status_notice");
     expect(zhCompoundNotice && zhCompoundNotice.kind === "status_notice" ? zhCompoundNotice.detail : null).toBe(
-      "Context could not be restored. 有效模式：自主（bypassPermissions）",
+      "Context could not be restored. 有效模式：自主",
     );
     expect(zhCompoundVm.statusDetail).toBe(
-      "Context could not be restored. 有效模式：自主（bypassPermissions）",
+      "Context could not be restored. 有效模式：自主",
     );
 
     setUiLocale("en");
     const enCompoundVm = deriveSessionViewModel(session, [compoundEvent]);
     const enCompoundNotice = enCompoundVm.items.find(item => item.kind === "status_notice");
     expect(enCompoundNotice && enCompoundNotice.kind === "status_notice" ? enCompoundNotice.detail : null).toBe(
-      "Context could not be restored. Effective mode: Autonomous (bypassPermissions)",
+      "Context could not be restored. Effective mode: Autonomous",
     );
     expect(enCompoundVm.statusDetail).toBe(
-      "Context could not be restored. Effective mode: Autonomous (bypassPermissions)",
+      "Context could not be restored. Effective mode: Autonomous",
     );
     expect(
       formatStatusDetailWithModeNote(

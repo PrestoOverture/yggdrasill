@@ -4609,6 +4609,24 @@ function buildRichDemoDiff(): string {
     entriesByProject.set("records", (entriesByProject.get("records") ?? []).filter(entry => entry.kind === "message"));
   }
 
+  if (boardOptions.tasks === "six") {
+    const items = workItemsByProject.get("records") ?? [];
+    const landed = items.find(item => item.id === "task-1");
+    const running = items.find(item => item.id === "task-2");
+    const allSixIds = ["lookup", "edit", "links", "csv", "summary", "audit-log"];
+    workItemsByProject.set("records", [
+      ...(landed ? [landed] : []),
+      ...(running
+        ? [{
+            ...running,
+            title: "Auto-fetch titles, add tags, and export Markdown",
+            featureIds: allSixIds,
+          }]
+        : []),
+    ]);
+    entriesByProject.set("records", (entriesByProject.get("records") ?? []).filter(entry => entry.kind === "message"));
+  }
+
   /** The Ready Task a remembered rebuild started from, to return to. */
   const rebuiltFrom = new Map<string, WorkItem>();
 
@@ -5201,6 +5219,16 @@ function buildRichDemoDiff(): string {
 
       if (pendingApprovals.length === 0 && configuredCoord) {
         let liveConversation = conversationsByProject.get(projectId);
+        if (liveConversation?.coordinator?.status === "error") {
+          const waiting = [...(liveConversation.waitingMessageIds ?? []), msgId];
+          const updated = projectConversationSchema.parse({
+            ...liveConversation,
+            waitingMessageIds: waiting,
+          });
+          conversationsByProject.set(projectId, updated);
+          emit({ type: "m8_conversation", revision: rev, conversation: updated });
+          return userEntry;
+        }
         if (!liveConversation?.coordinator) {
           liveConversation = {
             projectId,

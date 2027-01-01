@@ -161,6 +161,10 @@ export const STRINGS_EN = {
       placeholder: "Message coordinator… (#n for a Task)",
       sentToCoordinator: "Sent to coordinator",
       sentToTask: (taskNumber: number) => `Sent to #${taskNumber}`,
+      waitingForCoordinator: (count: number) =>
+        count === 1
+          ? "1 message waiting for coordinator"
+          : `${count} messages waiting for coordinator`,
       openConversation: "Open conversation",
       coordinatorReplyLabel: "Coordinator",
       coordinatorQuestionLabel: "Coordinator asked",
@@ -269,13 +273,11 @@ export const STRINGS_EN = {
       count: number,
       status: "failed" | "stale" | "untested" | "passed_verified" | "passed_unfalsified",
     ) =>
-      `${count} ${
-        status === "passed_verified"
-          ? "verified"
-          : status === "passed_unfalsified"
-            ? "unverified"
-            : status
-      }`,
+      status === "passed_verified"
+        ? `${count} verified ${count === 1 ? "sample" : "samples"}`
+        : status === "passed_unfalsified"
+          ? `${count} unverified ${count === 1 ? "sample" : "samples"}`
+          : `${count} ${status}`,
     statusSentence: (
       count: number,
       total: number,
@@ -1678,6 +1680,8 @@ export const STRINGS_EN = {
     frozenBinding: (rev: number) => `Checked with frozen binding (rev ${rev})`,
   },
   boardFilters: {
+    featuresPrefix: "Features",
+    groupLabel: "Filter features",
     working: "Working",
     planned: "Planned",
     merged: "Merged",
@@ -1825,6 +1829,7 @@ export const STRINGS_ZH: StringsCatalog = {
       placeholder: "向主 Agent 发消息…（#n 发给任务）",
       sentToCoordinator: "已发给主 Agent",
       sentToTask: (taskNumber: number) => `已发给 #${taskNumber}`,
+      waitingForCoordinator: (count: number) => `${count} 条消息正在等待主 Agent`,
       openConversation: "查看对话",
       coordinatorReplyLabel: "主 Agent",
       coordinatorQuestionLabel: "主 Agent 提问",
@@ -1928,20 +1933,18 @@ export const STRINGS_ZH: StringsCatalog = {
     changedSinceSeen: "上次查看后有更改",
     failedSinceSeen: "上次查看后失败",
     testFailed: "测试失败。",
-    featureCount: (count: number) => `${count} 项`,
+    featureCount: (count: number) => `${count} 个功能`,
     branchStatusCount: (
       count: number,
       status: "failed" | "stale" | "untested" | "passed_verified" | "passed_unfalsified",
     ) =>
-      `${count} 项${
-        ({
-          failed: "失败",
-          stale: "已过期",
-          untested: "没测",
-          passed_unfalsified: "未验证",
-          passed_verified: "已验证",
-        })[status]
-      }`,
+      ({
+        failed: `${count} 个失败`,
+        stale: `${count} 个已过期`,
+        untested: `${count} 个没测`,
+        passed_unfalsified: `${count} 个样例未验证`,
+        passed_verified: `${count} 个样例已验证`,
+      })[status],
     statusSentence: (
       count: number,
       total: number,
@@ -2301,7 +2304,7 @@ export const STRINGS_ZH: StringsCatalog = {
       question: "问题",
       acceptance_blocked: "隐藏验收",
       task_landed: "已合并",
-      task_worker_finished: "Worker 已完成 · 等待集成",
+      task_worker_finished: "执行 Agent 已完成 · 等待集成",
     },
     inspectTask: "打开任务",
     overlapWarning: "与其它任务的看板功能路径重叠",
@@ -2321,7 +2324,7 @@ export const STRINGS_ZH: StringsCatalog = {
     checksPartial: "部分检查",
     checksUnavailable: "检查不可用",
     landButton: "合并",
-    diffButton: "差异",
+    diffButton: "改动",
     checksButton: "检查",
     rebaseRetestButton: "变基重测",
     discardButton: "丢弃",
@@ -2378,11 +2381,11 @@ export const STRINGS_ZH: StringsCatalog = {
       `上次检查后 ${targetBranch} 分支已有新提交，正在重建并重新测试；就绪后再点击“合并”。`,
     openLandButton: "打开合并",
     conflictMarkersBadge: "存在冲突标记",
-    conflictMarkersTipLabel: "Worker 提交",
+    conflictMarkersTipLabel: "执行 Agent 提交",
     conflictMarkersSummary: (count: number) => `有 ${count} 个文件残留冲突标记`,
     conflictMarkersOverflow: (count: number) => `另有 ${count} 个文件`,
     stallReasons: {
-      no_activity: "Worker 已超过 3 分钟无活动",
+      no_activity: "执行 Agent 已超过 3 分钟无活动",
       waiting_overdue: "等待状态已超过 5 分钟未处理",
       ready_overdue: "可以合并已超过 30 分钟",
     },
@@ -2441,7 +2444,7 @@ export const STRINGS_ZH: StringsCatalog = {
     },
     tabs: {
       thread: "对话",
-      diff: "差异",
+      diff: "改动",
       checks: "检查",
       land: "合并",
     },
@@ -2514,9 +2517,9 @@ export const STRINGS_ZH: StringsCatalog = {
     reviewWaitsForLimit: (time: string) => `审查等额度恢复，${time} 后继续`,
     reviewWaitsUntil: (time: string) => `${time} 后审查`,
     reviewingFollowupNote: "向审查中的任务追加消息会取代当前审查并开始新一轮执行。",
-    diffEmpty: "暂无差异补丁。",
+    diffEmpty: "暂无改动。",
     diffStatHeading: "改动统计",
-    diffPatchHeading: "统一差异",
+    diffPatchHeading: "改动内容",
     widenPanel: "加宽",
     narrowPanel: "还原",
     widenPanelTitle: "加宽面板以便阅读",
@@ -2675,9 +2678,9 @@ export const STRINGS_ZH: StringsCatalog = {
     hostCheckRunningDetail: (shortSha: string) => `正在本机运行候选提交 ${shortSha} 的完整检查…`,
     hostCheckConfirmTitle: "在本机运行完整检查",
     hostCheckConfirmBody: (shortSha: string) =>
-      `这会在沙箱外直接在本机运行候选提交 ${shortSha} 的代码。运行前请先查看差异。`,
+      `这会在沙箱外直接在本机运行候选提交 ${shortSha} 的代码。运行前请先查看改动。`,
     hostCheckConfirmProceed: "在本机运行",
-    hostCheckReviewDiff: "查看差异",
+    hostCheckReviewDiff: "查看改动",
     hostCheckFailedFallback: "本机检查请求失败",
     hostPassedSublabel: "本机检查通过",
     hostFailedSublabel: "本机检查失败",
@@ -3001,7 +3004,7 @@ export const STRINGS_ZH: StringsCatalog = {
     subtitle: "输入项目文件夹的绝对路径。",
     closeDialog: "关闭对话框",
     pathLabel: "文件夹路径",
-    pathPlaceholder: "/path/to/your/project",
+    pathPlaceholder: "/你的/项目/路径",
     choosingFolder: "正在选择文件夹…",
     chooserAlreadyOpen: "文件夹选择器已打开。",
     chooserFailedFallback: "无法打开文件夹选择器。",
@@ -3279,6 +3282,8 @@ export const STRINGS_ZH: StringsCatalog = {
     frozenBinding: (rev: number) => `按冻结时的绑定检查（版本 ${rev}）`,
   },
   boardFilters: {
+    featuresPrefix: "功能",
+    groupLabel: "筛选功能",
     working: "进行中",
     planned: "已规划",
     merged: "已合并",

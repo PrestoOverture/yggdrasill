@@ -9,6 +9,7 @@ import {
   type BoardM8Signal,
   type BoardM8Upcoming,
   type BoardM8WithoutFeature,
+  type BoardM8Working,
   type BoardScene,
   type BoardSceneBase,
   type BoardSceneM8RefreshResponse,
@@ -28,7 +29,7 @@ import {
 } from "../api/client.js";
 import type { LandConfirmationRequired, M8Client } from "../api/m8-client.js";
 import type { LandConfirmOptions } from "./m8-checks.js";
-import { isFeatureActivelyWorking } from "./board-filters.js";
+import { isFeatureActivelyWorking, isWorkingRefRunning } from "./board-filters.js";
 import { computeBackoffMs } from "./reconnect.js";
 
 export const BOARD_M8_RETRY_BASE_DELAY_MS = 1_000;
@@ -51,6 +52,23 @@ export type BoardFeatureLinkViewModel = {
   intent: Extract<BoardIntent, { code: "zoom_to_feature" }> | null;
 };
 
+export const L0_WORKING_TASK_MAX_FEATURES = 3;
+
+export type L0WorkingTaskViewModel = {
+  workItemId: string;
+  number: number;
+  label: string;
+  title: string;
+  stateCode: "working" | "reviewing" | "landing";
+  stateText: string;
+  executing: boolean;
+  openIntent: BoardM8OpenTaskIntent;
+  features: readonly BoardFeatureLinkViewModel[];
+  visibleFeatures: readonly BoardFeatureLinkViewModel[];
+  moreFeaturesCount: number;
+  blockedBy?: BoardM8Working["blockedBy"];
+};
+
 export type L0AttentionEntry =
   | {
       kind: "attention";
@@ -61,6 +79,10 @@ export type L0AttentionEntry =
       item: Extract<BoardScene["rail"]["attention"][number], { code: "pending_decision" }> | null;
       decision: BoardM8Decision;
       features: readonly BoardFeatureLinkViewModel[];
+    }
+  | {
+      kind: "working_task";
+      task: L0WorkingTaskViewModel;
     };
 
 export type L0ReadyGroupViewModel = {
@@ -531,8 +553,114 @@ function localizeL0AttentionItem(
 }
 
 /**
- * Group L0 attention items so `pending_decision` entries render inline controls
- * and deduplicate multi-feature decisions by `cardId`.
+ * Deduplicate working-task entries for a single feature by `workItemId`, merging scope flags
+ * and keeping the strongest execution/blocker state so a feature's rail never repeats a Task.
+ */
+export function dedupeWorkingTasks(
+  entries: readonly BoardM8Working[],
+): BoardM8Working[] {
+  const byId = new Map<string, BoardM8Working>();
+  for (const entry of entries) {
+    const existing = byId.get(entry.task.workItemId);
+    if (!existing) {
+      byId.set(entry.task.workItemId, { ...entry });
+      continue;
+    }
+    byId.set(entry.task.workItemId, {
+      ...existing,
+      declared: existing.declared || entry.declared,
+      observed: existing.observed || entry.observed,
+      executing: existing.executing || entry.executing,
+      ...((existing.blockedBy ?? entry.blockedBy) ? { blockedBy: existing.blockedBy ?? entry.blockedBy } : {}),
+      ...((existing.pendingMerge ?? entry.pendingMerge)
+        ? { pendingMerge: existing.pendingMerge ?? entry.pendingMerge }
+        : {}),
+    });
+  }
+  return [...byId.values()].sort((a, b) => a.task.number - b.task.number);
+}
+
+/**
+ * Group `scene.m8.working` by Task so the overview rail renders one entry per working Task
+ * with its number, title, state, and affected features (first few names, then "+n").
+ */
+export function buildL0WorkingTasks(
+  scene: BoardScene,
+  locale: UiLocale = getUiLocale(),
+  workItemsById?: ReadonlyMap<string, WorkItem>,
+): readonly L0WorkingTaskViewModel[] {
+  const working = scene.m8?.working;
+  if (!working || working.length === 0) return [];
+  const strings = getStrings(locale);
+
+  const grouped = new Map<
+    string,
+    {
+      entry: BoardM8Working;
+      featureIds: string[];
+      executing: boolean;
+      blockedBy?: BoardM8Working["blockedBy"];
+    }
+  >();
+
+  for (const entry of working) {
+    if (!isWorkingRefRunning(entry, workItemsById)) continue;
+    const id = entry.task.workItemId;
+    const current = grouped.get(id);
+    if (!current) {
+      grouped.set(id, {
+        entry,
+        featureIds: [entry.featureId],
+        executing: entry.executing,
+        ...(entry.blockedBy ? { blockedBy: entry.blockedBy } : {}),
+      });
+    } else {
+      if (!current.featureIds.includes(entry.featureId)) {
+        current.featureIds.push(entry.featureId);
+      }
+      current.executing = current.executing || entry.executing;
+      if (!current.blockedBy && entry.blockedBy) {
+        current.blockedBy = entry.blockedBy;
+      }
+    }
+  }
+
+  return [...grouped.values()]
+    .sort((a, b) => a.entry.task.number - b.entry.task.number)
+    .map(({ entry, featureIds, executing, blockedBy }) => {
+      const live = workItemsById?.get(entry.task.workItemId);
+      const stateCode: L0WorkingTaskViewModel["stateCode"] =
+        live?.state === "reviewing"
+          ? "reviewing"
+          : live?.state === "landing"
+            ? "landing"
+            : blockedBy
+              ? "reviewing"
+              : "working";
+      const stateText = strings.task.status[stateCode];
+      const features = resolveBoardFeatureLinks(scene, featureIds);
+      const visibleFeatures = features.slice(0, L0_WORKING_TASK_MAX_FEATURES);
+      const moreFeaturesCount = Math.max(0, features.length - visibleFeatures.length);
+      return {
+        workItemId: entry.task.workItemId,
+        number: entry.task.number,
+        label: strings.boardEvidence.taskRef(entry.task.number),
+        title: entry.task.title,
+        stateCode,
+        stateText,
+        executing,
+        openIntent: entry.task.openIntent,
+        features,
+        visibleFeatures,
+        moreFeaturesCount,
+        ...(blockedBy ? { blockedBy } : {}),
+      };
+    });
+}
+
+/**
+ * Group L0 attention items so `pending_decision` entries render inline controls,
+ * deduplicate multi-feature decisions by `cardId`, and show one entry per working Task.
  */
 export function buildL0AttentionEntries(
   scene: BoardScene,
@@ -543,10 +671,15 @@ export function buildL0AttentionEntries(
   const decisionsByCardId = new Map(decisions.map(d => [d.cardId, d] as const));
   const seenCardIds = new Set<string>();
   const entries: L0AttentionEntry[] = [];
+  const hasM8Working = scene.m8?.working !== undefined;
   let lastDecisionInsertIdx = 0;
 
   for (const item of scene.rail.attention) {
     if (item.code === "active") {
+      if (hasM8Working) {
+        // Replaced below by one deduplicated entry per working Task.
+        continue;
+      }
       const featureId = item.intent.code === "zoom_to_feature" ? item.intent.params.featureId : null;
       if (featureId && !isFeatureActivelyWorking(scene, featureId, workItemsById)) {
         continue;
@@ -604,6 +737,12 @@ export function buildL0AttentionEntries(
 
   if (trailingDecisions.length > 0) {
     entries.splice(lastDecisionInsertIdx, 0, ...trailingDecisions);
+  }
+
+  if (hasM8Working) {
+    for (const task of buildL0WorkingTasks(scene, locale, workItemsById)) {
+      entries.push({ kind: "working_task", task });
+    }
   }
 
   return entries;

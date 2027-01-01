@@ -461,7 +461,7 @@ describe("unmapped files", () => {
   });
 });
 
-test.each([["en", "3 unverified", "verified ·"], ["zh", "3 项未验证", "项已验证"]] as const)(
+test.each([["en", "3 unverified samples", " verified sample"], ["zh", "3 个样例未验证", "个样例已验证"]] as const)(
   "a branch says how many passes are unverified although none is verified (%s)", async (locale, unverified, verified) => {
     setUiLocale(locale);
     const { scene } = await loadDemo({ verified: "none" });

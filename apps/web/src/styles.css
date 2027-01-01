@@ -1094,8 +1094,7 @@ pre {
 .msg-label {
   font-size: 10.5px;
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.02em;
   color: var(--text-muted);
   margin-bottom: 2px;
 }
@@ -2172,8 +2171,10 @@ pre {
 .board-tree-branch {
   position: absolute;
   display: flex;
-  align-items: center;
-  padding: 2px 0 2px 4px;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  padding: 2px 0 4px 4px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -2181,7 +2182,6 @@ pre {
   text-align: left;
   font: inherit;
   cursor: pointer;
-  /* The subtitle wraps and may hang below the button. */
   overflow: visible;
   z-index: 2;
   transition: opacity 0.14s ease;
@@ -2193,6 +2193,7 @@ pre {
   gap: 0;
   width: 100%;
   min-width: 0;
+  min-height: 16px;
 }
 
 .board-tree-branch-name {
@@ -2208,10 +2209,8 @@ pre {
 }
 
 .board-tree-branch-status {
-  position: absolute;
-  left: 20px;
-  right: 0;
-  top: calc(50% + 8px);
+  display: block;
+  margin: 1px 0 0 16px;
   font-size: 10px;
   line-height: 12px;
   color: var(--text-muted);
@@ -2632,6 +2631,53 @@ pre {
   border-color: var(--accent);
   background: var(--accent-bg);
   color: var(--accent);
+}
+
+.board-working-task-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.board-working-task-entry {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+}
+
+.board-working-task-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.board-working-task-head .board-attention-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  text-transform: none;
+}
+
+.board-working-task-dot {
+  width: 6px;
+  height: 6px;
+}
+
+.board-working-task-title {
+  min-width: 0;
+  flex: 1 1 120px;
+  font-weight: 500;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.board-working-task-features {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
 }
 
 .board-attention-tag[data-attention-code="acceptance_overridden"] {
@@ -4609,6 +4655,14 @@ pre {
   animation: pulse 1.2s ease-in-out infinite;
 }
 
+.board-counts-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+  margin-right: 2px;
+}
+
 .board-filter-pill {
   display: inline-flex;
   align-items: center;
@@ -5050,6 +5104,7 @@ pre {
   font-size: 11px;
   color: var(--text-muted);
   font-family: var(--font-mono, monospace);
+  white-space: pre-line;
 }
 
 .board-m8-status-rows {
