@@ -28,6 +28,7 @@ import type { McpService } from "../mcp/server.js";
 import type { Profiles } from "../profiles/store.js";
 import type { Store } from "../store/index.js";
 import { createWebSocketHub } from "../ws/hub.js";
+import { findTaskWorktree } from "../orchestration/worktrees.js";
 
 type InboxItem = PermissionRequest & { sessionId: string };
 type RunSession = Pick<SessionInfo, "worktreeId" | "access"> & {
@@ -415,6 +416,13 @@ export function createSessionManager({
     if (!profiles.get(profileId).signedIn) throw new ApiError(409, antigravityAccountLogin, undefined, "not_signed_in");
   }
 
+  // A saved path can lead to another Task's checkout by now, so Git is asked where this Task's own one is.
+  async function ownCheckout({ projectId, worktreeId }: SessionInfo) {
+    const project = store.getProject(projectId);
+    if (!project || !worktreeId) throw new ApiError(409, "Task worktree or branch changed");
+    return (await findTaskWorktree(project.path, worktreeId, `ygg/${worktreeId}`)).path;
+  }
+
   async function start(session: SessionInfo, config: ReturnType<typeof launch>, restoring: boolean, requireMcp = false, startupSignal?: AbortSignal) {
     const { id } = session;
     const role = managedRole(session);
@@ -446,6 +454,8 @@ export function createSessionManager({
     }
     try {
       startupSignal?.throwIfAborted();
+      // The worker runs in, and may write, this path alone.
+      if (role === "task-worker") session = { ...session, cwd: await ownCheckout(session) };
       if (config.ownSignIn) {
         requireAccount(session.profileId);
         if (!dataDir) throw new ApiError(409, "Antigravity accounts require a data directory");
@@ -463,6 +473,18 @@ export function createSessionManager({
         forget = () => forgetState(id, folder.path, requireMcp && !role);
         if (config.ownSignIn) state.signIn = await linkAntigravitySignIn(dataDir, folder.path, session.profileId);
         else await dropAntigravitySignIn(folder.path);
+      }
+      if (restoring && antigravity && agentSessionId) {
+        if (kept) {
+          // agy has no verified "conversation gone" error. Whatever stops this start until the conversation
+          // is loaded may pass, so its ID stays and a Task waits for another try.
+          loadingConversation = true;
+        } else {
+          // Its folder is gone, and the conversation with it. Forget the ID, or a failed start would leave
+          // it to be asked of the new folder from now on.
+          agentSessionId = undefined;
+          store.saveSession({ ...get(id), agentSessionId });
+        }
       }
       if (role && dataDir) boundary = await confine(role, session.cwd, store.getProject(session.projectId)!.path, dataDir, id, {
         agentId: session.agentId, command: config.command, args: config.args, env: config.effectiveEnv, fixtureHome: workerFixtureHome,
@@ -593,8 +615,6 @@ export function createSessionManager({
       let restored = false;
       // A new agy folder, such as after signing out, holds nothing to load.
       if (restoring && (!antigravity || kept) && agentSessionId) {
-        // agy has no verified "conversation gone" error. Keep the ID on any ambiguous failure.
-        loadingConversation = antigravity;
         if (connection.capabilities.loadSession && connection.loadSession) {
           await connection.loadSession(agentSessionId, session.cwd, mcpServers);
           restored = true;
@@ -885,7 +905,8 @@ export function createSessionManager({
     existing?.mcpAccess?.revoke();
     try {
       if (existing) await closeRuntime(id, existing);
-      const cwd = await checkedCwd(session.cwd);
+      // A worker's checkout is looked up by its ID at the start. Its saved path may not even exist any more.
+      const cwd = session.role === "task-worker" ? session.cwd : await checkedCwd(session.cwd);
       if (get(id).status !== "starting") throw new ApiError(409, "Session was closed");
       return start({ ...session, cwd, model: config.selectedModel }, config, true);
     } catch (error) {

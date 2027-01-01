@@ -40,6 +40,8 @@ if (agentArgs.includes("--fail-on-start")) {
   writeSync(2, `boom ${process.env.FAKE_AGENT_TOKEN} ${process.env.FAKE_REGISTRY_API_KEY}\n`);
   process.exit(1);
 }
+// An agy that can't start at all for a moment.
+if (process.env.FAKE_AGY_START_FAIL && agentArgs.includes("--antigravity")) process.exit(1);
 async function traceSession(method: string, params: { _meta?: unknown; mcpServers?: McpServer[] }) {
   if (!process.env.FAKE_SESSION_TRACE) return;
   const userSettings = await readFile(join(process.env.HOME!, ".claude", "settings.json")).then(

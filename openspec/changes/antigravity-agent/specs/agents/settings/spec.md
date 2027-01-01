@@ -48,8 +48,12 @@ An Antigravity session SHALL keep its conversation across a new connection and a
 - **THEN** it leaves those sessions untouched and removes its own state even if startup failed
 
 #### Scenario: Load fails with the state folder still present
-- **WHEN** the agent cannot load a conversation and the server cannot confirm that it is gone
+- **WHEN** the agent cannot start or cannot load a conversation, and the server cannot confirm that the conversation is gone
 - **THEN** the session reports the failure and keeps its ID, and a Task waits interrupted with its undelivered messages for a retry
+
+#### Scenario: State folder gone
+- **WHEN** a session's state folder is missing and the first new start fails
+- **THEN** the next start begins a new conversation and says that the context is lost
 
 #### Scenario: Check loses authentication
 - **WHEN** a check reports an account unauthenticated

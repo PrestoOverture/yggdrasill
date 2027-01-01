@@ -6,7 +6,7 @@ import { antigravityRoot } from "../agents/antigravity-folders.js";
 import { within } from "../board/files.js";
 import { openRepository } from "../board/git.js";
 import { ApiError } from "../http/errors.js";
-import { checkoutsRoot, isCheckoutPlace, legacyCheckouts } from "../orchestration/checkout-place.js";
+import { anyLegacyCheckout, checkoutsRoot, isCheckoutPlace, legacyCheckouts } from "../orchestration/checkout-place.js";
 import { listWorktrees } from "../orchestration/worktrees.js";
 import { coordinatorReadEnvironment } from "./coordinator-reads.js";
 import { registerSandbox } from "./sandbox-processes.js";
@@ -211,7 +211,9 @@ async function antigravityKeychainRules(homes: string[]) {
 async function antigravitySettingsRules(homes: string[]) {
   const roots = await homePaths(homes, [".gemini", ".antigravity"]);
   const settings = await homePaths(homes, [
-    ".gemini/config", ".gemini/GEMINI.md", ".gemini/antigravity-cli/settings.json",
+    // The files in config too: a link among them, as a dotfile manager makes, leads out of the folder.
+    ".gemini/config", ".gemini/config/mcp_config.json", ".gemini/config/hooks.json",
+    ".gemini/GEMINI.md", ".gemini/antigravity-cli/settings.json",
     ".gemini/antigravity/mcp_config.json", ".antigravity/config", ".antigravity/settings.json",
   ]);
   return [`(deny file-write* ${pathRules([...roots, ...settings], "subpath")})`,
@@ -285,8 +287,10 @@ export async function confineProfileCheck(dataDir: string, sessionId: string, op
   const cwd = await mkdtemp(join(await realpath(tmpdir()), "ygg-check-"));
   const remove = () => rm(cwd, { recursive: true, force: true });
   try {
-    const boundary = await launchBoundary("task-worker", cwd, serverData, [serverData],
-      { folders: [await checkoutsRoot()] }, sessionId, options);
+    const checkouts = await checkoutsRoot();
+    // HOME can lie in a checkout, and the caches below HOME are writable.
+    const boundary = await launchBoundary("task-worker", cwd, serverData, [serverData, checkouts],
+      { folders: [checkouts] }, sessionId, options);
     // Gemini --acp refreshes the selected Google login before initialize. Even
     // with NO_BROWSER it can prompt for a manual code on the protocol stream.
     if (options.agentId === "gemini") boundary.env.GEMINI_CLI_HOME = boundary.env.TMPDIR;
@@ -359,17 +363,19 @@ async function launchBoundary(role: ManagedRole | "integration-check", cwd: stri
         });
       }
     }
-    const agyRules: string[] = [];
+    const closingRules: string[] = [];
+    // A profile check has no checkout and no project, so every repository's earlier checkouts are closed by name.
+    if (denied && !repository) closingRules.push(`(deny file-read-data file-write* (regex ${JSON.stringify(anyLegacyCheckout)}))`);
     if (options.agentId === "antigravity" && !integration) {
-      agyRules.push(...await antigravitySettingsRules(homes));
+      closingRules.push(...await antigravitySettingsRules(homes));
     }
     // No session of any agent reaches another's Antigravity state, which can hold a sign-in.
-    agyRules.push(...await antigravityRules(serverData, homes, options.antigravity));
+    closingRules.push(...await antigravityRules(serverData, homes, options.antigravity));
     const filesystemPolicy = policy(repositoryPaths, serverData, privateFiles, worker,
       integration ? scratch : undefined, workerPaths, coordinator ? scratch : undefined, denied);
     const processes = await registerSandbox(serverData);
     const launcher = (...rules: string[]) => ({ command: sandbox, stopSandbox: processes.stop, args: ["-p", [
-      filesystemPolicy, processes.rules, ...agyRules, ...rules, ...(denied ? [containerNetworkPolicy(denied.containers)] : []),
+      filesystemPolicy, processes.rules, ...closingRules, ...rules, ...(denied ? [containerNetworkPolicy(denied.containers)] : []),
     ].join("\n")] });
     const launchEnv: typeof env & NodeJS.ProcessEnv = {
       ...env, ...workerEnv, ...(coordinator && coordinatorReadEnvironment),

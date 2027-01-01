@@ -9,6 +9,10 @@ Yggdrasill SHALL start the unmodified Antigravity CLI and SHALL NOT read, copy o
 - **WHEN** a free session on a separate Antigravity account tries to write personal Antigravity settings
 - **THEN** the system denies the write and the built-in entry's free sessions keep their existing permissions
 
+#### Scenario: Settings file that is a link
+- **WHEN** the person's MCP or hooks file of Antigravity is a link to a file elsewhere and a session on an account writes through it
+- **THEN** the system denies the write
+
 #### Scenario: Person has own MCP servers
 - **WHEN** the person configured MCP servers in Antigravity and a worker starts
 - **THEN** the worker has only the tools Yggdrasill gives it

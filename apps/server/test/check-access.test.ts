@@ -510,6 +510,14 @@ confinedTest("a profile check has no checkout, even if HOME puts writable caches
       current: `cat ${shellQuote(join(current, "tracked.txt"))}`, scratch: append(join(profile.cwd, "ok")),
     })).toEqual({ cache: "denied", earlier: "denied", current: "denied", scratch: "ok" });
   } finally { await profile.dispose(); }
+
+  // Nor can it write there when HOME lies in a checkout of the earlier place.
+  const old = await h.write(join(earlier, ".npm/_logs/cache"), "private");
+  const other = await confineProfileCheck(h.data, randomUUID(), { accountHome: h.home, env: { HOME: earlier } });
+  try {
+    expect(await changes(other, other.cwd, { cache: append(old), scratch: append(join(other.cwd, "ok")) }))
+      .toEqual({ cache: "denied", scratch: "ok" });
+  } finally { await other.dispose(); }
 });
 
 confinedTest("a checkout outside the project is closed to other agents, and an agent writes and reads only its own", async h => {
