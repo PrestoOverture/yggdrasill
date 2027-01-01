@@ -3,7 +3,7 @@
 ## 1. Codex: protocol and server
 
 - [x] 1.1 Checkouts outside `.git` and outside the project. First look at how comparable tools place them and what the sandbox, `npx` caches, path lengths and disk boundaries need, and write the choice with its reasons into `design.md`; tests for Success Condition 1
-- [ ] 1.2 Activity of a running Task in the protocol and its updates; tests for Success Condition 3
+- [x] 1.2 Activity of a running Task in the protocol and its updates; tests for Success Condition 3
 - [ ] 1.3 Binding a merged Task's tests; tests for Success Condition 4
 - [ ] 1.4 Coordinator wording; tests for Success Condition 5
 - [ ] 1.5 Run the server and protocol checks; all green

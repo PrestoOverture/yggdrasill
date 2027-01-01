@@ -215,6 +215,26 @@ export const m8ServerUpdateSchema = z.discriminatedUnion("type", [
 
 export const m8ServerMessageSchema = z.discriminatedUnion("type", [serverMessageSchema, m8ServerUpdateSchema]);
 
+/**
+ * What a running Task's worker does now: thinking, or the kind of tool it uses. Never a command, path, title or
+ * other content, so it can be shown anywhere.
+ */
+export const taskActivitySchema = z.enum([
+  "thinking", "read", "edit", "delete", "move", "search", "execute", "fetch", "switch_mode", "other",
+]);
+
+/**
+ * Sent to M8 clients when a Task's activity changes, and after `m8_ready` for each Task that has one. `null` once the
+ * worker's turn has ended. It isn't stored and has no revision. Kept out of `m8ServerUpdateSchema` so existing
+ * exhaustive client switches still compile; older pages ignore it.
+ */
+export const taskActivitySignalSchema = z.object({
+  type: z.literal("m8_task_activity"),
+  projectId: id,
+  workItemId: id,
+  activity: taskActivitySchema.nullable(),
+});
+
 export type M8InvalidRequestBody = z.infer<typeof m8InvalidRequestBodySchema>;
 export type ConversationHistoryQuery = z.infer<typeof conversationHistoryQuerySchema>;
 export type ProjectConversationResponse = z.infer<typeof projectConversationResponseSchema>;
@@ -254,3 +274,5 @@ export type AskCoordinatorQuestionRequest = z.infer<typeof askCoordinatorQuestio
 export type M8ClientMessage = z.infer<typeof m8ClientMessageSchema>;
 export type M8ServerUpdate = z.infer<typeof m8ServerUpdateSchema>;
 export type M8ServerMessage = z.infer<typeof m8ServerMessageSchema>;
+export type TaskActivity = z.infer<typeof taskActivitySchema>;
+export type TaskActivitySignal = z.infer<typeof taskActivitySignalSchema>;

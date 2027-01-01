@@ -612,6 +612,17 @@ const connection = new AgentApp()
         await hold();
         return { stopReason: "cancelled" };
       }
+      if (brief === "activity steps") {
+        // The test writes each step, so it decides when the worker moves on.
+        for (let step = 1; ; step++) {
+          const file = `${process.env.FAKE_M8_CHECKOUT}.step-${step}`;
+          while (!(await Bun.file(file).exists())) await Bun.sleep(10);
+          const next = await Bun.file(file).json();
+          if (next === "end") return { stopReason: "end_turn" };
+          if (next === "fail") throw new RequestError(-32000, "Fixture worker failure");
+          await update(next);
+        }
+      }
       if (brief === "conflict repair") {
         const marker = `${process.env.FAKE_M8_CHECKOUT}.release`;
         while (!(await Bun.file(marker).exists())) await Bun.sleep(10);

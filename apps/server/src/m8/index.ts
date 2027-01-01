@@ -19,6 +19,7 @@ import { inspectProject } from "./inspect.js";
 import { createCoordinator, personTurnText } from "./coordinator.js";
 import { personInstructions } from "./person-instructions.js";
 import { createProjectState, type ProjectStateWrite } from "./project-state.js";
+import { createTaskActivity } from "./task-activity.js";
 import { loadScopeBoard, validateFeatureIds } from "./task-git.js";
 import { createTasks, isTurnActivity } from "./tasks.js";
 
@@ -52,6 +53,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     waitingSignals(frame);
   }, timings.now, profileId => sessions.providerConfiguration(profileId, store.m8.providerKey));
   const { db, date, now } = projectState;
+  const taskActivity = createTaskActivity(hub.publishTaskActivity);
   const coordinator = createCoordinator(store, projectState, sessions, timings.wakeMs, reviewProgress, id => acceptance.readiness(id));
   const acceptance = createAcceptancePackages(store, engine, dataDir, (project, signal, chainId) => {
     coordinator.acceptanceWake(project, signal, chainId);
@@ -115,7 +117,10 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     if (event.kind === "approval_request" || event.kind === "approval_resolved") {
       approvalEvent(current, sessionId, record?.item.id, event);
     }
-    if (record) tasks.activity(current, tasks.scanWorkerEvent(record, event), event, session.mode);
+    if (record) {
+      if (session.role === "task-worker") taskActivity.event(current.id, record.item.id, event);
+      tasks.activity(current, tasks.scanWorkerEvent(record, event), event, session.mode);
+    }
     if (isCoordinator) {
       coordinator.event(current, sessionId, event);
       if (event.kind === "status" && ["closed", "error", "interrupted"].includes(event.status)) reviewProgress(current);
@@ -371,6 +376,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     ready, tempCleanup, tick, tasks, project, coordinator, acceptance,
     profileChanged: projectState.profileChanged,
     async shutdown() {
+      taskActivity.stop();
       stopped = true;
       stopInspecting.abort(new ApiError(409, "Server is stopping"));
       clearInterval(timer);

@@ -4,6 +4,7 @@ import {
   type EventEnvelope,
   type Run,
   type ServerMessage,
+  type TaskActivitySignal,
   type SessionInfo,
 } from "@ygg/protocol";
 import type { Store } from "../store/index.js";
@@ -19,6 +20,8 @@ export function createWebSocketHub(store: Store, onFirstClient?: () => void) {
   const livePeers = new Set<Peer>();
   const m8Peers = new Set<Peer>();
   const browserPeers = new Map<Peer, string>();
+  // The current activity of each Task, for a client that connects during the turn.
+  const taskActivities = new Map<string, string>();
 
   function removePeer(peer: Peer): void {
     livePeers.delete(peer);
@@ -71,6 +74,7 @@ export function createWebSocketHub(store: Store, onFirstClient?: () => void) {
         }
         if (m8ClientMessageSchema.safeParse(json).success) {
           peer.send(JSON.stringify({ type: "m8_ready" }));
+          for (const activity of taskActivities.values()) peer.send(activity);
           m8Peers.add(peer);
         }
         // The handshake is synchronous, so live appends cannot overtake replay.
@@ -111,6 +115,13 @@ export function createWebSocketHub(store: Store, onFirstClient?: () => void) {
 
     publishM8(message: M8ServerUpdate): void {
       const encoded = JSON.stringify(message);
+      for (const peer of m8Peers) peer.send(encoded);
+    },
+
+    publishTaskActivity(signal: TaskActivitySignal): void {
+      const encoded = JSON.stringify(signal);
+      if (signal.activity) taskActivities.set(signal.workItemId, encoded);
+      else taskActivities.delete(signal.workItemId);
       for (const peer of m8Peers) peer.send(encoded);
     },
 

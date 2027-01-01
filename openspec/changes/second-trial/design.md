@@ -47,3 +47,20 @@ Nesting inside the Git directory used to protect checkouts for free. Now:
 - A moved project needs `git worktree repair`, as before.
 - A deleted project leaves its checkouts behind, including the integration checkouts of merged Tasks, which are kept today too. The server doesn't delete them: a deleted project looks like a disk that isn't plugged in.
 - A live or acceptance run should set `YGG_WORKTREE_DIR` inside its run folder, so that deleting the run deletes its checkouts.
+
+## Activity of a running Task
+
+A message of its own to M8 clients, next to `board_m8` and `project_waiting`:
+
+```ts
+{ type: "m8_task_activity", projectId, workItemId,
+  activity: "thinking" | "read" | "edit" | "delete" | "move" | "search" | "execute" | "fetch" | "switch_mode" | "other" | null }
+```
+
+- Sent on each change, and after `m8_ready` for each Task that has one. `null` means the turn ended.
+- A prompt starts at `thinking`. An open tool call gives its kind; with several, the newest. Text or thought from the worker itself means its tools are done. The ACP kind `think` is `thinking`.
+- It ends with `turn_end` or a session that is idle, failed, closed or interrupted. Work in the background after a turn shows nothing.
+- At most one update a second for each Task, with what is current when it goes out. The first and the end go out at once.
+- Kept in memory only: no database write, no revision, and none after a restart. A client drops what it has on `m8_ready`.
+
+Rejected: a field on the Task. Each change would be a database write and a new revision, or every place that sends a Task would have to add the value from memory. It is also kept out of `m8ServerUpdateSchema`, whose exhaustive switches in the web would stop compiling; older pages ignore the message.
