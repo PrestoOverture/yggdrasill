@@ -17,10 +17,10 @@
 
 Findings and screenshots: `acceptance/report.md`.
 
-- [ ] 4.1 An unsaved message edit disables every Merge button of that Task in this browser (Merge tab, conversation card, ready tray, Board card), each with the reason and a way to the edit; a test for it
-- [ ] 4.2 The texts of a project without a Board no longer tell the person about a file in the repository: the Board is kept on this computer until they share it; both languages
-- [ ] 4.3 The diff summary in the Merge tab isn't cut off at 340 px panel width
-- [ ] 4.4 Run the full web checks; all green
+- [x] 4.1 An unsaved message edit disables every Merge button of that Task in this browser (Merge tab, conversation card, ready tray, Board card), each with the reason and a way to the edit; a test for it
+- [x] 4.2 The texts of a project without a Board no longer tell the person about a file in the repository: the Board is kept on this computer until they share it; both languages
+- [x] 4.3 The diff summary in the Merge tab isn't cut off at 340 px panel width
+- [x] 4.4 Run the full web checks; all green
 
 ## 3. Claude: review and acceptance
 

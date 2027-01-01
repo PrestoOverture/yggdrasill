@@ -28,6 +28,7 @@ import {
   LandConfirmationBox,
   MergeRebuildNotice,
   MergeRefusalNotice,
+  UnsavedCommitEditNotice,
 } from "./CheckEvidence.js";
 import { ApprovalDecisionPanel, QuestionAnswerForm } from "./M8DecisionControls.js";
 import { WaitingTime } from "./WaitingTime.js";
@@ -326,6 +327,8 @@ export function BoardM8ReadyCard({
   mergeRebuild = null,
   mergeFallback,
   isLanding = false,
+  mergeBlockedByCommitEdit = false,
+  onOpenCommitEdit,
   onDispatchIntent,
   onDispatchM8,
 }: {
@@ -338,6 +341,8 @@ export function BoardM8ReadyCard({
   mergeRefusal?: ActiveMergeRefusal | null;
   mergeRebuild?: ActiveMergeRebuild | null;
   isLanding?: boolean;
+  mergeBlockedByCommitEdit?: boolean;
+  onOpenCommitEdit?: () => void;
   onDispatchIntent: (intent: BoardIntent) => void;
   onDispatchM8: BoardM8DispatchFn;
 }) {
@@ -363,7 +368,7 @@ export function BoardM8ReadyCard({
   const visibleRebuild = !isMerging ? mergeRebuild : null;
 
   async function runMerge(extraConfirm?: LandConfirmOptions) {
-    if (disabledAll) return;
+    if (disabledAll || mergeBlockedByCommitEdit) return;
     setBusy(true);
     setError(null);
     try {
@@ -514,14 +519,33 @@ export function BoardM8ReadyCard({
 
       {!isMerging && !visibleRefusal && <MergeFallbackLine fallback={mergeFallback} locale={boardLocale} />}
 
+      {mergeBlockedByCommitEdit && !isMerging && !visibleRebuild && (
+        <UnsavedCommitEditNotice
+          locale={boardLocale}
+          compact
+          onOpenEdit={
+            onOpenCommitEdit ??
+            (() => void onDispatchM8({ intent: item.openIntent }))
+          }
+        />
+      )}
+
       <div className="board-m8-ready-actions">
         <button
           type="button"
           className="btn btn-sm btn-primary"
-          disabled={disabledAll || Boolean(visibleRebuild) || !item.mergeIntent.enabled || !allConfirmed}
+          disabled={
+            disabledAll ||
+            Boolean(visibleRebuild) ||
+            mergeBlockedByCommitEdit ||
+            !item.mergeIntent.enabled ||
+            !allConfirmed
+          }
           title={
-            localizeBoardDisabledReason(item.mergeIntent.disabledReason, boardLocale) ??
-            (!allConfirmed ? strings.board.m8.acceptConfirmationsHint : undefined)
+            mergeBlockedByCommitEdit
+              ? strings.task.commit.unsavedBlocksMerge
+              : (localizeBoardDisabledReason(item.mergeIntent.disabledReason, boardLocale) ??
+                (!allConfirmed ? strings.board.m8.acceptConfirmationsHint : undefined))
           }
           onClick={() => void runMerge()}
         >

@@ -7,7 +7,12 @@ import {
   resolveWorkerTooltipPlacement,
   type WorkerTooltipPlacement,
 } from "../state/worker-mark.js";
-import { LandConfirmationBox, MergeRebuildNotice, MergeRefusalNotice } from "./CheckEvidence.js";
+import {
+  LandConfirmationBox,
+  MergeRebuildNotice,
+  MergeRefusalNotice,
+  UnsavedCommitEditNotice,
+} from "./CheckEvidence.js";
 import { WorkerMark } from "./WorkerMark.js";
 import { MergeFallbackLine, TakeBackButton, type TakeBackMergeFn } from "./PendingMerge.js";
 import { FrozenBindingNote } from "./BoardTruth.js";
@@ -152,6 +157,7 @@ export type ConversationTaskRowProps = {
   frozenBindingRev?: number;
   disconnected: boolean;
   landBusy: boolean;
+  mergeBlockedByCommitEdit?: boolean;
   landConfirmation: PendingLandConfirmation | null;
   onOpenTask: (workItemId: string, tab?: "thread" | "diff" | "checks" | "land") => void;
   onShowApproval?: (cardId: string) => void;
@@ -167,6 +173,7 @@ export function ConversationTaskRow({
   frozenBindingRev,
   disconnected,
   landBusy,
+  mergeBlockedByCommitEdit = false,
   landConfirmation,
   onOpenTask,
   onShowApproval,
@@ -291,9 +298,15 @@ export function ConversationTaskRow({
               <button
                 type="button"
                 className="btn btn-xs btn-primary m8-live-task-merge-btn"
-                disabled={landBusy || (workItem.state === "ready" && Boolean(workItem.hostCheckRunning))}
+                disabled={
+                  landBusy ||
+                  mergeBlockedByCommitEdit ||
+                  (workItem.state === "ready" && Boolean(workItem.hostCheckRunning))
+                }
+                title={mergeBlockedByCommitEdit ? STRINGS.task.commit.unsavedBlocksMerge : undefined}
                 onClick={event => {
                   event.stopPropagation();
+                  if (mergeBlockedByCommitEdit) return;
                   onLandClick(workItem);
                 }}
               >
@@ -333,6 +346,18 @@ export function ConversationTaskRow({
       {frozenBindingRev !== undefined && (row.canMerge || row.isMerging) && (
         <div className="m8-live-task-binding">
           <FrozenBindingNote rev={frozenBindingRev} />
+        </div>
+      )}
+
+      {mergeBlockedByCommitEdit && row.canMerge && !row.isMerging && (
+        <div
+          className="m8-live-task-commit-blocked"
+          onClick={event => event.stopPropagation()}
+        >
+          <UnsavedCommitEditNotice
+            compact
+            onOpenEdit={() => onOpenTask(row.workItemId, "land")}
+          />
         </div>
       )}
 

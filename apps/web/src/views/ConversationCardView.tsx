@@ -68,6 +68,7 @@ import {
   MergeRebuildNotice,
   MergeRefusalNotice,
   ReviewVerdictLine,
+  UnsavedCommitEditNotice,
 } from "./CheckEvidence.js";
 
 export type TaskPanelTab = "thread" | "diff" | "checks" | "land";
@@ -100,6 +101,7 @@ export function ConversationCardView({
   openTaskId = null,
   highlighted = false,
   boardScene,
+  mergeBlockedByCommitEdit = false,
   callbacks,
 }: {
   entry: ConversationCardEntry;
@@ -112,6 +114,7 @@ export function ConversationCardView({
   openTaskId?: string | null;
   highlighted?: boolean;
   boardScene?: BoardScene | null;
+  mergeBlockedByCommitEdit?: boolean;
   callbacks: CardActionCallbacks;
 }) {
   const mergedSuperseding: DeriveCardActionsOptions | undefined =
@@ -540,14 +543,26 @@ export function ConversationCardView({
             />
           )}
 
+          {mergeBlockedByCommitEdit && actions.canLand && !cardPendingMerge && (
+            <UnsavedCommitEditNotice
+              compact
+              onOpenEdit={() => callbacks.onOpenTask(card.workItemId, "land")}
+            />
+          )}
+
           <div className="m8-card-actions">
             {!cardPendingMerge && <button
               key="merge"
               type="button"
               className={`btn btn-sm ${actions.canLand ? "btn-primary" : "btn-subtle"}`}
-              disabled={!actions.canLand || busy}
-              title={actions.disabledReason ?? undefined}
+              disabled={!actions.canLand || busy || mergeBlockedByCommitEdit}
+              title={
+                mergeBlockedByCommitEdit
+                  ? STRINGS.task.commit.unsavedBlocksMerge
+                  : (actions.disabledReason ?? undefined)
+              }
               onClick={() => {
+                if (mergeBlockedByCommitEdit) return;
                 setPendingHostCheckConfirm(null);
                 const effectiveHostCheck = liveWorkItem?.hostCheck ?? card.candidate.hostCheck;
                 const initialConfirm = getInitialLandConfirmation(

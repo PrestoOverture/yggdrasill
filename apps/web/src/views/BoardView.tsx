@@ -213,6 +213,7 @@ type BoardViewProps = {
   onOpenTask?: (taskId: string, tab?: TaskPanelTab) => void;
   onShowApproval?: (cardId: string) => void;
   onTakeBackMerge?: TakeBackMergeFn;
+  unsavedCommitTaskIds?: ReadonlySet<string>;
   rightPanelOverride?: ReactNode;
   rightPanelWide?: boolean;
   targetAnchor?: { featureId: string; sampleId?: string; nonce: number } | null;
@@ -525,15 +526,19 @@ export function L0AttentionRail({
   conversationEntries,
   onDispatchIntent,
   onDispatchM8,
+  onOpenTask,
   onShowApproval,
   disconnected = false,
   onTakeBack,
+  unsavedCommitTaskIds,
   reviewLimit,
 }: {
   reviewLimit?: string | null;
+  onOpenTask?: (taskId: string, tab?: TaskPanelTab) => void;
   onShowApproval?: (cardId: string) => void;
   disconnected?: boolean;
   onTakeBack?: TakeBackMergeFn;
+  unsavedCommitTaskIds?: ReadonlySet<string>;
   rail: L0RailViewModel;
   truth?: L0Truth;
   mutationBusy?: boolean;
@@ -669,6 +674,8 @@ export function L0AttentionRail({
                         mergeRebuild={mergeRebuild}
                         mergeFallback={liveItem ? liveItem.mergeFallback : ready.mergeFallback}
                         isLanding={liveItem?.state === "landing"}
+                        mergeBlockedByCommitEdit={Boolean(unsavedCommitTaskIds?.has(ready.workItemId))}
+                        onOpenCommitEdit={onOpenTask ? () => onOpenTask(ready.workItemId, "land") : undefined}
                         onDispatchIntent={onDispatchIntent}
                         onDispatchM8={dispatchM8}
                       />
@@ -831,8 +838,10 @@ export function L1FeatureRail({
   onDispatchIntent,
   onDispatchM8,
   onJumpToSession,
+  onOpenTask,
   onShowApproval,
   onTakeBack,
+  unsavedCommitTaskIds,
   disconnected = false,
   unbound = null,
   ask,
@@ -841,6 +850,7 @@ export function L1FeatureRail({
   /** From `reviewLimitText`: shown for a Task whose review waits for the usage limit. */
   reviewLimit?: string | null;
   onTakeBack?: TakeBackMergeFn;
+  unsavedCommitTaskIds?: ReadonlySet<string>;
   disconnected?: boolean;
   unbound?: UnboundTestsView | null;
   ask?: CoordinatorAsk;
@@ -851,6 +861,7 @@ export function L1FeatureRail({
   onDispatchIntent: (intent: BoardIntent) => void;
   onDispatchM8?: BoardM8DispatchFn;
   onJumpToSession: (sessionId: string) => void;
+  onOpenTask?: (taskId: string, tab?: TaskPanelTab) => void;
   onShowApproval?: (cardId: string) => void;
 }) {
   const boardStrings = getStrings(rail.boardLocale);
@@ -1021,6 +1032,8 @@ export function L1FeatureRail({
                       mergeRebuild={mergeRebuild}
                       mergeFallback={liveItem ? liveItem.mergeFallback : entry.ready.mergeFallback}
                       isLanding={liveItem?.state === "landing"}
+                      mergeBlockedByCommitEdit={Boolean(unsavedCommitTaskIds?.has(entry.ready.workItemId))}
+                      onOpenCommitEdit={onOpenTask ? () => onOpenTask(entry.ready.workItemId, "land") : undefined}
                       onDispatchIntent={onDispatchIntent}
                       onDispatchM8={dispatchM8}
                     />
@@ -1743,16 +1756,8 @@ export function BoardNotFoundState({
     <section className="board-empty" aria-label={strings.shell.modes.board}>
       <div className="board-empty-card">
         <h2>{strings.board.empty.noBoardTitle(project.name)}</h2>
-        <p>
-          {strings.board.empty.noBoardBodyPrefix}
-          <code>.yggdrasill/board.json</code>
-          {strings.board.empty.noBoardBodySuffix}
-        </p>
-        <p className="muted-note">
-          {strings.board.empty.noBoardHintPrefix}
-          <code>{project.path}/.yggdrasill/board.json</code>
-          {strings.board.empty.noBoardHintSuffix}
-        </p>
+        <p>{strings.board.empty.noBoardBody}</p>
+        <p className="muted-note">{strings.board.empty.noBoardHint}</p>
 
         {draft && (
           <DraftSessionStatusInline
@@ -1832,8 +1837,10 @@ export function EmptyBoardWaitingRail({
   mutationBusy = false,
   reviewLimit,
   onDispatchM8,
+  onOpenTask,
   onShowApproval,
   onTakeBack,
+  unsavedCommitTaskIds,
   onOpenAgentSettings,
 }: {
   workItems: readonly WorkItem[];
@@ -1845,8 +1852,10 @@ export function EmptyBoardWaitingRail({
   mutationBusy?: boolean;
   reviewLimit?: string | null;
   onDispatchM8?: BoardM8DispatchFn;
+  onOpenTask?: (taskId: string, tab?: TaskPanelTab) => void;
   onShowApproval?: (cardId: string) => void;
   onTakeBack?: TakeBackMergeFn;
+  unsavedCommitTaskIds?: ReadonlySet<string>;
   onOpenAgentSettings?: () => void;
 }) {
   const uiLocale = useUiLocale();
@@ -1943,6 +1952,8 @@ export function EmptyBoardWaitingRail({
                     mergeRebuild={mergeRebuild}
                     mergeFallback={liveItem ? liveItem.mergeFallback : ready.mergeFallback}
                     isLanding={liveItem?.state === "landing"}
+                    mergeBlockedByCommitEdit={Boolean(unsavedCommitTaskIds?.has(ready.workItemId))}
+                    onOpenCommitEdit={onOpenTask ? () => onOpenTask(ready.workItemId, "land") : undefined}
                     onDispatchIntent={noopIntent}
                     onDispatchM8={dispatchM8}
                   />
@@ -2013,6 +2024,7 @@ export function BoardView({
   onOpenTask,
   onShowApproval,
   onTakeBackMerge,
+  unsavedCommitTaskIds,
   rightPanelOverride,
   rightPanelWide = false,
   targetAnchor,
@@ -3141,8 +3153,10 @@ export function BoardView({
                     mutationBusy={actionBusy}
                     reviewLimit={emptyReviewLimit}
                     onDispatchM8={handleDispatchM8Intent}
+                    onOpenTask={onOpenTask}
                     onShowApproval={onShowApproval}
                     onTakeBack={onTakeBackMerge}
+                    unsavedCommitTaskIds={unsavedCommitTaskIds}
                     onOpenAgentSettings={onOpenAgentSettings}
                   />
                 )}
@@ -4015,9 +4029,11 @@ export function BoardView({
                 reviewLimit={reviewLimit}
                 onDispatchIntent={intent => void dispatchIntent(intent)}
                 onDispatchM8={handleDispatchM8Intent}
+                onOpenTask={onOpenTask}
                 onShowApproval={onShowApproval}
                 disconnected={disconnected}
                 onTakeBack={onTakeBackMerge}
+                unsavedCommitTaskIds={unsavedCommitTaskIds}
               />
             )}
 
@@ -4039,9 +4055,11 @@ export function BoardView({
                 reviewLimit={reviewLimit}
                 onDispatchIntent={intent => void dispatchIntent(intent)}
                 onDispatchM8={handleDispatchM8Intent}
+                onOpenTask={onOpenTask}
                 onShowApproval={onShowApproval}
                 disconnected={disconnected}
                 onTakeBack={onTakeBackMerge}
+                unsavedCommitTaskIds={unsavedCommitTaskIds}
               />
             )}
 
@@ -4056,8 +4074,10 @@ export function BoardView({
                 onDispatchIntent={intent => void dispatchIntent(intent)}
                 onDispatchM8={handleDispatchM8Intent}
                 onJumpToSession={onJumpToSession}
+                onOpenTask={onOpenTask}
                 onShowApproval={onShowApproval}
                 onTakeBack={onTakeBackMerge}
+                unsavedCommitTaskIds={unsavedCommitTaskIds}
                 disconnected={disconnected}
                 unbound={l1Unbound}
                 ask={ask}
@@ -4074,9 +4094,11 @@ export function BoardView({
                 reviewLimit={reviewLimit}
                 onDispatchIntent={intent => void dispatchIntent(intent)}
                 onDispatchM8={handleDispatchM8Intent}
+                onOpenTask={onOpenTask}
                 onShowApproval={onShowApproval}
                 disconnected={disconnected}
                 onTakeBack={onTakeBackMerge}
+                unsavedCommitTaskIds={unsavedCommitTaskIds}
               />
             )}
 

@@ -328,12 +328,10 @@ export const STRINGS_EN = {
       loadingTitle: "Loading board…",
       loadingBody: (projectName: string) => `Fetching board scene for ${projectName}.`,
       noBoardTitle: (projectName: string) => `No board for ${projectName}`,
-      noBoardBodyPrefix: "Board mode reads ",
-      noBoardBodySuffix:
-        " in the repository root to map features, behaviours, and live test samples.",
-      noBoardHintPrefix:
-        "Have an agent inspect the repository and draft the initial feature map, or create ",
-      noBoardHintSuffix: " manually.",
+      noBoardBody:
+        "Board mode maps your project's features, expected behaviours, and live test samples.",
+      noBoardHint:
+        "Draft the board with your coordinator agent to get started. The Board stays on this computer until you choose to share it.",
       draftBoard: "Draft the board",
       draftAgain: "Draft again",
       draftStartingButton: "Starting…",
@@ -970,6 +968,7 @@ export const STRINGS_EN = {
       cancelEditButton: "Cancel",
       unsavedBlocksMerge:
         "Save or cancel your commit message edit before merging.",
+      openEditLink: "Go to edit",
       recheckingTitle: "Checking with the updated commit message",
       recheckingBody:
         "Rebuilding and running checks again. Click Merge once it's ready.",
@@ -1985,10 +1984,8 @@ export const STRINGS_ZH: StringsCatalog = {
       loadingTitle: "正在加载看板…",
       loadingBody: (projectName: string) => `正在获取 ${projectName} 的看板数据。`,
       noBoardTitle: (projectName: string) => `${projectName} 暂无看板`,
-      noBoardBodyPrefix: "看板模式会读取仓库根目录中的 ",
-      noBoardBodySuffix: " 来展示功能、预期行为与实时测试样例。",
-      noBoardHintPrefix: "可以让 Agent 检查仓库并起草初始功能地图，或手动创建 ",
-      noBoardHintSuffix: "。",
+      noBoardBody: "看板模式用来梳理项目的功能、预期行为和实时测试样例。",
+      noBoardHint: "可以让主 Agent 检查仓库并起草初始看板。看板只保存在这台电脑上，直到你选择共享。",
       draftBoard: "起草看板",
       draftAgain: "重新起草",
       draftStartingButton: "正在启动…",
@@ -2597,6 +2594,7 @@ export const STRINGS_ZH: StringsCatalog = {
       savingButton: "正在更新…",
       cancelEditButton: "取消",
       unsavedBlocksMerge: "请先保存或取消提交信息的修改，再合并。",
+      openEditLink: "查看修改",
       recheckingTitle: "正在用新的提交信息重新检查",
       recheckingBody: "正在重新构建并运行检查，就绪后再点击“合并”。",
       identityFallbackNotice:

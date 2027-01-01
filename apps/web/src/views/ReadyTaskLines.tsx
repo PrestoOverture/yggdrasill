@@ -5,7 +5,13 @@ import type { PendingLandConfirmation } from "../state/m8-checks.js";
 import { getActiveMergeRebuild, getActiveMergeRefusal } from "../state/m8-tasks.js";
 import { isCheckedAgain, waitingMergeText } from "../state/pending-merge.js";
 import type { ReadyLine } from "../state/waiting.js";
-import { LandConfirmationBox, MergeRebuildNotice, MergeRefusalNotice } from "./CheckEvidence.js";
+import {
+  LandConfirmationBox,
+  MergeRebuildNotice,
+  MergeRefusalNotice,
+  UnsavedCommitEditNotice,
+} from "./CheckEvidence.js";
+import type { TaskPanelTab } from "./ConversationCardView.js";
 import { CheckedAgainLine, MergeFallbackLine, TakeBackButton, type TakeBackMergeFn } from "./PendingMerge.js";
 import { WaitingTime } from "./WaitingTime.js";
 
@@ -14,9 +20,10 @@ type ReadyTaskLinesProps = {
   entries: readonly ConversationEntry[];
   disconnected: boolean;
   landBusyTaskId: string | null;
+  unsavedCommitTaskIds?: ReadonlySet<string>;
   confirmation: { workItemId: string; confirmation: PendingLandConfirmation } | null;
   error: { workItemId: string; message: string } | null;
-  onOpenTask: (workItemId: string) => void;
+  onOpenTask: (workItemId: string, tab?: TaskPanelTab) => void;
   onLandClick: (workItem: WorkItem) => void;
   onConfirmLand: (confirmation: PendingLandConfirmation, workItem: WorkItem) => void;
   onCancelLand: () => void;
@@ -41,6 +48,7 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
         const confirmation = confirmingId === item.id ? props.confirmation!.confirmation : null;
         const pending = merging ? undefined : item.pendingMerge;
         const checkedAgain = !merging && !pending && isCheckedAgain(item);
+        const mergeBlockedByCommitEdit = Boolean(props.unsavedCommitTaskIds?.has(item.id));
         return (
           <li
             key={item.id}
@@ -53,7 +61,7 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
                 type="button"
                 className="m8-tray-origin-btn m8-tray-ready-title"
                 title={STRINGS.legibility.taskNumberTitle(item.number, item.title)}
-                onClick={() => props.onOpenTask(item.id)}
+                onClick={() => props.onOpenTask(item.id, "thread")}
               >
                 {item.title}
               </button>
@@ -71,14 +79,31 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
                     key="merge"
                     type="button"
                     className="btn btn-xs btn-primary m8-tray-merge-btn"
-                    disabled={props.disconnected || merging || (item.state === "ready" && Boolean(item.hostCheckRunning))}
-                    onClick={() => props.onLandClick(item)}
+                    disabled={
+                      props.disconnected ||
+                      merging ||
+                      mergeBlockedByCommitEdit ||
+                      (item.state === "ready" && Boolean(item.hostCheckRunning))
+                    }
+                    title={
+                      mergeBlockedByCommitEdit ? STRINGS.task.commit.unsavedBlocksMerge : undefined
+                    }
+                    onClick={() => {
+                      if (mergeBlockedByCommitEdit) return;
+                      props.onLandClick(item);
+                    }}
                   >
                     {merging ? STRINGS.legibility.states.merging : STRINGS.legibility.merge}
                   </button>
                 </>
               )}
             </div>
+            {mergeBlockedByCommitEdit && !merging && !pending && !checkedAgain && (
+              <UnsavedCommitEditNotice
+                compact
+                onOpenEdit={() => props.onOpenTask(item.id, "land")}
+              />
+            )}
             {!merging && !refusal && <MergeFallbackLine fallback={item.mergeFallback} />}
             {refusal && <MergeRefusalNotice refusal={refusal} compact />}
             {rebuild && <MergeRebuildNotice rebuild={rebuild} compact />}

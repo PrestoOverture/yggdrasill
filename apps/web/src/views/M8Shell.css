@@ -1203,6 +1203,13 @@
   overflow-x: auto;
 }
 
+.m8-task-land .m8-diffstat-box {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+  max-width: 100%;
+}
+
 .m8-confirm-box {
   display: flex;
   flex-direction: column;
@@ -1814,6 +1821,50 @@
   color: var(--text);
   font-size: 12px;
   line-height: 1.4;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.m8-commit-merge-blocked.is-compact {
+  padding: 5px 8px;
+  font-size: 11.5px;
+}
+
+.m8-commit-merge-blocked-text {
+  min-width: 0;
+}
+
+.m8-commit-merge-blocked-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.m8-commit-merge-blocked-link:hover {
+  opacity: 0.85;
+}
+
+.m8-live-task-commit-blocked {
+  padding-left: 26px;
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .m8-live-task-commit-blocked {
+    padding-left: 0;
+  }
 }
 
 .m8-commit-legacy {
