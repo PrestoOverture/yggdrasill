@@ -2903,15 +2903,15 @@
 
 .board-view[data-stacked="true"] .board-map-pane {
   flex: 1 1 55%;
-  min-height: 220px;
+  min-height: 0;
   width: 100%;
 }
 
 .board-view[data-stacked="true"] .board-rail-pane {
   width: 100% !important;
   max-width: 100%;
-  flex: 0 1 45%;
-  min-height: 180px;
+  flex: 1 1 45%;
+  min-height: 0;
   border-left: 0;
   border-top: 1px solid var(--border);
 }
@@ -2952,15 +2952,15 @@
 
   .m8-app-shell .board-map-pane {
     flex: 1 1 55%;
-    min-height: 220px;
+    min-height: 0;
     width: 100%;
   }
 
   .m8-app-shell .board-rail-pane {
     width: 100% !important;
     max-width: 100%;
-    flex: 0 1 45%;
-    min-height: 180px;
+    flex: 1 1 45%;
+    min-height: 0;
     border-left: 0;
     border-top: 1px solid var(--border);
   }
