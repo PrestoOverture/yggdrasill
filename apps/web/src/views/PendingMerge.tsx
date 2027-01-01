@@ -1,7 +1,12 @@
 import { useState } from "react";
 import type { BoardM8Ready, MergeFallback, PendingMerge, WorkItem } from "@ygg/protocol";
 import { getStrings, STRINGS, type StringsCatalog, type UiLocale } from "../i18n/strings.js";
-import { isCheckedAgain, mergeFallbackText, waitingMergeText } from "../state/pending-merge.js";
+import {
+  isCheckedAgain,
+  resolveMergeFallbackNotice,
+  waitingMergeText,
+  type MergeFallbackItemContext,
+} from "../state/pending-merge.js";
 
 export type TakeBackMergeFn = (taskId: string) => Promise<void>;
 
@@ -79,10 +84,31 @@ export function CheckedAgainLine({ item, locale }: { item: WorkItem | undefined;
   ) : null;
 }
 
-export function MergeFallbackLine({ fallback, locale }: { fallback?: MergeFallback; locale?: UiLocale }) {
-  const text = mergeFallbackText(fallback, getStrings(locale));
-  return text ? (
-    <p className="m8-merge-fallback" role="status" data-merge-fallback={fallback!.code}>{text}</p>
+export function MergeFallbackLine({
+  fallback,
+  item,
+  inConflictRepair = false,
+  locale,
+}: {
+  fallback?: MergeFallback;
+  item?: MergeFallbackItemContext | null;
+  inConflictRepair?: boolean;
+  locale?: UiLocale;
+}) {
+  const notice = resolveMergeFallbackNotice(fallback, {
+    item,
+    inConflictRepair,
+    strings: getStrings(locale),
+  });
+  return notice ? (
+    <p
+      className="m8-merge-fallback"
+      role="status"
+      data-merge-fallback={notice.code}
+      data-merge-fallback-kind={notice.kind}
+    >
+      {notice.text}
+    </p>
   ) : null;
 }
 

@@ -12,6 +12,7 @@ import {
   getWorkItemStatusMeta,
   type TaskSidebarGroups,
 } from "../state/m8-tasks.js";
+import { isReadyUnreviewed, isReviewStopped } from "../state/m8-checks.js";
 import { isConnectionDisconnected } from "../state/reconnect.js";
 import type { TaskActivityByWorkItem } from "../state/task-activity.js";
 import { waitingCount } from "../state/waiting.js";
@@ -52,6 +53,7 @@ function TaskGroupList({
   title,
   count,
   items,
+  allWorkItems,
   decisions = [],
   taskActivities,
   nowMs,
@@ -65,6 +67,7 @@ function TaskGroupList({
   title: string;
   count?: number;
   items: readonly WorkItem[];
+  allWorkItems?: readonly WorkItem[];
   decisions?: readonly PendingDecisionEntry[];
   taskActivities?: TaskActivityByWorkItem;
   nowMs?: number;
@@ -108,14 +111,22 @@ function TaskGroupList({
           );
         })}
         {items.map(item => {
-          const meta = getWorkItemStatusMeta(item, { disconnected, entries: conversationEntries, reviewLimit });
+          const meta = getWorkItemStatusMeta(item, {
+            disconnected,
+            entries: conversationEntries,
+            allWorkItems,
+            reviewLimit,
+          });
           const runningMeta = formatSidebarRunningTaskMeta({
             item,
+            allWorkItems,
             taskActivity: taskActivities?.get(item.id) ?? null,
             disconnected,
             reviewLimit,
             nowMs,
           });
+          const unreviewedReady = isReadyUnreviewed(item) && !item.pendingMerge;
+          const reviewStopped = isReviewStopped(item);
           const active = item.id === selectedTaskId;
           const rowTitle = runningMeta
             ? `#${item.number} ${item.title} — ${runningMeta.fullText}`
@@ -125,6 +136,8 @@ function TaskGroupList({
               <button
                 type="button"
                 className={`m8-task-row ${active ? "is-active" : ""}`}
+                data-ready-unreviewed={unreviewedReady ? "true" : undefined}
+                data-review-stopped={reviewStopped ? "true" : undefined}
                 onClick={() => onSelectTask(item.id)}
                 title={rowTitle}
               >
@@ -191,13 +204,15 @@ export function SidebarContent({
   const effectiveNowMs = nowMs;
   const disconnected = isConnectionDisconnected(connectionStatus, isDemoMode);
 
-  const totalTasks =
-    taskGroups.needsYou.length +
-    taskGroups.working.length +
-    taskGroups.upNext.length +
-    taskGroups.ready.length +
-    taskGroups.done.length +
-    taskGroups.closed.length;
+  const allWorkItems = [
+    ...taskGroups.needsYou,
+    ...taskGroups.working,
+    ...taskGroups.upNext,
+    ...taskGroups.ready,
+    ...taskGroups.done,
+    ...taskGroups.closed,
+  ];
+  const totalTasks = allWorkItems.length;
   const needsYouDecisions = taskGroups.needsYouDecisions ?? [];
   const hasAnySidebarItems = totalTasks > 0 || needsYouDecisions.length > 0;
 
@@ -326,6 +341,7 @@ export function SidebarContent({
                 title={STRINGS.sidebar.groups.needs_you}
                 count={taskGroups.attentionCount}
                 items={taskGroups.needsYou}
+                allWorkItems={allWorkItems}
                 decisions={needsYouDecisions}
                 conversationEntries={conversationEntries}
                 selectedTaskId={selectedTaskId}
@@ -340,6 +356,7 @@ export function SidebarContent({
                     : STRINGS.sidebar.groups.working
                 }
                 items={taskGroups.working}
+                allWorkItems={allWorkItems}
                 taskActivities={taskActivities}
                 nowMs={effectiveNowMs}
                 reviewLimit={reviewLimit}
@@ -351,6 +368,7 @@ export function SidebarContent({
               <TaskGroupList
                 title={STRINGS.sidebar.groups.up_next}
                 items={taskGroups.upNext}
+                allWorkItems={allWorkItems}
                 conversationEntries={conversationEntries}
                 selectedTaskId={selectedTaskId}
                 disconnected={disconnected}
@@ -359,6 +377,7 @@ export function SidebarContent({
               <TaskGroupList
                 title={STRINGS.sidebar.groups.ready}
                 items={taskGroups.ready}
+                allWorkItems={allWorkItems}
                 conversationEntries={conversationEntries}
                 selectedTaskId={selectedTaskId}
                 disconnected={disconnected}

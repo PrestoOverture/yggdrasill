@@ -1,6 +1,7 @@
 import { useContext } from "react";
 import type { BoardM8WithoutFeature, WorkItem } from "@ygg/protocol";
 import { getStrings, type UiLocale } from "../i18n/strings.js";
+import { isReviewStopped } from "../state/m8-checks.js";
 import { formatDependencyWait } from "../state/merge-line.js";
 import {
   formatTaskActivityParts,
@@ -46,7 +47,9 @@ export function WithoutFeatureSection({
         {tasks.map(task => {
           const running = task.state.code === "working" || task.state.code === "reviewing" || task.state.code === "landing";
           const live = workItemsById?.get(task.workItemId);
-          const limit = (live?.state ?? task.state.code) === "reviewing" && !task.blockedBy ? reviewLimit : null;
+          const stoppedReview = isReviewStopped(live) && !task.blockedBy;
+          const limit = !stoppedReview && (live?.state ?? task.state.code) === "reviewing" && !task.blockedBy ? reviewLimit : null;
+          const pausedReview = stoppedReview || Boolean(limit);
           const pendingMerge = live ? live.pendingMerge : task.pendingMerge;
           const taskLabel = strings.boardEvidence.taskRef(task.number);
           const stateText =
@@ -81,14 +84,14 @@ export function WithoutFeatureSection({
                   {running && (
                     <span
                       className="board-pulse-dot board-without-feature-dot"
-                      data-executing={task.executing && !limit && !disconnected ? "true" : "false"}
+                      data-executing={task.executing && !pausedReview && !disconnected ? "true" : "false"}
                       aria-hidden="true"
                     />
                   )}
                   <span className="board-m8-task-number">{taskLabel}</span>
                   <span className="board-m8-task-title">{task.title}</span>
                 </button>
-                {!limit && <span className="board-m8-state-pill">{stateText}</span>}
+                {!pausedReview && <span className="board-m8-state-pill">{stateText}</span>}
               </div>
               {activityLabel && (
                 <div className="board-working-task-activity" data-task-activity={activity ?? undefined}>
@@ -104,8 +107,13 @@ export function WithoutFeatureSection({
                   locale={locale}
                 />
               )}
+              {stoppedReview && (
+                <div className="board-m8-coming-up-blocker" data-review-stopped="true">
+                  {strings.task.reviewStoppedBrief}
+                </div>
+              )}
               {limit && <div className="board-m8-coming-up-blocker" data-review-limit="true">{limit}</div>}
-              {running && !task.executing && !task.blockedBy && !limit && (
+              {running && !task.executing && !task.blockedBy && !pausedReview && (
                 <div className="board-m8-coming-up-blocker">{strings.waiting.notRunning}</div>
               )}
               {task.blockedBy?.kind === "coordinator_approval" && (

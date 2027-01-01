@@ -59,9 +59,12 @@ import {
   executeLandAttempt,
   executeLandConfirmation,
   formatCheckCounts,
+  formatNotReviewedReason,
   getInitialLandConfirmation,
   getMatchingHostCheck,
   getWorkItemDiffFlags,
+  isReadyUnreviewed,
+  isReviewStopped,
   resolveVisibleHostCheckConfirmation,
   resolveVisibleLandConfirmation,
   type LandTaskFn,
@@ -69,6 +72,8 @@ import {
   type PendingLandConfirmation,
   type RunHostCheckFn,
 } from "../state/m8-checks.js";
+import { computeTaskAttempt, formatAttemptLabel } from "../state/m8-legibility.js";
+import { resolveConflictRepair } from "../state/pending-merge.js";
 import {
   createDiscardConfirmation,
   executeTaskContinue,
@@ -626,10 +631,36 @@ export function TaskPanel({
         disconnected,
         mergeRefusal: activeMergeRefusal,
         mergeRebuild: activeMergeRebuild,
+        allWorkItems: workItems,
         reviewLimit,
       }),
-    [workItem, disconnected, activeMergeRefusal, activeMergeRebuild, reviewLimit, uiLocale],
+    [workItem, disconnected, activeMergeRefusal, activeMergeRebuild, workItems, reviewLimit, uiLocale],
   );
+  const panelAttempt = useMemo(
+    () =>
+      computeTaskAttempt({
+        item: workItem,
+        lifecycleCards: taskCards.map(entry => entry.card),
+        workItemId: workItem.id,
+      }),
+    [workItem, taskCards],
+  );
+  const panelAttemptLabel = useMemo(
+    () => formatAttemptLabel(panelAttempt, workItem.attemptReason),
+    [panelAttempt, workItem.attemptReason, uiLocale],
+  );
+  const panelConflictRepair = useMemo(
+    () =>
+      resolveConflictRepair({
+        item: workItem,
+        allWorkItems: workItems,
+        lifecycleCards: taskCards.map(entry => entry.card),
+      }),
+    [workItem, workItems, taskCards, uiLocale],
+  );
+  const unreviewedReady = isReadyUnreviewed(workItem) && !workItem.pendingMerge;
+  const unreviewedReason = unreviewedReady ? formatNotReviewedReason(workItem.reviewVerdict) : null;
+  const reviewStopped = isReviewStopped(workItem);
   const headerBase = useMemo(() => getWorkItemHeaderBase(workItem), [workItem, uiLocale]);
   const reviewBlockedByCardId = getReviewApprovalBlockerCardId(workItem);
   const effectiveMode = getWorkItemEffectiveMode(workItem);
@@ -1100,10 +1131,26 @@ export function TaskPanel({
           <h2 className="m8-task-panel-title">
             {onBoardMode ? `#${workItem.number} ${workItem.title}` : workItem.title}
           </h2>
-          <span className="m8-status-pill" data-tone={statusMeta.tone}>
+          <span
+            className="m8-status-pill"
+            data-tone={statusMeta.tone}
+            data-ready-unreviewed={unreviewedReady ? "true" : undefined}
+            data-review-stopped={reviewStopped ? "true" : undefined}
+            data-conflict-repair={panelConflictRepair ? "true" : undefined}
+          >
             <span className="m8-tone-dot" data-tone={statusMeta.tone} aria-hidden="true" />
             <span>{statusMeta.label}</span>
           </span>
+          {panelAttemptLabel && (
+            <span
+              className="m8-live-task-attempt"
+              data-task-attempt={panelAttempt}
+              data-attempt-reason={workItem.attemptReason ?? undefined}
+              title={panelAttemptLabel}
+            >
+              {panelAttemptLabel}
+            </span>
+          )}
           {workItem.state === "ready" && !workItem.pendingMerge && <WaitingTime since={workItem.readyAt} />}
         </div>
 
@@ -1116,7 +1163,13 @@ export function TaskPanel({
             disabled={disconnected}
           />
         )}
-        {activeTab !== "land" && !activeMergeRefusal && <MergeFallbackLine fallback={workItem.mergeFallback} />}
+        {activeTab !== "land" && !activeMergeRefusal && (
+          <MergeFallbackLine
+            fallback={workItem.mergeFallback}
+            item={workItem}
+            inConflictRepair={Boolean(panelConflictRepair)}
+          />
+        )}
 
         {reviewBlockedByCardId && (
           <button
@@ -1989,7 +2042,13 @@ export function TaskPanel({
                   </div>
                 )}
 
-              {!landBusy && !activeMergeRefusal && <MergeFallbackLine fallback={workItem.mergeFallback} />}
+              {!landBusy && !activeMergeRefusal && (
+                <MergeFallbackLine
+                  fallback={workItem.mergeFallback}
+                  item={workItem}
+                  inConflictRepair={Boolean(panelConflictRepair)}
+                />
+              )}
 
               {workItem.pendingMerge && (
                 <WaitingMergeLine
@@ -2036,9 +2095,20 @@ export function TaskPanel({
               )}
 
               {actions.needsUnreviewedConfirm && (
-                <p className="muted-note" data-reviewing-land-note="true">
-                  {STRINGS.task.landReviewingNote}
+                <p
+                  className="muted-note"
+                  data-reviewing-land-note="true"
+                  data-review-stopped={reviewStopped ? "true" : undefined}
+                >
+                  {reviewStopped ? STRINGS.task.landReviewStoppedNote : STRINGS.task.landReviewingNote}
                 </p>
+              )}
+
+              {unreviewedReady && unreviewedReason && (
+                <div className="m8-unreviewed-ready-note" data-ready-unreviewed="true" role="status">
+                  <strong>{STRINGS.checks.review.outcomes.not_reviewed}</strong>
+                  <span>{unreviewedReason}</span>
+                </div>
               )}
 
               {actions.canLand && actions.landCandidateSha && (
@@ -2073,6 +2143,7 @@ export function TaskPanel({
                     <button
                       type="button"
                       className="btn btn-primary"
+                      data-ready-unreviewed={unreviewedReady ? "true" : undefined}
                       disabled={
                         actions.mergeFirst !== null ||
                         actionBusy ||
