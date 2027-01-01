@@ -119,11 +119,15 @@ When sending a direct Task message fails with a retryable error, the Thread tab 
 - **THEN** the panel shows the error banner with a Retry button and keeps the person's draft in the input
 
 ### Requirement: Task Diff tab
-The Diff tab SHALL display the Task's diff stat when present and its unified diff patch with distinct styling for file headers, hunks, additions, deletions, and context lines, or an empty notice when no patch is available.
+The Diff tab SHALL list the changed files with their added and removed lines, and show each file's patch in its own section with distinct styling for hunks, additions, deletions and context. Clicking a file goes to its section. Lock files and the Board file come last and start folded. Long lines wrap. The panel can be widened for reading. Without a patch it shows an empty notice.
 
 #### Scenario: Task with no diff yet
 - **WHEN** the person opens the Diff tab on a queued or newly started Task that has no patch yet
 - **THEN** the Diff tab displays an empty-diff notice
+
+#### Scenario: Small change with a large lock file
+- **WHEN** a Task changes three lines of code and 400 lines of a lock file
+- **THEN** the code is visible first and the lock file is one folded line with its counts
 
 ### Requirement: Conflict-markers evidence in Checks tab
 When active conflict markers are reported on a Task, the Checks tab SHALL display conflict-markers evidence listing up to five affected file paths plus an overflow count for any remaining files.
@@ -240,3 +244,10 @@ The person SHALL be able to edit subject and body in the Merge tab. Saving says 
 #### Scenario: Merge with an unsaved edit
 - **WHEN** the person has changed the subject and not saved it
 - **THEN** Merge is disabled and the tab says why
+
+### Requirement: Note before Merge in the Merge tab
+The Merge tab SHALL show the coordinator's note above the Merge button.
+
+#### Scenario: Backup
+- **WHEN** a Ready Task carries a note to back up a file
+- **THEN** the Merge tab shows it

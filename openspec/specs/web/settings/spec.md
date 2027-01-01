@@ -166,7 +166,7 @@ Settings SHALL offer notifications for this browser, off by default. Turning the
 - **THEN** the setting is off and explains how to allow them
 
 ### Requirement: Agents whose check failed
-In Settings → Agents, Claude Code and Codex SHALL stay selectable as coordinator when their check failed, shown as "Unverified" with the reason. Every other installed agent whose check failed or returned nothing, and which therefore can't be the coordinator, SHALL be listed under "Couldn't be checked (N)" with the reason and Recheck.
+In Settings → Agents, Claude Code and Codex SHALL stay selectable as coordinator when their check failed, shown as "Unverified" with the reason. Every other installed agent whose check failed or returned nothing, and which therefore can't be the coordinator, SHALL be listed under "Couldn't be checked (N)" with the reason and Recheck. That section starts collapsed unless the project or the defaults use one of them.
 
 #### Scenario: Failed check of Claude Code
 - **WHEN** the check of Claude Code ends with an error
@@ -175,6 +175,10 @@ In Settings → Agents, Claude Code and Codex SHALL stay selectable as coordinat
 #### Scenario: Failed check of another agent
 - **WHEN** the check request of another installed agent fails
 - **THEN** the agent is listed with the reason, and Recheck starts a new check
+
+#### Scenario: Agents the person doesn't use
+- **WHEN** five installed agents can't be checked and the person uses only Claude Code
+- **THEN** the section is one collapsed line with the number
 
 ### Requirement: Name of the agent default
 Where the check of a profile reported the agent's current model, Settings → Agents SHALL name it next to "Agent default".

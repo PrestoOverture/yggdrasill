@@ -14,7 +14,6 @@ Not decided and not scheduled. When one is picked, it becomes a change and leave
 
 - **Leftovers of results that can't be tied to a file:** a sample's history doesn't show such a run, so its newest entry can still say "passed"; the Problems filter dims the affected feature and counts 0.
 - **A Task whose checks only run again** after a Merge was taken back still counts as "Working", next to the line that says so.
-- **English in the Chinese interface:** the Ready card shows Git's own summary, "1 file changed, 1 insertion(+)".
 - **A review that waits for the usage limit** still counts as "Working", and its timer includes the wait.
 - **A second choice after a usage limit:** if nothing waits and the person picks one model and then another before the first has started, a Task that finishes later is not reviewed. The same when the server restarted before the choice and the limit had no known reset time.
 - **"Your next message starts the coordinator"** is also shown when a running Task will start it by itself.
@@ -27,7 +26,7 @@ Not decided and not scheduled. When one is picked, it becomes a change and leave
 - **A collapsed command** can hide one line more than its count says, when its first line wraps; the sidebar's second line is cut without "…".
 - **A test that needs a calm machine:** "every confined role can stop its own processes and nobody else's" failed once while five test groups ran at the same time.
 - **Small header leftovers:** a reload shows "No coordinator" for a moment; the "Stopped." bar stays after the next message was answered.
-- **Small conversation leftovers:** the answer to a `#n` message appears late in the conversation; a half-written message is recognised as sent by its text only; "Ask an agent" leaves the Board.
+- **Small conversation leftovers:** the answer to a `#n` message appears late in the conversation; a half-written message is recognised as sent by its text only.
 - **The Board's Working filter** doesn't count Tasks without a feature.
 - **From the acceptance of `stay-on-the-board`:** a Task keeps its title when more requests are added to it; a feature lights up as in progress because a shared file was touched; right after a Merge a feature reads as stale until the tests have run; Settings checks all agents again each time it opens; an agent that couldn't be checked is offered as a worker but not as a coordinator.
 
@@ -35,7 +34,7 @@ Other smaller findings from 2026-12-23 are under Findings in `openspec/changes/a
 
 ## Using it
 
-- **Three trial users on 2027-01-01** (`openspec/changes/stay-on-the-board/trial/`) set the order: `first-use`, `clean-history`, `stay-on-the-board`, then `unattended-chains`. Left from their reports: a message that waits for the coordinator can't be taken back; repeated error lines don't name their agent and model; a Board drafted for an existing project shows only the new features; the Graph has no relations unless someone asks; a failed start of Gemini CLI shows a stack trace. The person's own trial on a real project is still open.
+- **Three trial users on 2027-01-01** (`openspec/changes/archive/2027-01-01-stay-on-the-board/trial/`) set the order: `first-use`, `clean-history`, `stay-on-the-board` (all done), then `unattended-chains`. Left from their reports: a message that waits for the coordinator can't be taken back; repeated error lines don't name their agent and model; a Board drafted for an existing project shows only the new features; the Graph has no relations unless someone asks; a failed start of Gemini CLI shows a stack trace. The person's own trial on a real project is still open.
 - **Use Board mode on real work,** in the same trial. Then decide whether the coordinator should propose Tasks before dispatch, and whether an outdated question needs a Dismiss button.
 - **A second project for daily use**, chosen with the person: a read-later app, an expense tracker, or a podcast library.
 - **Try the other agents live**, once the person has signed in: Qwen, Kimi, MiniMax, OpenCode, MiMo, DeepSeek. Gemini CLI is never tested on the personal account.

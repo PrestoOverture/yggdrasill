@@ -4,7 +4,7 @@ Read the specs `tasks/lifecycle`, `tasks/merge`, `board/work-status` and, in the
 
 ## What happened
 
-On 2027-01-01 a trial user who is away most of the time asked for three things in a row: fetch the title automatically, add tags, export to Markdown. The coordinator made them a chain: #3 waits for #2 to merge, #4 waits for #3. After an hour away, one Task was Ready and the others hadn't started. The user called this a reason to go back to a single chat (`openspec/changes/stay-on-the-board/trial/report-c.md`, P0-2).
+On 2027-01-01 a trial user who is away most of the time asked for three things in a row: fetch the title automatically, add tags, export to Markdown. The coordinator made them a chain: #3 waits for #2 to merge, #4 waits for #3. After an hour away, one Task was Ready and the others hadn't started. The user called this a reason to go back to a single chat (`openspec/changes/archive/2027-01-01-stay-on-the-board/trial/report-c.md`, P0-2).
 
 `stay-on-the-board` already tells the coordinator to make fewer Tasks and not to chain them without need. This question is about the chains that remain.
 
