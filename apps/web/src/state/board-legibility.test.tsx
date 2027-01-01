@@ -216,6 +216,24 @@ function makeBoardWithWorkStatus(language: "en" | "zh" = "en") {
       state: "working",
       phase: "worker",
     }),
+    // It names no feature, so what it touches links it.
+    workItemSchema.parse({
+      id: "w-unnamed",
+      projectId: "proj-1",
+      number: 4,
+      title: "Tidy the stale path",
+      brief: "Tidy",
+      profileId: "default:codex",
+      branch: "ygg/w4",
+      targetBranch: "main",
+      featureIds: [],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: "2026-12-13T09:00:00.000Z",
+      updatedAt: "2026-12-13T09:05:00.000Z",
+      state: "working",
+      phase: "worker",
+    }),
     workItemSchema.parse({
       id: "w-planned",
       projectId: "proj-1",
@@ -266,7 +284,8 @@ function makeBoardWithWorkStatus(language: "en" | "zh" = "en") {
   ];
 
   const tasks = new Map<string, BoardM8TaskContext>([
-    ["w-working", { executing: true, observedFeatureIds: ["staleFeature"] }],
+    ["w-working", { executing: true }],
+    ["w-unnamed", { executing: true, observedFeatureIds: ["staleFeature"] }],
     ["w-merged", { mergedFeatureIds: ["verifiedFeature"] }],
   ]);
 

@@ -79,6 +79,18 @@ test("a Task that names features works on and builds only those, and the rest is
   expect(merged.alsoTouched).toEqual([{ workItemId: "comments", featureIds: [move] }]);
 });
 
+test("a completion that names a Task's candidate counts, also for a feature the Task doesn't name", async () => {
+  const facts = await view();
+  const ready = (await snapshot()).workItems.find(item => item.state === "ready")!;
+  const [move, save] = facts.features;
+  move.scope = { state: "complete", candidateSha: ready.candidateSha! };
+  const item = workItemSchema.parse({ ...ready, featureIds: [save.id], state: "landed", landedAt: "2026-12-30T10:00:00.000Z" });
+  const { m8 } = compileBoardScene(facts, { m8: { revision: 1, cards: [], includeWorkStatus: true, workItems: [item],
+    tasks: new Map([[item.id, { touchedFeatureIds: [move.id, save.id], mergedFeatureIds: [save.id] }]]) } });
+  expect(m8?.merged?.map(ref => ref.featureId)).toEqual([move.id, save.id]);
+  expect(m8?.alsoTouched).toEqual([]);
+});
+
 test("a running Task that only names deferred features stays listed", async () => {
   const facts = await view();
   const worker = (await snapshot()).workItems.find(item => item.state === "working")!;

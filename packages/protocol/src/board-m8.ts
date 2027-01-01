@@ -573,18 +573,22 @@ export function compileBoardSceneM8(
     if (item.state === "landed") {
       const touchedIds = facts?.touchedFeatureIds ?? facts?.mergedFeatureIds;
       const landed = { ...task, mergedAt: item.landedAt };
+      // The coordinator marked the feature complete at exactly this candidate, also if the Task didn't name it.
+      const completedBy = (featureId: string) => {
+        const scope = active.get(featureId)?.scope;
+        return scope?.state === "complete" && scope.candidateSha === item.candidateSha;
+      };
       if (touchedIds) {
         mergedTasks.push(landed);
-        also(touchedIds);
+        also(touchedIds.filter(featureId => !completedBy(featureId)));
         if (facts?.acceptanceFailed) problems.push({ kind: "acceptance", task, featureIds: [] });
       }
       for (const featureId of visible(touchedIds ?? [])) {
         const { scope } = active.get(featureId)!;
         // A feature that a later Task completed again keeps the earlier Tasks that were made to build it.
-        const complete = scope?.state === "complete" &&
-          (scope.candidateSha === item.candidateSha || item.featureIds.includes(featureId));
-        const qualifies = counted([featureId]).length > 0 && scope?.state !== "partial" &&
-          (complete || facts?.mergedFeatureIds?.includes(featureId));
+        const complete = scope?.state === "complete" && item.featureIds.includes(featureId);
+        const qualifies = completedBy(featureId) || (counted([featureId]).length > 0 && scope?.state !== "partial" &&
+          (complete || facts?.mergedFeatureIds?.includes(featureId)));
         (qualifies ? merged : touched).push({ featureId, task: landed });
       }
     } else if (isRunning(item)) {
