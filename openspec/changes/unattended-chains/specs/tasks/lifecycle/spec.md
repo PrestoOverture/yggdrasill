@@ -39,7 +39,7 @@ At most five unmerged Tasks SHALL form a line, and at most six Tasks of a projec
 - **THEN** it waits for a Merge and says that the line is full
 
 ### Requirement: Change below a Task
-When a Task is reworked, gets a message or is rebuilt, each Task built on its earlier candidate SHALL leave Ready at once, drop its running checks and review, and wait for it. A worker that runs there finishes its turn. Results for an older base are dropped, also after a restart.
+When a Task is reworked, gets a message or is rebuilt, each Task built on its earlier candidate SHALL leave Ready at once, drop its running checks and review, and wait for it. A worker that runs there finishes its turn, and one cut short is finished on the same checkout first. Results for an older base are dropped, also after a restart.
 
 #### Scenario: Rework at the bottom
 - **WHEN** the lowest of four Ready Tasks gets a message
@@ -50,7 +50,7 @@ When a Task is reworked, gets a message or is rebuilt, each Task built on its ea
 - **THEN** the Tasks above are Ready again without a rebuild
 
 ### Requirement: Moving onto the changed work
-Once the changed Task can be built on again, the server SHALL rebuild each Task above it in order from that Task's own changes alone, without a worker turn. Work that was removed below doesn't return. A conflict goes to the ordinary repair.
+Once the changed Task can be built on again, the server SHALL rebuild each Task above it in order from that Task's own changes alone, without a worker turn. The Task's checkout moves with it and its earlier commits are kept. Work that was removed below doesn't return, also after a failed rebuild or a restart. A conflict goes to the ordinary repair.
 
 #### Scenario: File dropped below
 - **WHEN** a rework of #2 removes a file it had added and #3 never touched it
