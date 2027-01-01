@@ -9,8 +9,8 @@
 
 ## 2. Gemini: web
 
-- [ ] 2.1 Merged Tasks newest first with their time, the last one in view; "also touched" on a running or merged Task; Success Condition 4
-- [ ] 2.2 Demo and web tests; web checks green
+- [x] 2.1 Merged Tasks newest first with their time, the last one in view; "also touched" on a running or merged Task; Success Condition 4
+- [x] 2.2 Demo and web tests; web checks green
 
 ## 3. Claude: review and acceptance
 

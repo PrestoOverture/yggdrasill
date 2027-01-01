@@ -32,6 +32,7 @@ import type { LandConfirmationRequired, M8Client } from "../api/m8-client.js";
 import type { LandConfirmOptions } from "./m8-checks.js";
 import { isCoordinatorHandledWorkItem } from "./m8-tasks.js";
 import { isFeatureActivelyWorking, isWorkingRefRunning } from "./board-filters.js";
+import { formatLocalizedDateTime, formatRelativeTimeAgo } from "./m8-legibility.js";
 import { computeBackoffMs } from "./reconnect.js";
 
 export const BOARD_M8_RETRY_BASE_DELAY_MS = 1_000;
@@ -55,6 +56,20 @@ export type BoardFeatureLinkViewModel = {
 };
 
 export const L0_WORKING_TASK_MAX_FEATURES = 3;
+export const ALSO_TOUCHED_MAX_FEATURES = 3;
+
+export type AlsoTouchedViewModel = {
+  features: readonly BoardFeatureLinkViewModel[];
+  visibleFeatures: readonly BoardFeatureLinkViewModel[];
+  moreCount: number;
+  text: string;
+  tooltip: string;
+};
+
+export type MergedTimeDisplay = {
+  relative: string;
+  exact: string | null;
+};
 
 export type L0WorkingTaskViewModel = {
   workItemId: string;
@@ -68,6 +83,7 @@ export type L0WorkingTaskViewModel = {
   features: readonly BoardFeatureLinkViewModel[];
   visibleFeatures: readonly BoardFeatureLinkViewModel[];
   moreFeaturesCount: number;
+  alsoTouched: AlsoTouchedViewModel | null;
   blockedBy?: BoardM8Working["blockedBy"];
 };
 
@@ -524,6 +540,78 @@ export function resolveBoardFeatureLinks(
   return links;
 }
 
+/**
+ * Resolves the short muted "Also touches: …" list for a Task from `scene.m8.alsoTouched`,
+ * capping visible names and appending `+N` while keeping the full list for hover tooltips.
+ */
+export function resolveAlsoTouchedForTask(
+  scene: BoardScene | null | undefined,
+  workItemId: string,
+  options?: {
+    excludeFeatureId?: string;
+    locale?: UiLocale;
+    maxVisible?: number;
+  },
+): AlsoTouchedViewModel | null {
+  const entry = scene?.m8?.alsoTouched?.find(item => item.workItemId === workItemId);
+  if (!entry || entry.featureIds.length === 0 || !scene) return null;
+  const features = resolveBoardFeatureLinks(scene, entry.featureIds, options?.excludeFeatureId);
+  if (features.length === 0) return null;
+  const locale = options?.locale ?? getUiLocale();
+  const strings = getStrings(locale);
+  const maxVisible = options?.maxVisible ?? ALSO_TOUCHED_MAX_FEATURES;
+  const visibleFeatures = features.slice(0, maxVisible);
+  const moreCount = Math.max(0, features.length - visibleFeatures.length);
+  const sep = locale === "zh" ? "、" : ", ";
+  const visibleNames = visibleFeatures.map(f => f.label).join(sep);
+  const summary = moreCount > 0 ? `${visibleNames} +${moreCount}` : visibleNames;
+  const fullNames = features.map(f => f.label).join(sep);
+  return {
+    features,
+    visibleFeatures,
+    moreCount,
+    text: strings.boardStatus.alsoTouches(summary),
+    tooltip: strings.boardStatus.alsoTouches(fullNames),
+  };
+}
+
+/**
+ * Orders merged Tasks newest-first by `mergedAt`, falling back to Task number descending
+ * when `mergedAt` is absent (older data) or equal.
+ */
+export function sortMergedTasksNewestFirst<T extends { number: number; mergedAt?: string }>(
+  tasks: readonly T[],
+): T[] {
+  return [...tasks].sort((a, b) => {
+    const aMs = a.mergedAt ? Date.parse(a.mergedAt) : NaN;
+    const bMs = b.mergedAt ? Date.parse(b.mergedAt) : NaN;
+    const aValid = Number.isFinite(aMs);
+    const bValid = Number.isFinite(bMs);
+    if (aValid && bValid) {
+      if (bMs !== aMs) return bMs - aMs;
+      return b.number - a.number;
+    }
+    if (aValid !== bValid) return aValid ? -1 : 1;
+    return b.number - a.number;
+  });
+}
+
+/**
+ * Formats a merged Task's relative time and exact hover timestamp using the app's existing helpers.
+ * Returns null when `mergedAt` is absent (older data) or unparseable.
+ */
+export function formatMergedTimeDisplay(
+  mergedAt: string | undefined,
+  nowMs: number,
+  locale: UiLocale = getUiLocale(),
+): MergedTimeDisplay | null {
+  if (!mergedAt) return null;
+  const relative = formatRelativeTimeAgo(mergedAt, nowMs, getStrings(locale));
+  if (!relative) return null;
+  const exact = formatLocalizedDateTime(mergedAt, { locale });
+  return { relative, exact };
+}
+
 function localizeL0AttentionItem(
   scene: BoardScene,
   item: BoardScene["rail"]["attention"][number],
@@ -683,6 +771,7 @@ export function buildL0WorkingTasks(
       const features = resolveBoardFeatureLinks(scene, featureIds);
       const visibleFeatures = features.slice(0, L0_WORKING_TASK_MAX_FEATURES);
       const moreFeaturesCount = Math.max(0, features.length - visibleFeatures.length);
+      const alsoTouched = resolveAlsoTouchedForTask(scene, entry.task.workItemId, { locale });
       return {
         workItemId: entry.task.workItemId,
         number: entry.task.number,
@@ -695,6 +784,7 @@ export function buildL0WorkingTasks(
         features,
         visibleFeatures,
         moreFeaturesCount,
+        alsoTouched,
         ...(blockedBy ? { blockedBy } : {}),
       };
     });

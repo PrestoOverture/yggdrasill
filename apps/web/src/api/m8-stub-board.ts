@@ -52,7 +52,9 @@
  *                                               also adds it as a worker
  *   verified=none                               no verified feature, with the reason
  *   verified=off                                no hidden acceptance at all: no Verified filter
- *   merged=clone                                features finished without a Task still count as Merged
+ *   merged=clone | recent                       features finished without a Task still count as Merged;
+ *                                               or five recent Merges newest-first with times, also-touched,
+ *                                               and touched-vs-merged feature detail
  *
  * What waits for the person (waiting-for-you); these work with and without `view=board`:
  *
@@ -62,6 +64,8 @@
  *   tasks=loose                                 two Tasks without a feature run and nothing waits
  *   tasks=six                                   one working Task on all six features (overview rail
  *                                               dedup + feature-unit filter pills)
+ *   tasks=also-touches                          running #1 works on two features and also touches four
+ *                                               others while #2 waits on one of them (stays Planned)
  *   tasks=recent-step                           Task #2 finished an edit 5 seconds ago and thinks
  *                                               (keep-up-with-the-person 2.3a)
  *   tasks=stopped-review                        Task #24 waits in review after the person pressed
@@ -136,9 +140,9 @@ export type DemoBoardOptions = {
   decisions?: "none" | "confirm" | "long-question";
   setup?: "new";
   verified?: "none" | "off";
-  merged?: "clone";
+  merged?: "clone" | "recent";
   waiting?: "projects" | "arrive";
-  tasks?: "loose" | "six" | "recent-step" | "stopped-review" | "unreviewed-ready" | "attempt-reason";
+  tasks?: "loose" | "six" | "also-touches" | "recent-step" | "stopped-review" | "unreviewed-ready" | "attempt-reason";
   merge?: "waiting" | "taken-back" | "conflict-repair" | "conflict-resolved";
   agents?: "unchecked";
   add?: "empty" | "no-commits" | "missing" | "manual";
@@ -157,9 +161,9 @@ const CHOICES = {
   decisions: ["none", "confirm", "long-question"],
   setup: ["new"],
   verified: ["none", "off"],
-  merged: ["clone"],
+  merged: ["clone", "recent"],
   waiting: ["projects", "arrive"],
-  tasks: ["loose", "six", "recent-step", "stopped-review", "unreviewed-ready", "attempt-reason"],
+  tasks: ["loose", "six", "also-touches", "recent-step", "stopped-review", "unreviewed-ready", "attempt-reason"],
   merge: ["waiting", "taken-back", "conflict-repair", "conflict-resolved"],
   agents: ["unchecked"],
   add: ["empty", "no-commits", "missing", "manual"],
@@ -227,8 +231,15 @@ export function applyDemoBoard(view: BoardView, options: DemoBoardOptions): void
     view.boardSync = { ...pending(view.boardRev, true), state: "diverged", branchRev: view.boardRev + 1 };
   }
   // Nothing in these states works on a feature.
-  if (options.tasks === "loose" || options.merged === "clone") {
+  if (options.tasks === "loose" || options.merged === "clone" || options.merged === "recent") {
     for (const feature of view.features) feature.active = false;
+  }
+  if (options.tasks === "also-touches") {
+    for (const feature of view.features) {
+      feature.active = feature.id === "lookup" || feature.id === "edit";
+      if (!feature.active) feature.activeBy = undefined;
+      if (feature.id === "csv") feature.scope = { state: "planned" };
+    }
   }
   if (options.tasks === "six") {
     for (const feature of view.features) {

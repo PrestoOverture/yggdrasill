@@ -40,7 +40,7 @@ import {
 } from "../state/board-draft.js";
 import { toggleBoardFilter, type BoardFilterKey } from "../state/board-filters.js";
 import { canEditCommitMessage, resolveReadyCommitSubject } from "../state/commit-message.js";
-import { formatLocalizedDateTime } from "../state/m8-legibility.js";
+import { CLOCK_TICK_FINISHED_MS, formatLocalizedDateTime } from "../state/m8-legibility.js";
 import { isReviewStopped } from "../state/m8-checks.js";
 import { getActiveMergeRebuild, getActiveMergeRefusal } from "../state/m8-tasks.js";
 import {
@@ -103,6 +103,7 @@ import {
   type TreeArrowKey,
   createBoardSceneSyncController,
   dispatchBoardM8Intent,
+  formatMergedTimeDisplay,
   localizeBoardDisabledReason,
   type BoardM8IntentHandlers,
   type BoardSceneM8State,
@@ -765,6 +766,15 @@ export function L0AttentionRail({
                                 {featuresLine}
                               </span>
                             )}
+                            {task.alsoTouched && (
+                              <span
+                                className="board-also-touched"
+                                data-also-touched="true"
+                                title={task.alsoTouched.tooltip}
+                              >
+                                {task.alsoTouched.text}
+                              </span>
+                            )}
                           </button>
                           {task.blockedBy?.kind === "coordinator_approval" && (
                             <div className="board-m8-review-blocked-row">
@@ -937,6 +947,7 @@ export function L0AttentionRail({
         />
         <WithoutFeatureSection
           tasks={withoutFeatureTasks.filter(task => !isCheckedAgain(workItemsById?.get(task.workItemId)))}
+          scene={truth?.scene}
           reviewLimit={reviewLimit}
           workItemsById={workItemsById}
           taskActivities={taskActivities}
@@ -950,6 +961,7 @@ export function L0AttentionRail({
         {truth && (
           <MergedTasksLine
             tasks={truth.scene.m8?.mergedTasks ?? []}
+            scene={truth.scene}
             onDispatchM8={dispatchM8}
             onChoose={truth.onOpenMergedTask}
             locale={rail.boardLocale}
@@ -1110,6 +1122,15 @@ export function L1FeatureRail({
   onMessageTask?: (taskId: string, text: string) => Promise<void>;
 }) {
   const uiClockNow = useContext(WaitingClockContext);
+  const [, tickMergedTimes] = useReducer((count: number) => count + 1, 0);
+  const hasMergedAt =
+    rail.mergedTasks.some(entry => Boolean(entry.task.mergedAt)) ||
+    rail.touchedTasks.some(entry => Boolean(entry.task.mergedAt));
+  useEffect(() => {
+    if (!hasMergedAt) return undefined;
+    const timer = setInterval(tickMergedTimes, CLOCK_TICK_FINISHED_MS);
+    return () => clearInterval(timer);
+  }, [hasMergedAt]);
   const boardStrings = getStrings(rail.boardLocale);
   const dispatchM8: BoardM8DispatchFn =
     onDispatchM8 ??
@@ -1575,6 +1596,15 @@ export function L1FeatureRail({
                             {activityLabel}
                           </div>
                         )}
+                        {entry.alsoTouched && (
+                          <div
+                            className="board-also-touched"
+                            data-also-touched="true"
+                            title={entry.alsoTouched.tooltip}
+                          >
+                            {entry.alsoTouched.text}
+                          </div>
+                        )}
                         {entry.blockedBy?.kind === "coordinator_approval" && (
                           <div className="board-m8-review-blocked-row">
                             <button
@@ -1630,28 +1660,108 @@ export function L1FeatureRail({
           <section
             className="board-section board-m8-merged-section"
             data-board-section="merged-tasks"
-            aria-label={getStrings(rail.boardLocale).boardStatus.mergedTasks}
+            aria-label={boardStrings.boardStatus.mergedTasks}
           >
             <h3 className="board-section-title">
-              {getStrings(rail.boardLocale).boardStatus.mergedTasks}
+              {boardStrings.boardStatus.mergedTasks}
             </h3>
-            <div className="board-working-list">
-              {rail.mergedTasks.map(entry => (
-                <button
-                  key={entry.task.workItemId}
-                  type="button"
-                  className="board-pulse-link is-merged"
-                  disabled={!entry.task.openIntent.enabled}
-                  title={`${entry.task.label} · ${entry.task.title}`}
-                  onClick={() => void dispatchM8({ intent: entry.task.openIntent })}
-                >
-                  <span className="board-m8-merged-check" aria-hidden="true">
-                    ✓
-                  </span>
-                  <span className="board-m8-working-title">{entry.task.title}</span>
-                  <span className="board-m8-task-number">{entry.task.label}</span>
-                </button>
-              ))}
+            <div className="board-working-list board-merged-task-list">
+              {rail.mergedTasks.map(entry => {
+                const mergedTime = formatMergedTimeDisplay(
+                  entry.task.mergedAt,
+                  uiClockNow(),
+                  rail.boardLocale,
+                );
+                return (
+                  <button
+                    key={entry.task.workItemId}
+                    type="button"
+                    className="board-pulse-link is-merged"
+                    data-work-item-id={entry.task.workItemId}
+                    disabled={!entry.task.openIntent.enabled}
+                    title={`${entry.task.label} · ${entry.task.title}`}
+                    onClick={() => void dispatchM8({ intent: entry.task.openIntent })}
+                  >
+                    <span className="board-merged-task-row">
+                      <span className="board-m8-merged-check" aria-hidden="true">
+                        ✓
+                      </span>
+                      <span className="board-m8-working-title">{entry.task.title}</span>
+                      <span className="board-merged-task-meta">
+                        <span className="board-m8-task-number">{entry.task.label}</span>
+                        {mergedTime && (
+                          <time
+                            className="board-merged-task-time"
+                            dateTime={entry.task.mergedAt}
+                            title={mergedTime.exact ?? undefined}
+                            data-merged-at={entry.task.mergedAt}
+                          >
+                            {mergedTime.relative}
+                          </time>
+                        )}
+                      </span>
+                    </span>
+                    {entry.alsoTouched && (
+                      <span
+                        className="board-also-touched"
+                        data-also-touched="true"
+                        title={entry.alsoTouched.tooltip}
+                      >
+                        {entry.alsoTouched.text}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {rail.touchedTasks.length > 0 && (
+          <section
+            className="board-section board-m8-touched-section"
+            data-board-section="touched-tasks"
+            aria-label={boardStrings.boardStatus.touchedTasks}
+          >
+            <h3 className="board-section-title">
+              {boardStrings.boardStatus.touchedTasks}
+            </h3>
+            <div className="board-working-list board-merged-task-list">
+              {rail.touchedTasks.map(entry => {
+                const mergedTime = formatMergedTimeDisplay(
+                  entry.task.mergedAt,
+                  uiClockNow(),
+                  rail.boardLocale,
+                );
+                return (
+                  <button
+                    key={entry.task.workItemId}
+                    type="button"
+                    className="board-pulse-link is-touched"
+                    data-work-item-id={entry.task.workItemId}
+                    disabled={!entry.task.openIntent.enabled}
+                    title={`${entry.task.label} · ${entry.task.title}`}
+                    onClick={() => void dispatchM8({ intent: entry.task.openIntent })}
+                  >
+                    <span className="board-merged-task-row">
+                      <span className="board-m8-working-title">{entry.task.title}</span>
+                      <span className="board-merged-task-meta">
+                        <span className="board-m8-task-number">{entry.task.label}</span>
+                        {mergedTime && (
+                          <time
+                            className="board-merged-task-time"
+                            dateTime={entry.task.mergedAt}
+                            title={mergedTime.exact ?? undefined}
+                            data-merged-at={entry.task.mergedAt}
+                          >
+                            {mergedTime.relative}
+                          </time>
+                        )}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </section>
         )}

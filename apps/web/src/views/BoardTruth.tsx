@@ -1,7 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { BoardScene, BoardSyncIntent, WorkItem } from "@ygg/protocol";
 import { getStrings, type UiLocale } from "../i18n/strings.js";
 import { localizeDraftServerMessage } from "../state/board-draft.js";
+import {
+  formatMergedTimeDisplay,
+  resolveAlsoTouchedForTask,
+  sortMergedTasksNewestFirst,
+} from "../state/board-m8.js";
 import {
   buildDecisionSummary,
   buildProjectProblems,
@@ -15,8 +20,10 @@ import {
   type CoordinatorRequestStore,
   type UnboundTestsView,
 } from "../state/board-truth.js";
+import { CLOCK_TICK_FINISHED_MS } from "../state/m8-legibility.js";
 import type { BoardM8DispatchFn } from "./BoardM8Cards.js";
 import { ConfirmChangedCoordinator, useCoordinatorConfirm } from "./ConfirmChangedCoordinator.js";
+import { WaitingClockContext } from "./WaitingTime.js";
 
 /** What the one-click buttons need. Absent in views that cannot send messages. */
 export type CoordinatorAsk = {
@@ -503,34 +510,56 @@ export function DecisionSummary({
 }
 
 export function MergedTasksLine({
-  tasks, onDispatchM8, onChoose, locale,
+  tasks, scene, onDispatchM8, onChoose, locale, defaultExpanded = false,
 }: {
   tasks: NonNullable<NonNullable<BoardScene["m8"]>["mergedTasks"]>;
+  scene?: BoardScene;
   onDispatchM8: BoardM8DispatchFn;
   onChoose?: () => void;
   locale: UiLocale;
+  defaultExpanded?: boolean;
 }) {
   const strings = getStrings(locale);
-  const [expanded, setExpanded] = useState(false);
+  const clockNow = useContext(WaitingClockContext);
+  const [expanded, setExpanded] = useState(defaultExpanded);
+  const [, rerender] = useReducer((count: number) => count + 1, 0);
+  const hasMergedAt = tasks.some(task => Boolean(task.mergedAt));
+  useEffect(() => {
+    if (!hasMergedAt) return undefined;
+    const timer = setInterval(rerender, CLOCK_TICK_FINISHED_MS);
+    return () => clearInterval(timer);
+  }, [hasMergedAt]);
+
   if (!tasks.length) return null;
+  const sorted = sortMergedTasksNewestFirst(tasks);
+  const nowMs = clockNow();
+  const visible = expanded ? sorted : sorted.slice(0, 1);
+  const hasEarlier = sorted.length > 1;
   return (
-    <section className="board-truth-block" data-board-section="merged-task-list">
-      <button
-        type="button"
-        className="board-truth-toggle"
-        aria-expanded={expanded}
-        onClick={() => setExpanded(value => !value)}
-      >
-        <span aria-hidden="true">{expanded ? "▾" : "▸"}</span> {strings.boardTruth.tasksMerged(tasks.length)}
-      </button>
-      {expanded && (
-        <div className="board-working-list">
-          {tasks.map(task => (
+    <section className="board-truth-block board-merged-tasks-block" data-board-section="merged-task-list">
+      {hasEarlier ? (
+        <button
+          type="button"
+          className="board-truth-toggle"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(value => !value)}
+        >
+          <span aria-hidden="true">{expanded ? "▾" : "▸"}</span> {strings.boardTruth.tasksMerged(sorted.length)}
+        </button>
+      ) : (
+        <p className="board-truth-title">{strings.boardTruth.tasksMerged(sorted.length)}</p>
+      )}
+      <div className="board-working-list board-merged-task-list">
+        {visible.map((task, index) => {
+          const mergedTime = formatMergedTimeDisplay(task.mergedAt, nowMs, locale);
+          const alsoTouched = resolveAlsoTouchedForTask(scene, task.workItemId, { locale });
+          return (
             <button
               key={task.workItemId}
               type="button"
               className="board-pulse-link is-merged"
               data-work-item-id={task.workItemId}
+              data-latest-merged={index === 0 ? "true" : undefined}
               disabled={!task.openIntent.enabled}
               title={task.title}
               onClick={() => {
@@ -538,13 +567,36 @@ export function MergedTasksLine({
                 void onDispatchM8({ intent: task.openIntent });
               }}
             >
-              <span className="board-m8-merged-check" aria-hidden="true">✓</span>
-              <span className="board-m8-working-title">{task.title}</span>
-              <span className="board-m8-task-number">{strings.boardEvidence.taskRef(task.number)}</span>
+              <span className="board-merged-task-row">
+                <span className="board-m8-merged-check" aria-hidden="true">✓</span>
+                <span className="board-m8-working-title">{task.title}</span>
+                <span className="board-merged-task-meta">
+                  <span className="board-m8-task-number">{strings.boardEvidence.taskRef(task.number)}</span>
+                  {mergedTime && (
+                    <time
+                      className="board-merged-task-time"
+                      dateTime={task.mergedAt}
+                      title={mergedTime.exact ?? undefined}
+                      data-merged-at={task.mergedAt}
+                    >
+                      {mergedTime.relative}
+                    </time>
+                  )}
+                </span>
+              </span>
+              {alsoTouched && (
+                <span
+                  className="board-also-touched"
+                  data-also-touched="true"
+                  title={alsoTouched.tooltip}
+                >
+                  {alsoTouched.text}
+                </span>
+              )}
             </button>
-          ))}
-        </div>
-      )}
+          );
+        })}
+      </div>
     </section>
   );
 }

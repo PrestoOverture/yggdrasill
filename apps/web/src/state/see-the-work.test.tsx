@@ -1531,7 +1531,7 @@ describe("see-the-work 2.7 rework (EN + ZH)", () => {
     const workSceneRes = await workStub.api.getBoardScene("records");
     if (workSceneRes.status !== "ok") throw new Error("expected board scene");
     const auditL1 = buildL1RailViewModel(workSceneRes.scene, "audit-log");
-    expect(auditL1?.mergedTasks.map(m => m.task.number)).toEqual([33, 36]);
+    expect(auditL1?.mergedTasks.map(m => m.task.number)).toEqual([36, 33]);
 
     // Plain demo remains unchanged.
     const plainStub = createM8StubRuntime(parseDemoConfig("?demo=m8")!.board);
