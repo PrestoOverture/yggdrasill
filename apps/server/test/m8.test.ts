@@ -2618,6 +2618,378 @@ sandboxTest("a dependent is reviewed against just the checked Task below and mov
   } finally { await h.close(); }
 }, 40_000);
 
+/** A Task whose worker checkout and candidate both start from the given candidate below. */
+async function expectOnTopOf(h: ReviewHarness, task: WorkItem & { candidateSha: string; tipSha: string }, below: string) {
+  expect(task).toMatchObject({ baseSha: below, targetSha: below, checks: { outcome: "passed", candidateSha: task.candidateSha },
+    reviewVerdict: { outcome: "approved" } });
+  expect(await gitLine(h.root, "show", "-s", "--format=%P", task.candidateSha)).toBe(below);
+  const { cwd } = h.store.getSession(task.sessionId!)!;
+  expect(await gitLine(cwd, "rev-parse", "HEAD")).toBe(task.tipSha);
+  expect(await gitLine(cwd, "config", `branch.${task.branch}.ygg-base`)).toBe(below);
+  expect(await gitLine(cwd, "status", "--porcelain")).toBe("");
+}
+
+const filesIn = (h: ReviewHarness, sha: string) =>
+  gitLine(h.root, "ls-tree", "--name-only", sha, "--", "one.txt", "two.txt", "three.txt", "other.txt");
+const workerTurns = (h: ReviewHarness, task: WorkItem) => coordinatorPrompts(h, task.sessionId!);
+
+sandboxTest("a file dropped at the bottom of a line stays gone, without a worker turn above, also after a restart", async () => {
+  const h = await harness();
+  try {
+    const head = await h.configureChecks("true");
+    await h.select();
+    await h.api("PATCH", `${h.base}/settings`, 200, { maxConcurrentTasks: 1 });
+    await queueLine(h, 3);
+    const lower = await h.ready(1);
+    const uppers = [await h.ready(2), await h.ready(3)];
+    await rm(h.root + ".release");
+    await h.create({ title: "Busy", brief: "hold" });
+    await h.item(4, item => !!item.sessionId);
+    // The slot is taken, so the message is still waiting at the restart.
+    await h.api("POST", `${h.taskPath(lower)}/message`, 202, { text: "gate-replace:one.txt:other.txt" });
+    const refused = async () => {
+      for (const upper of uppers) {
+        expect(await h.item(upper.number)).toMatchObject({ state: "waiting", wait: { dependency: { code: "changed" } } });
+        await h.api("POST", `${h.taskPath(upper)}/land`, 409, { candidateSha: upper.candidateSha });
+      }
+    };
+    await refused();
+    await h.restart();
+    await h.select();
+    await refused();
+    await writeFile(h.root + ".release", "");
+    const changed = await h.ready(1, item => item.candidateSha !== lower.candidateSha);
+    let below = changed;
+    for (const old of uppers) {
+      const upper = await h.ready(old.number, item => item.candidateSha !== old.candidateSha);
+      await expectOnTopOf(h, upper, below.candidateSha);
+      expect(upper.reviewVerdict?.summary).not.toContain("carried over");
+      expect(reviewTurns(h, upper)).toHaveLength(2);
+      expect(workerTurns(h, upper)).toHaveLength(1);
+      below = upper;
+    }
+    expect(await filesIn(h, below.candidateSha)).toBe("other.txt\nthree.txt\ntwo.txt");
+    const line = [changed, await h.ready(2), below];
+    for (const task of line) {
+      await h.land(task);
+      await h.item(task.number, item => item.state === "landed");
+    }
+    expect((await gitLine(h.root, "log", "--reverse", "--format=%H", head + "..HEAD")).split("\n"))
+      .toEqual(line.map(task => task.candidateSha));
+  } finally { await h.close(); }
+}, 90_000);
+
+sandboxTest("a new commit message below rebuilds and checks the Task above, which keeps its approval", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks("true");
+    await h.select();
+    await queueLine(h, 2);
+    const lower = await h.ready(1);
+    const upper = await h.ready(2);
+    await h.api("POST", `${h.taskPath(lower)}/commit-message`, 202, { candidateSha: lower.candidateSha, subject: "New subject" });
+    const changed = await h.ready(1, item => item.candidateSha !== lower.candidateSha);
+    const rebuilt = await h.ready(2, item => item.candidateSha !== upper.candidateSha);
+    await expectOnTopOf(h, rebuilt, changed.candidateSha);
+    expect(rebuilt.reviewVerdict?.summary).toContain("approval carried over");
+    expect(reviewTurns(h, rebuilt)).toHaveLength(1);
+    expect(workerTurns(h, rebuilt)).toHaveLength(1);
+  } finally { await h.close(); }
+}, 40_000);
+
+sandboxTest("a conflict with the changed Task below takes one repair turn, and later moves start from the result", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks("true");
+    await h.select();
+    await h.create({ title: "Lower", brief: "edit:one.txt:first" });
+    const lower = await h.ready(1);
+    await h.create({ title: "Upper", brief: "edit:one.txt:upper", dependsOn: [lower.id] });
+    const upper = await h.ready(2);
+    await h.api("POST", `${h.taskPath(lower)}/message`, 202, { text: "edit:one.txt:second" });
+    const changed = await h.ready(1, item => item.candidateSha !== lower.candidateSha);
+    const repaired = await h.ready(2, item => item.candidateSha !== upper.candidateSha);
+    await expectOnTopOf(h, repaired, changed.candidateSha);
+    expect(await gitLine(h.root, "show", `${repaired.candidateSha}:one.txt`)).toBe("upper\nsecond");
+    expect(workerTurns(h, repaired)).toHaveLength(2);
+    expect(workerTurns(h, repaired)[1].text).toStartWith("Merge conflicts with the work of Task #1");
+    await h.api("POST", `${h.taskPath(changed)}/message`, 202, { text: "edit:two.txt:more" });
+    const again = await h.ready(1, item => item.candidateSha !== changed.candidateSha);
+    const moved = await h.ready(2, item => item.targetSha === again.candidateSha);
+    await expectOnTopOf(h, moved, again.candidateSha);
+    expect(await gitLine(h.root, "show", `${moved.candidateSha}:one.txt`)).toBe("upper\nsecond");
+    expect(await gitLine(h.root, "diff", "--name-only", again.candidateSha, moved.candidateSha)).toBe("one.txt");
+    expect(workerTurns(h, moved)).toHaveLength(2);
+  } finally { await h.close(); }
+}, 60_000);
+
+sandboxTest("a discarded lowest Task leaves the work above waiting, wakes once, and moves to the branch on request", async () => {
+  const h = await harness();
+  try {
+    const head = await h.configureChecks("true");
+    const coordinator = (await h.select()).conversation.coordinator!.sessionId!;
+    await queueLine(h, 3);
+    const lower = await h.ready(1);
+    const middle = await h.ready(2);
+    const upper = await h.ready(3);
+    await h.api("POST", `${h.taskPath(lower)}/discard`, 200);
+    for (const task of [middle, upper]) {
+      expect(await h.item(task.number)).toMatchObject({ state: "waiting", tipSha: task.tipSha, wait: {
+        owner: { kind: "coordinator" }, dependency: { code: "blocked", taskNumber: 1 }, blocker: { state: "discarded" },
+      } });
+      const { cwd } = h.store.getSession(task.sessionId!)!;
+      expect(await gitLine(cwd, "rev-parse", "HEAD")).toBe(task.tipSha);
+    }
+    h.advance(2_000);
+    await h.reply("Task #1 below was discarded");
+    const reports = coordinatorPrompts(h, coordinator).filter(prompt => prompt.text.includes("below was discarded"));
+    expect(reports).toHaveLength(1);
+    expect(reports[0].text).toContain("Tasks built on it (#2, #3)");
+    const move = async (task: WorkItem) =>
+      (await h.callResults({ name: "move_task_to_branch", args: { workItemId: task.id } })).outputs[0];
+    const alive = await move(upper);
+    expect(alive.isError).toBeTrue();
+    expect(alive.content[0].text).toContain("Task #2 below is still alive");
+    expect((await move(middle)).isError).toBeFalsy();
+    const moved = await h.ready(2, item => item.candidateSha !== middle.candidateSha);
+    await expectOnTopOf(h, moved, head);
+    expect(moved.buildsOn).toBeUndefined();
+    expect(moved).not.toHaveProperty("mergeFirst");
+    expect(await filesIn(h, moved.candidateSha)).toBe("two.txt");
+    expect(reviewTurns(h, moved)).toHaveLength(2);
+    const followed = await h.ready(3, item => item.candidateSha !== upper.candidateSha);
+    await expectOnTopOf(h, followed, moved.candidateSha);
+    expect(await filesIn(h, followed.candidateSha)).toBe("three.txt\ntwo.txt");
+    for (const task of [moved, followed]) expect(workerTurns(h, task)).toHaveLength(1);
+    await h.land(moved);
+    await h.item(2, item => item.state === "landed");
+    await h.land(followed);
+    await h.item(3, item => item.state === "landed");
+  } finally { await h.close(); }
+}, 60_000);
+
+sandboxTest("a result of a build on an older candidate below is dropped", async () => {
+  const h = await harness();
+  const release = join(h.dir, "release-check");
+  try {
+    await writeFile(release, "");
+    await h.configureChecks(`if test -f two.txt; then while ! test -f ${shellQuote(release)}; do sleep 0.05; done; fi`, ".", 30);
+    await h.select();
+    await queueLine(h, 2);
+    const first = await h.ready(1);
+    const upper = await h.ready(2);
+    await rm(release);
+    const edit = (task: { id: string; candidateSha: string }, subject: string) =>
+      h.api("POST", `${h.base}/tasks/${task.id}/commit-message`, 202, { candidateSha: task.candidateSha, subject });
+    await edit(first, "Second subject");
+    const second = await h.ready(1, item => item.candidateSha !== first.candidateSha);
+    await h.item(2, item => item.targetSha === second.candidateSha && item.phase === "checking");
+    await edit(second, "Third subject");
+    const third = await h.ready(1, item => item.candidateSha !== second.candidateSha);
+    await writeFile(release, "");
+    await expectOnTopOf(h, await h.ready(2, item => item.candidateSha !== upper.candidateSha), third.candidateSha);
+    const targets = (await h.history()).entries.flatMap(entry =>
+      entry.kind === "card" && entry.card.kind === "task_ready" && entry.card.workItemId === upper.id
+        ? [entry.card.candidate.targetSha] : []);
+    expect(targets).toEqual([first.candidateSha, third.candidateSha]);
+  } finally {
+    await writeFile(release, "");
+    await h.close();
+  }
+}, 60_000);
+
+sandboxTest("a rebuild that fails before or during the checkout move keeps its merge base, also across a restart", async () => {
+  const h = await harness();
+  let restoreGit = () => {};
+  try {
+    await h.configureChecks("true");
+    await h.select();
+    await queueLine(h, 2);
+    const lower = await h.ready(1);
+    const upper = await h.ready(2);
+    restoreGit = await traceGit(h.dir, `
+      case "$*" in
+        *" merge-recursive "*) if test -e "$fixture/fail-merge"; then rm "$fixture/fail-merge"; exit 2; fi ;;
+        *"update-ref refs/heads/ygg/"*) if test -e "$fixture/fail-move"; then rm "$fixture/fail-move"; exit 1; fi ;;
+      esac
+    `);
+    // The first build fails before anything moved. Its repair turn must not lead to an ordinary merge.
+    await writeFile(join(h.dir, "fail-merge"), "");
+    await h.api("POST", `${h.taskPath(lower)}/message`, 202, { text: "replace:one.txt:other.txt" });
+    const changed = await h.ready(1, item => item.candidateSha !== lower.candidateSha);
+    const repaired = await h.ready(2, item => item.candidateSha !== upper.candidateSha);
+    await expectOnTopOf(h, repaired, changed.candidateSha);
+    expect(await filesIn(h, repaired.candidateSha)).toBe("other.txt\ntwo.txt");
+    expect(workerTurns(h, repaired)).toHaveLength(2);
+    // The next one stops halfway through the move.
+    await writeFile(join(h.dir, "fail-move"), "");
+    await h.api("POST", `${h.taskPath(changed)}/message`, 202, { text: "edit:three.txt:more" });
+    const again = await h.ready(1, item => item.candidateSha !== changed.candidateSha);
+    await h.item(2, item => item.state === "interrupted");
+    expect(h.store.m8.tasks.get(h.project.id, upper.id)?.workerMove).toBeDefined();
+    await h.restart();
+    await h.select();
+    const moved = await h.ready(2, item => item.targetSha === again.candidateSha);
+    await expectOnTopOf(h, moved, again.candidateSha);
+    expect(workerTurns(h, moved)).toHaveLength(2);
+  } finally { restoreGit(); await h.close(); }
+}, 60_000);
+
+for (const merged of [false, true]) sandboxTest(`a worker turn cut short is finished on its own base and then moves onto the ${merged ? "merged" : "changed"} work`, async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks("true");
+    await h.select();
+    await h.create({ title: "Lower", brief: "file:one.txt" });
+    const lower = await h.ready(1);
+    await h.create({ title: "Upper", brief: "gate:two.txt", dependsOn: [lower.id] });
+    const working = await h.item(2, item => item.state === "working" && !!item.sessionId);
+    await until("the worker turn", () => workerTurns(h, working).length || undefined);
+    await h.restart();
+    await h.select();
+    await h.item(2, item => item.state === "interrupted");
+    await h.api("POST", `${h.taskPath(lower)}/commit-message`, 202, { candidateSha: lower.candidateSha, subject: "New subject" });
+    const changed = await h.ready(1, item => item.candidateSha !== lower.candidateSha);
+    expect((await h.item(2)).state).toBe("interrupted");
+    if (merged) {
+      // The branch now holds a sibling of the candidate this Task started on.
+      await h.land(changed);
+      await h.item(1, item => item.state === "landed");
+    }
+    await h.api("POST", `${h.taskPath(working)}/message`, 202, { text: "edit:three.txt:later" });
+    const finished = await h.ready(2);
+    await expectOnTopOf(h, finished, changed.candidateSha);
+    expect(await gitLine(h.root, "diff", "--name-only", changed.candidateSha, finished.candidateSha)).toBe("three.txt");
+  } finally { await h.close(); }
+}, 60_000);
+
+sandboxTest("nothing starts on a Task that fails its checks", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks("test ! -f one.txt");
+    await h.select();
+    await h.create({ title: "Lower", brief: "file:one.txt" });
+    const lower = await h.item(1);
+    await h.create({ title: "Upper", brief: "file:two.txt", dependsOn: [lower.id] });
+    await h.item(1, item => item.state === "interrupted");
+    const held = await h.item(2, item => item.state === "waiting" && item.wait.dependency?.code === "blocked");
+    expect(held.baseSha).toBeUndefined();
+    expect(held.sessionId).toBeUndefined();
+  } finally { await h.close(); }
+}, 40_000);
+
+sandboxTest("a lockfile conflict with the changed Task below is regenerated without a worker turn", async () => {
+  const h = await harness();
+  const restorePath = await fakeBun(h.dir, `
+    case "$2" in
+      --lockfile-only) printf rebuilt > bun.lock ;;
+    esac
+  `);
+  try {
+    const manifest = (first: string, last: string) => JSON.stringify({
+      dependencies: { first }, name: "fixture", private: true, devDependencies: { last },
+    }, null, 2);
+    await writeFile(join(h.root, "package.json"), manifest("1", "1"));
+    await writeFile(join(h.root, "bun.lock"), "base\n");
+    await h.configureChecks("true");
+    await h.select();
+    /** Writes into the checkout of a gated worker turn, then lets it finish. */
+    async function turn(number: number, lock: string, dependencies: string, turns = 1) {
+      const task = await h.item(number, item => item.state === "working" && !!item.sessionId);
+      await until("the gated turn", () => workerTurns(h, task).length === turns || undefined);
+      const { cwd } = h.store.getSession(task.sessionId!)!;
+      await writeFile(join(cwd, "bun.lock"), lock);
+      await writeFile(join(cwd, "package.json"), dependencies);
+      await writeFile(h.root + ".release", "");
+    }
+    await h.create({ title: "Lower", brief: "gate:one.txt" });
+    await turn(1, "lower\n", manifest("2", "1"));
+    const lower = await h.ready(1);
+    await rm(h.root + ".release");
+    await h.create({ title: "Upper", brief: "gate:two.txt", dependsOn: [lower.id] });
+    await turn(2, "upper\n", manifest("2", "2"));
+    const upper = await h.ready(2);
+    await rm(h.root + ".release");
+    await h.api("POST", `${h.taskPath(lower)}/message`, 202, { text: "gate-edit:three.txt:more" });
+    await turn(1, "reworked\n", manifest("3", "1"), 2);
+    const changed = await h.ready(1, item => item.candidateSha !== lower.candidateSha);
+    const moved = await h.ready(2, item => item.candidateSha !== upper.candidateSha);
+    await expectOnTopOf(h, moved, changed.candidateSha);
+    expect(moved.diffStat).toContain("Regenerated lockfile from merged manifests (bun.lock)");
+    expect(await gitLine(h.root, "show", `${moved.candidateSha}:bun.lock`)).toBe("rebuilt");
+    expect(await gitLine(h.root, "show", `${moved.candidateSha}:package.json`)).toBe(manifest("3", "2"));
+    expect(moved.reviewVerdict?.summary).not.toContain("carried over");
+    expect(workerTurns(h, moved)).toHaveLength(1);
+  } finally {
+    restorePath();
+    await h.close();
+  }
+}, 60_000);
+
+sandboxTest("a message to a waiting Task reaches its worker after the move, on the changed work", async () => {
+  const h = await harness();
+  try {
+    await h.configureChecks("true");
+    await h.select();
+    await queueLine(h, 2);
+    const lower = await h.ready(1);
+    const upper = await h.ready(2);
+    await rm(h.root + ".release");
+    await h.api("POST", `${h.taskPath(lower)}/message`, 202, { text: "gate-edit:one.txt:changed" });
+    await h.item(2, item => item.state === "waiting");
+    await h.api("POST", `${h.taskPath(upper)}/message`, 202, { text: "edit:three.txt:later" });
+    expect(workerTurns(h, upper)).toHaveLength(1);
+    await writeFile(h.root + ".release", "");
+    const changed = await h.ready(1, item => item.candidateSha !== lower.candidateSha);
+    const finished = await h.ready(2, item => item.candidateSha !== upper.candidateSha);
+    // The turn committed on top of the moved commit, so the checkout read the changed work.
+    expect(await gitLine(h.root, "show", "-s", "--format=%P", `${finished.tipSha}^`)).toBe(changed.candidateSha);
+    await expectOnTopOf(h, finished, changed.candidateSha);
+    expect(await filesIn(h, finished.candidateSha)).toBe("one.txt\nthree.txt\ntwo.txt");
+    expect(workerTurns(h, finished)).toHaveLength(2);
+  } finally { await h.close(); }
+}, 40_000);
+
+sandboxTest("a conflict merge that the worker never got is taken out when the Task below changes again", async () => {
+  const h = await harness();
+  let restoreGit = () => {};
+  try {
+    await h.configureChecks("true");
+    await h.select();
+    await h.create({ title: "Lower", brief: "edit:one.txt:first" });
+    const lower = await h.ready(1);
+    await h.create({ title: "Upper", brief: "edit:one.txt:upper", dependsOn: [lower.id] });
+    const upper = await h.ready(2);
+    // Holds the merge in the worker's checkout, not the one of a candidate.
+    restoreGit = await traceGit(h.dir, `
+      case "$*" in
+        *"/integration-"*) ;;
+        *" merge-recursive "*)
+          if test -e "$fixture/hold-merge"; then
+            touch "$fixture/merge-held"
+            while test -e "$fixture/hold-merge"; do sleep 0.05; done
+          fi ;;
+      esac
+    `);
+    await writeFile(join(h.dir, "hold-merge"), "");
+    await h.api("POST", `${h.taskPath(lower)}/message`, 202, { text: "edit:one.txt:second" });
+    const second = await h.ready(1, item => item.candidateSha !== lower.candidateSha);
+    await until("the held merge", () => access(join(h.dir, "merge-held")).then(() => true, () => undefined));
+    await h.api("POST", `${h.taskPath(second)}/message`, 202, { text: "edit:one.txt:third" });
+    await h.item(2, item => item.state === "waiting");
+    await rm(join(h.dir, "hold-merge"));
+    const third = await h.ready(1, item => item.candidateSha !== second.candidateSha);
+    const repaired = await h.ready(2, item => item.candidateSha !== upper.candidateSha);
+    await expectOnTopOf(h, repaired, third.candidateSha);
+    expect(await gitLine(h.root, "show", `${repaired.candidateSha}:one.txt`)).toBe("upper\nthird");
+    expect(workerTurns(h, repaired)).toHaveLength(2);
+  } finally {
+    await rm(join(h.dir, "hold-merge"), { force: true });
+    restoreGit();
+    await h.close();
+  }
+}, 60_000);
+
 sandboxTest("waits for a dependency to land, then pins the new target tip at dispatch", async () => {
   const h = await harness();
   try {
