@@ -1,0 +1,22 @@
+## ADDED Requirements
+
+### Requirement: Reply field of a long question
+A question card SHALL keep its reply field and button in view however long the proposal is. The proposal scrolls inside the card, and the card shows that there is more.
+
+#### Scenario: Plan of sixty lines
+- **WHEN** a question with a proposal of sixty lines arrives in a 1440×900 window
+- **THEN** the reply field is visible without scrolling, and the cut text shows that it goes on
+
+### Requirement: Last step at any time
+While a Task thinks, its row SHALL name the last finished step and when that was, from the first step on.
+
+#### Scenario: Just edited
+- **WHEN** a worker finished an edit five seconds ago and thinks
+- **THEN** the row says so instead of only "Thinking"
+
+### Requirement: Newest message after the width changes
+When the conversation is at its end and the space for it changes, the newest message SHALL stay fully in view above the bar and the composer.
+
+#### Scenario: Wider panel
+- **WHEN** the person widens the Task panel while the newest reply is in view
+- **THEN** the end of the reply is still visible
