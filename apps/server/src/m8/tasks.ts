@@ -332,7 +332,18 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       blocker: { ...cardFields(below.item), state: below.state } };
   }
 
-  /** Those above an ended Task keep their work and wait. One update covers the whole line. */
+  /** Tasks that have not started and wait for one of these, directly or through another such Task. */
+  function waitingOn(projectId: string, below: TaskRecord[]) {
+    const ids = new Set(below.map(record => record.item.id));
+    // Dependencies always point to earlier Tasks.
+    return records(projectId).filter(({ item }) => {
+      if (item.baseSha || terminalStates.has(item.state) || !item.dependsOn.some(id => ids.has(id))) return false;
+      ids.add(item.id);
+      return true;
+    });
+  }
+
+  /** Those above an ended Task keep their work. One update covers the whole line. A turn that runs there finishes first. */
   function strandAbove(tx: ProjectStateWrite, item: WorkItem) {
     const above = builtAbove(records(item.projectId), item);
     // A line that already waits for the coordinator has been reported.
@@ -341,7 +352,14 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     if (!news) return;
     const numbers = (list: TaskRecord[]) => list.map(record => `#${record.item.number}`).join(", ");
     const direct = above.filter(record => record.item.buildsOn?.workItemId === item.id);
-    wake(tx, direct[0], `Task #${item.number} below ${ended(item.state)}. Tasks built on it (${numbers(above)}) keep their work and wait. ` +
+    const running = above.filter(record => record.activeDelivery);
+    const unstarted = waitingOn(item.projectId, above);
+    const waits = [...above.filter(record => !record.activeDelivery), ...unstarted];
+    const state = !running.length ? `Tasks built on it (${numbers(above)}) keep their work and wait. ` +
+      (unstarted.length ? `Not started, and waiting for them: ${numbers(unstarted)}. ` : "") :
+      `Tasks built on it keep their work. Still running to the end of its turn: ${numbers(running)}. ` +
+      (waits.length ? `Waiting: ${numbers(waits)}. ` : "");
+    wake(tx, direct[0], `Task #${item.number} below ${ended(item.state)}. ${state}` +
       `For ${numbers(direct)}, either move its own work to the branch with move_task_to_branch, or give it up with cancel_task. ` +
       "Tasks further up follow the ones below them.");
   }
@@ -819,7 +837,11 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
             pendingAcceptance: undefined, acceptanceResult: undefined, acceptanceRebuild: undefined,
             integrationRepairSent, started: true, activeDelivery: queued[0]?.id ?? taskId, unfinished: undefined,
             integrationBlocked: undefined, approval: undefined, workerCommitMessage: undefined,
-          }, { ...clearCandidate, mergeLineResult: undefined, state: "working", lastActivityAt: date(), detail: undefined }));
+          }, {
+            ...clearCandidate, mergeLineResult: undefined, state: "working", lastActivityAt: date(), detail: undefined,
+            // Only the first turn sets it. A Task saved before this field existed has already started, and gets none.
+            ...(!latest.started && { workStartedAt: date() }),
+          }));
           if (latest.integrationBlocked) refreshDependents(tx, latest.item);
           for (const message of queued) tx.delivery({ ...message, delivery: "delivered" });
         }).publish;
@@ -1611,7 +1633,10 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
           tx.task(update(child, { mergeFirst: undefined }));
         }
       }
-      if (upkeep) coordinator.upkeepWake(landed, upkeep);
+      // A line's Merge reports once, after its last Task. Until then its entry keeps the update.
+      const held = upkeep && tx.project.lineMerges?.flatMap(line => line.entries).find(entry => entry.workItemId === item.id);
+      if (held) held.upkeep = upkeep;
+      else if (upkeep) coordinator.upkeepWake(landed, upkeep);
       const override = record.landOverride ?? (record.review ? "unreviewed" : undefined);
       db.outcomes.append(landed, date(), "landed", override === "acceptance_failed" ? "acceptance" : undefined, override);
       // A notice that a line stopped at this Task is out of date.
@@ -1898,7 +1923,12 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     if (stopped) return result;
     const topId = entries.at(-1)!.workItemId;
     projectState.write(project.id, tx => {
-      tx.project.lineMerges = tx.project.lineMerges?.filter(line => line.entries.at(-1)!.workItemId !== topId);
+      const saved = tx.project.lineMerges?.find(line => line.entries.at(-1)!.workItemId === topId);
+      // One batch takes them all, in the order they merged.
+      for (const { workItemId, upkeep } of saved?.entries ?? []) {
+        if (upkeep) coordinator.upkeepWake(check(project.id, workItemId), upkeep);
+      }
+      tx.project.lineMerges = tx.project.lineMerges?.filter(line => line !== saved);
       tx.task(update(check(project.id, topId), { mergeLineResult: result }));
     });
     return result;

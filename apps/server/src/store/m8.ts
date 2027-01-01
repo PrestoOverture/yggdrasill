@@ -65,7 +65,8 @@ export type ProjectState = {
 
 /** Exactly what one click covers, in landing order. The last entry is the Task the person clicked on. */
 export type LineMerge = {
-  entries: { workItemId: string; taskNumber: number; candidateSha: string; integrationId?: string }[];
+  /** `upkeep` is what the coordinator hears of this entry, held until the line has its result. */
+  entries: { workItemId: string; taskNumber: number; candidateSha: string; integrationId?: string; upkeep?: BoardUpkeep }[];
 };
 
 export type TaskRecord = {
