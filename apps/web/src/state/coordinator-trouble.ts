@@ -8,6 +8,7 @@ import {
   type StartCoordinatorRefused,
 } from "@ygg/protocol";
 import { getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
+import { localizeDraftServerMessage } from "./board-draft.js";
 
 type Conversation = Pick<ProjectConversation, "coordinator" | "waitingMessageIds">;
 
@@ -72,7 +73,11 @@ export function coordinatorReason(
   profileName: string | null | undefined,
   locale: UiLocale = getUiLocale(),
 ): string | null {
-  return trouble.changed ? changedProfileSentence(profileName, locale) : trouble.reason;
+  return trouble.changed
+    ? changedProfileSentence(profileName, locale)
+    : trouble.reason
+      ? localizeDraftServerMessage(trouble.reason, locale)
+      : null;
 }
 
 export type CoordinatorStartState =
@@ -131,5 +136,7 @@ export function formatStartRefusal(
     coordinator_configuration_changed: text.configurationChanged,
     no_waiting_messages: text.nothingWaiting,
   } satisfies Partial<Record<StartCoordinatorRefused["code"], string>>;
-  return text.notStarted((refusal.code && known[refusal.code]) || refusal.message);
+  return text.notStarted(
+    (refusal.code && known[refusal.code]) || localizeDraftServerMessage(refusal.message, locale),
+  );
 }

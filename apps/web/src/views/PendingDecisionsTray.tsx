@@ -9,7 +9,9 @@ import {
 } from "../state/m8-legibility.js";
 import { isCoordinatorChanged } from "../state/coordinator-confirm.js";
 import { questionCardText } from "../state/task-confirmation.js";
+import { localizeDraftServerMessage } from "../state/board-draft.js";
 import { ApprovalDecisionPanel, QuestionAnswerForm, type AnswerOutcome } from "./M8DecisionControls.js";
+import { MarkdownText } from "./MarkdownText.js";
 import { WaitingTime } from "./WaitingTime.js";
 
 function DecisionTrayCard({
@@ -90,7 +92,11 @@ function DecisionTrayCard({
       ) : (
         <div className="m8-tray-question-body">
           <div id={headingId} className="m8-tray-question-text m8-question-text">
-            {questionCardText(entry.card)}
+            <MarkdownText
+              text={questionCardText(entry.card)}
+              showCopy={false}
+              className="md-question"
+            />
           </div>
           <QuestionAnswerForm
             requestKey={entry.id}
@@ -188,7 +194,10 @@ export function PendingDecisionsTray({
   }
 
   function recordError(cardId: string, err: unknown) {
-    const message = err instanceof Error ? err.message : "Action failed";
+    const message =
+      err instanceof Error && err.message.trim()
+        ? localizeDraftServerMessage(err.message.trim())
+        : STRINGS.conversation.sendFailedGeneric;
     setErrorsByCardId(prev => new Map(prev).set(cardId, message));
   }
 

@@ -1516,6 +1516,7 @@ export function App({
         ),
       ),
     ]);
+    setM8BoardRefreshTick(tick => tick + 1);
   }
 
   async function handleUpdateCommitMessage(
@@ -2089,6 +2090,7 @@ export function App({
                 connectionStatus={connectionStatus}
                 isDemoMode={demoEnabled}
                 onSendMessage={handleSendConversationMessage}
+                onMessageTask={handleMessageTask}
                 onOpenConversation={() => handleChangeMode("chat")}
                 onRemoveAnchor={target => {
                   if (!selectedProjectId) return;
@@ -2190,6 +2192,7 @@ export function App({
                 onOpenAgentSettings={() => openAgentSettings("project")}
                 onLoadEarlier={handleLoadEarlier}
                 onSendMessage={handleSendConversationMessage}
+                onMessageTask={handleMessageTask}
                 onStopCoordinatorTurn={handleStopCoordinatorTurn}
                 onRemoveAnchor={target => {
                   if (!selectedProjectId) return;

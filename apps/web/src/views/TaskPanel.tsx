@@ -27,6 +27,7 @@ import type {
   WorkItemDetailResponse,
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
+import { localizeDraftServerMessage } from "../state/board-draft.js";
 import { formatDiffStat } from "../state/diff-stat.js";
 import { readCachedModelDisplayNames } from "../state/agent-settings.js";
 import type { AgentCatalogEntry } from "../state/catalog.js";
@@ -70,6 +71,7 @@ import {
 } from "../state/m8-checks.js";
 import {
   createDiscardConfirmation,
+  executeTaskContinue,
   filterWorkerSessionEventsForTaskThread,
   formatBlockedDependencyDetail,
   formatWorkItemEffectiveModeTitle,
@@ -345,7 +347,7 @@ export function WorkerTimelineItem({
     case "error":
       return (
         <div className="event-error" role="alert">
-          {stripControlCodes(item.message)}
+          {localizeDraftServerMessage(stripControlCodes(item.message))}
           {item.quota && <AgentQuotaHint {...item.quota} />}
         </div>
       );
@@ -476,9 +478,18 @@ export function TaskPanel({
     }
   }, [isTaskRebuilding, localCommitRechecking]);
   const [actionBusy, setActionBusy] = useState(false);
+  const [continueBusy, setContinueBusy] = useState(false);
+  const continueInFlightRef = useRef(false);
   const [landBusy, setLandBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [messageErrorCanRetry, setMessageErrorCanRetry] = useState(false);
+
+  useEffect(() => {
+    continueInFlightRef.current = false;
+    setContinueBusy(false);
+    setActionError(null);
+    setMessageErrorCanRetry(false);
+  }, [workItem.id]);
   const [pendingLandConfirm, setPendingLandConfirm] = useState<{
     workItemId: string;
     confirmation: PendingLandConfirmation;
@@ -622,7 +633,29 @@ export function TaskPanel({
       createdAt: workItem.createdAt,
     };
     return deriveSessionViewModel(syntheticSession, filteredEvents);
-  }, [taskCards, workerEvents, workItem]);
+  }, [taskCards, workerEvents, workItem, uiLocale]);
+
+  async function handleContinueTask() {
+    if (disconnected || actionBusy || continueInFlightRef.current || !actions.canContinue) return;
+    setContinueBusy(true);
+    setActionError(null);
+    setMessageErrorCanRetry(false);
+    try {
+      const result = await executeTaskContinue({
+        taskId: workItem.id,
+        disconnected,
+        inFlight: continueInFlightRef,
+        onSendMessage,
+        connectionStatus,
+        locale: uiLocale,
+      });
+      if (!result.ok && !result.skipped) {
+        setActionError(result.error);
+      }
+    } finally {
+      setContinueBusy(false);
+    }
+  }
 
   async function runTaskAction(fn: () => Promise<void>, opts?: { isLand?: boolean }) {
     setActionBusy(true);
@@ -632,7 +665,12 @@ export function TaskPanel({
     try {
       await fn();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Task action failed");
+      setActionError(
+        localizeDraftServerMessage(
+          err instanceof Error ? err.message : "Task action failed",
+          uiLocale,
+        ),
+      );
     } finally {
       setActionBusy(false);
       if (opts?.isLand) setLandBusy(false);
@@ -833,14 +871,25 @@ export function TaskPanel({
 
         <AcceptanceEvidence acceptance={workItem.acceptance} checking={isCheckingAcceptance(workItem)} />
 
-        {(actions.canRebaseRetest || actions.canCancel || actions.canDiscard) && (
+        {(actions.canContinue || actions.canRebaseRetest || actions.canCancel || actions.canDiscard) && (
           <div className="m8-task-panel-actions" data-task-actions-bar="true">
             <div className="m8-task-panel-primary-actions">
+              {actions.canContinue && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary m8-task-continue-btn"
+                  data-action="continue-task"
+                  disabled={disconnected || actionBusy || continueBusy}
+                  onClick={() => void handleContinueTask()}
+                >
+                  {continueBusy ? STRINGS.task.actions.continuing : STRINGS.task.actions.continue}
+                </button>
+              )}
               {actions.canRebaseRetest && actions.rebaseCandidateSha && (
                 <button
                   type="button"
                   className="btn btn-sm btn-subtle"
-                  disabled={actionBusy}
+                  disabled={actionBusy || continueBusy}
                   onClick={() =>
                     void runTaskAction(() => onRebaseRetest(workItem.id, actions.rebaseCandidateSha!))
                   }
@@ -855,7 +904,7 @@ export function TaskPanel({
                   <button
                     type="button"
                     className="btn btn-sm btn-danger-subtle"
-                    disabled={actionBusy}
+                    disabled={actionBusy || continueBusy}
                     onClick={() => void runTaskAction(() => onCancel(workItem.id))}
                   >
                     {actionBusy ? STRINGS.task.actions.cancelling : STRINGS.task.actions.cancel}
@@ -865,7 +914,7 @@ export function TaskPanel({
                   <button
                     type="button"
                     className="btn btn-sm btn-danger-subtle"
-                    disabled={actionBusy}
+                    disabled={actionBusy || continueBusy}
                     aria-expanded={activeDiscardConfirm !== null}
                     onClick={() => setPendingDiscardConfirm(createDiscardConfirmation(workItem))}
                   >
@@ -981,7 +1030,9 @@ export function TaskPanel({
                 </div>
               )}
               {workItem.detail && !activeConflictMarkers && !activeMergeRefusal && !activeMergeRebuild && !workItem.pendingMerge && (
-                <div className="muted-note">{stripControlCodes(workItem.detail)}</div>
+                <div className="muted-note">
+                  {localizeDraftServerMessage(stripControlCodes(workItem.detail), uiLocale)}
+                </div>
               )}
             </div>
 

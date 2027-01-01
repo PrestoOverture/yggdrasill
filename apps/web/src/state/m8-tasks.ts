@@ -9,6 +9,8 @@ import type {
 } from "@ygg/protocol";
 import { getStrings, STRINGS, type StringsCatalog, type UiLocale } from "../i18n/strings.js";
 import { formatShortSha } from "./board.js";
+import { localizeDraftServerMessage } from "./board-draft.js";
+import { formatSendError, type ConnectionStatus } from "./reconnect.js";
 import { classifyEffectiveModeId } from "./viewModels.js";
 import {
   canRunHostCheckForWorkItem,
@@ -462,6 +464,7 @@ export function getActiveMergeRebuild(
 }
 
 export type WorkItemActionState = {
+  canContinue: boolean;
   canMessage: boolean;
   clearsCandidateOnMessage: boolean;
   canCancel: boolean;
@@ -530,6 +533,43 @@ export function resolveVisibleDiscardConfirmation(
   return pending;
 }
 
+export function getTaskContinueMessage(locale?: UiLocale): string {
+  return getStrings(locale).task.actions.continueMessage;
+}
+
+export type TaskContinueResult =
+  | { ok: true }
+  | { ok: false; skipped: true }
+  | { ok: false; skipped: false; error: string };
+
+/**
+ * Sends the localized Continue message to resume an interrupted Task through the same route
+ * as direct Task messaging, guarding synchronously against double clicks and offline clicks.
+ */
+export async function executeTaskContinue(params: {
+  taskId: string;
+  disconnected: boolean;
+  inFlight: { current: boolean };
+  onSendMessage: (taskId: string, text: string) => Promise<void>;
+  connectionStatus?: ConnectionStatus;
+  locale?: UiLocale;
+}): Promise<TaskContinueResult> {
+  if (params.disconnected || params.inFlight.current) {
+    return { ok: false, skipped: true };
+  }
+  params.inFlight.current = true;
+  try {
+    await params.onSendMessage(params.taskId, getTaskContinueMessage(params.locale));
+    return { ok: true };
+  } catch (err) {
+    const formatted = formatSendError(err, params.connectionStatus ?? "Connected");
+    const localized = localizeDraftServerMessage(formatted.message, params.locale);
+    return { ok: false, skipped: false, error: localized || formatted.message };
+  } finally {
+    params.inFlight.current = false;
+  }
+}
+
 /**
  * Executes a Task discard only when explicitly confirmed and the Task is still discardable.
  */
@@ -556,7 +596,9 @@ export function getWorkItemEffectiveMode(item: WorkItem): WorkItemEffectiveModeM
   if (!item.effectiveMode) return null;
   const id = item.effectiveMode.id;
   const rawLabel = item.effectiveMode.name.trim() || id;
-  const autonomy = classifyEffectiveModeId(id);
+  const autonomy =
+    classifyEffectiveModeId(id) ??
+    (rawLabel === "Autonomous (Antigravity)" ? "autonomous" : null);
   if (autonomy === "autonomous") {
     return {
       id,
@@ -949,6 +991,7 @@ export function getWorkItemActions(item: WorkItem): WorkItemActionState {
   const canRunHostCheck = canRunHostCheckForWorkItem(item);
 
   return {
+    canContinue: !hostCheckRunning && item.state === "interrupted",
     canMessage:
       !hostCheckRunning &&
       (item.state === "queued" ||

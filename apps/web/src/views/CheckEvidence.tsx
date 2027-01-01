@@ -300,7 +300,9 @@ export function CheckDetailsCard({
         <DiffFlagChips diffFlags={diffFlags} />
         <div className="m8-kv-row">
           <span>{STRINGS.task.landCandidateSha}</span>
-          <code className="board-sha">{check.candidateSha}</code>
+          <code className="board-sha" title={check.candidateSha}>
+            {formatShortSha(check.candidateSha)}
+          </code>
         </div>
       </div>
     );

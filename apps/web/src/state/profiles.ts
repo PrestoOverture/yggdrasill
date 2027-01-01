@@ -4,6 +4,7 @@ import type {
   PublicProfile,
   UpdateProfileRequest,
 } from "@ygg/protocol";
+import { getStrings, type UiLocale } from "../i18n/strings.js";
 import type { AgentCatalogEntry } from "./catalog.js";
 
 export const SECRET_MASK = "••••";
@@ -75,6 +76,19 @@ export function isDefaultProfile(profileId: string): boolean {
   return profileId.startsWith("default:");
 }
 
+export function formatProfileListName(
+  profile: Pick<Profile | PublicProfile, "id" | "name">,
+  locale?: UiLocale,
+): string {
+  if (!isDefaultProfile(profile.id)) return profile.name;
+  const s = getStrings(locale);
+  if (/\s*·\s*default$/i.test(profile.name)) {
+    const suffix = s.profiles.defaultBadge === "Default" ? "default" : s.profiles.defaultBadge;
+    return profile.name.replace(/\s*·\s*default$/i, ` · ${suffix}`);
+  }
+  return profile.name;
+}
+
 export function createEnvRow(
   rowId: string,
   partial: Partial<Omit<ProfileEnvDraft, "rowId">> = {},
@@ -144,7 +158,9 @@ export function profileToDraft(profile: Profile | PublicProfile): ProfileFormDra
 export function applyAnthropicCompatibleTemplate(
   draft: ProfileFormDraft,
   nextRowId: () => string = () => `tpl-${Math.random().toString(36).slice(2, 8)}`,
+  locale?: UiLocale,
 ): ProfileFormDraft {
+  const tokenPlaceholder = getStrings(locale).profiles.envApiTokenPlaceholder;
   const existingKeys = new Set(draft.env.map(row => row.key.trim()));
   const nextEnv: ProfileEnvDraft[] = draft.env.map(row => {
     if (row.key.trim() === "ANTHROPIC_BASE_URL") {
@@ -160,7 +176,7 @@ export function applyAnthropicCompatibleTemplate(
         secret: true,
         value: "",
         userEditedValue: false,
-        placeholder: "Enter API token (stored write-only)",
+        placeholder: tokenPlaceholder,
       };
     }
     return row;
@@ -185,7 +201,7 @@ export function applyAnthropicCompatibleTemplate(
         secret: true,
         hasStoredValue: false,
         userEditedValue: false,
-        placeholder: "Enter API token (stored write-only)",
+        placeholder: tokenPlaceholder,
       }),
     );
   }
@@ -263,23 +279,23 @@ export function setProfileEnvRowSecret(
 export function validateProfileDraft(
   draft: ProfileFormDraft,
   agents: readonly AgentCatalogEntry[],
+  locale?: UiLocale,
 ): readonly string[] {
+  const v = getStrings(locale).profiles.validation;
   const errors: string[] = [];
 
   if (!draft.name.trim()) {
-    errors.push("Profile name is required.");
+    errors.push(v.nameRequired);
   }
 
   if (!draft.agentId.trim()) {
-    errors.push("An agent must be selected.");
+    errors.push(v.agentRequired);
   } else if (agents.length > 0) {
     const agent = agents.find(entry => entry.id === draft.agentId);
     if (!agent) {
-      errors.push(`Unknown agent "${draft.agentId}".`);
+      errors.push(v.unknownAgent(draft.agentId));
     } else if (!agent.available) {
-      errors.push(
-        `Agent "${agent.name}" is unavailable${agent.reason ? `: ${agent.reason}` : "."}`,
-      );
+      errors.push(v.agentUnavailable(agent.name, agent.reason));
     }
   }
 
@@ -289,19 +305,19 @@ export function validateProfileDraft(
     if (!row) continue;
     const key = row.key.trim();
     if (!key) {
-      errors.push(`Environment row ${i + 1} is missing a key.`);
+      errors.push(v.missingEnvKey(i + 1));
       continue;
     }
     if (/[=\0]/.test(key)) {
-      errors.push(`Environment key "${key}" cannot contain "=" or null characters.`);
+      errors.push(v.invalidEnvKey(key));
     }
     if (seenKeys.has(key)) {
-      errors.push(`Duplicate environment key "${key}".`);
+      errors.push(v.duplicateEnvKey(key));
     }
     seenKeys.add(key);
 
     if (row.value.includes("\0")) {
-      errors.push(`Environment value for "${key}" cannot contain null characters.`);
+      errors.push(v.invalidEnvValue(key));
     }
   }
 

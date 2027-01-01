@@ -1,6 +1,6 @@
 import type { MergeFallback } from "@ygg/protocol";
 import { CheckedAgainLine, MergeFallbackLine } from "./PendingMerge.js";
-import { createContext, useContext, useEffect, useId, useState } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
 import { FrozenBindingNote } from "./BoardTruth.js";
 import type { BoardIntent, BoardM8Decision, BoardM8Intent, BoardM8Ready, WorkItem } from "@ygg/protocol";
 import { getStrings, type UiLocale } from "../i18n/strings.js";
@@ -17,6 +17,7 @@ import {
   hasAcceptedAllBoardConfirmations,
   localizeBoardDisabledReason,
   type BoardFeatureLinkViewModel,
+  type BoardInterruptedTaskViewModel,
   type BoardM8ConfirmationFlag,
   type DispatchBoardM8IntentResult,
   type L1ComingUpViewModel,
@@ -24,7 +25,8 @@ import {
 import { decodeBasicHtmlEntities } from "../state/markdown.js";
 import { formatDiffStat } from "../state/diff-stat.js";
 import { normalizeMergeNote } from "../state/merge-note.js";
-import type { ActiveMergeRebuild, ActiveMergeRefusal } from "../state/m8-tasks.js";
+import { executeTaskContinue, type ActiveMergeRebuild, type ActiveMergeRefusal } from "../state/m8-tasks.js";
+import type { ConnectionStatus } from "../state/reconnect.js";
 import {
   CommitSubjectLine,
   DiffFlagChips,
@@ -35,6 +37,7 @@ import {
   UnsavedCommitEditNotice,
 } from "./CheckEvidence.js";
 import { ApprovalDecisionPanel, QuestionAnswerForm } from "./M8DecisionControls.js";
+import { MarkdownText } from "./MarkdownText.js";
 import { WaitingTime } from "./WaitingTime.js";
 
 export type BoardM8DispatchFn = (opts: {
@@ -297,7 +300,7 @@ export function BoardM8DecisionCard({
             id={headlineId}
             className="board-m8-card-title board-m8-question-text"
           >
-            {headline}
+            <MarkdownText text={headline} showCopy={false} className="md-question" />
           </div>
           <QuestionAnswerForm
             requestKey={decision.cardId}
@@ -310,6 +313,127 @@ export function BoardM8DecisionCard({
             onSubmitAnswer={handleAnswerSubmit}
           />
         </>
+      )}
+
+      {error && (
+        <div className="form-error board-m8-error" role="alert">
+          {error}
+        </div>
+      )}
+    </article>
+  );
+}
+
+export function BoardM8InterruptedCard({
+  task,
+  featurePrefix,
+  needsYouTitle,
+  projectWideTitle,
+  boardLocale,
+  showUnscoped = false,
+  disconnected = false,
+  connectionStatus,
+  mutationBusy,
+  onDispatchIntent,
+  onDispatchM8,
+  onContinueTask,
+}: {
+  task: BoardInterruptedTaskViewModel;
+  featurePrefix?: string;
+  needsYouTitle?: string;
+  projectWideTitle?: string;
+  boardLocale?: UiLocale;
+  showUnscoped?: boolean;
+  disconnected?: boolean;
+  connectionStatus?: ConnectionStatus;
+  mutationBusy: boolean;
+  onDispatchIntent: (intent: BoardIntent) => void;
+  onDispatchM8: BoardM8DispatchFn;
+  onContinueTask?: (taskId: string, text: string) => Promise<void>;
+}) {
+  const strings = getStrings(boardLocale);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inFlightRef = useRef(false);
+
+  useEffect(() => {
+    setError(null);
+    inFlightRef.current = false;
+  }, [task.workItemId]);
+
+  const disabledAll = busy || mutationBusy;
+
+  async function handleContinue() {
+    if (!onContinueTask || disconnected || disabledAll || inFlightRef.current) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await executeTaskContinue({
+        taskId: task.workItemId,
+        disconnected,
+        inFlight: inFlightRef,
+        onSendMessage: onContinueTask,
+        connectionStatus,
+        locale: boardLocale,
+      });
+      if (!result.ok && !result.skipped) {
+        setError(result.error);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <article
+      className="board-m8-card board-m8-interrupted-card"
+      data-board-m8-card="interrupted"
+      data-work-item-id={task.workItemId}
+    >
+      <div className="board-m8-card-top">
+        <span className="board-attention-tag" data-attention-code="pending_decision">
+          {needsYouTitle ?? strings.board.attentionTags.pending_decision}
+        </span>
+        <button
+          type="button"
+          className="board-m8-task-link"
+          disabled={disabledAll || !task.openIntent.enabled}
+          title={task.openIntent.disabledReason ?? task.title}
+          onClick={() => void onDispatchM8({ intent: task.openIntent })}
+        >
+          <span className="board-m8-task-title">{task.title}</span>
+          <span className="board-m8-task-number">{task.label}</span>
+        </button>
+      </div>
+
+      <BoardM8FeatureChips
+        features={task.features}
+        prefix={featurePrefix}
+        showUnscoped={showUnscoped}
+        projectWideTitle={projectWideTitle}
+        boardLocale={boardLocale}
+        onDispatchIntent={onDispatchIntent}
+      />
+
+      <div className="board-m8-status-rows">
+        <div className="board-m8-status-line" data-task-state="interrupted">
+          {strings.task.status.interrupted}
+        </div>
+        {task.detail && <div className="board-m8-status-note">{task.detail}</div>}
+      </div>
+
+      {onContinueTask && (
+        <div className="board-m8-ready-actions">
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            data-action="continue-task"
+            disabled={disconnected || disabledAll}
+            onClick={() => void handleContinue()}
+          >
+            {busy ? strings.task.actions.continuing : strings.task.actions.continue}
+          </button>
+        </div>
       )}
 
       {error && (

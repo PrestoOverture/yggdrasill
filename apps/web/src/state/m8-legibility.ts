@@ -26,6 +26,7 @@ import {
   type UiLocale,
 } from "../i18n/strings.js";
 import type { ModelNameCache } from "./agent-settings.js";
+import { localizeDraftServerMessage } from "./board-draft.js";
 import type { AgentCatalogEntry } from "./catalog.js";
 import { isLandRefusedCard } from "./m8-cards.js";
 import {
@@ -135,6 +136,7 @@ export type TaskRowViewModel = {
   attempt: number;
   showAttempt: boolean;
   attemptLabel: string | null;
+  canContinue: boolean;
   canMerge: boolean;
   /** Set while a remembered Merge click waits. */
   pendingMerge: PendingMerge | null;
@@ -1157,7 +1159,9 @@ export function formatTaskFailureOneLine(params: {
     if (checkDetail) return checkDetail;
   }
 
-  return summarizeFirstLine(latestFailedCard?.detail ?? item?.detail);
+  const rawDetail = latestFailedCard?.detail ?? item?.detail;
+  const detailLocale = strings === STRINGS_ZH ? "zh" : strings === STRINGS_EN ? "en" : getUiLocale();
+  return summarizeFirstLine(rawDetail ? localizeDraftServerMessage(rawDetail, detailLocale) : undefined);
 }
 
 /**
@@ -1582,6 +1586,7 @@ export function deriveTaskRowViewModel(params: {
     attempt,
     showAttempt,
     attemptLabel,
+    canContinue: state === "interrupted" && !item?.hostCheckRunning,
     canMerge: state === "ready" && !pendingMerge,
     pendingMerge,
     checkedAgain,

@@ -487,10 +487,10 @@ describe("35.2 SC4: coded notices are localized with an English fallback", () =>
     const zhCompoundVm = deriveSessionViewModel(session, [compoundEvent]);
     const zhCompoundNotice = zhCompoundVm.items.find(item => item.kind === "status_notice");
     expect(zhCompoundNotice && zhCompoundNotice.kind === "status_notice" ? zhCompoundNotice.detail : null).toBe(
-      "Context could not be restored. 有效模式：自主",
+      "未能恢复上下文。 有效模式：自主",
     );
     expect(zhCompoundVm.statusDetail).toBe(
-      "Context could not be restored. 有效模式：自主",
+      "未能恢复上下文。 有效模式：自主",
     );
 
     setUiLocale("en");
@@ -514,6 +514,7 @@ describe("35.2 SC4: coded notices are localized with an English fallback", () =>
     for (const [id, expected] of [
       ["bypassPermissions", "autonomous"],
       ["agent-full-access", "autonomous"],
+      ["--dangerously-skip-permissions", "autonomous"],
       ["default", "ask"],
       ["workspace-write", "ask"],
       ["read-only", "ask"],

@@ -618,7 +618,7 @@ describe("Rendered vs literal web surfaces", () => {
     expect(html).toContain('<div class="thought-text">**Subagent thought literal**</div>');
   });
 
-  it("keeps question cards literal without rendering markdown", () => {
+  it("renders safe markdown in question cards without raw HTML or copy controls", () => {
     const entry: ConversationCardEntry = {
       id: "card-q-md",
       projectId: "records",
@@ -628,7 +628,7 @@ describe("Rendered vs literal web surfaces", () => {
       card: {
         kind: "question",
         sessionId: "coord-1",
-        text: "**Keep asterisks** and [no link](https://example.com) <script>x</script>",
+        text: "**Use bold** with `inline-code` and [docs](https://example.com) <script>x</script>",
         resolution: null,
       },
     };
@@ -642,10 +642,11 @@ describe("Rendered vs literal web surfaces", () => {
       />,
     );
 
-    expect(html).toContain("**Keep asterisks** and [no link](https://example.com)");
+    expect(html).toContain("<strong>Use bold</strong>");
+    expect(html).toContain('<code class="md-codespan">inline-code</code>');
+    expect(html).toContain('href="https://example.com/"');
     expect(html).toContain("&lt;script&gt;x&lt;/script&gt;");
-    expect(html).not.toContain("<strong>Keep asterisks</strong>");
-    expect(html).not.toMatch(/<a\b/i);
+    expect(html).not.toContain("**Use bold**");
     expect(html).not.toMatch(/<script\b/i);
     expect(html).not.toContain("md-copy-btn");
   });

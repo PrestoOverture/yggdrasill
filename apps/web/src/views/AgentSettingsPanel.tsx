@@ -15,6 +15,7 @@ import type {
   UpdateProjectSettingsRequest,
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
+import { localizeDraftServerMessage } from "../state/board-draft.js";
 import { focusIfLost } from "../state/board-truth.js";
 import {
   addWorkerDraftRow,
@@ -30,8 +31,10 @@ import {
   isAppAgentDraftDirty,
   isModelIdPendingDisplayName,
   isProjectAgentDraftDirty,
+  projectOrchestrationSignature,
   readCachedModelDisplayNames,
   removeWorkerDraftRow,
+  resolveConfirmedProjectSwitchInputs,
   resolveEffectiveCoordinatorChoice,
   resolveImplicitFirstWorkerPreview,
   resolveModelDisplayName,
@@ -211,6 +214,15 @@ export function AgentSettingsPanel({
   const openedChecksRef = useRef(false);
   const appDirtyRef = useRef(false);
   appDirtyRef.current = appDirty;
+  const projectDirtyRef = useRef(false);
+  projectDirtyRef.current = projectDirty;
+  const confirmingSwitchRef = useRef(false);
+  const savedProjectSig = useMemo(
+    () => projectOrchestrationSignature(projectSettings, conversation),
+    [projectSettings, conversation],
+  );
+  const lastSyncedProjectSigRef = useRef(savedProjectSig);
+  const lastProjectIdRef = useRef(project?.id ?? null);
 
   const onGetAgentSettingsRef = useRef(onGetAgentSettings);
   onGetAgentSettingsRef.current = onGetAgentSettings;
@@ -272,16 +284,20 @@ export function AgentSettingsPanel({
   }, [project, scope]);
 
   useEffect(() => {
-    if (!pendingProviderChange) {
-      setProjectDraft(
-        createOrchestrationDraft(
-          projectSettings?.agents?.orchestration,
-          nextRowId,
-          effectiveProjectCoordinator,
-        ),
-      );
-    }
-  }, [projectSettings, effectiveProjectCoordinator, pendingProviderChange]);
+    if (pendingProviderChange || confirmingSwitchRef.current) return;
+    const projectChanged = lastProjectIdRef.current !== (project?.id ?? null);
+    const sigChanged = lastSyncedProjectSigRef.current !== savedProjectSig;
+    if (!projectChanged && (!sigChanged || projectDirtyRef.current)) return;
+    lastProjectIdRef.current = project?.id ?? null;
+    lastSyncedProjectSigRef.current = savedProjectSig;
+    setProjectDraft(
+      createOrchestrationDraft(
+        projectSettings?.agents?.orchestration,
+        nextRowId,
+        effectiveProjectCoordinator,
+      ),
+    );
+  }, [project?.id, projectSettings, effectiveProjectCoordinator, pendingProviderChange, savedProjectSig]);
 
   useEffect(() => {
     const getSettings = onGetAgentSettingsRef.current;
@@ -458,7 +474,8 @@ export function AgentSettingsPanel({
     ],
   );
 
-  const activeError = error ?? checksState.listError;
+  const rawActiveError = error ?? checksState.listError;
+  const activeError = rawActiveError ? localizeDraftServerMessage(rawActiveError, uiLocale) : null;
 
   function buildModelsMapForChecks(): Map<string, string | undefined> {
     const map = new Map<string, string | undefined>();
@@ -509,6 +526,7 @@ export function AgentSettingsPanel({
           draft: appDraft,
           savedSettings: savedAppSettings,
           updateAgentSettings: onUpdateAgentSettings,
+          locale: uiLocale,
         });
         if (res.ok) {
           setSavedAppSettings(res.response.settings);
@@ -528,6 +546,7 @@ export function AgentSettingsPanel({
         draft: projectDraft,
         onSelectCoordinator,
         onUpdateProjectSettings,
+        locale: uiLocale,
       });
       if (result.status === "confirmation_required") {
         setPendingSwitch({
@@ -550,25 +569,44 @@ export function AgentSettingsPanel({
     setSaving(true);
     setError(null);
     setNotice(null);
+    confirmingSwitchRef.current = true;
     try {
-      const targetChoice: AgentChoice = pendingSwitch?.coordinator ?? {
-        profileId: pendingProviderChange.toProfileId,
-        ...(pendingProviderChangeModel ? { model: pendingProviderChangeModel } : {}),
-      };
+      const resolved = resolveConfirmedProjectSwitchInputs({
+        draft: projectDraft,
+        pendingSwitch,
+        pendingProviderChange,
+        pendingProviderChangeModel,
+        currentSettings: projectSettings,
+      });
       const result = await completeConfirmedProjectCoordinatorSwitch({
-        pendingCoordinator: targetChoice,
-        pendingWorkersToSave: pendingSwitch?.workersToSave ?? null,
+        pendingCoordinator: resolved.coordinator,
+        pendingWorkersToSave: resolved.workersToSave,
         confirmationToken: pendingProviderChange.confirmationToken,
         onSelectCoordinator,
         onUpdateProjectSettings,
+        locale: uiLocale,
       });
       if (result.status === "saved") {
         setPendingSwitch(null);
+        setProjectDraft(
+          createOrchestrationDraft(
+            {
+              coordinator: resolved.coordinator,
+              ...(resolved.workersToSave !== null
+                ? { workers: resolved.workersToSave }
+                : projectSettings?.agents?.orchestration?.workers !== undefined
+                  ? { workers: projectSettings.agents.orchestration.workers }
+                  : {}),
+            },
+            nextRowId,
+          ),
+        );
         setNotice(result.notice);
       } else if (result.status === "error") {
         setError(result.error);
       }
     } finally {
+      confirmingSwitchRef.current = false;
       setSaving(false);
     }
   }

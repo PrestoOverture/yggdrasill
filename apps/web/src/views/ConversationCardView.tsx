@@ -18,7 +18,9 @@ import { formatTaskRebuildingDetail } from "../state/m8-tasks.js";
 import { canEditCommitMessage, resolveReadyCommitSubject } from "../state/commit-message.js";
 import { resolveReadyCardMergeNote } from "../state/merge-note.js";
 import { stripCheckOutput } from "../state/terminal-text.js";
+import { localizeDraftServerMessage } from "../state/board-draft.js";
 import { STRINGS } from "../i18n/strings.js";
+import { MarkdownText } from "./MarkdownText.js";
 import { formatDiffStat } from "../state/diff-stat.js";
 import { WaitingTime } from "./WaitingTime.js";
 import { formatBoardTimestamp, formatShortSha } from "../state/board.js";
@@ -251,7 +253,11 @@ export function ConversationCardView({
     try {
       await fn();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Action failed");
+      setError(
+        err instanceof Error && err.message.trim()
+          ? localizeDraftServerMessage(err.message.trim())
+          : STRINGS.conversation.sendFailedGeneric,
+      );
     } finally {
       setBusy(false);
       if (opts?.isLand) setLandBusy(false);
@@ -822,7 +828,9 @@ export function ConversationCardView({
                 className="m8-card-error-text"
                 data-merge-conflict={cardMergeConflict ? "true" : undefined}
               >
-                {cardMergeConflict ? cardMergeConflict.label : stripCheckOutput(card.detail)}
+                {cardMergeConflict
+                  ? cardMergeConflict.label
+                  : localizeDraftServerMessage(stripCheckOutput(card.detail))}
               </div>
               <div className="m8-card-actions">
                 <button
@@ -992,7 +1000,9 @@ export function ConversationCardView({
 
       {card.kind === "question" && actions.kind === "question" && (
         <div className="m8-card-body">
-          <div className="m8-card-main-text m8-question-text">{questionCardText(card)}</div>
+          <div id={`card-question-text-${entry.id}`} className="m8-card-main-text m8-question-text">
+            <MarkdownText text={questionCardText(card)} showCopy={false} className="md-question" />
+          </div>
           {card.resolution ? (
             <div className="m8-card-resolved">
               <span
@@ -1008,7 +1018,7 @@ export function ConversationCardView({
             <QuestionAnswerForm
               requestKey={entry.id}
               taskConfirmation={Boolean(card.taskConfirmation)}
-              ariaLabel={questionCardText(card)}
+              ariaLabelledBy={`card-question-text-${entry.id}`}
               busy={busy}
               canAnswer={actions.canAnswer}
               onSubmitAnswer={async trimmed => {

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { BoardScene, BoardSyncIntent } from "@ygg/protocol";
 import { getStrings, type UiLocale } from "../i18n/strings.js";
+import { localizeDraftServerMessage } from "../state/board-draft.js";
 import {
   buildDecisionSummary,
   buildProjectProblems,
@@ -80,7 +81,9 @@ export function CoordinatorAskButton({
       )}
       {state?.status === "failed" && changedText === undefined && (
         <span className="board-ask-error" role="alert">
-          {state.noCoordinator ? text.noCoordinator : text.sendFailed(state.message)}
+          {state.noCoordinator
+            ? text.noCoordinator
+            : text.sendFailed(localizeDraftServerMessage(state.message, locale))}
           {state.noCoordinator && (
             <button type="button" className="board-ask-settings" onClick={ask.onOpenAgentSettings}>
               {text.openAgentSettings}

@@ -11,12 +11,14 @@ import type {
   ProjectConversationResponse,
   ProjectSettings,
   ProjectSettingsResponse,
+  ProviderChangeConfirmationRequired,
   PublicProfile,
   UpdateAgentSettingsRequest,
   UpdateProjectSettingsRequest,
 } from "@ygg/protocol";
 import { getStrings, type UiLocale } from "../i18n/strings.js";
 import { ApiClientError } from "../api/client.js";
+import { localizeDraftServerMessage } from "./board-draft.js";
 import {
   deriveUnavailableAgentsWithoutProfile,
   type AgentCatalogEntry,
@@ -1012,6 +1014,84 @@ export function filterModelComboboxOptions(
 }
 
 /**
+ * Picks which option should be highlighted in `ModelCombobox`:
+ * when the person typed a non-empty query, prefer the first matching concrete model
+ * instead of `"Agent default"` at index 0 so pressing Enter selects the typed model
+ * rather than silently reverting to `"Agent default"`.
+ */
+export function resolveHighlightedModelOptionIndex(
+  visibleOptions: readonly ModelComboboxOption[],
+  query: string,
+  hasTyped: boolean,
+): number {
+  if (visibleOptions.length === 0) return 0;
+  if (!hasTyped || !query.trim()) return 0;
+  const firstConcrete = visibleOptions.findIndex(option => !option.isDefault);
+  return firstConcrete >= 0 ? firstConcrete : 0;
+}
+
+/**
+ * Builds a stable string signature of the saved project orchestration so unrelated
+ * `conversation` status updates do not wipe unsaved edits in `AgentSettingsPanel`.
+ */
+export function projectOrchestrationSignature(
+  settings: Pick<ProjectSettings, "projectId" | "agents" | "coordinatorProfileId"> | null | undefined,
+  conversation: Pick<ProjectConversation, "coordinator"> | null | undefined,
+): string {
+  const coordinator = resolveEffectiveCoordinatorChoice(settings, conversation);
+  const workers = settings?.agents?.orchestration?.workers;
+  return JSON.stringify({
+    projectId: settings?.projectId ?? null,
+    coordinator: coordinator ?? null,
+    workers: workers ?? null,
+  });
+}
+
+/**
+ * Resolves the coordinator and worker pool to persist when confirming a provider switch.
+ * Prefers live edits in `draft` when the draft still targets the confirmed coordinator
+ * profile so model/worker edits made before or during confirmation are never dropped.
+ */
+export function resolveConfirmedProjectSwitchInputs(params: {
+  draft: OrchestrationDraft;
+  pendingSwitch: { coordinator: AgentChoice; workersToSave: AgentChoice[] | null } | null;
+  pendingProviderChange: Pick<ProviderChangeConfirmationRequired, "toProfileId">;
+  pendingProviderChangeModel?: string | null;
+  currentSettings: ProjectSettings | null;
+}): {
+  coordinator: AgentChoice;
+  workersToSave: AgentChoice[] | null;
+} {
+  const { draft, pendingSwitch, pendingProviderChange, pendingProviderChangeModel, currentSettings } =
+    params;
+  const draftCoord = normalizeAgentChoice({
+    profileId: draft.coordinatorProfileId,
+    model: draft.coordinatorModel,
+  });
+  const currentWorkers = currentSettings?.agents?.orchestration?.workers;
+  const draftWorkers = normalizeWorkerChoices(draft.workers);
+  const draftWorkersChanged =
+    currentWorkers !== undefined
+      ? !workerPoolsEqual(currentWorkers, draftWorkers)
+      : draft.workersTouched || draftWorkers.length > 0;
+
+  if (draftCoord && draftCoord.profileId === pendingProviderChange.toProfileId) {
+    return {
+      coordinator: draftCoord,
+      workersToSave: draftWorkersChanged ? draftWorkers : (pendingSwitch?.workersToSave ?? null),
+    };
+  }
+
+  return {
+    coordinator: pendingSwitch?.coordinator ?? {
+      profileId: pendingProviderChange.toProfileId,
+      ...(pendingProviderChangeModel ? { model: pendingProviderChangeModel } : {}),
+    },
+    workersToSave: pendingSwitch?.workersToSave ?? (draftWorkersChanged ? draftWorkers : null),
+  };
+}
+
+/**
  * Creates a mutable form draft for an Orchestration agent configuration.
  */
 export function createOrchestrationDraft(
@@ -1446,7 +1526,10 @@ export async function executeAppAgentSettingsSave(params: {
   } catch (err) {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : s.agents.saveFailedFallback,
+      error:
+        err instanceof Error
+          ? localizeDraftServerMessage(err.message, params.locale)
+          : s.agents.saveFailedFallback,
     };
   }
 }
@@ -1517,7 +1600,10 @@ export async function executeProjectAgentSettingsSave(params: {
   } catch (err) {
     return {
       status: "error",
-      error: err instanceof Error ? err.message : s.agents.saveFailedFallback,
+      error:
+        err instanceof Error
+          ? localizeDraftServerMessage(err.message, params.locale)
+          : s.agents.saveFailedFallback,
     };
   }
 }
@@ -1567,7 +1653,10 @@ export async function completeConfirmedProjectCoordinatorSwitch(params: {
   } catch (err) {
     return {
       status: "error",
-      error: err instanceof Error ? err.message : s.agents.saveFailedFallback,
+      error:
+        err instanceof Error
+          ? localizeDraftServerMessage(err.message, params.locale)
+          : s.agents.saveFailedFallback,
     };
   }
 }
