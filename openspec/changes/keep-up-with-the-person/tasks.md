@@ -16,6 +16,7 @@
 - [ ] 2.3 Last finished step without the delay of 20 seconds; reason of a later attempt
 - [x] 2.4 Escape closes the docked panel; no "Open Task" inside the Task's own Thread
 - [x] 2.5 Newest message in view after the width changes; the view switch keeps its place
+- [ ] 2.7 A Merge that met a conflict says so for as long as the repair runs, beside the live activity (trial n: the button vanished and the row read only "Thinking")
 - [ ] 2.6 Demo states for all of this and web tests; Success Condition 5; web checks green
 
 ## 3. Claude: review and acceptance

@@ -20,3 +20,10 @@ When the conversation is at its end and the space for it changes, the newest mes
 #### Scenario: Wider panel
 - **WHEN** the person widens the Task panel while the newest reply is in view
 - **THEN** the end of the reply is still visible
+
+### Requirement: Merge that met a conflict
+When a Merge the person clicked meets a conflict and the worker repairs it, the Task's row and the live bar SHALL say so, and with which Task if known, until the candidate is Ready again, also while the worker's live activity is shown.
+
+#### Scenario: Second of two parallel Tasks
+- **WHEN** the person merges #4 and then clicks Merge on #5, which changed the same files
+- **THEN** #5 says that it is being fitted to #4's changes, beside what the worker does at the moment
