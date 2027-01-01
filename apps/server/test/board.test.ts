@@ -1672,6 +1672,39 @@ test("upkeep names the tests a Merge added that no sample uses, and no test that
   });
 });
 
+test("upkeep uses the merged declarations for suite templates and literal dollar titles", async () => {
+  await withRepository(async ({ root }) => {
+    const file = "cart.test.ts";
+    const samples = ["cart > keeps %i", "uses $currency"].map((name, i) =>
+      ({ id: `sample${i}`, layer: "intent", text: name, test: { file, name } }));
+    await write(root, ".yggdrasill/board.json", JSON.stringify({ version: 1, rev: 1,
+      features: [{ id: "cart", title: "Cart", paths: [], behaviours: [], samples }] }));
+    const target = await commit(root, "Before");
+    await write(root, file, [
+      'describe("cart", () => { test.each([2])("keeps %i", () => {}); });',
+      'describe("order", () => { test("keeps 2", () => {}); });',
+      'test("uses $currency", () => {}); test("uses EUR", () => {});',
+    ].join("\n"));
+    const candidate = await commit(root, "Add tests");
+    const results = ["cart > keeps 2", "order > keeps 2", "uses $currency", "uses EUR"].map(name => ({ file, name }));
+    const upkeep = await boardUpkeep(root, 1, target, candidate, results);
+    expect(upkeep?.merges[0].newTests).toEqual([results[1], results[3]]);
+  });
+});
+
+test("upkeep counts the omitted new tests for each Merge after deduplication", async () => {
+  await withRepository(async ({ root }) => {
+    const target = await commit(root, "Before");
+    const file = "many.test.ts";
+    const results = Array.from({ length: 107 }, (_, i) => ({ file, name: `example ${i}` }));
+    await write(root, file, results.map(({ name }) => `test("${name}", () => {});`).join("\n"));
+    const candidate = await commit(root, "Many tests");
+    const upkeep = await boardUpkeep(root, 2, target, candidate, [...results, results[0]]);
+    expect(upkeep?.merges[0].newTests).toEqual(results.slice(0, 100));
+    expect(upkeep?.merges[0]).toMatchObject({ omittedNewTests: 7 });
+  });
+});
+
 test("binding a formerly unmatched result clears the live warning and keeps the run record", async () => {
   await withRepository(async ({ root, board }) => {
     await commit(root, "Tests");
