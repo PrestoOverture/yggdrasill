@@ -25,6 +25,7 @@ import { ConversationComposer } from "../views/ConversationComposer.js";
 import { ConversationView } from "../views/ConversationView.js";
 import type { CardActionCallbacks } from "../views/ConversationCardView.js";
 import { MiddleHeader } from "../views/MiddleHeader.js";
+import { AgentSettingsPanel } from "../views/AgentSettingsPanel.js";
 import { SidebarContent } from "../views/Sidebar.js";
 import {
   buildBranchRailViewModel,
@@ -49,6 +50,7 @@ import {
   type ComposerDraftState,
 } from "./m8-cards.js";
 import { describeCoordinatorActivity } from "./m8-coordinator.js";
+import { shouldCouldNotCheckStartOpen } from "./agent-settings.js";
 import { classifyWorkItemGroup, groupWorkItemsForSidebar } from "./m8-tasks.js";
 import { setProjectMode, getProjectMode, type UiPreferences } from "./preferences.js";
 import { createUnreadRepliesStore, latestCoordinatorReplySeq } from "./unread-replies.js";
@@ -958,6 +960,167 @@ describe("2.3 Up next sidebar group and Working now for waiting Tasks (SC8)", ()
       expect(l1Html).toContain(strings.board.m8.titles.waitingForYou);
       expect(l1Html).toContain("Include archived items in the markdown export?");
       expect(l1Html).not.toContain(strings.board.railTitles.workingNow);
+    });
+  }
+});
+
+describe("3.3 Agents that couldn't be checked start collapsed", () => {
+  const mkProfile = (id: string, agentId: string) => ({
+    id,
+    name: agentId,
+    agentId,
+    env: [],
+  });
+
+  test("shouldCouldNotCheckStartOpen is false unless project or defaults use a listed agent", () => {
+    const unchecked = [
+      { profile: mkProfile("default:qwen", "qwen") },
+      { profile: mkProfile("default:kimi", "kimi") },
+      { profile: mkProfile("default:opencode", "opencode") },
+    ];
+    const claudeDefaults = {
+      orchestration: {
+        coordinator: { profileId: "default:claude" },
+        workers: [{ profileId: "default:codex" }],
+      },
+    };
+    const claudeProject = {
+      coordinatorProfileId: "default:claude",
+      agents: {
+        orchestration: {
+          coordinator: { profileId: "default:claude" },
+          workers: [{ profileId: "default:codex" }],
+        },
+      },
+    };
+
+    expect(
+      shouldCouldNotCheckStartOpen({
+        couldNotCheck: unchecked,
+        appSettings: claudeDefaults,
+        projectSettings: claudeProject,
+        conversation: { coordinator: { profileId: "default:claude", sessionId: null, status: "idle" } },
+      }),
+    ).toBe(false);
+
+    // Used in App defaults worker pool
+    expect(
+      shouldCouldNotCheckStartOpen({
+        couldNotCheck: unchecked,
+        appSettings: {
+          orchestration: {
+            coordinator: { profileId: "default:claude" },
+            workers: [{ profileId: "default:opencode" }],
+          },
+        },
+        projectSettings: claudeProject,
+      }),
+    ).toBe(true);
+
+    // Used as project coordinator
+    expect(
+      shouldCouldNotCheckStartOpen({
+        couldNotCheck: unchecked,
+        appSettings: claudeDefaults,
+        projectSettings: { coordinatorProfileId: "default:kimi" },
+      }),
+    ).toBe(true);
+
+    // Used in project worker pool
+    expect(
+      shouldCouldNotCheckStartOpen({
+        couldNotCheck: unchecked,
+        appSettings: claudeDefaults,
+        projectSettings: {
+          coordinatorProfileId: "default:claude",
+          agents: {
+            orchestration: {
+              coordinator: { profileId: "default:claude" },
+              workers: [{ profileId: "default:qwen" }],
+            },
+          },
+        },
+      }),
+    ).toBe(true);
+  });
+
+  for (const locale of ["en", "zh"] as const satisfies readonly UiLocale[]) {
+    test(`renders Couldn't be checked (5) collapsed when person only uses Claude Code, and open when defaults/project use one (${locale})`, () => {
+      setUiLocale(locale);
+      const strings = getStrings(locale).agents;
+      const agents = [
+        { id: "claude", name: "Claude Code", command: "claude", available: true, mcpSupported: true },
+        { id: "qwen", name: "Qwen Code", command: "qwen", available: true, mcpSupported: true },
+        { id: "kimi", name: "Kimi Code", command: "kimi", available: true, mcpSupported: true },
+        { id: "opencode", name: "OpenCode", command: "opencode", available: true, mcpSupported: true },
+        { id: "deepseek", name: "DeepSeek Harness", command: "deepseek", available: true, mcpSupported: true },
+        { id: "minimax", name: "MiniMax Code", command: "minimax", available: true, mcpSupported: true },
+      ];
+      const profiles = agents.map(agent => mkProfile(`default:${agent.id}`, agent.id));
+      const checkedAt = "2026-12-04T09:00:00.000Z";
+      const checks = [
+        { profileId: "default:claude", auth: "authenticated" as const, mcp: true, checkedAt },
+        ...["qwen", "kimi", "opencode", "deepseek", "minimax"].map(id => ({
+          profileId: `default:${id}`,
+          auth: "unknown" as const,
+          mcp: false,
+          checkedAt,
+          error: "Could not complete the isolated profile check",
+        })),
+      ];
+
+      const collapsedHtml = markup(
+        <AgentSettingsPanel
+          project={null}
+          projectSettings={null}
+          conversation={null}
+          catalogLoading={false}
+          initialScope="app"
+          profiles={profiles}
+          agents={agents}
+          initialProfileChecks={checks}
+          initialAppSettings={{
+            orchestration: { coordinator: { profileId: "default:claude" }, workers: [] },
+          }}
+          pendingProviderChange={null}
+          onSelectCoordinator={async () => {}}
+          onCancelProviderChange={() => {}}
+          onUpdateProjectSettings={async () => {}}
+          onOpenProfilesTab={() => {}}
+        />,
+      );
+
+      const collapsedTag = /<details[^>]*data-agent-group="could-not-check"[^>]*>/.exec(collapsedHtml)?.[0];
+      expect(collapsedTag).toBeDefined();
+      expect(collapsedTag).not.toContain("open");
+      expect(collapsedHtml).toContain(strings.couldNotCheckSummary(5));
+
+      const expandedHtml = markup(
+        <AgentSettingsPanel
+          project={null}
+          projectSettings={null}
+          conversation={null}
+          catalogLoading={false}
+          initialScope="app"
+          profiles={profiles}
+          agents={agents}
+          initialProfileChecks={checks}
+          initialAppSettings={{
+            orchestration: {
+              coordinator: { profileId: "default:claude" },
+              workers: [{ profileId: "default:opencode" }],
+            },
+          }}
+          pendingProviderChange={null}
+          onSelectCoordinator={async () => {}}
+          onCancelProviderChange={() => {}}
+          onUpdateProjectSettings={async () => {}}
+          onOpenProfilesTab={() => {}}
+        />,
+      );
+      const expandedTag = /<details[^>]*data-agent-group="could-not-check"[^>]*>/.exec(expandedHtml)?.[0];
+      expect(expandedTag).toBeDefined();
+      expect(expandedTag).toContain("open");
     });
   }
 });

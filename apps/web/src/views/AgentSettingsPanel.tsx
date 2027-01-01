@@ -34,6 +34,7 @@ import {
   removeWorkerDraftRow,
   resolveEffectiveCoordinatorChoice,
   resolveModelDisplayName,
+  shouldCouldNotCheckStartOpen,
   updateWorkerDraftRow,
   writeCachedModelDisplayNames,
   type AgentRowStatus,
@@ -193,6 +194,7 @@ export function AgentSettingsPanel({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [copiedHintProfileId, setCopiedHintProfileId] = useState<string | null>(null);
+  const [couldNotCheckUserOpen, setCouldNotCheckUserOpen] = useState<boolean | null>(null);
 
   const appDirty = useMemo(
     () => isAppAgentDraftDirty(savedAppSettings, appDraft),
@@ -364,6 +366,18 @@ export function AgentSettingsPanel({
       }),
     [profiles, agents, checksState, uiLocale],
   );
+
+  const couldNotCheckStartsOpen = useMemo(
+    () =>
+      shouldCouldNotCheckStartOpen({
+        couldNotCheck: viewModel.couldNotCheck,
+        appSettings: savedAppSettings,
+        projectSettings,
+        conversation,
+      }),
+    [viewModel.couldNotCheck, savedAppSettings, projectSettings, conversation],
+  );
+  const couldNotCheckOpen = couldNotCheckUserOpen ?? couldNotCheckStartsOpen;
 
   const activeCheckingCount =
     checksState.checkingProfileIds.size + checksState.queuedProfileIds.size;
@@ -1029,7 +1043,17 @@ export function AgentSettingsPanel({
         )}
 
         {viewModel.couldNotCheck.length > 0 && (
-          <details className="m8-agents-disclosure" data-agent-group="could-not-check" open>
+          <details
+            className="m8-agents-disclosure"
+            data-agent-group="could-not-check"
+            open={couldNotCheckOpen}
+            onToggle={event => {
+              const isOpen = event.currentTarget.open;
+              if (isOpen !== couldNotCheckOpen) {
+                setCouldNotCheckUserOpen(isOpen);
+              }
+            }}
+          >
             <summary className="m8-agents-disclosure-summary">
               {STRINGS.agents.couldNotCheckSummary(viewModel.couldNotCheck.length)}
             </summary>
