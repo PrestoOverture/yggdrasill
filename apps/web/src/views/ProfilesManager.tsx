@@ -6,6 +6,7 @@ import type {
   UpdateProfileRequest,
 } from "@ygg/protocol";
 import type { AgentCatalogEntry } from "../state/catalog.js";
+import { useUiLocale } from "./LanguageSwitcher.js";
 import {
   ANTHROPIC_COMPATIBLE_EXAMPLES,
   SECRET_MASK,
@@ -86,9 +87,10 @@ export function ProfilesManager({
     [agents],
   );
 
+  const uiLocale = useUiLocale();
   const validationErrors = useMemo(
     () => (isReadOnly ? [] : validateProfileDraft(draft, agents)),
-    [draft, agents, isReadOnly],
+    [draft, agents, isReadOnly, uiLocale],
   );
 
   const claudeAgent = useMemo(

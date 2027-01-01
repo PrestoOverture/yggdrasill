@@ -85,12 +85,6 @@ export type DemoConfig = {
   view?: ViewMode;
 };
 
-export type StubFileEntry = {
-  path: string;
-  featureId?: string;
-  note: string;
-};
-
 export type M8StubRuntime = {
   api: ApiClient;
   m8: M8Client;
@@ -98,7 +92,6 @@ export type M8StubRuntime = {
     onMessage: (message: WebServerMessage) => void,
     onStatus: (status: ConnectionStatus, reconnect: ReconnectState) => void,
   ) => () => void;
-  stubFiles: Readonly<Record<string, readonly StubFileEntry[]>>;
   /** The demo's clock: waiting times count from its fixtures' dates, not from today. */
   now: () => number;
   initialProfileChecks: readonly ProfileCheckResult[];
@@ -3952,6 +3945,17 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
 
   const legacySessions: WebSessionInfo[] = [
     {
+      id: "coordinator-1",
+      projectId: "records",
+      profileId: "default:claude",
+      agentId: "claude",
+      title: "Project coordinator",
+      cwd: "/workspace/records",
+      status: "idle",
+      role: "coordinator",
+      createdAt: "2026-12-03T08:55:00.000Z",
+    },
+    {
       id: "worker-1",
       projectId: "records",
       profileId: "default:codex",
@@ -4035,6 +4039,77 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
     sessionEvents.set(sessionId, list);
   }
 
+  seedWorkerEvent("coordinator-1", {
+    kind: "user_message",
+    coordinatorTurnKind: "briefing",
+    text: [
+      "You are this project's coordinator. Read repository files and use get_board for Board facts.",
+      "",
+      "Project instructions: Keep record links stable. Prefer small, well-tested edits.",
+      "Active Board features: lookup, edit, csv, links, audit-log, summary.",
+      "This is your briefing. Acknowledge it briefly.",
+    ].join("\n"),
+  });
+  seedWorkerEvent("coordinator-1", {
+    kind: "agent_message",
+    messageId: "c1-m1",
+    text: "Briefing noted. Ready to help with records.",
+    final: true,
+  });
+  seedWorkerEvent("coordinator-1", {
+    kind: "user_message",
+    coordinatorTurnKind: "user",
+    text: "Check the failing lookup tests and plan the next Task.",
+  });
+  seedWorkerEvent("coordinator-1", {
+    kind: "tool_call",
+    toolCallId: "c1-tc1",
+    title: "get_board({ detail: \"summary\" })",
+    toolKind: "read",
+    status: "completed",
+  });
+  seedWorkerEvent("coordinator-1", {
+    kind: "tool_call",
+    toolCallId: "c1-tc2",
+    title: "list_tasks()",
+    toolKind: "read",
+    status: "completed",
+  });
+  seedWorkerEvent("coordinator-1", {
+    kind: "agent_message",
+    messageId: "c1-m2",
+    text: "Found 2 active tasks and 1 failed check on prefix lookup ordering.",
+    final: true,
+  });
+  seedWorkerEvent("coordinator-1", {
+    kind: "user_message",
+    coordinatorTurnKind: "wake",
+    text: "Server Task update. Task #1 reached Ready.",
+  });
+  seedWorkerEvent("coordinator-1", {
+    kind: "agent_message",
+    messageId: "c1-m3",
+    text: "Task #1 passed checks and is ready to merge.",
+    final: true,
+  });
+  seedWorkerEvent("coordinator-1", {
+    kind: "tool_call",
+    toolCallId: "c1-tc3",
+    title: "get_task({ taskId: \"task-9\" })",
+    toolKind: "read",
+    status: "completed",
+  });
+  seedWorkerEvent("coordinator-1", {
+    kind: "agent_message",
+    messageId: "c1-m4",
+    text: "Task #9 failed on prefix ordering; asked the worker to inspect src/prefix-index.ts.",
+    final: true,
+  });
+  seedWorkerEvent("coordinator-1", {
+    kind: "error",
+    message: "Coordinator turn ended with an upstream error while refreshing check status.",
+  });
+
   seedWorkerEvent("worker-1", {
     kind: "agent_message",
     messageId: "w1-m1",
@@ -4095,19 +4170,6 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
     text: "Board drafted with 3 features and 4 samples.",
     final: true,
   });
-
-  const stubFiles: Record<string, readonly StubFileEntry[]> = {
-    records: [
-      { path: "src/records.ts", featureId: "lookup", note: "Record lookup implementation" },
-      { path: "src/edit.ts", featureId: "edit", note: "Record metadata updates" },
-      { path: "src/export.ts", featureId: "csv", note: "CSV export formatter" },
-      { path: "test/records.test.ts", featureId: "lookup", note: "Lookup test suite" },
-    ],
-    "empty-repo": [
-      { path: "README.md", note: "Repository overview" },
-      { path: "package.json", note: "Workspace manifest" },
-    ],
-  };
 
   const listeners = new Set<(message: WebServerMessage) => void>();
   let nextIdCounter = 100;
@@ -6269,7 +6331,6 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
     api,
     m8,
     connect,
-    stubFiles,
     now: () => demoNow + (Date.now() - createdAtMs),
     initialProfileChecks: listedChecks(),
   };

@@ -66,7 +66,6 @@ import {
   ComposerErrorBanner,
   ConversationView,
 } from "../views/ConversationView.js";
-import { FilePreviewPanel } from "../views/FilePreviewPanel.js";
 import { HistoryView } from "../views/HistoryView.js";
 import { MiddleHeader } from "../views/MiddleHeader.js";
 import { ProjectSettingsDialog } from "../views/ProjectSettingsDialog.js";
@@ -158,7 +157,6 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     ]);
     const projects = projectsRes.data;
     const taskGroups = groupWorkItemsForSidebar(itemsRes.workItems);
-    const files = stub.stubFiles.records ?? [];
 
     const expandedHtml = renderToStaticMarkup(
       <Sidebar
@@ -166,18 +164,15 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         selectedProjectId="records"
         taskGroups={taskGroups}
         selectedTaskId="task-1"
-        selectedFilePath={null}
         sidebarMode="expanded"
         canToggleExpandInPlace={true}
         onToggleExpandInPlace={() => {}}
         onSelectProject={() => {}}
         onOpenAddProject={() => {}}
         onSelectTask={() => {}}
-        onSelectFile={() => {}}
         onOpenSettings={() => {}}
         connectionStatus="Connected"
         isDemoMode={true}
-        files={files}
       />,
     );
 
@@ -186,36 +181,14 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     expect(expandedHtml).toContain(STRINGS.sidebar.groups.working);
     expect(expandedHtml).toContain(STRINGS.sidebar.groups.ready);
     expect(expandedHtml).toContain(STRINGS.sidebar.groups.done);
-    expect(expandedHtml).toContain(STRINGS.sidebar.filesHeading);
-    expect(expandedHtml).toContain(STRINGS.sidebar.filesStubHint);
+    expect(expandedHtml).not.toContain("Files");
+    expect(expandedHtml).not.toContain("m8-sidebar-files-body");
     expect(expandedHtml).toContain("records");
     expect(expandedHtml).toContain("empty-repo");
     expect(expandedHtml).toContain('class="m8-sidebar-mini-btn"');
     expect(expandedHtml).not.toContain("m8-sidebar-empty-btn");
-    // Done and Files both start collapsed (no `open` attribute on either <details>)
+    // Done starts collapsed (no `open` attribute on <details>)
     expect(expandedHtml).not.toContain('<details class="m8-sidebar-collapsible" open');
-
-    const emptyFilesHtml = renderToStaticMarkup(
-      <Sidebar
-        projects={projects}
-        selectedProjectId="empty-repo"
-        taskGroups={groupWorkItemsForSidebar([])}
-        selectedTaskId={null}
-        selectedFilePath={null}
-        sidebarMode="expanded"
-        canToggleExpandInPlace={true}
-        onToggleExpandInPlace={() => {}}
-        onSelectProject={() => {}}
-        onOpenAddProject={() => {}}
-        onSelectTask={() => {}}
-        onSelectFile={() => {}}
-        onOpenSettings={() => {}}
-        connectionStatus="Connected"
-        isDemoMode={true}
-        files={[]}
-      />,
-    );
-    expect(emptyFilesHtml).toContain(STRINGS.sidebar.filesPlaceholder);
 
     const railHtml = renderToStaticMarkup(
       <Sidebar
@@ -223,18 +196,15 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         selectedProjectId="records"
         taskGroups={taskGroups}
         selectedTaskId={null}
-        selectedFilePath={null}
         sidebarMode="rail"
         canToggleExpandInPlace={false}
         onToggleExpandInPlace={() => {}}
         onSelectProject={() => {}}
         onOpenAddProject={() => {}}
         onSelectTask={() => {}}
-        onSelectFile={() => {}}
         onOpenSettings={() => {}}
         connectionStatus="Connected"
         isDemoMode={true}
-        files={files}
       />,
     );
     expect(railHtml).toContain('class="m8-sidebar-rail"');
@@ -242,6 +212,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     expect(railHtml).toContain(`aria-label="${STRINGS.sidebar.expandSidebar}"`);
     expect(railHtml).not.toContain(`aria-label="${STRINGS.sidebar.projectsHeading}"`);
     expect(railHtml).not.toContain("<span>P</span>");
+    expect(railHtml).not.toContain("📁");
   });
 
   it("removes duplicate sidebar Add project and collapsed rail Projects controls (22.2)", async () => {
@@ -252,7 +223,6 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     ]);
     const projects = projectsRes.data;
     const taskGroups = groupWorkItemsForSidebar(itemsRes.workItems);
-    const files = stub.stubFiles.records ?? [];
 
     type ElementProps = {
       children?: ReactNode;
@@ -298,18 +268,15 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       selectedProjectId: null,
       taskGroups: groupWorkItemsForSidebar([]),
       selectedTaskId: null,
-      selectedFilePath: null,
       sidebarMode: "expanded" as const,
       canToggleExpandInPlace: true,
       onToggleExpandInPlace: () => {},
       onSelectProject: () => {},
       onOpenAddProject,
       onSelectTask: () => {},
-      onSelectFile: () => {},
       onOpenSettings: () => {},
       connectionStatus: "Connected" as const,
       isDemoMode: false,
-      files: [],
     };
 
     const zeroProjectsHtml = renderToStaticMarkup(<Sidebar {...zeroProjectProps} />);
@@ -366,7 +333,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     withProjectsAddButtons[0]?.props.onClick?.();
     expect(addProjectClicks).toBe(2);
 
-    // 3. Collapsed rail: no Projects/"P" button; remaining order is ☰, !, ⚡, ✓, 📁, spacer, ⚙
+    // 3. Collapsed rail: no Projects/"P" or Files button; remaining order is ☰, !, ⚡, ✓, spacer, ⚙
     let expandInPlaceCalls = 0;
     let selectedTaskIds: string[] = [];
     let settingsCalls = 0;
@@ -381,7 +348,6 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       selectedProjectId: "records",
       taskGroups,
       selectedTaskId: null,
-      selectedFilePath: null,
       sidebarMode: "rail" as const,
       canToggleExpandInPlace: false,
       onToggleExpandInPlace: () => {
@@ -392,13 +358,11 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       onSelectTask: (taskId: string) => {
         selectedTaskIds.push(taskId);
       },
-      onSelectFile: () => {},
       onOpenSettings: () => {
         settingsCalls += 1;
       },
       connectionStatus: "Connected" as const,
       isDemoMode: true,
-      files,
     };
 
     const railHtml = renderToStaticMarkup(<Sidebar {...railProps} />);
@@ -428,20 +392,18 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       "button",
       "button",
       "button",
-      "button",
       "div",
       "button",
     ]);
-    expect(railChildren[5]?.props.className).toBe("m8-rail-spacer");
+    expect(railChildren[4]?.props.className).toBe("m8-rail-spacer");
 
     const railButtons = railChildren.filter(child => child.type === "button");
-    expect(railButtons).toHaveLength(6);
+    expect(railButtons).toHaveLength(5);
     expect(railButtons.map(btn => btn.props["aria-label"])).toEqual([
       STRINGS.sidebar.expandSidebar,
       STRINGS.sidebar.groups.needs_you,
       STRINGS.sidebar.groups.working,
       STRINGS.sidebar.groups.ready,
-      STRINGS.sidebar.filesHeading,
       STRINGS.sidebar.settingsButton,
     ]);
     expect(railButtons.map(btn => getTextContent(btn).replace(/\d+$/u, ""))).toEqual([
@@ -449,7 +411,6 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       "!",
       "⚡",
       "✓",
-      "📁",
       "⚙",
     ]);
 
@@ -481,7 +442,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     expect(expandInPlaceCalls).toBe(1);
     expect(drawerOpen).toBe(false);
 
-    // Other rail buttons keep their exact actions (!, ⚡, ✓, 📁, ⚙)
+    // Other rail buttons keep their exact actions (!, ⚡, ✓, ⚙)
     railButtons[1]?.props.onClick?.();
     railButtons[2]?.props.onClick?.();
     railButtons[3]?.props.onClick?.();
@@ -491,8 +452,6 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       taskGroups.ready[0]!.id,
     ]);
     railButtons[4]?.props.onClick?.();
-    expect(drawerOpen).toBe(true);
-    railButtons[5]?.props.onClick?.();
     expect(settingsCalls).toBe(1);
 
     // 4. ZH locale keeps accessible labels and single Add project controls consistent
@@ -681,7 +640,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     expect(questionMatch).toContain(STRINGS.cards.questionSubmit);
   });
 
-  it("renders TaskPanel tabs (Thread, Diff, Checks, Land) for ready and checks-unavailable tasks plus FilePreviewPanel", async () => {
+  it("renders TaskPanel tabs (Thread, Diff, Checks, Land) for ready and checks-unavailable tasks", async () => {
     const stub = createM8StubRuntime();
     const [list, detail1, detail2, detail13] = await Promise.all([
       stub.m8.listWorkItems("records"),
@@ -840,17 +799,6 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     );
     expect(land13Html).toContain(STRINGS.task.checksUnavailableTitle);
     expect(land13Html).toContain(STRINGS.task.actions.land);
-
-    const stubFile = stub.stubFiles.records?.[0];
-    const fileHtml = renderToStaticMarkup(
-      <FilePreviewPanel
-        filePath={stubFile?.path ?? "README.md"}
-        fileEntry={stubFile}
-        onBoardMode={false}
-        onClose={() => {}}
-      />,
-    );
-    expect(fileHtml).toContain(stubFile?.path ?? "README.md");
   });
 
   it("renders ProjectSettingsDialog across Agents (with provider confirmation), Project, Profiles, and History tabs", async () => {
@@ -2705,18 +2653,15 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         selectedProjectId="records"
         taskGroups={groupWorkItemsForSidebar(itemsRes.workItems)}
         selectedTaskId="task-21"
-        selectedFilePath={null}
         sidebarMode="expanded"
         canToggleExpandInPlace={true}
         onToggleExpandInPlace={() => {}}
         onSelectProject={() => {}}
         onOpenAddProject={() => {}}
         onSelectTask={() => {}}
-        onSelectFile={() => {}}
         onOpenSettings={() => {}}
         connectionStatus="Connected"
         isDemoMode={true}
-        files={stub.stubFiles.records ?? []}
       />,
     );
     expect(sidebarHtml).toContain("Blocked by #11 (cancelled)");
@@ -3452,18 +3397,15 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         selectedProjectId="records"
         taskGroups={taskGroups}
         selectedTaskId="task-24"
-        selectedFilePath={null}
         sidebarMode="expanded"
         canToggleExpandInPlace={true}
         onToggleExpandInPlace={() => {}}
         onSelectProject={() => {}}
         onOpenAddProject={() => {}}
         onSelectTask={() => {}}
-        onSelectFile={() => {}}
         onOpenSettings={() => {}}
         connectionStatus="Connected"
         isDemoMode={true}
-        files={stub.stubFiles.records ?? []}
       />,
     );
     expect(sidebarHtml).toContain("#24");
@@ -4307,18 +4249,15 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         selectedProjectId="proj-1"
         taskGroups={groups}
         selectedTaskId={null}
-        selectedFilePath={null}
         sidebarMode="expanded"
         canToggleExpandInPlace={true}
         onToggleExpandInPlace={() => {}}
         onSelectProject={() => {}}
         onOpenAddProject={() => {}}
         onSelectTask={() => {}}
-        onSelectFile={() => {}}
         onOpenSettings={() => {}}
         connectionStatus="Restarted"
         isDemoMode={false}
-        files={[]}
       />,
     );
     expect(disconnectedSidebarHtml).toContain(STRINGS.shell.disconnectedWorkingGroup);
@@ -4331,18 +4270,15 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         selectedProjectId="proj-1"
         taskGroups={groups}
         selectedTaskId={null}
-        selectedFilePath={null}
         sidebarMode="rail"
         canToggleExpandInPlace={false}
         onToggleExpandInPlace={() => {}}
         onSelectProject={() => {}}
         onOpenAddProject={() => {}}
         onSelectTask={() => {}}
-        onSelectFile={() => {}}
         onOpenSettings={() => {}}
         connectionStatus="Restarted"
         isDemoMode={false}
-        files={[]}
       />,
     );
     expect(disconnectedRailHtml).toContain(STRINGS.shell.disconnectedWorkingGroup);

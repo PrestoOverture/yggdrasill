@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import type { ConversationEntry, Project, WorkItem } from "@ygg/protocol";
-import type { StubFileEntry } from "../api/m8-stub.js";
 import type { ConnectionStatus } from "../api/socket.js";
 import { STRINGS } from "../i18n/strings.js";
 import type { SidebarDisplayMode } from "../state/m8-layout.js";
@@ -16,7 +15,6 @@ export type SidebarProps = {
   /** From `reviewLimitText`: shown for a Task whose review waits for the usage limit. */
   reviewLimit?: string | null;
   selectedTaskId: string | null;
-  selectedFilePath: string | null;
   sidebarMode: SidebarDisplayMode;
   canToggleExpandInPlace: boolean;
   onToggleExpandInPlace: () => void;
@@ -27,11 +25,9 @@ export type SidebarProps = {
   addProjectError?: string | null;
   onDismissAddProjectError?: () => void;
   onSelectTask: (taskId: string) => void;
-  onSelectFile: (filePath: string) => void;
   onOpenSettings: () => void;
   connectionStatus: ConnectionStatus;
   isDemoMode: boolean;
-  files: readonly StubFileEntry[];
   modalOpen?: boolean;
   onDrawerOpenChange?: (open: boolean) => void;
 };
@@ -96,7 +92,6 @@ export function SidebarContent({
   conversationEntries,
   reviewLimit,
   selectedTaskId,
-  selectedFilePath,
   onSelectProject,
   onOpenAddProject,
   addProjectBusy = false,
@@ -104,12 +99,10 @@ export function SidebarContent({
   addProjectError = null,
   onDismissAddProjectError,
   onSelectTask,
-  onSelectFile,
   onOpenSettings,
   onCollapse,
   connectionStatus,
   isDemoMode,
-  files,
 }: Omit<SidebarProps, "sidebarMode" | "canToggleExpandInPlace" | "onToggleExpandInPlace"> & {
   onCollapse: () => void;
 }) {
@@ -338,36 +331,6 @@ export function SidebarContent({
             </div>
           )}
         </section>
-
-        <section className="m8-sidebar-section" aria-label={STRINGS.sidebar.filesHeading}>
-          <details className="m8-sidebar-collapsible">
-            <summary className="m8-sidebar-collapsible-summary">
-              <span>{STRINGS.sidebar.filesHeading}</span>
-              {files.length > 0 && <span className="m8-sidebar-count">{files.length}</span>}
-            </summary>
-            <div className="m8-sidebar-files-body">
-              <p className="m8-sidebar-placeholder-note">
-                {files.length > 0 ? STRINGS.sidebar.filesStubHint : STRINGS.sidebar.filesPlaceholder}
-              </p>
-              {files.length > 0 && (
-                <ul className="m8-sidebar-list">
-                  {files.map(file => (
-                    <li key={file.path}>
-                      <button
-                        type="button"
-                        className={`m8-file-row ${selectedFilePath === file.path ? "is-active" : ""}`}
-                        onClick={() => onSelectFile(file.path)}
-                        title={file.note}
-                      >
-                        <code className="m8-file-path">{file.path}</code>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </details>
-        </section>
       </div>
 
       <div className="m8-sidebar-footer">
@@ -482,16 +445,6 @@ export function SidebarView(props: SidebarViewProps) {
           )}
         </button>
 
-        <button
-          type="button"
-          className="m8-rail-btn"
-          title={STRINGS.sidebar.filesHeading}
-          aria-label={STRINGS.sidebar.filesHeading}
-          onClick={() => onSetDrawerOpen(true)}
-        >
-          📁
-        </button>
-
         {props.projects.some(project => project.waiting && waitingCount(project.waiting) > 0) && (
         <div className="m8-rail-projects">
           {props.projects.map(project => {
@@ -545,10 +498,6 @@ export function SidebarView(props: SidebarViewProps) {
               }}
               onSelectTask={taskId => {
                 props.onSelectTask(taskId);
-                onSetDrawerOpen(false);
-              }}
-              onSelectFile={filePath => {
-                props.onSelectFile(filePath);
                 onSetDrawerOpen(false);
               }}
               onOpenSettings={() => {

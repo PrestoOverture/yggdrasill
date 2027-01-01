@@ -197,8 +197,7 @@
 }
 
 .m8-project-row,
-.m8-task-row,
-.m8-file-row {
+.m8-task-row {
   width: 100%;
   border: 1px solid transparent;
   background: transparent;
@@ -214,14 +213,12 @@
 }
 
 .m8-project-row:hover,
-.m8-task-row:hover,
-.m8-file-row:hover {
+.m8-task-row:hover {
   background: var(--surface-2);
 }
 
 .m8-project-row.is-active,
-.m8-task-row.is-active,
-.m8-file-row.is-active {
+.m8-task-row.is-active {
   background: var(--accent-bg);
   border-color: var(--accent);
 }
@@ -336,27 +333,12 @@
   font-weight: 500;
 }
 
-.m8-sidebar-files-body {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 4px;
-}
-
-.m8-sidebar-placeholder-note,
 .m8-sidebar-muted {
   margin: 0;
   padding: 0 4px;
   font-size: 11px;
   color: var(--text-subtle);
   line-height: 1.4;
-}
-
-.m8-file-path {
-  font-size: 11px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .m8-sidebar-footer {
@@ -1817,17 +1799,66 @@
   color: var(--warning);
 }
 
-.m8-file-preview-path {
-  font-size: 12.5px;
-  font-weight: 600;
-  word-break: break-all;
-}
-
 /* Settings Modal */
 .m8-settings-modal {
   max-height: 88vh;
   display: flex;
   flex-direction: column;
+}
+
+.m8-settings-header-title {
+  min-width: 0;
+}
+
+.m8-settings-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.m8-language-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.m8-language-label {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.m8-language-buttons {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.m8-language-btn {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 11.5px;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+
+.m8-language-btn + .m8-language-btn {
+  border-left: 1px solid var(--border);
+}
+
+.m8-language-btn:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.m8-language-btn.is-active {
+  background: var(--accent-bg);
+  color: var(--text);
+  font-weight: 600;
 }
 
 .m8-settings-tabs {
@@ -2477,6 +2508,8 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  max-height: min(360px, 48vh);
+  overflow-y: auto;
 }
 
 .m8-history-event {
@@ -2496,6 +2529,49 @@
   min-width: 0;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+.m8-history-briefing {
+  display: block;
+}
+
+.m8-history-briefing-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  min-width: 0;
+  list-style: none;
+  user-select: none;
+}
+
+.m8-history-briefing-summary::-webkit-details-marker {
+  display: none;
+}
+
+.m8-history-briefing-summary::before {
+  content: "▸";
+  font-size: 11px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.m8-history-briefing[open] > .m8-history-briefing-summary::before {
+  content: "▾";
+}
+
+.m8-history-briefing-preview {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.m8-history-briefing-body {
+  margin-top: 6px;
+  padding-left: 16px;
 }
 
 .m8-empty-state {

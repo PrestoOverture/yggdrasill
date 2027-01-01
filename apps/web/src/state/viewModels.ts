@@ -555,7 +555,11 @@ export function partitionHistorySessions(
 }
 
 function legacyCoordinatorTurnKind(text: string, role: ManagedM8SessionRole | null): CoordinatorTurnKind | undefined {
-  if (text.startsWith("You are this project's coordinator.") || text.includes("This is your briefing.")) {
+  if (
+    text.startsWith("You are this project's coordinator.") ||
+    text.includes("This is your briefing.") ||
+    text.startsWith("The live board can have local edits that are absent from the checkout.")
+  ) {
     return "briefing";
   }
   if (role !== "coordinator") return;
@@ -606,4 +610,54 @@ export function getHistoryEventPresentation(
     kindCode: item.kind,
     label: item.kind.replace("_", " "),
   };
+}
+
+export function isHistoryBriefingEvent(presentation: HistoryEventPresentation): boolean {
+  return presentation.kindCode === "system_briefing";
+}
+
+/** Single-line preview shown on the collapsed briefing summary in Settings → History. */
+export function formatHistoryBriefingPreview(text: string, maxLength = 120): string {
+  const firstLine = text
+    .split(/\r?\n/u)
+    .map(line => line.trim())
+    .find(line => line.length > 0);
+  if (!firstLine) return "";
+  const collapsed = firstLine.replace(/\s+/gu, " ");
+  if (collapsed.length <= maxLength) return collapsed;
+  return `${collapsed.slice(0, maxLength - 1).trimEnd()}…`;
+}
+
+export type ScrollableTimelineElement = {
+  scrollTop: number;
+  readonly scrollHeight: number;
+  readonly clientHeight: number;
+};
+
+export function scrollHistoryTimelineToNewest(
+  element: ScrollableTimelineElement | null | undefined,
+): void {
+  if (!element) return;
+  element.scrollTop = element.scrollHeight;
+}
+
+export function isHistoryTimelineNearNewest(
+  element: ScrollableTimelineElement,
+  thresholdPx = 48,
+): boolean {
+  return element.scrollHeight - element.scrollTop - element.clientHeight < thresholdPx;
+}
+
+export function resolveSelectedHistorySessionId<T extends { vm: SessionViewModel }>(
+  entries: readonly T[],
+  selectedSessionId: string | null,
+  initialSessionId?: string | null,
+): string | null {
+  if (selectedSessionId && entries.some(entry => entry.vm.session.id === selectedSessionId)) {
+    return selectedSessionId;
+  }
+  if (initialSessionId && entries.some(entry => entry.vm.session.id === initialSessionId)) {
+    return initialSessionId;
+  }
+  return entries[0]?.vm.session.id ?? null;
 }

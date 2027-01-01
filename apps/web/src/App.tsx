@@ -165,7 +165,7 @@ import {
 import { ConnectionBanner } from "./views/ConnectionBanner.js";
 import type { CardActionCallbacks, TaskPanelTab } from "./views/ConversationCardView.js";
 import { ConversationView } from "./views/ConversationView.js";
-import { FilePreviewPanel } from "./views/FilePreviewPanel.js";
+import { useUiLocale } from "./views/LanguageSwitcher.js";
 import { MiddleHeader } from "./views/MiddleHeader.js";
 import { ProjectSettingsDialog, type SettingsTab } from "./views/ProjectSettingsDialog.js";
 import { Sidebar } from "./views/Sidebar.js";
@@ -187,7 +187,6 @@ const NO_ANCHORS: readonly ComposerAnchorChip[] = [];
 
 type RightPanelSelection =
   | { kind: "task"; taskId: string; tab: TaskPanelTab }
-  | { kind: "file"; filePath: string }
   | null;
 
 function isM8ServerUpdate(message: unknown): message is M8ServerUpdate {
@@ -213,6 +212,7 @@ export function App({
   initialPairMode?: boolean;
   initialPairingCredential?: string | null;
 }) {
+  const uiLocale = useUiLocale();
   const [demoEnabled, setDemoEnabled] = useState(Boolean(demoConfig));
   const stubRuntime = useMemo(() => (demoEnabled ? createM8StubRuntime(demoConfig?.board) : null), [demoEnabled]);
   const [authState, setAuthState] = useState<AuthState>(() => {
@@ -322,6 +322,8 @@ export function App({
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("agents");
   const [settingsInitialAgentsScope, setSettingsInitialAgentsScope] =
     useState<AgentsSettingsScope>("project");
+  const [settingsInitialHistorySessionId, setSettingsInitialHistorySessionId] =
+    useState<string | null>(null);
   const [appAgentSettings, setAppAgentSettings] = useState<AgentSettings | null>(null);
   const [profileChecksByProfileId, setProfileChecksByProfileId] = useState<
     ReadonlyMap<string, ProfileCheckResult>
@@ -816,7 +818,7 @@ export function App({
 
   const sessionVms = useMemo(
     () => deriveProjectSessions(workspace, selectedProjectId, { agentNames, profileNames }),
-    [workspace, selectedProjectId, agentNames, profileNames],
+    [workspace, selectedProjectId, agentNames, profileNames, uiLocale],
   );
 
   const legacyRuns = useMemo(
@@ -831,11 +833,6 @@ export function App({
       }),
     [viewportWidth, mode, rightPanel, sidebarCollapsedInChat],
   );
-
-  const activeFiles = useMemo(() => {
-    if (!selectedProjectId || !stubRuntime) return [];
-    return stubRuntime.stubFiles[selectedProjectId] ?? [];
-  }, [selectedProjectId, stubRuntime]);
 
   const captureRightPanelOpener = useCallback(() => {
     if (rightPanelRef.current !== null || typeof document === "undefined") return;
@@ -886,11 +883,6 @@ export function App({
       setTaskDetailState(prev => selectTaskDetail(prev, selectedProjectId, taskId));
       void loadTaskDetail(selectedProjectId, taskId, true);
     }
-  }
-
-  function handleSelectFile(filePath: string) {
-    captureRightPanelOpener();
-    setRightPanel({ kind: "file", filePath });
   }
 
   async function handleAddProject(path: string) {
@@ -1451,6 +1443,7 @@ export function App({
       return;
     }
     setSettingsInitialTab("history");
+    setSettingsInitialHistorySessionId(sessionId);
     setSettingsOpen(true);
   }
 
@@ -1463,18 +1456,6 @@ export function App({
 
   function renderRightPanelContent(onBoardMode: boolean): ReactNode {
     if (!rightPanel) return null;
-
-    if (rightPanel.kind === "file") {
-      const entry = activeFiles.find(item => item.path === rightPanel.filePath);
-      return (
-        <FilePreviewPanel
-          filePath={rightPanel.filePath}
-          fileEntry={entry}
-          onBoardMode={onBoardMode}
-          onClose={handleCloseRightPanel}
-        />
-      );
-    }
 
     const workItem = activeM8State?.workItems.find(item => item.id === rightPanel.taskId);
     if (!workItem) return null;
@@ -1521,8 +1502,7 @@ export function App({
   const modalOpen = addProjectState.fallbackDialogOpen || settingsOpen;
   const hasOpenRightPanelItem =
     rightPanel !== null &&
-    (rightPanel.kind === "file" ||
-      Boolean(activeM8State?.workItems.some(item => item.id === rightPanel.taskId)));
+    Boolean(activeM8State?.workItems.some(item => item.id === rightPanel.taskId));
   const isStandaloneRightPanelOpen = mode === "chat" && hasOpenRightPanelItem;
   const isRightPanelDrawer = shellLayout.rightPanelIsDrawer && isStandaloneRightPanelOpen;
   const activeBoardScene = selectedProjectId ? (boardScenesByProject[selectedProjectId] ?? null) : null;
@@ -1538,7 +1518,7 @@ export function App({
         pendingDecisions: activePendingDecisions,
         workItems: activeM8State?.workItems ?? [],
       }),
-    [activePendingDecisions, activeM8State?.workItems],
+    [activePendingDecisions, activeM8State?.workItems, uiLocale],
   );
 
   const handleShowApproval = useCallback(
@@ -1801,6 +1781,7 @@ export function App({
   const openAgentSettings = (scope: AgentsSettingsScope = selectedProject ? "project" : "app") => {
     setSettingsInitialTab("agents");
     setSettingsInitialAgentsScope(scope);
+    setSettingsInitialHistorySessionId(null);
     setSettingsOpen(true);
     void refreshCatalog();
   };
@@ -1834,7 +1815,6 @@ export function App({
         conversationEntries={activeM8State?.entries ?? []}
         reviewLimit={reviewLimitText(activeM8State?.conversation?.coordinator, { brief: true })}
         selectedTaskId={rightPanel?.kind === "task" ? rightPanel.taskId : null}
-        selectedFilePath={rightPanel?.kind === "file" ? rightPanel.filePath : null}
         sidebarMode={shellLayout.sidebarMode}
         canToggleExpandInPlace={mode === "chat" && viewportWidth >= 1100}
         onToggleExpandInPlace={() => setSidebarCollapsedInChat(prev => !prev)}
@@ -1845,11 +1825,9 @@ export function App({
         addProjectError={addProjectState.error}
         onDismissAddProjectError={handleDismissAddProjectError}
         onSelectTask={taskId => handleOpenTask(taskId, "thread")}
-        onSelectFile={handleSelectFile}
         onOpenSettings={() => openAgentSettings(selectedProject ? "project" : "app")}
         connectionStatus={connectionStatus}
         isDemoMode={demoEnabled}
-        files={activeFiles}
         modalOpen={modalOpen}
         onDrawerOpenChange={setSidebarDrawerOpen}
       />
@@ -1988,6 +1966,7 @@ export function App({
                     className="btn btn-subtle"
                     onClick={() => {
                       setSettingsInitialTab("history");
+                      setSettingsInitialHistorySessionId(null);
                       setSettingsOpen(true);
                     }}
                   >
@@ -2102,6 +2081,7 @@ export function App({
         <ProjectSettingsDialog
           initialTab={settingsInitialTab}
           initialAgentsScope={settingsInitialAgentsScope}
+          initialHistorySessionId={settingsInitialHistorySessionId}
           project={selectedProject}
           settings={activeM8State?.settings ?? null}
           conversation={activeM8State?.conversation ?? null}
@@ -2142,6 +2122,7 @@ export function App({
           onDeleteProfile={handleDeleteProfile}
           onClose={() => {
             setSettingsOpen(false);
+            setSettingsInitialHistorySessionId(null);
             setPendingProviderChange(null);
             setPendingProviderChangeModel(null);
           }}

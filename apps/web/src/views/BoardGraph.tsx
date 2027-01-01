@@ -19,6 +19,7 @@ import {
   type BoardViewportMeasurement,
 } from "../state/board-scene.js";
 import { STRINGS } from "../i18n/strings.js";
+import { useUiLocale } from "./LanguageSwitcher.js";
 import { BoardEvidenceMark, BoardNodeMarkers, FeatureName, FeatureSignal } from "./BoardNodeContent.js";
 
 type GraphLayout = ReturnType<typeof layoutBoardGraph>;
@@ -126,6 +127,7 @@ export function BoardGraph({
   const arrowId = useId();
   const helpId = useId();
   const tooltipId = useId();
+  const uiLocale = useUiLocale();
   const view = useMemo(
     () =>
       buildGraphViewModel(scene, nav, lens, {
@@ -134,7 +136,7 @@ export function BoardGraph({
         activeFilter,
         disconnected,
       }),
-    [scene, nav, lens, hoveredFeatureId, focusedFeatureId, activeFilter, disconnected],
+    [scene, nav, lens, hoveredFeatureId, focusedFeatureId, activeFilter, disconnected, uiLocale],
   );
   const layout = useMemo(
     () => viewport ? layoutBoardGraph(scene.graph, viewport.mapClientWidthPx) : null,

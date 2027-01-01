@@ -59,6 +59,7 @@ import {
   type RoutedChipViewModel,
 } from "../state/m8-legibility.js";
 import { reviewLimitText } from "../state/review-limit.js";
+import { useUiLocale } from "./LanguageSwitcher.js";
 import { derivePendingDecisionsFromEntries } from "../state/m8-store.js";
 import {
   describeCoordinatorInactiveState,
@@ -633,6 +634,7 @@ export function ConversationView({
   }, [demoClockAnchor, demoClockStep.anchor]);
   const effectiveNowMs = demoClockStep.nowMs;
 
+  const uiLocale = useUiLocale();
   const cachedModelNames = useMemo(
     () => readCachedModelDisplayNames(),
     [profileChecksByProfileId],
@@ -666,6 +668,7 @@ export function ConversationView({
       disconnected,
       reviewLimit,
       effectiveNowMs,
+      uiLocale,
     ],
   );
 
@@ -686,6 +689,7 @@ export function ConversationView({
       pendingDecisions,
       disconnected,
       effectiveNowMs,
+      uiLocale,
     ],
   );
 
@@ -703,7 +707,7 @@ export function ConversationView({
         workItems,
         routeOverride: composer.routeOverride ?? null,
       }),
-    [composer.draft, composer.routeOverride, workItems],
+    [composer.draft, composer.routeOverride, workItems, uiLocale],
   );
 
   const decisionsTray = useMemo(
@@ -712,10 +716,10 @@ export function ConversationView({
         pendingDecisions,
         workItems,
       }),
-    [pendingDecisions, workItems],
+    [pendingDecisions, workItems, uiLocale],
   );
 
-  const ready = useMemo(() => readyLines(workItems), [workItems]);
+  const ready = useMemo(() => readyLines(workItems), [workItems, uiLocale]);
 
   const guardEntries = useMemo(() => {
     if (pendingDecisions.length === 0) return entries;

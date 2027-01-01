@@ -14,6 +14,7 @@ import {
   type MovePlaceOption,
 } from "../state/board.js";
 import { STRINGS } from "../i18n/strings.js";
+import { useUiLocale } from "./LanguageSwitcher.js";
 
 type MoveFeatureDialogProps = {
   scene: BoardScene;
@@ -50,7 +51,11 @@ export function MoveFeatureDialog({
   onConfirmMove,
   onClose,
 }: MoveFeatureDialogProps) {
-  const grid = useMemo(() => buildMoveSlotOptions(scene, featureId, fullNames), [scene, featureId, fullNames]);
+  const uiLocale = useUiLocale();
+  const grid = useMemo(
+    () => buildMoveSlotOptions(scene, featureId, fullNames),
+    [scene, featureId, fullNames, uiLocale],
+  );
   const [focusedSlot, setFocusedSlot] = useState<BoardSlot | null>(() => {
     const firstEnabled = grid.options.find(option => !option.disabled);
     return firstEnabled?.slot ?? grid.options[0]?.slot ?? null;

@@ -1,4 +1,11 @@
-export type UiLocale = "en" | "zh";
+import {
+  getUiLocale,
+  parseUiLocale,
+  setUiLocale,
+  type UiLocale,
+} from "../state/locale.js";
+
+export { getUiLocale, parseUiLocale, setUiLocale, type UiLocale };
 
 const TASK_STATE_LABELS_EN: Readonly<Record<string, string>> = {
   queued: "queued",
@@ -497,9 +504,6 @@ export const STRINGS_EN = {
       done: "Done",
       discarded: "Discarded",
     },
-    filesHeading: "Files",
-    filesPlaceholder: "Read-only project files will appear here once the files API is available.",
-    filesStubHint: "Demo placeholder list (read-only files API pending).",
     settingsButton: "Settings",
     expandSidebar: "Expand sidebar",
     collapseSidebar: "Collapse sidebar",
@@ -1121,6 +1125,12 @@ export const STRINGS_EN = {
     legacyRunsTitle: "Legacy orchestration runs",
     noLegacySessions: "No legacy sessions recorded for this project.",
     noLegacyRuns: "No legacy runs recorded for this project.",
+    historyNoEvents: "No recorded session events.",
+    historyEventsFoldedEmpty: "Session events folded empty.",
+    languageLabel: "Language",
+    languageHint: "Interface language for this browser",
+    closeSettings: "Close settings",
+    settingsSectionsLabel: "Settings sections",
   },
   agents: {
     openAgentSettings: "Open agent settings",
@@ -1246,10 +1256,6 @@ export const STRINGS_EN = {
       expiresLabel: "Expires",
       unknownBrowser: "Browser session",
     },
-  },
-  files: {
-    panelTitle: "File preview",
-    placeholderNotice: "Read-only file contents preview is not wired yet (awaiting server files API).",
   },
   markdown: {
     copyLabel: "Copy",
@@ -1979,9 +1985,6 @@ export const STRINGS_ZH: StringsCatalog = {
       done: "已完成",
       discarded: "已丢弃",
     },
-    filesHeading: "文件",
-    filesPlaceholder: "只读项目文件列表将在文件接口就绪后显示。",
-    filesStubHint: "演示占位文件列表。",
     settingsButton: "设置",
     expandSidebar: "展开侧栏",
     collapseSidebar: "收起侧栏",
@@ -2562,6 +2565,12 @@ export const STRINGS_ZH: StringsCatalog = {
     legacyRunsTitle: "历史编排运行",
     noLegacySessions: "此项目暂无历史会话记录。",
     noLegacyRuns: "此项目暂无历史编排运行记录。",
+    historyNoEvents: "暂无记录的会话事件。",
+    historyEventsFoldedEmpty: "会话事件已折叠为空。",
+    languageLabel: "语言",
+    languageHint: "此浏览器的界面语言",
+    closeSettings: "关闭设置",
+    settingsSectionsLabel: "设置分类",
   },
   agents: {
     openAgentSettings: "打开 Agent 设置",
@@ -2685,10 +2694,6 @@ export const STRINGS_ZH: StringsCatalog = {
       expiresLabel: "过期时间",
       unknownBrowser: "浏览器会话",
     },
-  },
-  files: {
-    panelTitle: "文件预览",
-    placeholderNotice: "只读文件内容预览尚未接入（等待服务端文件接口）。",
   },
   markdown: {
     copyLabel: "复制",
@@ -2966,33 +2971,7 @@ export const STRINGS_ZH: StringsCatalog = {
   },
 };
 
-export function parseUiLocale(value: string | null | undefined): UiLocale {
-  if (!value) return "en";
-  return /^zh(?:-|$)/i.test(value.trim()) ? "zh" : "en";
-}
-
-function detectInitialLocale(): UiLocale {
-  if (typeof window === "undefined") return "en";
-  try {
-    const lang = new URLSearchParams(window.location.search).get("lang");
-    if (lang) return parseUiLocale(lang);
-  } catch {
-    // Ignore malformed location in non-browser runtimes.
-  }
-  return "en";
-}
-
-let currentLocale: UiLocale = detectInitialLocale();
-
-export function getUiLocale(): UiLocale {
-  return currentLocale;
-}
-
-export function setUiLocale(locale: UiLocale): void {
-  currentLocale = locale;
-}
-
-export function getStrings(locale: UiLocale = currentLocale): StringsCatalog {
+export function getStrings(locale: UiLocale = getUiLocale()): StringsCatalog {
   return locale === "zh" ? STRINGS_ZH : STRINGS_EN;
 }
 

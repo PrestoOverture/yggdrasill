@@ -90,8 +90,8 @@ describe("a review that waits for the usage limit", () => {
 
       const sidebar = renderToStaticMarkup(
         <SidebarContent projects={[]} selectedProjectId="records" taskGroups={groupWorkItemsForSidebar(workItems)} reviewLimit={reviewLimit}
-          selectedTaskId={null} selectedFilePath={null} onSelectProject={() => {}} onOpenAddProject={() => {}} onSelectTask={() => {}}
-          onSelectFile={() => {}} onOpenSettings={() => {}} onCollapse={() => {}} connectionStatus="Connected" isDemoMode files={[]} />);
+          selectedTaskId={null} onSelectProject={() => {}} onOpenAddProject={() => {}} onSelectTask={() => {}}
+          onOpenSettings={() => {}} onCollapse={() => {}} connectionStatus="Connected" isDemoMode />);
       expect(text(sidebar).split(brief[locale])).toHaveLength(3);
 
       const row = (item: WorkItem) => {

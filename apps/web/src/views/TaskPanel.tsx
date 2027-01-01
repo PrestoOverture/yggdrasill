@@ -62,6 +62,7 @@ import {
   type PendingDiscardConfirmation,
 } from "../state/m8-tasks.js";
 import { analyzeApprovalCommand } from "../state/m8-legibility.js";
+import { useUiLocale } from "./LanguageSwitcher.js";
 import {
   formatSendError,
   isConnectionDisconnected,
@@ -373,6 +374,7 @@ export function TaskPanel({
     );
   const [yesNudge, setYesNudge] = useState(false);
 
+  const uiLocale = useUiLocale();
   const disconnected = isConnectionDisconnected(connectionStatus, isDemoMode);
   const runHostCheck = onRunHostCheck ?? cardCallbacks.onRunHostCheckTask;
   const actions = useMemo(() => getWorkItemActions(workItem), [workItem]);
@@ -392,11 +394,11 @@ export function TaskPanel({
   }, [conversationEntries, taskCards]);
   const activeMergeRefusal = useMemo(
     () => getActiveMergeRefusal(workItem, mergedRefusalEntries, { inFlight: landBusy }),
-    [workItem, mergedRefusalEntries, landBusy],
+    [workItem, mergedRefusalEntries, landBusy, uiLocale],
   );
   const activeMergeRebuild = useMemo(
     () => getActiveMergeRebuild(workItem, mergedRefusalEntries),
-    [workItem, mergedRefusalEntries],
+    [workItem, mergedRefusalEntries, uiLocale],
   );
   const statusMeta = useMemo(
     () =>
@@ -406,9 +408,9 @@ export function TaskPanel({
         mergeRebuild: activeMergeRebuild,
         reviewLimit,
       }),
-    [workItem, disconnected, activeMergeRefusal, activeMergeRebuild, reviewLimit],
+    [workItem, disconnected, activeMergeRefusal, activeMergeRebuild, reviewLimit, uiLocale],
   );
-  const headerBase = useMemo(() => getWorkItemHeaderBase(workItem), [workItem]);
+  const headerBase = useMemo(() => getWorkItemHeaderBase(workItem), [workItem, uiLocale]);
   const reviewBlockedByCardId = getReviewApprovalBlockerCardId(workItem);
   const effectiveMode = getWorkItemEffectiveMode(workItem);
   const cachedModelNames = useMemo(
@@ -429,7 +431,7 @@ export function TaskPanel({
       }),
     [workItem.profileId, workItem.model, profiles, agents, profileChecksByProfileId, cachedModelNames],
   );
-  const workItemDiffFlags = useMemo(() => getWorkItemDiffFlags(workItem), [workItem]);
+  const workItemDiffFlags = useMemo(() => getWorkItemDiffFlags(workItem), [workItem, uiLocale]);
   const matchingHostCheck = useMemo(
     () =>
       workItem.candidateSha
@@ -475,9 +477,9 @@ export function TaskPanel({
   );
   const activeConflictMarkers = useMemo(
     () => getActiveConflictMarkersFailure(workItem, taskCards),
-    [workItem, taskCards],
+    [workItem, taskCards, uiLocale],
   );
-  const dependencyBlocker = useMemo(() => getWorkItemDependencyBlocker(workItem), [workItem]);
+  const dependencyBlocker = useMemo(() => getWorkItemDependencyBlocker(workItem), [workItem, uiLocale]);
 
   const workerVm = useMemo(() => {
     const filteredEvents = filterWorkerSessionEventsForTaskThread(workerEvents, taskCards);

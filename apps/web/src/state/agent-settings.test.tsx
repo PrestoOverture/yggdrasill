@@ -1866,16 +1866,13 @@ describe("Settings -> Agents and no-picker project open (23.3)", () => {
         selectedProjectId={SAMPLE_PROJECT.id}
         taskGroups={onlyDiscardedGroups}
         selectedTaskId={null}
-        selectedFilePath={null}
         onSelectProject={() => {}}
         onOpenAddProject={() => {}}
         onSelectTask={() => {}}
-        onSelectFile={() => {}}
         onOpenSettings={() => {}}
         onCollapse={() => {}}
         connectionStatus="Connected"
         isDemoMode={false}
-        files={[]}
       />,
     );
     expect(onlyDiscardedHtml).not.toContain('data-sidebar-group="done"');
@@ -1891,16 +1888,13 @@ describe("Settings -> Agents and no-picker project open (23.3)", () => {
         selectedProjectId={SAMPLE_PROJECT.id}
         taskGroups={mixedGroups}
         selectedTaskId={null}
-        selectedFilePath={null}
         onSelectProject={() => {}}
         onOpenAddProject={() => {}}
         onSelectTask={() => {}}
-        onSelectFile={() => {}}
         onOpenSettings={() => {}}
         onCollapse={() => {}}
         connectionStatus="Connected"
         isDemoMode={false}
-        files={[]}
       />,
     );
     const doneSection = mixedHtml.match(/data-sidebar-group="done"[\s\S]*?<\/details>/)?.[0] ?? "";
@@ -1919,16 +1913,13 @@ describe("Settings -> Agents and no-picker project open (23.3)", () => {
         selectedProjectId={SAMPLE_PROJECT.id}
         taskGroups={onlyDiscardedGroups}
         selectedTaskId={null}
-        selectedFilePath={null}
         onSelectProject={() => {}}
         onOpenAddProject={() => {}}
         onSelectTask={() => {}}
-        onSelectFile={() => {}}
         onOpenSettings={() => {}}
         onCollapse={() => {}}
         connectionStatus="Connected"
         isDemoMode={false}
-        files={[]}
       />,
     );
     expect(zhHtml).not.toContain('data-sidebar-group="done"');
