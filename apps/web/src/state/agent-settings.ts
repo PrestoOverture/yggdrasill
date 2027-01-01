@@ -1472,3 +1472,47 @@ export async function completeConfirmedProjectCoordinatorSwitch(params: {
     };
   }
 }
+
+/**
+ * Collects profile IDs configured as coordinator or worker in either App defaults
+ * or the active project.
+ */
+export function collectConfiguredProfileIds(params: {
+  appSettings?: AgentSettings | null;
+  projectSettings?: Pick<ProjectSettings, "agents" | "coordinatorProfileId"> | null;
+  conversation?: Pick<ProjectConversation, "coordinator"> | null;
+}): Set<string> {
+  const ids = new Set<string>();
+  const add = (profileId: string | null | undefined) => {
+    const trimmed = profileId?.trim();
+    if (trimmed) ids.add(trimmed);
+  };
+  add(params.appSettings?.orchestration?.coordinator?.profileId);
+  for (const worker of params.appSettings?.orchestration?.workers ?? []) {
+    add(worker.profileId);
+  }
+  const projectCoord = resolveEffectiveCoordinatorChoice(
+    params.projectSettings,
+    params.conversation,
+  );
+  add(projectCoord?.profileId);
+  for (const worker of params.projectSettings?.agents?.orchestration?.workers ?? []) {
+    add(worker.profileId);
+  }
+  return ids;
+}
+
+/**
+ * "Couldn't be checked (N)" starts collapsed unless the project or App defaults use
+ * at least one profile in that section.
+ */
+export function shouldCouldNotCheckStartOpen(params: {
+  couldNotCheck: readonly Pick<AgentProfileEntry, "profile">[];
+  appSettings?: AgentSettings | null;
+  projectSettings?: Pick<ProjectSettings, "agents" | "coordinatorProfileId"> | null;
+  conversation?: Pick<ProjectConversation, "coordinator"> | null;
+}): boolean {
+  if (params.couldNotCheck.length === 0) return false;
+  const used = collectConfiguredProfileIds(params);
+  return params.couldNotCheck.some(entry => used.has(entry.profile.id));
+}

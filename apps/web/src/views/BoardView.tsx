@@ -214,6 +214,7 @@ type BoardViewProps = {
   onShowApproval?: (cardId: string) => void;
   onTakeBackMerge?: TakeBackMergeFn;
   rightPanelOverride?: ReactNode;
+  rightPanelWide?: boolean;
   targetAnchor?: { featureId: string; sampleId?: string; nonce: number } | null;
   targetNav?: { nav: BoardNavState; nonce: number } | null;
   onNavChange?: (nav: BoardNavState) => void;
@@ -2013,6 +2014,7 @@ export function BoardView({
   onShowApproval,
   onTakeBackMerge,
   rightPanelOverride,
+  rightPanelWide = false,
   targetAnchor,
   targetNav,
   onNavChange,
@@ -3121,6 +3123,7 @@ export function BoardView({
             </div>
             <aside
               className="board-rail-pane"
+              data-panel-wide={rightPanelOverride && rightPanelWide ? "true" : undefined}
               onClickCapture={repeatClickGuard}
               aria-label="Board detail rail"
             >
@@ -3991,6 +3994,7 @@ export function BoardView({
 
         <aside
           className="board-rail-pane"
+          data-panel-wide={rightPanelOverride && rightPanelWide ? "true" : undefined}
           onClickCapture={repeatClickGuard}
           style={layout && !isStacked ? { width: `${layout.areas.railArea.width}px` } : undefined}
           aria-label="Board detail rail"
