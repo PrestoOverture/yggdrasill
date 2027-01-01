@@ -97,19 +97,22 @@ export async function listWorktrees(repo: Repository): Promise<Worktree[]> {
 /** Git's entry for the server's checkout with this ID, in the present place or the earlier one. */
 function findCheckout(worktrees: Worktree[], root: string, commonDir: string, id: string): Worktree | undefined {
   // The first porcelain entry represents the repository's main worktree.
-  return worktrees.slice(1).find(entry => basename(entry.path) === id && isCheckoutPlace(root, commonDir, entry.path));
+  const matches = worktrees.slice(1).filter(entry => basename(entry.path) === id && isCheckoutPlace(root, commonDir, entry.path));
+  if (matches.length > 1) throw new WorktreeError(409, "Worktree ID matches more than one checkout");
+  return matches[0];
 }
 
-function findManagedWorktree(worktrees: Worktree[], root: string, commonDir: string, id: string): ManagedWorktree | undefined {
-  const worktree = findCheckout(worktrees, root, commonDir, id);
-  if (worktree?.branch === `refs/heads/ygg/${id}`) return { id, path: worktree.path, branch: `ygg/${id}` };
-  if (worktree?.detached) return { id, path: worktree.path, branch: null };
+function managedWorktree(worktree: Worktree | undefined): ManagedWorktree | undefined {
+  if (!worktree) return;
+  const id = basename(worktree.path);
+  if (worktree.branch === `refs/heads/ygg/${id}`) return { id, path: worktree.path, branch: `ygg/${id}` };
+  if (worktree.detached) return { id, path: worktree.path, branch: null };
 }
 
 export async function requireManagedWorktree(repo: Repository, worktrees: Worktree[], id: string) {
   validateId(id);
   const root = await checkoutsRoot();
-  const worktree = findManagedWorktree(worktrees, root, repo.commonDir, id);
+  const worktree = managedWorktree(findCheckout(worktrees, root, repo.commonDir, id));
   if (!worktree) throw new WorktreeError(404, "Worktree not found");
   // A link on the way could lead a commit or a removal elsewhere.
   const from = within(repo.commonDir, worktree.path) ? repo.commonDir : root;
@@ -214,12 +217,14 @@ export async function readManagedWorktrees(repo: Repository, paths: ReadonlySet<
   const worktrees = await listWorktrees(repo);
   const root = await checkoutsRoot();
   const managed = [];
-  for (const { path } of worktrees.slice(1)) {
-    if (!paths.has(path)) continue;
+  // Activity already has the exact session path, so it needn't resolve an ID.
+  for (const entry of worktrees.slice(1)) {
+    const { path } = entry;
+    if (!paths.has(path) || !isCheckoutPlace(root, repo.commonDir, path)) continue;
     const id = basename(path);
     if (!idPattern.test(id) || await realpath(path).catch(() => undefined) !== path) continue;
-    const worktree = findManagedWorktree(worktrees, root, repo.commonDir, id);
-    if (worktree?.path === path) managed.push(worktree);
+    const worktree = managedWorktree(entry);
+    if (worktree) managed.push(worktree);
   }
   return { mainPath: worktrees[0].path, managed };
 }
@@ -234,7 +239,7 @@ export async function findWorktreeProject(projectPaths: string[], id: string): P
     if (!repo || visited.has(repo.commonDir)) continue;
     visited.add(repo.commonDir);
 
-    if (findManagedWorktree(await listWorktrees(repo), root, repo.commonDir, id)) {
+    if (managedWorktree(findCheckout(await listWorktrees(repo), root, repo.commonDir, id))) {
       if (project) throw new WorktreeError(409, "Worktree ID matches more than one repository");
       project = repo.root;
     }
@@ -406,13 +411,23 @@ export function removeLandedWorktree(projectPath: string, id: string, tip: strin
   }, true);
 }
 
-export function discardSnapshotWorktree(projectPath: string, id: string): Promise<void> {
+export function discardSnapshotWorktree(projectPath: string, id: string, beforeRemove?: (path: string) => void): Promise<void> {
   return mutateWorktrees(projectPath, async repo => {
-    const worktree = await requireManagedWorktree(repo, await listWorktrees(repo), id).catch(error => {
+    const worktrees = await listWorktrees(repo);
+    const worktree = await requireManagedWorktree(repo, worktrees, id).catch(error => {
       if (!(error instanceof WorktreeError) || error.status !== 404) throw error;
     });
     if (!worktree) return;
     if (worktree.branch) throw new WorktreeError(409, "Expected a snapshot worktree");
+    if (beforeRemove) {
+      // A stale Git entry can outlive the checkout and a new directory can take its place.
+      const snapshot = await openRepository(worktree.path);
+      if (snapshot.root !== worktree.path || snapshot.root === repo.root || snapshot.commonDir !== repo.commonDir ||
+          worktrees.some(other => other.path !== worktree.path && within(worktree.path, other.path))) {
+        throw new WorktreeError(409, "The snapshot checkout could not be verified");
+      }
+      beforeRemove(worktree.path);
+    }
     await removeCheckout(repo, worktree.path, true);
   }, true);
 }

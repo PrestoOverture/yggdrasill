@@ -8,7 +8,7 @@ import { changedBindingRev, makeAcceptanceLand } from "../acceptance/board-evide
 import { exposesPackage, type createAcceptancePackages, type PackageVersion } from "../acceptance/packages.js";
 import { acceptanceFailed, acceptanceFailingCount, acceptanceSummary } from "../acceptance/task-evidence.js";
 import { BoardError, gitLine, openRepository } from "../board/git.js";
-import { committedBoard } from "../board/files.js";
+import { committedBoard, within } from "../board/files.js";
 import { currentBoardRef } from "../board/ref.js";
 import { recordedResults, type JUnitCase } from "../board/junit.js";
 import { appendBoardRun, boardStatePath } from "../board/state.js";
@@ -1366,6 +1366,26 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     await sweepTemp(item.id);
   }
 
+  async function cleanupLandedCheckouts(project: Project, { item, integrationId }: TaskRecord) {
+    if (item.state !== "landed") return;
+    await cleanupLandedWorker(project, item);
+    if (!integrationId) return;
+    // Keep the attempt ID for reports and retries. Git refs retain both commits.
+    try {
+      await removeIntegration(project, integrationId, path => {
+        const owners = db.tasks.byField(project.id, "$.integrationId", integrationId);
+        if (owners.length !== 1 || owners[0].item.id !== item.id || owners[0].item.state !== "landed" ||
+            integrations.has(item.id) || store.listSessions().some(session =>
+              (session.status === "starting" || sessions.connected(session.id)) && within(path, session.cwd))) {
+          throw new WorktreeError(409, "The integration checkout may still be in use");
+        }
+      });
+    } catch (error) {
+      const reason = error instanceof WorktreeError ? error.message : "Git could not verify or remove it";
+      console.warn(`Kept merged Task ${item.id} integration checkout: ${reason}. Will retry at startup.`);
+    }
+  }
+
   async function cleanupLandedWorker(project: Project, item: WorkItem) {
     if (!item.tipSha || !item.candidateSha) return;
     try {
@@ -1541,11 +1561,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         if (result.kind === "moved") rebuild(project, landing, result.targetSha, true);
         else await finishLanding(project, landing, landing.item.candidateSha);
       }, true).finally(turn.resolve);
-      const latest = check(project.id, taskId).item;
-      if (latest.state === "landed") {
-        await cleanupLandedWorker(project, latest);
-        await cleanupIntegration(project, record.integrationId);
-      }
+      await cleanupLandedCheckouts(project, check(project.id, taskId));
     }).finally(() => {
       landings.delete(taskId);
       pump(project);
@@ -1765,7 +1781,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   }
 
   async function reconcile(project: Project, activityMs: number) {
-    const merged: WorkItem[] = [];
+    const merged: TaskRecord[] = [];
     for (let record of records(project.id)) {
       if (stopped) return;
       // Older records carry the watchdog alert only in conversation history.
@@ -1805,8 +1821,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
           if (head) {
             await finishLanding(project, landing, head);
             if (stopped) return;
-            merged.push(landing.item);
-            await cleanupIntegration(project, record.integrationId).catch(() => {});
+            merged.push(check(project.id, landing.item.id));
             continue;
           }
           // A click that already waited keeps waiting. So does one that a moved target would have sent back.
@@ -1822,11 +1837,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         }
       }
       const { item } = record;
-      if (item.state === "landed" || item.state === "discarded") {
-        await cleanupIntegration(project, record.integrationId).catch(() => {});
-      }
       if (item.state === "landed" || item.state === "failed") await closeWorker(item);
-      if (item.state === "landed") merged.push(item);
+      if (item.state === "landed") merged.push(record);
       if (closedStates.has(item.state)) continue;
       if (item.worktreeId) {
         try {
@@ -1882,7 +1894,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     }
     // Deleting installed dependencies can take a while, and nobody has to wait for it.
     const cleanup = (async () => {
-      for (const item of merged) if (!stopped) await cleanupLandedWorker(project, item);
+      for (const record of merged) if (!stopped) await cleanupLandedCheckouts(project, record);
     })().finally(() => cleanups.delete(cleanup));
     cleanups.add(cleanup);
     watchReviews(project, activityMs);

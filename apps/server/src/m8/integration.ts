@@ -28,9 +28,9 @@ export function targetTip(project: Project, item: Pick<WorkItem, "targetBranch">
   return gitLine(project.path, "rev-parse", "--verify", `${targetRef(item)}^{commit}`);
 }
 
-export async function removeIntegration(project: Project, attempt: string) {
-  await discardSnapshotWorktree(project.path, `integration-${attempt}`);
-  await discardSnapshotWorktree(project.path, `integration-${attempt}-control`);
+export async function removeIntegration(project: Project, attempt: string, beforeRemove?: (path: string) => void) {
+  await discardSnapshotWorktree(project.path, `integration-${attempt}`, beforeRemove);
+  await discardSnapshotWorktree(project.path, `integration-${attempt}-control`, beforeRemove);
 }
 
 export class IntegrationConflict extends Error {
