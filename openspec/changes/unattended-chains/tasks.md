@@ -19,9 +19,9 @@ One group at a time, in order. Each ends with the affected server suites and the
 
 ## 3. Codex: merging a line
 
-- [ ] 3.1 One request for the named candidates, one by one, stop and notice, restart in between
-- [ ] 3.2 The Board's Ready entries; no credit before the Merge
-- [ ] 3.3 Tests: Success Conditions 1 (one click) and 5
+- [x] 3.1 One request for the named candidates, one by one, stop and notice, restart in between
+- [x] 3.2 The Board's Ready entries; no credit before the Merge
+- [x] 3.3 Tests: Success Conditions 1 (one click) and 5
 
 ## 4. Codex: coordinator
 

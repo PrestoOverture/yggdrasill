@@ -1,5 +1,5 @@
 import {
-  answerQuestionCardRequestSchema, conversationHistoryQuerySchema, landWorkItemRequestSchema,
+  answerQuestionCardRequestSchema, conversationHistoryQuerySchema, landLineRequestSchema, landWorkItemRequestSchema,
   messageWorkItemRequestSchema, reassignWorkItemRequestSchema, rebaseWorkItemRequestSchema,
   resolveApprovalCardRequestSchema, selectCoordinatorRequestSchema, sendConversationMessageRequestSchema,
   runWorkItemHostCheckRequestSchema, stopCoordinatorTurnRequestSchema, taskOutcomesResponseSchema,
@@ -77,6 +77,11 @@ export function m8Routes(engine: M8Engine) {
       engine.tasks.check(project.id, taskId);
       const request = await readRequestBody(req, landWorkItemRequestSchema);
       return Response.json(engine.tasks.land(project, taskId, request), { status: 202 });
+    }),
+    route("POST", "/tasks/:taskId/land-line", async (req, project, taskId) => {
+      engine.tasks.check(project.id, taskId);
+      const request = await readRequestBody(req, landLineRequestSchema);
+      return Response.json(await engine.tasks.landLine(project, taskId, request));
     }),
     route("POST", "/tasks/:taskId/land/take-back", (_, project, taskId) => Response.json(engine.tasks.takeBackMerge(project, taskId))),
     route("POST", "/tasks/:taskId/host-check", async (req, project, taskId) => {

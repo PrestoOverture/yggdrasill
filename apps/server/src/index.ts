@@ -80,7 +80,9 @@ export function startServer(options: {
     // send JSON for oversized bodies, including headers sent with Expect.
     maxRequestBodySize: Number.MAX_SAFE_INTEGER,
     fetch(request): Response | Promise<Response> | undefined {
-      if (request.method === "POST" && (new URL(request.url).pathname.endsWith("/check") || boardTestRun.test(request.url) || cancelRun.test(request.url) ||
+      if (request.method === "POST" && (new URL(request.url).pathname.endsWith("/check") ||
+          // It answers once every Task of the line has merged.
+          new URL(request.url).pathname.endsWith("/land-line") || boardTestRun.test(request.url) || cancelRun.test(request.url) ||
           sessionAction.test(request.url) || boardDraft.test(request.url) || pickDirectoryRoute.test(request.url) ||
           accountAction.test(request.url) ||
           new URL(request.url).pathname === "/api/sessions" || new URL(request.url).pathname.startsWith("/mcp/")) ||
