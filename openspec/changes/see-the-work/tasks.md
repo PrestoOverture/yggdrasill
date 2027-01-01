@@ -10,7 +10,7 @@
 - [x] 1.6 The coordinator's words; a new title with `message_task`
 - [x] 1.7 Creating a folder that doesn't exist yet
 - [x] 1.8 Affected server suites and the typecheck; all green
-- [ ] 1.9 From the live run: a Task says since when its worker has been working on it (`workStartedAt`, additive), which starts when its first turn starts and doesn't count the wait for another Task
+- [x] 1.9 From the live run: a Task says since when its worker has been working on it (`workStartedAt`, additive), which starts when its first turn starts and doesn't count the wait for another Task
 
 ## 2. Gemini: web (after group 1 and group 5 of `unattended-chains`)
 
