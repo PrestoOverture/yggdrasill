@@ -4881,7 +4881,58 @@ function buildRichDemoDiff(): string {
       handledTask.coordinatorHandles = true;
     }
 
-    // Multi-routed message: route `followup` to both #2 and #6 so two chips show beneath it,
+    // Structured dependency wait on #5 and clean approval wait on #34 so ZH sidebar has no English wait.detail.
+    const task5 = recordsItems.find(item => item.id === "task-5");
+    if (task5 && task5.state === "waiting" && task5.wait.reason === "dependency") {
+      task5.wait.dependency = { code: "merge", taskNumber: 1, workItemId: "task-1" };
+    }
+    const task34 = recordsItems.find(item => item.id === "task-34");
+    if (task34 && task34.state === "waiting" && task34.wait.reason === "approval") {
+      task34.wait.detail = "";
+    }
+
+    // Second merged Task on `audit-log` so the Board feature detail shows a feature built by two Tasks (#33 and #36).
+    const maxItemNum = recordsItems.reduce((max, item) => Math.max(max, item.number), 0);
+    const secondAuditNumber = Math.max(36, maxItemNum + 1);
+    recordsItems.push(
+      workItemSchema.parse({
+        id: "task-36",
+        projectId: "records",
+        number: secondAuditNumber,
+        title: "Include actor metadata in audit log",
+        brief: "Attach actor ID and request source to each export audit log entry.",
+        profileId: "default:claude",
+        model: "claude-opus-4-6",
+        sessionId: "worker-36",
+        worktreeId: "tree-36",
+        branch: `ygg/task-${secondAuditNumber}`,
+        targetBranch: "main",
+        featureIds: ["audit-log"],
+        dependsOn: [],
+        overlappingWorkItemIds: [],
+        createdAt: "2026-12-04T08:50:00.000Z",
+        updatedAt: "2026-12-04T09:08:30.000Z",
+        state: "landed",
+        landedAt: "2026-12-04T09:08:30.000Z",
+        baseSha: SHA_B,
+        tipSha: SHA_C,
+        targetSha: SHA_D,
+        candidateSha: SHA_D,
+        diffStat: " src/audit.ts | 12 ++++++++++++\n 1 file changed, 12 insertions(+)",
+        checks: {
+          outcome: "passed",
+          candidateSha: SHA_D,
+          command: "bun test",
+          cwd: ".",
+          timeoutSec: 900,
+          exitCode: 0,
+          finishedAt: "2026-12-04T09:08:10.000Z",
+          counts: { passed: 16, failed: 0, skipped: 0 },
+        },
+      }),
+    );
+
+    // Multi-routed message: route `followup` to three Tasks (#2, #6, #32) so three chips show beneath it,
     // and replace the old stall card on #2 with a task_created card so #2 reads cleanly as running.
     const recordsEntries = entriesByProject.get("records") ?? [];
     const mappedEntries = recordsEntries.map(entry =>
@@ -4909,7 +4960,7 @@ function buildRichDemoDiff(): string {
       entry => entry.id === "followup" && entry.kind === "message",
     );
     if (followupMsg && followupMsg.kind === "message") {
-      followupMsg.message.text = "#2 #6 Include the keyboard shortcut and refresh the fixtures.";
+      followupMsg.message.text = "#2 #6 #32 Include the keyboard shortcut and refresh the fixtures.";
     }
     const maxEntrySeq = mappedEntries.reduce((max, entry) => Math.max(max, entry.seq), 0);
     mappedEntries.push(
@@ -4925,6 +4976,22 @@ function buildRichDemoDiff(): string {
           taskNumber: 6,
           messageId: "followup",
           workItemMessageId: "worker-msg-2",
+          delivery: "queued",
+          source: "user",
+        },
+      }),
+      conversationEntrySchema.parse({
+        id: "routed-third",
+        projectId: "records",
+        seq: maxEntrySeq + 2,
+        createdAt: "2026-12-03T09:00:06.000Z",
+        kind: "card",
+        card: {
+          kind: "task_routed",
+          workItemId: "task-32",
+          taskNumber: 32,
+          messageId: "followup",
+          workItemMessageId: "worker-msg-3",
           delivery: "queued",
           source: "user",
         },
@@ -6045,8 +6112,14 @@ function buildRichDemoDiff(): string {
       } else if (item.id === "task-24") {
         ctx.executing = false;
         ctx.observedFeatureIds = ["lookup"];
-      } else if (item.id === "task-33" && item.state === "landed") {
+      } else if ((item.id === "task-33" || item.id === "task-36") && item.state === "landed") {
         ctx.mergedFeatureIds = ["audit-log"];
+      } else if (
+        boardOptions.see === "work" &&
+        item.state === "landed" &&
+        item.featureIds.length > 0
+      ) {
+        ctx.mergedFeatureIds = [...item.featureIds];
       }
       if (item.state === "landed") ctx.touchedFeatureIds = [...item.featureIds, ...ctx.mergedFeatureIds ?? []];
       if (
@@ -6135,13 +6208,40 @@ function buildRichDemoDiff(): string {
       if (boardOptions.coordinator === "offline" && forceCoordinator) {
         throw new ApiClientError(502, "The coordinator could not be reached");
       }
+      const leadingTaskNums: number[] = [];
+      if (!forceCoordinator && boardOptions.see === "work") {
+        const leadingMatch = /^\s*((?:#\d+\s+)+)/.exec(payload.text);
+        if (leadingMatch) {
+          for (const m of leadingMatch[1]!.matchAll(/#(\d+)/g)) {
+            const num = Number.parseInt(m[1]!, 10);
+            if (!leadingTaskNums.includes(num)) leadingTaskNums.push(num);
+          }
+        }
+      }
       const explicitTaskNum = forceCoordinator ? null : parseTaskAddress(payload.text);
+      const multiTargetTasks =
+        leadingTaskNums.length >= 2
+          ? leadingTaskNums.map(num => {
+              const found = items.find(item => item.number === num);
+              if (!found) throw new ApiClientError(404, `Task #${num} not found`);
+              if (isTaskClosedForMessages(found) || found.hostCheckRunning) {
+                throw new ApiClientError(
+                  409,
+                  "Task cannot accept messages in its current state",
+                  "task_unavailable",
+                );
+              }
+              return found;
+            })
+          : null;
       const targetTask =
-        explicitTaskNum !== null
-          ? items.find(item => item.number === explicitTaskNum)
-          : undefined;
+        multiTargetTasks
+          ? undefined
+          : explicitTaskNum !== null
+            ? items.find(item => item.number === explicitTaskNum)
+            : undefined;
 
-      if (explicitTaskNum !== null && !targetTask) {
+      if (!multiTargetTasks && explicitTaskNum !== null && !targetTask) {
         throw new ApiClientError(404, `Task #${explicitTaskNum} not found`);
       }
       if (targetTask && (isTaskClosedForMessages(targetTask) || targetTask.hostCheckRunning)) {
@@ -6151,7 +6251,7 @@ function buildRichDemoDiff(): string {
           "task_unavailable",
         );
       }
-      if (!targetTask && !configuredCoord) {
+      if (!multiTargetTasks && !targetTask && !configuredCoord) {
         throw new ApiClientError(
           409,
           "Set a coordinator in Agent settings first.",
@@ -6194,39 +6294,43 @@ function buildRichDemoDiff(): string {
       };
       appendEntry(projectId, userEntry, rev);
 
-      if (targetTask) {
-        const wmId = `wm-${++nextIdCounter}`;
-        const wm: WorkItemMessage = {
-          id: wmId,
-          workItemId: targetTask.id,
-          source: "user",
-          text: payload.text,
-          createdAt: now,
-          delivery: "queued",
-          conversationMessageId: msgId,
-        };
-        const list = taskMessagesByTaskId.get(targetTask.id) ?? [];
-        list.push(wm);
-        taskMessagesByTaskId.set(targetTask.id, list);
-
-        const routeCard: ConversationCardEntry = {
-          id: `card-${++nextCardCounter}`,
-          projectId,
-          seq: seq + 1,
-          createdAt: now,
-          kind: "card",
-          card: {
-            kind: "task_routed",
-            workItemId: targetTask.id,
-            taskNumber: targetTask.number,
-            messageId: msgId,
-            workItemMessageId: wmId,
-            delivery: "queued",
+      const routedTargets = multiTargetTasks ?? (targetTask ? [targetTask] : []);
+      if (routedTargets.length > 0) {
+        let nextRouteSeq = seq + 1;
+        for (const routedTask of routedTargets) {
+          const wmId = `wm-${++nextIdCounter}`;
+          const wm: WorkItemMessage = {
+            id: wmId,
+            workItemId: routedTask.id,
             source: "user",
-          },
-        };
-        appendEntry(projectId, routeCard, rev);
-        updateWorkItem({ ...targetTask, updatedAt: now }, rev);
+            text: payload.text,
+            createdAt: now,
+            delivery: "queued",
+            conversationMessageId: msgId,
+          };
+          const list = taskMessagesByTaskId.get(routedTask.id) ?? [];
+          list.push(wm);
+          taskMessagesByTaskId.set(routedTask.id, list);
+
+          const routeCard: ConversationCardEntry = {
+            id: `card-${++nextCardCounter}`,
+            projectId,
+            seq: nextRouteSeq++,
+            createdAt: now,
+            kind: "card",
+            card: {
+              kind: "task_routed",
+              workItemId: routedTask.id,
+              taskNumber: routedTask.number,
+              messageId: msgId,
+              workItemMessageId: wmId,
+              delivery: "queued",
+              source: "user",
+            },
+          };
+          appendEntry(projectId, routeCard, rev);
+          updateWorkItem({ ...routedTask, updatedAt: now }, rev);
+        }
         return userEntry;
       }
 
@@ -6337,6 +6441,18 @@ function buildRichDemoDiff(): string {
       emit({ type: "m8_conversation", revision: rev, conversation: nextConversation });
 
       const items = getProjectWorkItems(projectId);
+      if (boardOptions.see === "work") {
+        // Stopping the coordinator leaves any coordinator-handled Task to the person.
+        for (let i = 0; i < items.length; i += 1) {
+          const item = items[i]!;
+          if ((item.state === "interrupted" || item.state === "failed") && item.coordinatorHandles) {
+            const { coordinatorHandles: _cleared, ...rest } = item;
+            const left = workItemSchema.parse(rest);
+            items[i] = left;
+            emit({ type: "m8_work_item", revision: rev, workItem: localizeDemoWorkItem(left) });
+          }
+        }
+      }
       const workingTaskNumbers = items
         .filter(item => item.state === "working" || item.state === "landing" || item.hostCheckRunning)
         .map(item => item.number)
@@ -8565,35 +8681,76 @@ function buildRichDemoDiff(): string {
         activityTimers.push(timer);
       });
 
-      // Coordinator-handled Task #10 goes on by itself after a few seconds.
-      const resumeTimer = setTimeout(() => {
+      // Coordinator leaves Task #10 after a few seconds (if still coordinator-handled),
+      // moving it from Working to Needs you on Conversation, sidebar, live bar, and Board.
+      const leaveHandledTimer = setTimeout(() => {
         const items = workItemsByProject.get("records") ?? [];
         const handled = items.find(item => item.id === "task-10");
         if (!handled || handled.state !== "interrupted" || !handled.coordinatorHandles) return;
-        const nowIso = new Date(demoNow + (Date.now() - createdAtMs)).toISOString();
         const { coordinatorHandles: _cleared, ...rest } = handled;
-        const resumed: WorkItem = workItemSchema.parse({
-          ...rest,
-          state: "working",
-          detail: undefined,
-          updatedAt: nowIso,
-          lastActivityAt: nowIso,
-        });
+        const left: WorkItem = workItemSchema.parse(rest);
         const idx = items.findIndex(item => item.id === "task-10");
-        if (idx >= 0) items[idx] = resumed;
+        if (idx >= 0) items[idx] = left;
         const rev = nextRev("records");
-        emit({ type: "m8_work_item", revision: rev, workItem: localizeDemoWorkItem(resumed) });
+        emit({ type: "m8_work_item", revision: rev, workItem: localizeDemoWorkItem(left) });
+      }, 7_500);
+      (leaveHandledTimer as { unref?: () => void }).unref?.();
+      activityTimers.push(leaveHandledTimer);
+
+      // Worker #2 finishes shortly after the 9.0s edit, replacing its unfinished checkout diff
+      // with the final candidate diff without reload.
+      const finishTask2Timer = setTimeout(() => {
+        const items = workItemsByProject.get("records") ?? [];
+        const current = items.find(item => item.id === "task-2");
+        if (!current || current.state !== "working") return;
+        unfinishedDiffsByTaskId.delete("task-2");
+        const finishedAtIso = new Date(demoNow - 120_000).toISOString();
+        const readyTask2: WorkItem = workItemSchema.parse({
+          ...current,
+          state: "ready",
+          phase: undefined,
+          tipSha: "2222222222222222222222222222222222222222",
+          candidateSha: "2222222222222222222222222222222222222222",
+          targetSha: SHA_A,
+          readyAt: finishedAtIso,
+          updatedAt: finishedAtIso,
+          lastActivityAt: finishedAtIso,
+          diffStat:
+            " src/help.ts | 24 ++++++++++++++++++++++++\n src/shortcuts.ts | 24 ++++++++++++++++++++++++\n src/empty-state.ts | 2 ++\n src/help-shortcuts.ts | 2 ++\n test/help-shortcuts.test.ts | 3 +++\n 5 files changed, 55 insertions(+)",
+          commitMessage: {
+            subject: "docs: improve help copy and shortcut hints",
+            source: "worker",
+          },
+          checks: {
+            outcome: "passed",
+            candidateSha: "2222222222222222222222222222222222222222",
+            command: "bun test",
+            cwd: ".",
+            timeoutSec: 900,
+            exitCode: 0,
+            finishedAt: finishedAtIso,
+            counts: { passed: 15, failed: 0, skipped: 0 },
+          },
+          review: {
+            verdict: "approved",
+            candidateSha: "2222222222222222222222222222222222222222",
+            summary: "Help copy and shortcut hints are concise and covered by tests.",
+            reviewedAt: finishedAtIso,
+          },
+        });
+        const idx = items.findIndex(item => item.id === "task-2");
+        if (idx >= 0) items[idx] = readyTask2;
+        const rev = nextRev("records");
         onMessage({
           type: "m8_task_activity",
           projectId: "records",
-          workItemId: "task-10",
-          activity: "read",
-          changedFiles: 2,
-          lastStep: { kind: "read", at: nowIso },
+          workItemId: "task-2",
+          activity: null,
         });
-      }, 6_500);
-      (resumeTimer as { unref?: () => void }).unref?.();
-      activityTimers.push(resumeTimer);
+        emit({ type: "m8_work_item", revision: rev, workItem: localizeDemoWorkItem(readyTask2) });
+      }, 13_500);
+      (finishTask2Timer as { unref?: () => void }).unref?.();
+      activityTimers.push(finishTask2Timer);
     } else {
       const demoActivityTask =
         demoRecordsItems.find(item => item.id === "task-2" && item.state === "working") ??

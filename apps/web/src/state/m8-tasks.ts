@@ -4,6 +4,7 @@ import type {
   ConversationCardEntry,
   ConversationEntry,
   LandRefusalDetails,
+  PendingDecisionEntry,
   WorkItem,
   WorkItemWaitBlocker,
 } from "@ygg/protocol";
@@ -720,9 +721,10 @@ export function classifyWorkItemGroup(item: WorkItem): TaskSidebarGroupKey {
     case "queued":
       return "up_next";
     case "working":
-    case "reviewing":
     case "landing":
       return "working";
+    case "reviewing":
+      return getReviewApprovalBlockerCardId(item) !== null ? "needs_you" : "working";
     case "ready":
       // A remembered click merges it by itself: it no longer waits for the person.
       return item.pendingMerge ? "working" : "ready";
@@ -745,6 +747,7 @@ function needsYouPriority(item: WorkItem): number {
     if (item.wait.blocker) return 3;
     return 5;
   }
+  if (getReviewApprovalBlockerCardId(item) !== null) return 0;
   if (item.state === "failed") return 2;
   if (item.state === "interrupted") return 4;
   return 6;
@@ -767,10 +770,58 @@ function upNextPriority(item: WorkItem): number {
   return item.state === "queued" ? 0 : 1;
 }
 
+export type NeedsYouSummary = {
+  /** Tasks classified into "Needs you" (including reviews waiting for an approval). */
+  tasks: readonly WorkItem[];
+  /** Pending decision cards not already represented by one of those Tasks (e.g. coordinator-only approvals/questions). */
+  extraDecisions: readonly PendingDecisionEntry[];
+  /** Authoritative "Needs you" count shared by sidebar, icon rail, live bar, tray heading, and project badge. */
+  count: number;
+};
+
+/**
+ * Single source of truth for "Needs you" across the sidebar, icon rail, live bar,
+ * pending-decisions tray heading, and selected project badge.
+ */
+export function summarizeNeedsYou(
+  workItems: readonly WorkItem[],
+  pendingDecisions: readonly PendingDecisionEntry[] = [],
+): NeedsYouSummary {
+  const tasks: WorkItem[] = [];
+  const coveredWorkItemIds = new Set<string>();
+  const coveredDecisionCardIds = new Set<string>();
+
+  for (const item of workItems) {
+    if (classifyWorkItemGroup(item) !== "needs_you") continue;
+    tasks.push(item);
+    coveredWorkItemIds.add(item.id);
+    const reviewBlockerId = getReviewApprovalBlockerCardId(item);
+    if (reviewBlockerId) {
+      coveredDecisionCardIds.add(reviewBlockerId);
+    }
+  }
+
+  const extraDecisions: PendingDecisionEntry[] = [];
+  for (const decision of pendingDecisions) {
+    if (coveredDecisionCardIds.has(decision.id)) continue;
+    if (decision.card.workItemId && coveredWorkItemIds.has(decision.card.workItemId)) continue;
+    extraDecisions.push(decision);
+  }
+
+  return {
+    tasks,
+    extraDecisions,
+    count: tasks.length + extraDecisions.length,
+  };
+}
+
 /**
  * Groups and orders WorkItems for the sidebar task list.
  */
-export function groupWorkItemsForSidebar(items: readonly WorkItem[]): TaskSidebarGroups {
+export function groupWorkItemsForSidebar(
+  items: readonly WorkItem[],
+  pendingDecisions: readonly PendingDecisionEntry[] = [],
+): TaskSidebarGroups {
   const needsYou: WorkItem[] = [];
   const working: WorkItem[] = [];
   const upNext: WorkItem[] = [];
@@ -808,6 +859,8 @@ export function groupWorkItemsForSidebar(items: readonly WorkItem[]): TaskSideba
   done.sort((a, b) => b.number - a.number);
   closed.sort((a, b) => b.number - a.number);
 
+  const needsYouSummary = summarizeNeedsYou(items, pendingDecisions);
+
   return {
     needsYou,
     working,
@@ -815,7 +868,7 @@ export function groupWorkItemsForSidebar(items: readonly WorkItem[]): TaskSideba
     ready,
     done,
     closed,
-    attentionCount: needsYou.length,
+    attentionCount: needsYouSummary.count,
     activeCount: working.length,
     upNextCount: upNext.length,
     readyCount: ready.length,
@@ -920,7 +973,7 @@ function getLiveWorkItemStatusMeta(
       const sublabel =
         item.wait.reason === "dependency" && item.wait.dependency
           ? formatDependencyWait(item.wait.dependency)
-          : item.wait.detail;
+          : item.wait.detail.trim() || undefined;
       return {
         label: reasonLabel,
         tone: item.wait.reason === "dependency" && item.wait.owner.kind !== "user" ? "neutral" : "warning",

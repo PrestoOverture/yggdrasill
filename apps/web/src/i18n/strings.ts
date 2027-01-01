@@ -79,6 +79,7 @@ export const STRINGS_EN = {
     mergeLineConfirm: (firstNumber: number, lastNumber: number) =>
       `Merge #${firstNumber} to #${lastNumber}`,
     mergeLineClose: "Close",
+    mergeLineMoreBelow: "Scroll down for more",
     mergeLineUnsavedBlock:
       "Save or cancel your commit message edit before merging the line.",
     dependencyWait: {
@@ -278,6 +279,7 @@ export const STRINGS_EN = {
       result_not_located: "The test ran, but its result can't be tied to this file.",
       skipped: "The test was skipped.",
       no_run_yet: "The tests have not run yet.",
+      deferred: "Deferred.",
     },
     railEmpty: {
       nothingNeedsYou: "No decisions pending",
@@ -2043,6 +2045,7 @@ export const STRINGS_ZH: StringsCatalog = {
     mergeLineConfirm: (firstNumber: number, lastNumber: number) =>
       `合并 #${firstNumber} 到 #${lastNumber}`,
     mergeLineClose: "关闭",
+    mergeLineMoreBelow: "向下滚动查看更多",
     mergeLineUnsavedBlock: "请先保存或取消提交信息的修改，再合并整条线。",
     dependencyWait: {
       ready: (taskNumber: number) => `等待 #${taskNumber} 就绪`,
@@ -2218,6 +2221,7 @@ export const STRINGS_ZH: StringsCatalog = {
       result_not_located: "测试运行了，但无法确定结果属于哪个文件。",
       skipped: "此测试被跳过了。",
       no_run_yet: "尚未运行测试。",
+      deferred: "已推迟。",
     },
     railEmpty: {
       nothingNeedsYou: "暂无待决定事项",

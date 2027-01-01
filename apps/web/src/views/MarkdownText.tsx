@@ -331,13 +331,20 @@ export const MarkdownText = memo(function MarkdownText({
 }: MarkdownTextProps) {
   const text = useMemo(() => stripControlCodes(rawText), [rawText]);
   const doc = useMemo(() => parseMarkdownDocument(text), [text]);
-  const rootClass = className ? `md-root ${className}` : "md-root";
+  const renderCopy = !streaming && showCopy;
+  const rootClass = [
+    "md-root",
+    renderCopy ? "has-copy" : "",
+    className ?? "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   if (doc.kind === "plain") {
     return (
       <div className={`${rootClass} md-plain`}>
         <div className="md-body">{doc.text}</div>
-        {!streaming && showCopy && <CopyMarkdownButton text={text} />}
+        {renderCopy && <CopyMarkdownButton text={text} />}
       </div>
     );
   }
@@ -349,7 +356,7 @@ export const MarkdownText = memo(function MarkdownText({
   return (
     <div className={rootClass}>
       <div className="md-body">{renderBlockNodes(doc.blocks, streaming)}</div>
-      {!streaming && showCopy && <CopyMarkdownButton text={text} />}
+      {renderCopy && <CopyMarkdownButton text={text} />}
     </div>
   );
 });

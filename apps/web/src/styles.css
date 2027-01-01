@@ -1011,6 +1011,24 @@ pre {
   font-style: italic;
 }
 
+.md-root.has-copy {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.md-root.has-copy > .md-body {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.md-root.has-copy > .md-copy-btn {
+  position: static;
+  top: auto;
+  right: auto;
+  flex-shrink: 0;
+}
+
 .md-copy-btn {
   position: absolute;
   top: 0;

@@ -258,8 +258,10 @@ function AgentMessage({ text, final }: { text: string; final: boolean }) {
   const command = final ? longCommandOf(text) : null;
   if (command === null) return <MarkdownText text={text} streaming={!final} />;
   return (
-    <div className="md-root">
-      <CollapsibleCommand commandText={command} />
+    <div className="md-root has-copy">
+      <div className="md-body">
+        <CollapsibleCommand commandText={command} />
+      </div>
       <CopyMarkdownButton text={text} />
     </div>
   );

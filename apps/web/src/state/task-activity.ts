@@ -371,6 +371,90 @@ export function getTaskDiffRefreshFingerprint(
 }
 
 /**
+ * Snapshot of what was known for a Task when its detail was last requested,
+ * used so entering or watching the Diff tab refreshes stale details once
+ * without looping if the server's answer lags behind.
+ */
+export type TaskDiffFetchRecord = {
+  requestedFingerprint: string | null;
+  requestedWorkState: WorkItem["state"] | null;
+  requestedCandidateSha: string | null;
+  lastFetchAtMs: number;
+};
+
+/**
+ * Computes how long (in ms) to wait before refetching a Task's detail for the Diff tab.
+ *
+ * - Returns `0` immediately when entering the Diff tab and the shown detail is older
+ *   than the latest known step/file-count fingerprint (or no record exists yet for an
+ *   unfinished/running detail).
+ * - Returns `0` immediately once after the worker has ended (`liveWorkState !== "working"`)
+ *   while the shown detail is still unfinished, still says `"working"`, or has an older
+ *   `candidateSha` — and never loops for the same `(liveWorkState, liveCandidateSha)` even
+ *   if the server's response lags behind.
+ * - While staying on the Diff tab for a running Task, throttles fingerprint-driven
+ *   refetches to at most once every `minIntervalMs`.
+ * - Returns `null` when nothing has changed (no request on re-render).
+ */
+export function computeDiffTabRefetchDelayMs(params: {
+  isDiffTabOpen: boolean;
+  hasDetail: boolean;
+  detailUnfinished: boolean;
+  detailWorkState: WorkItem["state"] | null;
+  detailCandidateSha: string | null;
+  liveWorkState: WorkItem["state"] | null;
+  liveCandidateSha: string | null;
+  liveFingerprint: string | null;
+  lastRequest: TaskDiffFetchRecord | null;
+  enteringDiffTab: boolean;
+  nowMs: number;
+  minIntervalMs?: number;
+}): number | null {
+  if (!params.isDiffTabOpen || !params.hasDetail) return null;
+
+  const last = params.lastRequest;
+  const workerEnded = params.liveWorkState !== null && params.liveWorkState !== "working";
+
+  if (workerEnded) {
+    const detailIsStaleAfterEnd =
+      params.detailUnfinished ||
+      params.detailWorkState === "working" ||
+      (params.liveCandidateSha !== null && params.liveCandidateSha !== params.detailCandidateSha);
+    if (!detailIsStaleAfterEnd) return null;
+    if (
+      last &&
+      last.requestedWorkState === params.liveWorkState &&
+      last.requestedCandidateSha === params.liveCandidateSha
+    ) {
+      return null;
+    }
+    return 0;
+  }
+
+  const isRunningOrUnfinished = params.liveWorkState === "working" || params.detailUnfinished;
+  if (!isRunningOrUnfinished) return null;
+
+  if (!params.liveFingerprint) {
+    // Entering Diff tab on an unfinished detail that hasn't been fetched yet (e.g. prefetched).
+    if (params.enteringDiffTab && !last && params.detailUnfinished) return 0;
+    return null;
+  }
+
+  if (last && params.liveFingerprint === last.requestedFingerprint) {
+    return null;
+  }
+
+  if (params.enteringDiffTab || !last || last.lastFetchAtMs <= 0) {
+    return 0;
+  }
+
+  const minInterval = params.minIntervalMs ?? TASK_DIFF_REFETCH_MIN_INTERVAL_MS;
+  const elapsed = params.nowMs - last.lastFetchAtMs;
+  if (elapsed >= minInterval) return 0;
+  return Math.max(0, minInterval - elapsed);
+}
+
+/**
  * Computes how long (in ms) to wait before refetching a running Task's Diff tab.
  * Returns `null` when no refetch is needed (tab closed, Task not running, or fingerprint unchanged).
  */

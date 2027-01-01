@@ -141,11 +141,12 @@ import { reviewLimitText } from "./state/review-limit.js";
 import {
   applyTaskActivitySignal,
   clearAllTaskActivities,
-  computeRunningDiffRefetchDelayMs,
+  computeDiffTabRefetchDelayMs,
   EMPTY_TASK_ACTIVITIES,
   getProjectTaskActivities,
   getTaskDiffRefreshFingerprint,
   type TaskActivityByProject,
+  type TaskDiffFetchRecord,
 } from "./state/task-activity.js";
 import { deriveProjectRuns } from "./state/orchestration.js";
 import {
@@ -515,6 +516,11 @@ export function App({
   const taskDetailReqSeqRef = useRef(0);
   const taskDetailLatestReqRef = useRef<Map<string, number>>(new Map());
   const taskDetailAcceptedRevRef = useRef<Map<string, number>>(new Map());
+  const diffFetchRecordByTaskKeyRef = useRef<Map<string, TaskDiffFetchRecord>>(new Map());
+  const m8StatesRef = useRef(m8States);
+  m8StatesRef.current = m8States;
+  const taskActivitiesRef = useRef(taskActivities);
+  taskActivitiesRef.current = taskActivities;
   const taskOutcomesReqSeqRef = useRef(0);
   const taskOutcomesLatestReqRef = useRef<Map<string, number>>(new Map());
   const prefetchedFalsificationKeysRef = useRef<Set<string>>(new Set());
@@ -549,6 +555,18 @@ export function App({
       const requestId = ++taskDetailReqSeqRef.current;
       taskDetailLatestReqRef.current.set(key, requestId);
       lastRequestedTaskKeyRef.current = key;
+      const liveItem = m8StatesRef.current
+        .get(projectId)
+        ?.workItems.find(item => item.id === taskId);
+      const liveFingerprint = getTaskDiffRefreshFingerprint(
+        getProjectTaskActivities(taskActivitiesRef.current, projectId)?.get(taskId),
+      );
+      diffFetchRecordByTaskKeyRef.current.set(key, {
+        requestedFingerprint: liveFingerprint,
+        requestedWorkState: liveItem?.state ?? null,
+        requestedCandidateSha: liveItem?.candidateSha ?? null,
+        lastFetchAtMs: Date.now(),
+      });
 
       await executeTaskDetailLoad({
         projectId,
@@ -795,8 +813,9 @@ export function App({
   const activeTaskActivities = getProjectTaskActivities(taskActivities, selectedProjectId);
   const taskOutcomes = activeM8State?.taskOutcomes;
 
-  // Refetch a running Task's unfinished checkout diff when `lastStep` or `changedFiles`
-  // changes, throttled to at most once every few seconds and only while the Diff tab is open.
+  // Refetch a Task's detail when entering the Diff tab with a stale detail (older than the
+  // latest known step or changed-file count), throttled while running, and once after the
+  // worker has ended — without requesting on every render or looping on lagging answers.
   const openDiffTaskId = rightPanel?.kind === "task" && rightPanel.tab === "diff" ? rightPanel.taskId : null;
   const openDiffWorkItem = openDiffTaskId
     ? activeM8State?.workItems.find(item => item.id === openDiffTaskId)
@@ -808,36 +827,29 @@ export function App({
   const openDiffFingerprint = openDiffTaskId
     ? getTaskDiffRefreshFingerprint(activeTaskActivities?.get(openDiffTaskId))
     : null;
-  const diffRefetchTrackerRef = useRef<{
-    key: string | null;
-    fingerprint: string | null;
-    lastFetchAtMs: number;
-  }>({ key: null, fingerprint: null, lastFetchAtMs: 0 });
+  const activeDiffTabKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!selectedProjectId || !m8 || !openDiffTaskId) {
-      diffRefetchTrackerRef.current = { key: null, fingerprint: null, lastFetchAtMs: 0 };
+      activeDiffTabKeyRef.current = null;
       return;
     }
     const taskKey = makeTaskDetailKey(selectedProjectId, openDiffTaskId);
-    const isTaskRunningOrUnfinished = Boolean(
-      openDiffWorkItem?.state === "working" || openDiffDetail?.unfinished,
-    );
-    if (diffRefetchTrackerRef.current.key !== taskKey) {
-      diffRefetchTrackerRef.current = {
-        key: taskKey,
-        fingerprint: openDiffFingerprint,
-        lastFetchAtMs: Date.now(),
-      };
-      return;
-    }
+    const enteringDiffTab = activeDiffTabKeyRef.current !== taskKey;
+    activeDiffTabKeyRef.current = taskKey;
+
     const nowMs = Date.now();
-    const delayMs = computeRunningDiffRefetchDelayMs({
+    const delayMs = computeDiffTabRefetchDelayMs({
       isDiffTabOpen: true,
-      isTaskRunningOrUnfinished,
-      prevFingerprint: diffRefetchTrackerRef.current.fingerprint,
-      nextFingerprint: openDiffFingerprint,
-      lastFetchAtMs: diffRefetchTrackerRef.current.lastFetchAtMs,
+      hasDetail: openDiffDetail !== undefined,
+      detailUnfinished: Boolean(openDiffDetail?.unfinished),
+      detailWorkState: openDiffDetail?.workItem.state ?? null,
+      detailCandidateSha: openDiffDetail?.workItem.candidateSha ?? null,
+      liveWorkState: openDiffWorkItem?.state ?? null,
+      liveCandidateSha: openDiffWorkItem?.candidateSha ?? null,
+      liveFingerprint: openDiffFingerprint,
+      lastRequest: diffFetchRecordByTaskKeyRef.current.get(taskKey) ?? null,
+      enteringDiffTab,
       nowMs,
     });
     if (delayMs === null) return;
@@ -845,11 +857,6 @@ export function App({
     let cancelled = false;
     const triggerFetch = () => {
       if (cancelled) return;
-      diffRefetchTrackerRef.current = {
-        key: taskKey,
-        fingerprint: openDiffFingerprint,
-        lastFetchAtMs: Date.now(),
-      };
       void loadTaskDetail(selectedProjectId, openDiffTaskId, false);
     };
 
@@ -868,9 +875,10 @@ export function App({
   }, [
     loadTaskDetail,
     m8,
-    openDiffDetail?.unfinished,
+    openDiffDetail,
     openDiffFingerprint,
     openDiffTaskId,
+    openDiffWorkItem?.candidateSha,
     openDiffWorkItem?.state,
     selectedProjectId,
   ]);
@@ -925,9 +933,15 @@ export function App({
     taskDetailState.detailsByTaskKey,
   ]);
 
+  const activePendingDecisions = useMemo(
+    () =>
+      activeM8State?.pendingDecisions ??
+      derivePendingDecisionsFromEntries(activeM8State?.entries ?? []),
+    [activeM8State?.pendingDecisions, activeM8State?.entries],
+  );
   const taskGroups = useMemo(
-    () => groupWorkItemsForSidebar(activeM8State?.workItems ?? []),
-    [activeM8State?.workItems],
+    () => groupWorkItemsForSidebar(activeM8State?.workItems ?? [], activePendingDecisions),
+    [activeM8State?.workItems, activePendingDecisions],
   );
   const unsavedCommitTaskIds = useMemo(
     () => getUnsavedCommitMessageTaskIds(activeM8State?.workItems ?? [], commitDraftsById),
@@ -1797,12 +1811,6 @@ export function App({
   const isStandaloneRightPanelOpen = mode === "chat" && hasOpenRightPanelItem;
   const isRightPanelDrawer = shellLayout.rightPanelIsDrawer && isStandaloneRightPanelOpen;
   const activeBoardScene = selectedProjectId ? (boardScenesByProject[selectedProjectId] ?? null) : null;
-  const activePendingDecisions = useMemo(
-    () =>
-      activeM8State?.pendingDecisions ??
-      derivePendingDecisionsFromEntries(activeM8State?.entries ?? []),
-    [activeM8State?.pendingDecisions, activeM8State?.entries],
-  );
   const activeDecisionsTray = useMemo(
     () =>
       buildDecisionsTrayViewModel({
@@ -2102,6 +2110,9 @@ export function App({
       <Sidebar
         projects={workspace.projects}
         selectedProjectId={selectedProjectId}
+        selectedProjectWaitingCount={
+          activeConvLoaded ? taskGroups.attentionCount + taskGroups.readyCount : undefined
+        }
         taskGroups={taskGroups}
         conversationEntries={activeM8State?.entries ?? []}
         reviewLimit={reviewLimitText(activeM8State?.conversation?.coordinator, { brief: true })}
