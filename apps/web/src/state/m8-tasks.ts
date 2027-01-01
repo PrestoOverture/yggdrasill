@@ -18,7 +18,10 @@ import {
   canRunHostCheckForWorkItem,
   getMatchingHostCheck,
   hasPassedHostCheck,
+  isReadyUnreviewed,
+  isReviewStopped,
 } from "./m8-checks.js";
+import { resolveConflictRepair } from "./pending-merge.js";
 import { formatDependencyWait } from "./merge-line.js";
 import { questionCardText } from "./task-confirmation.js";
 
@@ -786,7 +789,9 @@ export function classifyWorkItemGroup(item: WorkItem): TaskSidebarGroupKey {
     case "landing":
       return "working";
     case "reviewing":
-      return getReviewApprovalBlockerCardId(item) !== null ? "needs_you" : "working";
+      if (getReviewApprovalBlockerCardId(item) !== null) return "needs_you";
+      if (item.reviewStopped) return "up_next";
+      return "working";
     case "ready":
       // A remembered click merges it by itself: it no longer waits for the person.
       return item.pendingMerge ? "working" : "ready";
@@ -829,7 +834,8 @@ function workingPriority(item: WorkItem): number {
 }
 
 function upNextPriority(item: WorkItem): number {
-  return item.state === "queued" ? 0 : 1;
+  if (item.state === "reviewing" && item.reviewStopped) return 0;
+  return item.state === "queued" ? 1 : 2;
 }
 
 export type NeedsYouSummary = {
@@ -982,6 +988,8 @@ export function getWorkItemStatusMeta(
     entries?: MergeRefusalSource;
     mergeRefusal?: ActiveMergeRefusal | null;
     mergeRebuild?: ActiveMergeRebuild | null;
+    /** All project WorkItems, used to identify the conflicting landed Task during Merge conflict repair. */
+    allWorkItems?: readonly WorkItem[];
     /** From `reviewLimitText`: shown for a Task whose review waits for the usage limit. */
     reviewLimit?: string | null;
   },
@@ -994,17 +1002,23 @@ export function getWorkItemStatusMeta(
     options?.mergeRebuild !== undefined
       ? options.mergeRebuild
       : getActiveMergeRebuild(item, options?.entries);
-  const live = getLiveWorkItemStatusMeta(item, mergeRefusal, mergeRebuild, options?.reviewLimit);
+  const live = getLiveWorkItemStatusMeta(
+    item,
+    mergeRefusal,
+    mergeRebuild,
+    options?.reviewLimit,
+    options?.allWorkItems,
+  );
   // What the Task waits on keeps its own label.
   const base = item.pendingMerge && item.state !== "waiting" &&
-    !(item.state === "reviewing" && (item.blockedBy || options?.reviewLimit))
+    !(item.state === "reviewing" && (item.blockedBy || item.reviewStopped || options?.reviewLimit))
     ? { label: STRINGS.mergeWait.status, tone: "active" as const }
     : live;
   if (!options?.disconnected) return base;
 
   const isInFlight =
     item.state === "working" ||
-    item.state === "reviewing" ||
+    (item.state === "reviewing" && !item.reviewStopped) ||
     item.state === "landing" ||
     item.state === "queued" ||
     item.state === "waiting" ||
@@ -1025,11 +1039,19 @@ function getLiveWorkItemStatusMeta(
   mergeRefusal: ActiveMergeRefusal | null,
   mergeRebuild: ActiveMergeRebuild | null,
   reviewLimit?: string | null,
+  allWorkItems?: readonly WorkItem[],
 ): WorkItemStatusMeta {
+  const conflictRepair = resolveConflictRepair({ item, allWorkItems });
   switch (item.state) {
     case "queued":
+      if (conflictRepair) {
+        return { label: conflictRepair.label, tone: "neutral" };
+      }
       return { label: STRINGS.task.status.queued, tone: "neutral" };
     case "working":
+      if (conflictRepair) {
+        return { label: conflictRepair.label, tone: "active" };
+      }
       if (mergeRebuild) {
         return { label: STRINGS.task.status.rebuilding, tone: "active" };
       }
@@ -1041,7 +1063,13 @@ function getLiveWorkItemStatusMeta(
       if (item.blockedBy?.kind === "coordinator_approval") {
         return { label: STRINGS.approvalContext.reviewWaitingForApproval, tone: "warning" };
       }
+      if (isReviewStopped(item)) {
+        return { label: STRINGS.task.reviewStoppedBrief, tone: "neutral" };
+      }
       if (reviewLimit) return { label: reviewLimit, tone: "neutral" };
+      if (conflictRepair) {
+        return { label: `${conflictRepair.label} · ${STRINGS.task.status.reviewing}`, tone: "active" };
+      }
       return { label: STRINGS.task.status.reviewing, tone: "active" };
     case "waiting": {
       if (item.wait.blocker) {
@@ -1082,17 +1110,23 @@ function getLiveWorkItemStatusMeta(
         };
       }
       const behind = item.baseBehindBy ?? 0;
+      const unreviewed = isReadyUnreviewed(item);
+      const readyLabel = unreviewed
+        ? STRINGS.task.status.readyUnreviewed
+        : STRINGS.task.status.ready;
       const hostPassed = hasPassedHostCheck(item.hostCheck, item.candidateSha);
       if (hostPassed) {
         return {
-          label: STRINGS.task.status.ready,
-          tone: "positive",
+          label: readyLabel,
+          tone: unreviewed ? "warning" : "positive",
           sublabel:
             behind > 0
               ? STRINGS.task.status.baseBehind(behind)
               : item.mergeFirst !== undefined
                 ? STRINGS.chain.onTopOf(item.mergeFirst)
-                : STRINGS.checks.hostPassedSublabel,
+                : unreviewed
+                  ? undefined
+                  : STRINGS.checks.hostPassedSublabel,
         };
       }
       const matchingHost = getMatchingHostCheck(item.hostCheck, item.candidateSha);
@@ -1115,8 +1149,8 @@ function getLiveWorkItemStatusMeta(
                 ? STRINGS.chain.onTopOf(item.mergeFirst)
                 : undefined;
       return {
-        label: STRINGS.task.status.ready,
-        tone: item.checks.outcome === "partial" ? "warning" : "positive",
+        label: readyLabel,
+        tone: item.checks.outcome === "partial" || unreviewed ? "warning" : "positive",
         ...(sublabel !== undefined ? { sublabel } : {}),
       };
     }

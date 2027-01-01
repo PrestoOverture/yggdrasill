@@ -1,5 +1,11 @@
-import type { MergeFallback, PendingMerge } from "@ygg/protocol";
-import { isCheckedAgain, waitingMergeText } from "./pending-merge.js";
+import type { AttemptReason, MergeFallback, PendingMerge } from "@ygg/protocol";
+import {
+  isCheckedAgain,
+  resolveConflictRepair,
+  waitingMergeText,
+  type ConflictRepairDisplay,
+} from "./pending-merge.js";
+import { formatNotReviewedReason, isReadyUnreviewed, isReviewStopped } from "./m8-checks.js";
 import type {
   ConversationCard,
   ConversationCardEntry,
@@ -159,7 +165,11 @@ export type TaskRowViewModel = {
   relativeTimeLabel: string | null;
   attempt: number;
   showAttempt: boolean;
+  attemptReason: AttemptReason | null;
   attemptLabel: string | null;
+  reviewStopped: boolean;
+  unreviewedReady: boolean;
+  notReviewedReason: string | null;
   canContinue: boolean;
   canMerge: boolean;
   /** Present while the lower Task this builds on still has to merge. */
@@ -170,6 +180,7 @@ export type TaskRowViewModel = {
   /** The click was taken back and the checks run again. */
   checkedAgain: boolean;
   mergeFallback: MergeFallback | null;
+  conflictRepair: ConflictRepairDisplay | null;
   isMerging: boolean;
   hasWarningMark: boolean;
   stallSince: string | null;
@@ -256,6 +267,7 @@ export type LiveBarRunningTask = {
   workItemId: string;
   taskNumber: number;
   title: string;
+  conflictRepairLabel: string | null;
   activity: TaskActivity | null;
   activityLabel: string;
   changedFiles: number | null;
@@ -268,6 +280,13 @@ export type LiveBarRunningTask = {
   summary: string;
 };
 
+export type LiveBarStoppedReview = {
+  workItemId: string;
+  taskNumber: number;
+  title: string;
+  label: string;
+};
+
 export type LiveBarViewModel = {
   visible: boolean;
   disconnected: boolean;
@@ -277,6 +296,7 @@ export type LiveBarViewModel = {
   canStop: boolean;
   runningTasks: readonly LiveBarRunningTask[];
   runningTasksOverflow: number;
+  stoppedReviews: readonly LiveBarStoppedReview[];
   acceptanceCheck: LiveBarAcceptanceCheck | null;
   countsText: string | null;
   workingCount: number;
@@ -1297,6 +1317,9 @@ export function computeTaskAttempt(params: {
   if (item?.reworkCount !== undefined) {
     attempt = Math.max(attempt, 1 + item.reworkCount);
   }
+  if (item?.attemptReason) {
+    attempt = Math.max(attempt, 2);
+  }
 
   let outcomeMax = 0;
   let latestOutcomeEvent: TaskOutcome["event"] | null = null;
@@ -1365,6 +1388,25 @@ export function computeTaskAttempt(params: {
   }
 
   return Math.max(attempt, seqAttempt);
+}
+
+/**
+ * Formats "Attempt N" / "第 N 次尝试", naming the reason in a few words when known.
+ * Older Tasks without `attemptReason` show the plain attempt label.
+ */
+export function formatAttemptLabel(
+  attempt: number,
+  attemptReason?: AttemptReason | null,
+  strings: StringsCatalog = STRINGS,
+): string | null {
+  if (attempt <= 1) return null;
+  if (attemptReason) {
+    return strings.legibility.attemptWithReason(
+      attempt,
+      strings.legibility.attemptReasons[attemptReason],
+    );
+  }
+  return strings.legibility.attempt(attempt);
 }
 
 function getPhaseLabel(phase: WorkItemPhase, strings: StringsCatalog): string {
@@ -1446,6 +1488,7 @@ export function deriveTaskRowViewModel(params: {
   workItemId: string;
   taskNumber: number;
   item?: WorkItem;
+  allWorkItems?: readonly WorkItem[];
   createdAt?: string;
   lifecycleCards: readonly ConversationCard[];
   outcomes?: readonly TaskOutcome[];
@@ -1467,6 +1510,7 @@ export function deriveTaskRowViewModel(params: {
     workItemId,
     taskNumber,
     item,
+    allWorkItems,
     createdAt,
     lifecycleCards,
     outcomes = [],
@@ -1491,7 +1535,20 @@ export function deriveTaskRowViewModel(params: {
   const phase: WorkItemPhase | null = item?.phase ?? null;
   const attempt = computeTaskAttempt({ item, lifecycleCards, outcomes, workItemId });
   const showAttempt = attempt > 1;
-  const attemptLabel = showAttempt ? strings.legibility.attempt(attempt) : null;
+  const attemptReason = item?.attemptReason ?? null;
+  const attemptLabel = formatAttemptLabel(attempt, attemptReason, strings);
+  const reviewStopped = isReviewStopped(item);
+  const pendingMerge = item?.pendingMerge ?? null;
+  const unreviewedReady = isReadyUnreviewed(item) && !pendingMerge;
+  const notReviewedReason = unreviewedReady
+    ? formatNotReviewedReason(item?.reviewVerdict, strings)
+    : null;
+  const conflictRepair = resolveConflictRepair({
+    item,
+    allWorkItems,
+    lifecycleCards,
+    strings,
+  });
 
   const { approvalWorkItemIds, questionWorkItemIds } = collectPendingTaskBadges(pendingDecisions);
   let needsYouKind: TaskRowNeedsYouKind = null;
@@ -1552,7 +1609,7 @@ export function deriveTaskRowViewModel(params: {
 
   if (state === "queued") {
     tone = "queued";
-    statusLabel = strings.legibility.states.queued;
+    statusLabel = conflictRepair ? conflictRepair.label : strings.legibility.states.queued;
   } else if (item?.state === "waiting" && item.wait.reason === "dependency") {
     if (item.wait.blocker) {
       tone = "needs_you";
@@ -1579,7 +1636,11 @@ export function deriveTaskRowViewModel(params: {
       statusLabel = strings.legibility.states.readyMergeRefused;
     } else {
       tone = activeStall ? "stalled" : "ready";
-      statusLabel = activeStall ? getStallLabel(activeStall, strings) : strings.legibility.states.ready;
+      statusLabel = activeStall
+        ? getStallLabel(activeStall, strings)
+        : unreviewedReady
+          ? strings.legibility.states.readyUnreviewed
+          : strings.legibility.states.ready;
     }
   } else if (state === "landing") {
     tone = activeStall ? "stalled" : "working";
@@ -1609,15 +1670,33 @@ export function deriveTaskRowViewModel(params: {
     tone = "stalled";
     statusLabel = getStallLabel(activeStall, strings);
   } else if (state === "reviewing") {
-    tone = reviewLimit ? "queued" : "working";
-    statusLabel = mergeRefusal
-      ? strings.legibility.states.reviewingMergeRefused
-      : reviewLimit ?? (phase ? getPhaseLabel(phase, strings) : strings.legibility.states.reviewing);
-    animated = !disconnected && !reviewLimit;
+    if (mergeRefusal) {
+      tone = "working";
+      statusLabel = strings.legibility.states.reviewingMergeRefused;
+      animated = false;
+    } else if (reviewStopped) {
+      tone = "stopped";
+      statusLabel = strings.task.reviewStoppedBrief;
+      animated = false;
+    } else if (reviewLimit) {
+      tone = "queued";
+      statusLabel = reviewLimit;
+      animated = false;
+    } else {
+      tone = "working";
+      const baseReview = phase ? getPhaseLabel(phase, strings) : strings.legibility.states.reviewing;
+      statusLabel = conflictRepair ? `${conflictRepair.label} · ${baseReview}` : baseReview;
+      animated = !disconnected;
+    }
   } else {
     // Working (including repairing)
     tone = "working";
-    if (mergeConflict) {
+    if (conflictRepair) {
+      statusLabel =
+        phase === "integrating" || phase === "checking" || phase === "acceptance"
+          ? `${conflictRepair.label} · ${getPhaseLabel(phase, strings)}`
+          : conflictRepair.label;
+    } else if (mergeConflict) {
       statusLabel = mergeConflict.label;
     } else if (mergeRebuild) {
       statusLabel = strings.legibility.states.rebuilding;
@@ -1630,9 +1709,8 @@ export function deriveTaskRowViewModel(params: {
   }
 
   // The click is remembered: quiet, and no longer Ready or waiting for the person.
-  const pendingMerge = item?.pendingMerge ?? null;
   if (pendingMerge && needsYouKind === null && reviewBlockedByCardId === null && !activeStall &&
-      !(state === "reviewing" && reviewLimit)) {
+      !(state === "reviewing" && (reviewLimit || reviewStopped))) {
     tone = item?.state === "ready" ? "queued" : "working";
     statusLabel = waitingMergeText(pendingMerge, strings);
   }
@@ -1705,7 +1783,8 @@ export function deriveTaskRowViewModel(params: {
     !pendingMerge &&
     (mergeRefusal !== null ||
       item.checks.outcome === "partial" ||
-      item.reviewVerdict?.outcome === "concern");
+      item.reviewVerdict?.outcome === "concern" ||
+      item.reviewVerdict?.outcome === "not_reviewed");
 
   const worker = resolveTaskWorkerMark({
     choice: item ? { profileId: item.profileId, ...(item.model ? { model: item.model } : {}) } : null,
@@ -1755,7 +1834,11 @@ export function deriveTaskRowViewModel(params: {
     relativeTimeLabel,
     attempt,
     showAttempt,
+    attemptReason,
     attemptLabel,
+    reviewStopped,
+    unreviewedReady,
+    notReviewedReason,
     canContinue: state === "interrupted" && !item?.hostCheckRunning && !item?.coordinatorHandles,
     canMerge: state === "ready" && !pendingMerge,
     buildsOn: getTaskBuildsOnDisplay(item),
@@ -1763,6 +1846,7 @@ export function deriveTaskRowViewModel(params: {
     pendingMerge,
     checkedAgain,
     mergeFallback: item?.mergeFallback ?? null,
+    conflictRepair,
     isMerging: state === "landing",
     hasWarningMark,
     stallSince: activeStall?.since ?? null,
@@ -1964,6 +2048,7 @@ export function buildConversationTimeline(params: {
           workItemId,
           taskNumber,
           item,
+          allWorkItems: workItems,
           createdAt: entry.createdAt,
           lifecycleCards,
           outcomes,
@@ -2144,7 +2229,7 @@ function isRunningTaskForActivityDisplay(
 ): boolean {
   if (item.state === "working" || item.state === "landing") return true;
   if (item.state === "reviewing") {
-    return getReviewApprovalBlockerCardId(item) === null && !reviewLimit;
+    return getReviewApprovalBlockerCardId(item) === null && !reviewLimit && !item.reviewStopped;
   }
   return isCoordinatorHandledWorkItem(item);
 }
@@ -2180,6 +2265,7 @@ function resolveRunningTaskFallbackLabel(
  */
 export function buildLiveBarRunningTask(params: {
   item: WorkItem;
+  allWorkItems?: readonly WorkItem[];
   taskActivity?: TaskActivityValue | string | null;
   pendingDecisions?: readonly PendingDecisionEntry[];
   disconnected?: boolean;
@@ -2188,6 +2274,7 @@ export function buildLiveBarRunningTask(params: {
 }): LiveBarRunningTask {
   const {
     item,
+    allWorkItems,
     taskActivity = null,
     pendingDecisions = [],
     disconnected = false,
@@ -2205,8 +2292,18 @@ export function buildLiveBarRunningTask(params: {
     nowMs,
     localeOrStrings: strings,
   });
-  const activityLabel =
-    activityParts?.activityLabel ?? resolveRunningTaskFallbackLabel(item, strings);
+  const conflictRepair = resolveConflictRepair({ item, allWorkItems, strings });
+  const conflictRepairLabel = conflictRepair?.label ?? null;
+  const activityLabel = conflictRepairLabel
+    ? (activityParts?.activityLabel ??
+      (item.state === "reviewing"
+        ? strings.legibility.states.reviewing
+        : item.phase === "integrating" ||
+            item.phase === "checking" ||
+            item.phase === "acceptance"
+          ? getPhaseLabel(item.phase, strings)
+          : ""))
+    : (activityParts?.activityLabel ?? resolveRunningTaskFallbackLabel(item, strings));
   const changedFiles = activityParts?.changedFiles ?? null;
   const changedFilesLabel = activityParts?.changedFilesLabel ?? null;
   const lastStepKind = activityParts?.lastStepKind ?? null;
@@ -2215,6 +2312,7 @@ export function buildLiveBarRunningTask(params: {
   const elapsedLabel = formatElapsedDuration(startIso, nowMs, strings);
   const elapsedTitle = formatTaskStartTooltip(startIso, { nowMs, strings });
   const detailParts = [
+    conflictRepairLabel,
     activityLabel,
     changedFilesLabel,
     lastStepLabel,
@@ -2226,6 +2324,7 @@ export function buildLiveBarRunningTask(params: {
     workItemId: item.id,
     taskNumber: item.number,
     title: item.title,
+    conflictRepairLabel,
     activity: activityParts?.activity ?? null,
     activityLabel,
     changedFiles,
@@ -2247,6 +2346,7 @@ export function buildLiveBarRunningTask(params: {
  */
 export function formatSidebarRunningTaskMeta(params: {
   item: WorkItem;
+  allWorkItems?: readonly WorkItem[];
   taskActivity?: TaskActivityValue | string | null;
   disconnected?: boolean;
   reviewLimit?: string | null;
@@ -2255,6 +2355,7 @@ export function formatSidebarRunningTaskMeta(params: {
 }): SidebarRunningTaskMeta | null {
   const {
     item,
+    allWorkItems,
     taskActivity = null,
     disconnected = false,
     reviewLimit = null,
@@ -2269,8 +2370,23 @@ export function formatSidebarRunningTaskMeta(params: {
     nowMs,
     localeOrStrings: strings,
   });
-  const activityLabel =
-    activityParts?.activityLabel ?? resolveRunningTaskFallbackLabel(item, strings);
+  const conflictRepair = resolveConflictRepair({ item, allWorkItems, strings });
+  let activityLabel: string;
+  if (conflictRepair) {
+    const secondary =
+      activityParts?.activityLabel ??
+      (item.state === "reviewing"
+        ? strings.legibility.states.reviewing
+        : item.phase === "integrating" ||
+            item.phase === "checking" ||
+            item.phase === "acceptance"
+          ? getPhaseLabel(item.phase, strings)
+          : null);
+    activityLabel = secondary ? `${conflictRepair.label} · ${secondary}` : conflictRepair.label;
+  } else {
+    activityLabel =
+      activityParts?.activityLabel ?? resolveRunningTaskFallbackLabel(item, strings);
+  }
   const elapsedLabel = formatElapsedDuration(resolveTaskWorkStartIso(item), nowMs, strings);
   const primaryText = elapsedLabel ? `${activityLabel} · ${elapsedLabel}` : activityLabel;
   const buildsOn = getTaskBuildsOnDisplay(item);
@@ -2319,11 +2435,20 @@ export function buildLiveBarViewModel(params: {
   let workingCount = 0;
   let readyCount = 0;
   const runningWorkItems: WorkItem[] = [];
+  const stoppedReviewItems: WorkItem[] = [];
 
   for (const item of workItems) {
-    if (
+    if (item.state === "reviewing" && getReviewApprovalBlockerCardId(item) === null) {
+      if (item.reviewStopped) {
+        stoppedReviewItems.push(item);
+        continue;
+      }
+      workingCount += 1;
+      if (isRunningTaskForActivityDisplay(item, reviewLimit)) {
+        runningWorkItems.push(item);
+      }
+    } else if (
       item.state === "working" ||
-      (item.state === "reviewing" && getReviewApprovalBlockerCardId(item) === null) ||
       item.state === "landing" ||
       isCoordinatorHandledWorkItem(item)
     ) {
@@ -2351,6 +2476,7 @@ export function buildLiveBarViewModel(params: {
     .map(item =>
       buildLiveBarRunningTask({
         item,
+        allWorkItems: workItems,
         taskActivity: taskActivities?.get(item.id) ?? null,
         pendingDecisions,
         disconnected,
@@ -2359,6 +2485,14 @@ export function buildLiveBarViewModel(params: {
       }),
     );
   const runningTasksOverflow = Math.max(0, runningWorkItems.length - runningTasks.length);
+  const stoppedReviews: LiveBarStoppedReview[] = stoppedReviewItems
+    .sort((a, b) => a.number - b.number)
+    .map(item => ({
+      workItemId: item.id,
+      taskNumber: item.number,
+      title: item.title,
+      label: strings.task.reviewStoppedBrief,
+    }));
 
   const needsYouCount = summarizeNeedsYou(workItems, pendingDecisions).count;
 
@@ -2395,6 +2529,7 @@ export function buildLiveBarViewModel(params: {
     disconnected ||
     activityText !== null ||
     runningTasks.length > 0 ||
+    stoppedReviews.length > 0 ||
     countsText !== null ||
     canStop ||
     acceptanceCheck !== null;
@@ -2408,6 +2543,7 @@ export function buildLiveBarViewModel(params: {
     canStop,
     runningTasks,
     runningTasksOverflow,
+    stoppedReviews,
     acceptanceCheck,
     countsText,
     workingCount,

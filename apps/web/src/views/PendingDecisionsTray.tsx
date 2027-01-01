@@ -300,10 +300,12 @@ export function ConversationLiveBar({
   const showStopButton = Boolean(liveBar.canStop && liveBar.activeTurnId && onStop);
   const runningTasks = liveBar.runningTasks ?? [];
   const runningTasksOverflow = liveBar.runningTasksOverflow ?? 0;
+  const stoppedReviews = liveBar.stoppedReviews ?? [];
   const hasCoordinatorRow = Boolean(liveBar.activityText || showStopButton);
   const hasRunningTasks = runningTasks.length > 0;
+  const hasStoppedReviews = stoppedReviews.length > 0;
   const hasNotice = Boolean(stopNotice || stopError);
-  const hasLeftActivity = Boolean(hasCoordinatorRow || hasRunningTasks);
+  const hasLeftActivity = Boolean(hasCoordinatorRow || hasRunningTasks || hasStoppedReviews);
   const hasAcceptanceRow = Boolean(liveBar.acceptanceCheck);
   const inlineAcceptanceInMainRow = hasAcceptanceRow && !hasLeftActivity;
   const hasMainRow = Boolean(hasLeftActivity || liveBar.countsText || inlineAcceptanceInMainRow);
@@ -417,7 +419,22 @@ export function ConversationLiveBar({
                           <span className="m8-live-bar-task-num">
                             {STRINGS.legibility.shortNumber(task.taskNumber)}
                           </span>
-                          <span className="m8-live-bar-task-activity">{task.activityLabel}</span>
+                          {task.conflictRepairLabel && (
+                            <span
+                              className="m8-live-bar-task-repair"
+                              data-conflict-repair="true"
+                            >
+                              {task.conflictRepairLabel}
+                            </span>
+                          )}
+                          {task.activityLabel && (
+                            <span className="m8-live-bar-task-activity">
+                              {task.conflictRepairLabel && (
+                                <span className="m8-live-bar-task-sep" aria-hidden="true"> · </span>
+                              )}
+                              <span>{task.activityLabel}</span>
+                            </span>
+                          )}
                           {task.changedFilesLabel && (
                             <span
                               className="m8-live-bar-task-files"
@@ -461,6 +478,34 @@ export function ConversationLiveBar({
                         {STRINGS.legibility.liveBarMoreTasks(runningTasksOverflow)}
                       </span>
                     )}
+                  </div>
+                )}
+                {hasStoppedReviews && (
+                  <div
+                    className="m8-live-bar-tasks m8-live-bar-stopped-reviews"
+                    data-live-bar-stopped-reviews={stoppedReviews.length}
+                  >
+                    {stoppedReviews.map(task => {
+                      const taskTitle = `${STRINGS.legibility.taskNumberTitle(task.taskNumber, task.title)} · ${task.label}`;
+                      return (
+                        <button
+                          key={task.workItemId}
+                          type="button"
+                          className="m8-live-bar-task-btn m8-live-bar-stopped-btn"
+                          data-live-bar-stopped-review={task.workItemId}
+                          data-task-number={task.taskNumber}
+                          data-animated="false"
+                          title={taskTitle}
+                          onClick={() => onOpenTask?.(task.workItemId, "thread")}
+                        >
+                          <span className="m8-live-bar-dot is-stopped" aria-hidden="true" />
+                          <span className="m8-live-bar-task-num">
+                            {STRINGS.legibility.shortNumber(task.taskNumber)}
+                          </span>
+                          <span className="m8-live-bar-stopped-label">{task.label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
                 {inlineAcceptanceInMainRow && <div className="m8-live-bar-left">{acceptanceNode}</div>}

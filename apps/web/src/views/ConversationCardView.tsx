@@ -619,7 +619,9 @@ export function ConversationCardView({
           {actions.disabledReason && (
             <div className="muted-note">{actions.disabledReason}</div>
           )}
-          {!actions.isSettled && <MergeFallbackLine fallback={liveWorkItem?.mergeFallback} />}
+          {!actions.isSettled && (
+            <MergeFallbackLine fallback={liveWorkItem?.mergeFallback} item={liveWorkItem} />
+          )}
           {cardPendingMerge && (
             <WaitingMergeLine
               taskId={card.workItemId}

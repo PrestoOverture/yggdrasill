@@ -43,10 +43,12 @@ function TaskRowStatusIcon({
   tone,
   animated,
   hasWarningMark,
+  unreviewed = false,
 }: {
   tone: TaskRowViewModel["tone"];
   animated: boolean;
   hasWarningMark: boolean;
+  unreviewed?: boolean;
 }) {
   if (tone === "working") {
     return (
@@ -99,7 +101,12 @@ function TaskRowStatusIcon({
   }
   if (tone === "ready") {
     return (
-      <span className="m8-task-row-icon" data-tone="ready" aria-hidden="true">
+      <span
+        className="m8-task-row-icon"
+        data-tone="ready"
+        data-ready-unreviewed={unreviewed ? "true" : undefined}
+        aria-hidden="true"
+      >
         <svg viewBox="0 0 16 16" width="14" height="14">
           <circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.8" />
           <path
@@ -355,6 +362,9 @@ export function ConversationTaskRow({
       data-task-number={row.taskNumber}
       data-task-state={row.state}
       data-task-tone={row.tone}
+      data-review-stopped={row.reviewStopped ? "true" : undefined}
+      data-ready-unreviewed={row.unreviewedReady ? "true" : undefined}
+      data-conflict-repair={row.conflictRepair || row.mergeConflict?.retrying ? "true" : undefined}
       data-merge-refused={visibleMergeRefusal ? "true" : undefined}
       data-merge-rebuilding={visibleMergeRebuild ? "true" : undefined}
       data-merge-waiting={(row.pendingMerge || row.checkedAgain) && !row.isMerging ? "true" : undefined}
@@ -381,6 +391,7 @@ export function ConversationTaskRow({
               tone={row.tone}
               animated={row.animated && !disconnected}
               hasWarningMark={row.hasWarningMark}
+              unreviewed={row.unreviewedReady}
             />
             <span className="m8-live-task-title">{row.title}</span>
             {row.duplicateTitle && (
@@ -394,6 +405,9 @@ export function ConversationTaskRow({
             <span
               className="m8-live-task-status"
               data-tone={row.tone}
+              data-review-stopped={row.reviewStopped ? "true" : undefined}
+              data-ready-unreviewed={row.unreviewedReady ? "true" : undefined}
+              data-conflict-repair={row.conflictRepair ? "true" : undefined}
               data-merge-conflict={row.mergeConflict ? "true" : undefined}
               data-merge-refused={visibleMergeRefusal ? "true" : undefined}
               title={displayedStatusLabel}
@@ -407,7 +421,12 @@ export function ConversationTaskRow({
               </span>
             )}
             {displayAttempt && (
-              <span className="m8-live-task-attempt" data-task-attempt={row.attempt}>
+              <span
+                className="m8-live-task-attempt"
+                data-task-attempt={row.attempt}
+                data-attempt-reason={row.attemptReason ?? undefined}
+                title={displayAttempt}
+              >
                 {displayAttempt}
               </span>
             )}
@@ -506,6 +525,7 @@ export function ConversationTaskRow({
                 <button
                   type="button"
                   className="btn btn-xs btn-primary m8-live-task-merge-btn"
+                  data-ready-unreviewed={row.unreviewedReady ? "true" : undefined}
                   disabled={
                     row.mergeFirst !== null ||
                     landBusy ||
@@ -634,9 +654,19 @@ export function ConversationTaskRow({
         </div>
       )}
 
+      {row.unreviewedReady && row.notReviewedReason && !row.isMerging && (
+        <div className="m8-live-task-unreviewed-reason" data-not-reviewed-reason="true">
+          {row.notReviewedReason}
+        </div>
+      )}
+
       {row.mergeFallback && !row.isMerging && !visibleMergeRefusal && (
         <div className="m8-live-task-fallback">
-          <MergeFallbackLine fallback={row.mergeFallback} />
+          <MergeFallbackLine
+            fallback={row.mergeFallback}
+            item={workItem}
+            inConflictRepair={Boolean(row.conflictRepair)}
+          />
         </div>
       )}
 

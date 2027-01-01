@@ -41,6 +41,7 @@ import {
 import { toggleBoardFilter, type BoardFilterKey } from "../state/board-filters.js";
 import { canEditCommitMessage, resolveReadyCommitSubject } from "../state/commit-message.js";
 import { formatLocalizedDateTime } from "../state/m8-legibility.js";
+import { isReviewStopped } from "../state/m8-checks.js";
 import { getActiveMergeRebuild, getActiveMergeRefusal } from "../state/m8-tasks.js";
 import {
   BOARD_REFETCH_DEBOUNCE_MS,
@@ -1507,8 +1508,9 @@ export function L1FeatureRail({
                     const mergeRebuild = liveItem
                       ? getActiveMergeRebuild(liveItem, conversationEntries)
                       : null;
-                    const limit = liveItem?.state === "reviewing" && !entry.blockedBy ? reviewLimit : null;
-                    const executing = entry.executing && !limit;
+                    const stoppedReview = isReviewStopped(liveItem) && !entry.blockedBy;
+                    const limit = !stoppedReview && liveItem?.state === "reviewing" && !entry.blockedBy ? reviewLimit : null;
+                    const executing = entry.executing && !limit && !stoppedReview;
                     const activitySnapshot = resolveTaskActivitySnapshot({
                       workItemId: entry.task.workItemId,
                       activities: taskActivities,
@@ -1586,6 +1588,11 @@ export function L1FeatureRail({
                                 {boardStrings.approvalContext.showApproval}
                               </span>
                             </button>
+                          </div>
+                        )}
+                        {stoppedReview && (
+                          <div className="board-m8-coming-up-blocker board-m8-review-blocked-row" data-review-stopped="true">
+                            {boardStrings.task.reviewStoppedBrief}
                           </div>
                         )}
                         {limit && <div className="board-m8-coming-up-blocker board-m8-review-blocked-row" data-review-limit="true">{limit}</div>}

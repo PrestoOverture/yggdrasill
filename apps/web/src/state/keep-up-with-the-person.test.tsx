@@ -4,9 +4,12 @@ import { resolve } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   conversationEntrySchema,
+  notReviewedCodeSchema,
   workItemSchema,
+  type AttemptReason,
   type BoardM8Decision,
   type ConversationCardEntry,
+  type NotReviewedCode,
   type PendingDecisionEntry,
   type WorkItem,
 } from "@ygg/protocol";
@@ -16,7 +19,7 @@ import {
   DEMO_LONG_QUESTION_ID,
   parseDemoConfig,
 } from "../api/m8-stub.js";
-import { getStrings, setUiLocale, type UiLocale } from "../i18n/strings.js";
+import { getStrings, setUiLocale, STRINGS_ZH, type UiLocale } from "../i18n/strings.js";
 import {
   createConversationScrollState,
   recordProgrammaticScrollToBottom,
@@ -25,13 +28,38 @@ import {
 } from "./conversation-scroll.js";
 import { deriveCardActions, isSelfTaskCard } from "./m8-cards.js";
 import {
+  buildReviewVerdictViewModel,
+  formatNotReviewedReason,
+  getInitialLandConfirmation,
+  isReadyUnreviewed,
+  isReviewStopped,
+  resolveNotReviewedCode,
+} from "./m8-checks.js";
+import {
   BOARD_FOCUS_FALLBACKS,
   CONVERSATION_FOCUS_FALLBACKS,
   RIGHT_PANEL_ESCAPE_BLOCKING_SELECTOR,
   shouldCloseRightPanelOnEscape,
   updateTaskMessageDraft,
 } from "./m8-layout.js";
-import { buildDecisionsTrayViewModel, deriveTaskRowViewModel } from "./m8-legibility.js";
+import {
+  buildDecisionsTrayViewModel,
+  buildLiveBarViewModel,
+  deriveTaskRowViewModel,
+  formatAttemptLabel,
+  formatSidebarRunningTaskMeta,
+} from "./m8-legibility.js";
+import {
+  getWorkItemActions,
+  getWorkItemStatusMeta,
+  groupWorkItemsForSidebar,
+} from "./m8-tasks.js";
+import {
+  findConflictingLandedTaskNumber,
+  isConflictFallbackResolved,
+  resolveConflictRepair,
+  resolveMergeFallbackNotice,
+} from "./pending-merge.js";
 import {
   isLikelyLongQuestionText,
   measureQuestionScrollOverflow,
@@ -46,10 +74,13 @@ import {
   type TaskActivitySnapshot,
 } from "./task-activity.js";
 import { BoardM8DecisionCard } from "../views/BoardM8Cards.js";
+import { ReviewVerdictLine } from "../views/CheckEvidence.js";
 import { ConversationCardView, type CardActionCallbacks } from "../views/ConversationCardView.js";
 import { ConversationTaskRow } from "../views/ConversationTaskRow.js";
 import { MiddleHeader } from "../views/MiddleHeader.js";
-import { PendingDecisionsTray } from "../views/PendingDecisionsTray.js";
+import { ConversationLiveBar, PendingDecisionsTray } from "../views/PendingDecisionsTray.js";
+import { ReadyTaskLines } from "../views/ReadyTaskLines.js";
+import { SidebarContent } from "../views/Sidebar.js";
 import { TaskPanel } from "../views/TaskPanel.js";
 
 const SHA_A = "a".repeat(40);
@@ -806,4 +837,713 @@ describe("keep-up-with-the-person 2.5: steady scroll on width/bar resize and ste
       expect(shellCss).toMatch(/\.m8-mode-switch\s+\.m8-unread-dot\s*\{[^}]*position:\s*absolute;/su);
     },
   );
+});
+
+describe("keep-up-with-the-person 2.2: stopped review, missing review reasons, unreviewed Ready", () => {
+  it.each(["en", "zh"] as UiLocale[])(
+    "shows stopped review without animation across row, sidebar, live bar, and panel, and keeps unreviewed Merge confirmation (%s)",
+    async locale => {
+      setUiLocale(locale);
+      const strings = getStrings(locale);
+      const runtime = createM8StubRuntime({ tasks: "stopped-review" });
+      const { workItems } = await runtime.m8.listWorkItems("records");
+      const task = workItems.find(item => item.id === "task-24")!;
+      expect(task.state).toBe("reviewing");
+      expect(isReviewStopped(task)).toBe(true);
+
+      // Row: stopped review wording, not animated, not shown as running.
+      const row = deriveTaskRowViewModel({
+        workItemId: task.id,
+        taskNumber: task.number,
+        item: task,
+        allWorkItems: workItems,
+        lifecycleCards: [],
+        strings,
+      });
+      expect(row.reviewStopped).toBe(true);
+      expect(row.animated).toBe(false);
+      expect(row.tone).toBe("stopped");
+      expect(row.statusLabel).toBe(strings.task.reviewStoppedBrief);
+
+      // Even if a Merge click was remembered earlier, stopped review keeps its own status.
+      const rowWithPending = deriveTaskRowViewModel({
+        workItemId: task.id,
+        taskNumber: task.number,
+        item: { ...task, pendingMerge: { clickedAt: task.updatedAt } } as WorkItem,
+        allWorkItems: workItems,
+        lifecycleCards: [],
+        strings,
+      });
+      expect(rowWithPending.statusLabel).toBe(strings.task.reviewStoppedBrief);
+      expect(rowWithPending.animated).toBe(false);
+
+      const rowHtml = renderToStaticMarkup(
+        <ConversationTaskRow
+          row={row}
+          workItem={task}
+          disconnected={false}
+          landBusy={false}
+          landConfirmation={null}
+          onOpenTask={() => {}}
+          onLandClick={() => {}}
+          onConfirmLand={() => {}}
+          onCancelLand={() => {}}
+        />,
+      );
+      expect(rowHtml).toContain('data-review-stopped="true"');
+      expect(rowHtml).toContain('data-task-animated="false"');
+      expect(rowHtml).toContain(strings.task.reviewStoppedBrief);
+
+      // Sidebar: grouped under Up next (NOT Working), static neutral tone, stopped review wording.
+      const groups = groupWorkItemsForSidebar(workItems);
+      expect(groups.working.map(item => item.id)).not.toContain(task.id);
+      expect(groups.upNext.map(item => item.id)).toContain(task.id);
+      expect(groups.activeCount).toBe(0);
+      expect(formatSidebarRunningTaskMeta({ item: task, strings })).toBeNull();
+      expect(getWorkItemStatusMeta(task)).toEqual({
+        label: strings.task.reviewStoppedBrief,
+        tone: "neutral",
+      });
+
+      const sidebarHtml = renderToStaticMarkup(
+        <SidebarContent
+          projects={[]}
+          selectedProjectId="records"
+          taskGroups={groups}
+          selectedTaskId={null}
+          onSelectProject={() => {}}
+          onOpenAddProject={() => {}}
+          onSelectTask={() => {}}
+          onOpenSettings={() => {}}
+          onCollapse={() => {}}
+          connectionStatus="Connected"
+          isDemoMode={true}
+        />,
+      );
+      expect(sidebarHtml).toContain('data-review-stopped="true"');
+      expect(sidebarHtml).toContain(strings.task.reviewStoppedBrief);
+
+      // Live bar: visible, NOT animated, NOT counted as working, shows stopped review chip.
+      const liveBar = buildLiveBarViewModel({
+        coordinator: { profileId: "default:claude", sessionId: null, status: "idle" },
+        workItems,
+        pendingDecisions: [],
+        strings,
+      });
+      expect(liveBar.visible).toBe(true);
+      expect(liveBar.workingCount).toBe(0);
+      expect(liveBar.runningTasks).toHaveLength(0);
+      expect(liveBar.stoppedReviews).toHaveLength(1);
+      expect(liveBar.stoppedReviews[0]).toMatchObject({
+        workItemId: task.id,
+        taskNumber: task.number,
+        label: strings.task.reviewStoppedBrief,
+      });
+
+      const liveBarHtml = renderToStaticMarkup(<ConversationLiveBar liveBar={liveBar} />).replace(/&#x27;/g, "'");
+      expect(liveBarHtml).toContain('data-animated="false"');
+      expect(liveBarHtml).toContain(`data-live-bar-stopped-review="${task.id}"`);
+      expect(liveBarHtml).toContain(strings.task.reviewStoppedBrief);
+      expect(liveBarHtml).not.toContain("is-animated");
+
+      // Task panel: status pill + Merge tab note + usual unreviewed Merge confirmation.
+      const detail = await runtime.m8.getWorkItemDetail("records", task.id);
+      const panelHtml = renderToStaticMarkup(
+        <TaskPanel
+          workItem={task}
+          detail={detail}
+          detailLoading={false}
+          detailError={null}
+          workerEvents={[]}
+          workItems={workItems}
+          activeTab="land"
+          onChangeTab={() => {}}
+          onBoardMode={false}
+          onClose={() => {}}
+          onSendMessage={async () => {}}
+          onCancel={async () => {}}
+          onDiscard={async () => {}}
+          onRebaseRetest={async () => {}}
+          onLand={async () => ({ status: "accepted" })}
+          cardCallbacks={noopCardCallbacks}
+          connectionStatus="Connected"
+          isDemoMode={true}
+        />,
+      );
+      expect(panelHtml).toContain('data-review-stopped="true"');
+      expect(panelHtml).toContain(strings.task.reviewStoppedBrief);
+      expect(panelHtml).toContain(strings.task.landReviewStoppedNote);
+
+      const actions = getWorkItemActions(task);
+      expect(actions.canLand).toBe(true);
+      expect(actions.needsUnreviewedConfirm).toBe(true);
+      if (task.state !== "reviewing") throw new Error("Expected reviewing task");
+      const confirm = getInitialLandConfirmation(
+        task.checks,
+        task.candidateSha,
+        task.diffFlags,
+        task.hostCheck,
+        task.state,
+        task.acceptance,
+      );
+      expect(confirm).toMatchObject({ kind: "unreviewed", candidateSha: task.candidateSha });
+    },
+  );
+
+  it.each(["en", "zh"] as UiLocale[])(
+    "localizes all coded and legacy not_reviewed reasons and preserves unknown legacy summaries (%s)",
+    locale => {
+      setUiLocale(locale);
+      const strings = getStrings(locale);
+      const legacyByCode: Record<NotReviewedCode, string> = {
+        no_coordinator: "no coordinator",
+        coordinator_unavailable: "the coordinator session is unavailable",
+        coordinator_interrupted: "the coordinator was interrupted",
+        coordinator_failed: "the coordinator errored or could not start a turn",
+        review_interrupted: "the coordinator review turn was interrupted",
+        no_activity: "the coordinator stopped reporting activity",
+        no_verdict: "the coordinator gave no verdict after a reminder",
+      };
+
+      for (const code of notReviewedCodeSchema.options) {
+        // Coded verdict uses localized text regardless of raw English summary.
+        const coded = buildReviewVerdictViewModel(
+          { outcome: "not_reviewed", code, summary: "raw server text" },
+          strings,
+        );
+        expect(coded?.summary).toBe(strings.checks.review.notReviewedReasons[code]);
+        expect(coded?.notReviewedCode).toBe(code);
+
+        // Older stored verdict without `code` maps known English summary to the same localized text.
+        const legacySummary = legacyByCode[code];
+        expect(resolveNotReviewedCode({ outcome: "not_reviewed", summary: legacySummary })).toBe(code);
+        expect(formatNotReviewedReason({ outcome: "not_reviewed", summary: legacySummary }, strings)).toBe(
+          strings.checks.review.notReviewedReasons[code],
+        );
+
+        const rendered = renderToStaticMarkup(
+          <ReviewVerdictLine verdict={{ outcome: "not_reviewed", code, summary: legacySummary }} />,
+        ).replace(/&#x27;/g, "'");
+        expect(rendered).toContain(strings.checks.review.notReviewedReasons[code]);
+      }
+
+      // Unknown summary without code is shown as it is.
+      const unknown = "Coordinator session ended before returning a verdict.";
+      expect(resolveNotReviewedCode({ outcome: "not_reviewed", summary: unknown })).toBeNull();
+      expect(buildReviewVerdictViewModel({ outcome: "not_reviewed", summary: unknown }, strings)?.summary).toBe(
+        unknown,
+      );
+    },
+  );
+
+  it.each(["en", "zh"] as UiLocale[])(
+    "distinguishes unreviewed Ready from reviewed Ready in row, sidebar, Ready bar, and panel without adding a dialog (%s)",
+    async locale => {
+      setUiLocale(locale);
+      const strings = getStrings(locale);
+      const runtime = createM8StubRuntime({ tasks: "unreviewed-ready" });
+      const { workItems } = await runtime.m8.listWorkItems("records");
+      const reviewed = workItems.find(item => item.id === "task-25")!;
+      const unreviewedCoded = workItems.find(item => item.id === "task-27")!;
+      const unreviewedLegacy = workItems.find(item => item.id === "task-26")!;
+
+      expect(isReadyUnreviewed(reviewed)).toBe(false);
+      expect(isReadyUnreviewed(unreviewedCoded)).toBe(true);
+      expect(isReadyUnreviewed(unreviewedLegacy)).toBe(true);
+
+      // 1. Row: unreviewed Ready has warning mark, non-green unreviewed marker, and localized reason.
+      const reviewedRow = deriveTaskRowViewModel({
+        workItemId: reviewed.id,
+        taskNumber: reviewed.number,
+        item: reviewed,
+        lifecycleCards: [],
+        strings,
+      });
+      const unreviewedRow = deriveTaskRowViewModel({
+        workItemId: unreviewedCoded.id,
+        taskNumber: unreviewedCoded.number,
+        item: unreviewedCoded,
+        lifecycleCards: [],
+        strings,
+      });
+      expect(reviewedRow.unreviewedReady).toBe(false);
+      expect(reviewedRow.hasWarningMark).toBe(false);
+      expect(reviewedRow.statusLabel).toBe(strings.legibility.states.ready);
+      expect(unreviewedRow.unreviewedReady).toBe(true);
+      expect(unreviewedRow.hasWarningMark).toBe(true);
+      expect(unreviewedRow.statusLabel).toBe(strings.legibility.states.readyUnreviewed);
+      expect(unreviewedRow.notReviewedReason).toBe(strings.checks.review.notReviewedReasons.no_coordinator);
+
+      const unreviewedRowHtml = renderToStaticMarkup(
+        <ConversationTaskRow
+          row={unreviewedRow}
+          workItem={unreviewedCoded}
+          disconnected={false}
+          landBusy={false}
+          landConfirmation={null}
+          onOpenTask={() => {}}
+          onLandClick={() => {}}
+          onConfirmLand={() => {}}
+          onCancelLand={() => {}}
+        />,
+      );
+      expect(unreviewedRowHtml).toContain('data-ready-unreviewed="true"');
+      expect(unreviewedRowHtml).toContain(strings.legibility.states.readyUnreviewed);
+      expect(unreviewedRowHtml).toContain(strings.checks.review.notReviewedReasons.no_coordinator);
+
+      // 2. Sidebar: reviewed is positive (green); unreviewed is warning (amber) with Not reviewed label.
+      expect(getWorkItemStatusMeta(reviewed).tone).toBe("positive");
+      expect(getWorkItemStatusMeta(unreviewedCoded)).toEqual({
+        label: strings.task.status.readyUnreviewed,
+        tone: "warning",
+      });
+
+      const sidebarHtml = renderToStaticMarkup(
+        <SidebarContent
+          projects={[]}
+          selectedProjectId="records"
+          taskGroups={groupWorkItemsForSidebar(workItems)}
+          selectedTaskId={null}
+          onSelectProject={() => {}}
+          onOpenAddProject={() => {}}
+          onSelectTask={() => {}}
+          onOpenSettings={() => {}}
+          onCollapse={() => {}}
+          connectionStatus="Connected"
+          isDemoMode={true}
+        />,
+      );
+      expect(sidebarHtml).toContain('data-ready-unreviewed="true"');
+      expect(sidebarHtml).toContain(strings.task.status.readyUnreviewed);
+
+      // 3. Ready bar: reviewed item has no unreviewed marker; unreviewed items have warning badge + marker.
+      const readyBarHtml = renderToStaticMarkup(
+        <ReadyTaskLines
+          items={[reviewed, unreviewedCoded, unreviewedLegacy]}
+          entries={[]}
+          disconnected={false}
+          landBusyTaskId={null}
+          confirmation={null}
+          error={null}
+          onOpenTask={() => {}}
+          onLandClick={() => {}}
+          onConfirmLand={() => {}}
+          onCancelLand={() => {}}
+        />,
+      );
+      const reviewedLi = readyBarHtml.slice(readyBarHtml.indexOf('data-tray-ready="task-25"')).split("</li>")[0]!;
+      const unreviewedLi = readyBarHtml.slice(readyBarHtml.indexOf('data-tray-ready="task-27"')).split("</li>")[0]!;
+      expect(reviewedLi).not.toContain('data-ready-unreviewed="true"');
+      expect(unreviewedLi).toContain('data-ready-unreviewed="true"');
+      expect(unreviewedLi).toContain(strings.checks.review.outcomes.not_reviewed);
+
+      // 4. Panel: warning status pill, localized missing-review reason, NO new confirmation dialog.
+      const detail = await runtime.m8.getWorkItemDetail("records", unreviewedCoded.id);
+      const panelHtml = renderToStaticMarkup(
+        <TaskPanel
+          workItem={unreviewedCoded}
+          detail={detail}
+          detailLoading={false}
+          detailError={null}
+          workerEvents={[]}
+          workItems={workItems}
+          activeTab="land"
+          onChangeTab={() => {}}
+          onBoardMode={false}
+          onClose={() => {}}
+          onSendMessage={async () => {}}
+          onCancel={async () => {}}
+          onDiscard={async () => {}}
+          onRebaseRetest={async () => {}}
+          onLand={async () => ({ status: "accepted" })}
+          cardCallbacks={noopCardCallbacks}
+          connectionStatus="Connected"
+          isDemoMode={true}
+        />,
+      );
+      expect(panelHtml).toContain('data-tone="warning"');
+      expect(panelHtml).toContain('data-ready-unreviewed="true"');
+      expect(panelHtml).toContain(strings.checks.review.notReviewedReasons.no_coordinator);
+      if (unreviewedCoded.state !== "ready") throw new Error("Expected ready task");
+      expect(
+        getInitialLandConfirmation(
+          unreviewedCoded.checks,
+          unreviewedCoded.candidateSha,
+          unreviewedCoded.diffFlags,
+          unreviewedCoded.hostCheck,
+          unreviewedCoded.state,
+          unreviewedCoded.acceptance,
+        ),
+      ).toBeNull();
+
+      // CSS styles unreviewed Ready with warning color rather than plain green.
+      expect(shellCss).toContain('.m8-live-task-status[data-tone="ready"][data-ready-unreviewed="true"]');
+      expect(shellCss).toContain('.m8-status-pill[data-ready-unreviewed="true"]');
+      expect(shellCss).toContain('.m8-tray-ready[data-ready-unreviewed="true"]');
+    },
+  );
+});
+
+describe("keep-up-with-the-person 2.3b: reason of a later attempt", () => {
+  it.each(["en", "zh"] as UiLocale[])(
+    "names the reason beside Attempt N in Task row and Task panel, and keeps older Tasks plain (%s)",
+    async locale => {
+      setUiLocale(locale);
+      const strings = getStrings(locale);
+      const reasons: AttemptReason[] = ["message", "review", "checks", "base"];
+
+      expect(formatAttemptLabel(1, undefined, strings)).toBeNull();
+      expect(formatAttemptLabel(2, undefined, strings)).toBe(strings.legibility.attempt(2));
+      for (const reason of reasons) {
+        expect(formatAttemptLabel(2, reason, strings)).toBe(
+          strings.legibility.attemptWithReason(2, strings.legibility.attemptReasons[reason]),
+        );
+      }
+
+      const runtime = createM8StubRuntime({ tasks: "attempt-reason" });
+      const { workItems } = await runtime.m8.listWorkItems("records");
+      const newWishTask = workItems.find(item => item.id === "task-2")!;
+      const legacyTask = workItems.find(item => item.id === "task-26")!;
+
+      const rowWithReason = deriveTaskRowViewModel({
+        workItemId: newWishTask.id,
+        taskNumber: newWishTask.number,
+        item: newWishTask,
+        lifecycleCards: [],
+        strings,
+      });
+      expect(rowWithReason.attemptLabel).toBe(
+        strings.legibility.attemptWithReason(2, strings.legibility.attemptReasons.message),
+      );
+
+      const legacyRow = deriveTaskRowViewModel({
+        workItemId: legacyTask.id,
+        taskNumber: legacyTask.number,
+        item: legacyTask,
+        lifecycleCards: [],
+        strings,
+      });
+      expect(legacyRow.attemptLabel).toBe(strings.legibility.attempt(2));
+      expect(legacyRow.attemptReason).toBeNull();
+
+      const rowHtml = renderToStaticMarkup(
+        <ConversationTaskRow
+          row={rowWithReason}
+          workItem={newWishTask}
+          disconnected={false}
+          landBusy={false}
+          landConfirmation={null}
+          onOpenTask={() => {}}
+          onLandClick={() => {}}
+          onConfirmLand={() => {}}
+          onCancelLand={() => {}}
+        />,
+      );
+      expect(rowHtml).toContain('data-attempt-reason="message"');
+      expect(rowHtml).toContain(strings.legibility.attemptReasons.message);
+
+      // Panel shows the reason too (spec scenario: "New wish").
+      const detail = await runtime.m8.getWorkItemDetail("records", newWishTask.id);
+      const panelHtml = renderToStaticMarkup(
+        <TaskPanel
+          workItem={newWishTask}
+          detail={detail}
+          detailLoading={false}
+          detailError={null}
+          workerEvents={[]}
+          workItems={workItems}
+          activeTab="thread"
+          onChangeTab={() => {}}
+          onBoardMode={false}
+          onClose={() => {}}
+          onSendMessage={async () => {}}
+          onCancel={async () => {}}
+          onDiscard={async () => {}}
+          onRebaseRetest={async () => {}}
+          onLand={async () => ({ status: "accepted" })}
+          cardCallbacks={noopCardCallbacks}
+          connectionStatus="Connected"
+          isDemoMode={true}
+        />,
+      );
+      expect(panelHtml).toContain('data-attempt-reason="message"');
+      expect(panelHtml).toContain(
+        strings.legibility.attemptWithReason(2, strings.legibility.attemptReasons.message),
+      );
+    },
+  );
+});
+
+describe("keep-up-with-the-person 2.7: Merge conflict repair with live activity and resolved Ready note", () => {
+  it.each(["en", "zh"] as UiLocale[])(
+    "names conflict repair with #4 beside live activity across row, sidebar, and live bar without duplicate conflict text (%s)",
+    async locale => {
+      setUiLocale(locale);
+      const strings = getStrings(locale);
+      const runtime = createM8StubRuntime({ merge: "conflict-repair" });
+      const nowMs = runtime.now();
+      const { workItems } = await runtime.m8.listWorkItems("records");
+      const task5 = workItems.find(item => item.id === "task-5")!;
+      expect(task5.state).toBe("working");
+      expect(task5.phase).toBe("repairing");
+      expect(task5.mergeFallback?.code).toBe("conflict");
+
+      const expectedRepair = strings.mergeWait.fittingToTask(4);
+      expect(findConflictingLandedTaskNumber({ item: task5, allWorkItems: workItems })).toBe(4);
+      expect(resolveConflictRepair({ item: task5, allWorkItems: workItems, strings })).toMatchObject({
+        otherTaskNumber: 4,
+        label: expectedRepair,
+      });
+
+      const liveActivity: TaskActivitySnapshot = {
+        activity: "thinking",
+        changedFiles: 2,
+        lastStep: { kind: "edit", at: new Date(nowMs - 8_000).toISOString() },
+      };
+
+      // 1. Task row: conflict repair stays visible beside live activity ("Thinking" / "思考中"),
+      //    and the line below says to click Merge again without repeating "conflict".
+      const row = deriveTaskRowViewModel({
+        workItemId: task5.id,
+        taskNumber: task5.number,
+        item: task5,
+        allWorkItems: workItems,
+        lifecycleCards: [],
+        taskActivity: liveActivity,
+        nowMs,
+        strings,
+      });
+      expect(row.statusLabel).toBe(expectedRepair);
+      expect(row.activityLabel).toBe(strings.taskActivity.thinking);
+      expect(row.conflictRepair?.otherTaskNumber).toBe(4);
+
+      const rowHtml = renderToStaticMarkup(
+        <ConversationTaskRow
+          row={row}
+          workItem={task5}
+          allWorkItems={workItems}
+          disconnected={false}
+          landBusy={false}
+          landConfirmation={null}
+          onOpenTask={() => {}}
+          onLandClick={() => {}}
+          onConfirmLand={() => {}}
+          onCancelLand={() => {}}
+        />,
+      ).replace(/&#x27;/g, "'");
+      expect(rowHtml).toContain('data-conflict-repair="true"');
+      expect(rowHtml).toContain('data-has-activity="true"');
+      expect(rowHtml).toContain(expectedRepair);
+      expect(rowHtml).toContain(strings.taskActivity.thinking);
+      expect(rowHtml).toContain('data-merge-fallback-kind="repair_click_again"');
+      expect(rowHtml).toContain(strings.mergeWait.clickAgainAfterRepair);
+      expect(rowHtml).not.toContain(strings.mergeWait.reasons.conflict);
+
+      // CSS keeps `.m8-live-task-status` visible when `data-conflict-repair="true"` even with live activity.
+      expect(shellCss).toContain(
+        '.m8-live-task-row-wrap[data-has-activity="true"]:not([data-conflict-repair="true"]) .m8-live-task-status',
+      );
+
+      // 2. Sidebar: names the conflict repair beside live activity.
+      const sidebarMeta = formatSidebarRunningTaskMeta({
+        item: task5,
+        allWorkItems: workItems,
+        taskActivity: liveActivity,
+        nowMs,
+        strings,
+      });
+      expect(sidebarMeta?.primaryText).toContain(expectedRepair);
+      expect(sidebarMeta?.primaryText).toContain(strings.taskActivity.thinking);
+
+      const sidebarHtml = renderToStaticMarkup(
+        <SidebarContent
+          projects={[]}
+          selectedProjectId="records"
+          taskGroups={groupWorkItemsForSidebar(workItems)}
+          taskActivities={new Map([[task5.id, liveActivity]])}
+          nowMs={nowMs}
+          selectedTaskId={null}
+          onSelectProject={() => {}}
+          onOpenAddProject={() => {}}
+          onSelectTask={() => {}}
+          onOpenSettings={() => {}}
+          onCollapse={() => {}}
+          connectionStatus="Connected"
+          isDemoMode={true}
+        />,
+      ).replace(/&#x27;/g, "'");
+      expect(sidebarHtml).toContain(expectedRepair);
+      expect(sidebarHtml).toContain(strings.taskActivity.thinking);
+
+      // 3. Live bar: names the conflict repair beside live activity.
+      const liveBar = buildLiveBarViewModel({
+        coordinator: { profileId: "default:claude", sessionId: null, status: "idle" },
+        workItems,
+        pendingDecisions: [],
+        taskActivities: new Map([[task5.id, liveActivity]]),
+        nowMs,
+        strings,
+      });
+      expect(liveBar.runningTasks[0]?.conflictRepairLabel).toBe(expectedRepair);
+      expect(liveBar.runningTasks[0]?.activityLabel).toBe(strings.taskActivity.thinking);
+      const liveBarHtml = renderToStaticMarkup(<ConversationLiveBar liveBar={liveBar} />).replace(/&#x27;/g, "'");
+      expect(liveBarHtml).toContain('data-conflict-repair="true"');
+      expect(liveBarHtml).toContain(expectedRepair);
+      expect(liveBarHtml).toContain(strings.taskActivity.thinking);
+
+      // 4. Keeps naming conflict repair during later checking/reviewing phases until Ready.
+      const checkingTask = { ...task5, phase: "checking" as const };
+      const checkingRow = deriveTaskRowViewModel({
+        workItemId: task5.id,
+        taskNumber: task5.number,
+        item: checkingTask,
+        allWorkItems: workItems,
+        lifecycleCards: [],
+        nowMs,
+        strings,
+      });
+      expect(checkingRow.statusLabel).toContain(expectedRepair);
+      expect(checkingRow.statusLabel).toContain(strings.legibility.phases.checking);
+
+      // 5. Without an unambiguous other Task, falls back to generic conflict repair wording.
+      const genericRepair = resolveConflictRepair({
+        item: { ...task5, overlappingWorkItemIds: [] },
+        allWorkItems: [task5],
+        strings,
+      });
+      expect(genericRepair).toMatchObject({
+        otherTaskNumber: null,
+        label: strings.mergeWait.resolvingConflict,
+      });
+    },
+  );
+
+  it.each(["en", "zh"] as UiLocale[])(
+    "shows a calm resolved note (never 'conflicts with target branch') once the repaired candidate is Ready again (%s)",
+    async locale => {
+      setUiLocale(locale);
+      const strings = getStrings(locale);
+      const runtime = createM8StubRuntime({ merge: "conflict-resolved" });
+      const { workItems } = await runtime.m8.listWorkItems("records");
+      const task5 = workItems.find(item => item.id === "task-5")!;
+
+      expect(task5.state).toBe("ready");
+      expect(task5.mergeFallback?.code).toBe("conflict");
+      expect(isConflictFallbackResolved(task5)).toBe(true);
+      expect(resolveMergeFallbackNotice(task5.mergeFallback, { item: task5, strings })).toEqual({
+        kind: "conflict_resolved",
+        code: "conflict",
+        text: strings.mergeWait.conflictResolved,
+      });
+
+      // Older candidate whose readyAt precedes mergeFallback.at is NOT treated as resolved.
+      const olderCandidate = {
+        ...task5,
+        readyAt: new Date(Date.parse(task5.mergeFallback!.at) - 10_000).toISOString(),
+      };
+      expect(isConflictFallbackResolved(olderCandidate)).toBe(false);
+
+      // Ready bar (Merge bar): shows calm resolved line beside enabled Merge button.
+      const readyBarHtml = renderToStaticMarkup(
+        <ReadyTaskLines
+          items={[task5]}
+          entries={[]}
+          disconnected={false}
+          landBusyTaskId={null}
+          confirmation={null}
+          error={null}
+          onOpenTask={() => {}}
+          onLandClick={() => {}}
+          onConfirmLand={() => {}}
+          onCancelLand={() => {}}
+        />,
+      );
+      expect(readyBarHtml).toContain('data-merge-fallback-kind="conflict_resolved"');
+      expect(readyBarHtml).toContain(strings.mergeWait.conflictResolved);
+      expect(readyBarHtml).not.toContain(strings.mergeWait.reasons.conflict);
+
+      // Task row and Task panel Merge tab show the same calm resolved line.
+      const row = deriveTaskRowViewModel({
+        workItemId: task5.id,
+        taskNumber: task5.number,
+        item: task5,
+        allWorkItems: workItems,
+        lifecycleCards: [],
+        strings,
+      });
+      const rowHtml = renderToStaticMarkup(
+        <ConversationTaskRow
+          row={row}
+          workItem={task5}
+          allWorkItems={workItems}
+          disconnected={false}
+          landBusy={false}
+          landConfirmation={null}
+          onOpenTask={() => {}}
+          onLandClick={() => {}}
+          onConfirmLand={() => {}}
+          onCancelLand={() => {}}
+        />,
+      ).replace(/&#x27;/g, "'");
+      expect(rowHtml).toContain(strings.mergeWait.conflictResolved);
+      expect(rowHtml).not.toContain(strings.mergeWait.reasons.conflict);
+
+      const detail = await runtime.m8.getWorkItemDetail("records", task5.id);
+      const panelHtml = renderToStaticMarkup(
+        <TaskPanel
+          workItem={task5}
+          detail={detail}
+          detailLoading={false}
+          detailError={null}
+          workerEvents={[]}
+          workItems={workItems}
+          activeTab="land"
+          onChangeTab={() => {}}
+          onBoardMode={false}
+          onClose={() => {}}
+          onSendMessage={async () => {}}
+          onCancel={async () => {}}
+          onDiscard={async () => {}}
+          onRebaseRetest={async () => {}}
+          onLand={async () => ({ status: "accepted" })}
+          cardCallbacks={noopCardCallbacks}
+          connectionStatus="Connected"
+          isDemoMode={true}
+        />,
+      );
+      expect(panelHtml).toContain(strings.mergeWait.conflictResolved);
+      expect(panelHtml).not.toContain(strings.mergeWait.reasons.conflict);
+    },
+  );
+});
+
+describe("keep-up-with-the-person 2.6: demo URL options and Chinese wording discipline", () => {
+  it("parses all new demo query options cleanly", () => {
+    expect(parseDemoConfig("?demo=m8&tasks=stopped-review")?.board).toEqual({ tasks: "stopped-review" });
+    expect(parseDemoConfig("?demo=m8&tasks=unreviewed-ready")?.board).toEqual({ tasks: "unreviewed-ready" });
+    expect(parseDemoConfig("?demo=m8&tasks=attempt-reason")?.board).toEqual({ tasks: "attempt-reason" });
+    expect(parseDemoConfig("?demo=m8&merge=conflict-repair")?.board).toEqual({ merge: "conflict-repair" });
+    expect(parseDemoConfig("?demo=m8&merge=conflict-resolved")?.board).toEqual({ merge: "conflict-resolved" });
+  });
+
+  it("keeps new Chinese strings short and free of forbidden wording", () => {
+    const zhNewStrings = [
+      STRINGS_ZH.task.reviewStoppedBrief,
+      STRINGS_ZH.task.landReviewStoppedNote,
+      STRINGS_ZH.task.status.readyUnreviewed,
+      STRINGS_ZH.legibility.states.readyUnreviewed,
+      STRINGS_ZH.legibility.attemptWithReason(2, STRINGS_ZH.legibility.attemptReasons.message),
+      ...Object.values(STRINGS_ZH.legibility.attemptReasons),
+      ...Object.values(STRINGS_ZH.checks.review.notReviewedReasons),
+      STRINGS_ZH.mergeWait.fittingToTask(4),
+      STRINGS_ZH.mergeWait.resolvingConflict,
+      STRINGS_ZH.mergeWait.clickAgainAfterRepair,
+      STRINGS_ZH.mergeWait.conflictResolved,
+    ];
+    for (const s of zhNewStrings) {
+      expect(s.includes("说"), `ZH string contains 说: ${s}`).toBe(false);
+      expect(s.includes("协调器"), `ZH string contains 协调器: ${s}`).toBe(false);
+      expect(s.includes("落地"), `ZH string contains 落地: ${s}`).toBe(false);
+    }
+  });
 });
