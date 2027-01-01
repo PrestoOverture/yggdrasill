@@ -2572,15 +2572,22 @@ export function BoardView({
             activeFilter,
             disconnected,
             revealedSampleFeatureIds,
+            workItemsById,
           )
         : [],
-    [scene, lens, activeFilter, disconnected, revealedSampleFeatureIds, uiLocale],
+    [scene, lens, activeFilter, disconnected, revealedSampleFeatureIds, workItemsById, uiLocale],
   );
   const edgeVms = useMemo(() => (scene ? buildEdgeViewModels(scene, lens) : []), [scene, lens]);
-  const l0RailVm = useMemo(() => (scene ? buildL0RailViewModel(scene) : null), [scene, uiLocale]);
+  const l0RailVm = useMemo(
+    () => (scene ? buildL0RailViewModel(scene, undefined, workItemsById) : null),
+    [scene, workItemsById, uiLocale],
+  );
   const branchRailVm = useMemo(
-    () => (scene && nav.level === "branch" ? buildBranchRailViewModel(scene, nav.branchId) : null),
-    [scene, nav, uiLocale],
+    () =>
+      scene && nav.level === "branch"
+        ? buildBranchRailViewModel(scene, nav.branchId, workItemsById)
+        : null,
+    [scene, nav, workItemsById, uiLocale],
   );
   const taskNumberById = useMemo(
     () => new Map((workItems ?? []).map(item => [item.id, item.number])),
@@ -2593,9 +2600,9 @@ export function BoardView({
   const l1RailVm = useMemo(
     () =>
       scene && (nav.level === "L1" || nav.level === "L2")
-        ? buildL1RailViewModel(scene, nav.featureId)
+        ? buildL1RailViewModel(scene, nav.featureId, workItemsById)
         : null,
-    [scene, nav, uiLocale],
+    [scene, nav, workItemsById, uiLocale],
   );
   const l2RailVm = useMemo(() => {
     if (
@@ -3532,6 +3539,7 @@ export function BoardView({
               mutationBusy={actionBusy}
               activeFilter={activeFilter}
               disconnected={disconnected}
+              workItemsById={workItemsById}
               onDispatchIntent={dispatchIntent}
             />
           ) : isMapEmpty ? (

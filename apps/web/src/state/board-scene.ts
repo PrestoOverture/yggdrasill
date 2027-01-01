@@ -24,6 +24,8 @@ import {
   deriveBoardNodeMarks,
   doesFeatureMatchBoardFilter,
   featureFilter,
+  isFeatureActivelyWorking,
+  isWorkingRefRunning,
   type BoardFeatureWorkStatus,
   type BoardFilterKey,
   type BoardFilterPillItem,
@@ -1569,12 +1571,23 @@ export function buildFeatureNodeViewModels(
   activeFilter: BoardFilterKey | null = null,
   disconnected: boolean = false,
   revealedSampleFeatureIds?: ReadonlySet<string>,
+  workItemsById?: ReadonlyMap<string, WorkItem>,
 ): readonly FeatureNodeViewModel[] {
   const uiLocale = getUiLocale();
   const railTitles = new Map(scene.rail.features.map(feature => [feature.featureId, feature.title]));
   const boardStrings = getStrings(uiLocale);
   return scene.map.features.map(feature => {
-    const localizedSignal = localizeBoardSignal(feature.signal, uiLocale);
+    const workStatus = deriveBoardFeatureWorkStatus(
+      scene,
+      feature.featureId,
+      disconnected,
+      workItemsById,
+    );
+    const rawLocalizedSignal = localizeBoardSignal(feature.signal, uiLocale);
+    const localizedSignal =
+      rawLocalizedSignal?.code === "active" && !workStatus.isWorking
+        ? null
+        : rawLocalizedSignal;
     const localizedStatusText = localizeBoardStatusText(feature.status.code, uiLocale);
     const visibleLines: FeatureVisibleLine[] = [
       {
@@ -1645,7 +1658,6 @@ export function buildFeatureNodeViewModels(
     const fullTitle = railTitles.get(feature.featureId) ?? feature.name;
     const concern = getBoardConcern(scene.rail.attention, feature.featureId, feature.concern);
     const markers = buildFeatureMarkersViewModel(feature.markers, uiLocale);
-    const workStatus = deriveBoardFeatureWorkStatus(scene, feature.featureId, disconnected);
     const showSamples = Boolean(
       feature.samples.length > 0 && revealedSampleFeatureIds?.has(feature.featureId),
     );
@@ -1666,7 +1678,9 @@ export function buildFeatureNodeViewModels(
       mapFilter !== null &&
       !doesFeatureMatchBoardFilter(scene, feature.featureId, mapFilter);
     const filterMatch = mapFilter !== null && !filterDimmed;
-    const salience = resolveSalience(feature.salience, lens);
+    const adjustedRawSalience: SalienceCode =
+      feature.salience === "active" && !workStatus.isWorking ? "normal" : feature.salience;
+    const salience = resolveSalience(adjustedRawSalience, lens);
     const ariaLabel = [
       fullTitle,
       localizedStatusText,
@@ -1685,7 +1699,7 @@ export function buildFeatureNodeViewModels(
       fullTitle,
       sampleCount: feature.sampleCount,
       hasOutgoingTwig: feature.twigs.length > 0,
-      rawSalience: feature.salience,
+      rawSalience: adjustedRawSalience,
       effectiveSalience:
         lens === "attention" && concern?.emphasized && salience === "quiet" ? "normal" : salience,
       workStatus,
@@ -1729,6 +1743,7 @@ export function buildEdgeViewModels(
 export function buildL0RailViewModel(
   scene: BoardScene,
   timestampOptions?: FormatBoardTimestampOptions,
+  workItemsById?: ReadonlyMap<string, WorkItem>,
 ): L0RailViewModel {
   const uiLocale = getUiLocale();
   const strings = getStrings(uiLocale);
@@ -1746,7 +1761,7 @@ export function buildL0RailViewModel(
     title: strings.board.railTitles.attention,
     m8Titles: scene.m8 ? { ...strings.board.m8.titles } : null,
     attention: scene.rail.attention,
-    attentionEntries: buildL0AttentionEntries(scene, uiLocale),
+    attentionEntries: buildL0AttentionEntries(scene, uiLocale, workItemsById),
     readyToMerge: buildL0ReadyGroup(scene, uiLocale),
     empty: scene.rail.empty
       ? {
@@ -1760,6 +1775,7 @@ export function buildL0RailViewModel(
 export function buildBranchRailViewModel(
   scene: BoardScene,
   branchId: string,
+  workItemsById?: ReadonlyMap<string, WorkItem>,
 ): BranchRailViewModel | null {
   const branch = scene.rail.branches.find(entry => entry.branchId === branchId);
   if (!branch) return null;
@@ -1795,11 +1811,14 @@ export function buildBranchRailViewModel(
       leafStatusCounts[leaf.status.code] += 1;
       const mapFeature = mapFeatureById.get(leaf.featureId);
       const railFeature = railFeatureById.get(leaf.featureId);
-      const localizedSignal = mapFeature ? localizeBoardSignal(mapFeature.signal, uiLocale) : null;
+      const rawSignal = mapFeature ? localizeBoardSignal(mapFeature.signal, uiLocale) : null;
+      const staleActive =
+        rawSignal?.code === "active" && !isFeatureActivelyWorking(scene, leaf.featureId, workItemsById);
+      const localizedSignal = staleActive ? null : rawSignal;
       const localizedReason = railFeature?.primaryReason
         ? localizeBoardReason(railFeature.primaryReason, uiLocale)
         : null;
-      const line = localizedSignal?.text ?? localizedReason?.text ?? leaf.line;
+      const line = localizedSignal?.text ?? localizedReason?.text ?? (staleActive ? null : leaf.line);
       return {
         featureId: leaf.featureId,
         name: leaf.name,
@@ -1884,6 +1903,7 @@ function formatL1Action(
 export function buildL1RailViewModel(
   scene: BoardScene,
   featureId: string,
+  workItemsById?: ReadonlyMap<string, WorkItem>,
 ): L1RailViewModel | null {
   const feature = scene.rail.features.find(entry => entry.featureId === featureId);
   if (!feature) return null;
@@ -1957,12 +1977,20 @@ export function buildL1RailViewModel(
     })),
   });
 
-  const workingTasks = (scene.m8?.working?.filter(entry => entry.featureId === featureId) ?? []).map(
+  const workingTasks = (scene.m8?.working?.filter(
+    entry => entry.featureId === featureId && isWorkingRefRunning(entry, workItemsById),
+  ) ?? []).map(
     entry => ({
       ...entry,
       task: { ...entry.task, label: strings.boardEvidence.taskRef(entry.task.number) },
     }),
   );
+  const workingNow =
+    scene.m8?.working !== undefined
+      ? []
+      : isFeatureActivelyWorking(scene, featureId, workItemsById)
+        ? feature.workingNow
+        : [];
   const mergedTasks = (scene.m8?.merged?.filter(entry => entry.featureId === featureId) ?? []).map(
     entry => ({
       ...entry,
@@ -1990,7 +2018,7 @@ export function buildL1RailViewModel(
       actionControls,
     },
     sinceLastSeen,
-    workingNow: feature.workingNow,
+    workingNow,
     workingTasks,
     mergedTasks,
     waitingForYou: buildL1WaitingForYou(scene, feature, uiLocale),

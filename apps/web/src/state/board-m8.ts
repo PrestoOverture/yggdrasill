@@ -28,6 +28,7 @@ import {
 } from "../api/client.js";
 import type { LandConfirmationRequired, M8Client } from "../api/m8-client.js";
 import type { LandConfirmOptions } from "./m8-checks.js";
+import { isFeatureActivelyWorking } from "./board-filters.js";
 import { computeBackoffMs } from "./reconnect.js";
 
 export const BOARD_M8_RETRY_BASE_DELAY_MS = 1_000;
@@ -536,6 +537,7 @@ function localizeL0AttentionItem(
 export function buildL0AttentionEntries(
   scene: BoardScene,
   locale: UiLocale = getUiLocale(),
+  workItemsById?: ReadonlyMap<string, WorkItem>,
 ): readonly L0AttentionEntry[] {
   const decisions = scene.m8?.decisions ?? [];
   const decisionsByCardId = new Map(decisions.map(d => [d.cardId, d] as const));
@@ -544,6 +546,14 @@ export function buildL0AttentionEntries(
   let lastDecisionInsertIdx = 0;
 
   for (const item of scene.rail.attention) {
+    if (item.code === "active") {
+      const featureId = item.intent.code === "zoom_to_feature" ? item.intent.params.featureId : null;
+      if (featureId && !isFeatureActivelyWorking(scene, featureId, workItemsById)) {
+        continue;
+      }
+      entries.push({ kind: "attention", item: localizeL0AttentionItem(scene, item, locale) });
+      continue;
+    }
     if (item.code !== "pending_decision") {
       entries.push({ kind: "attention", item: localizeL0AttentionItem(scene, item, locale) });
       continue;

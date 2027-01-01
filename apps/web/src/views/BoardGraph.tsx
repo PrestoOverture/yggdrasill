@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import type { BoardIntent, BoardScene } from "@ygg/protocol";
+import type { BoardIntent, BoardScene, WorkItem } from "@ygg/protocol";
 import type { BoardFilterKey } from "../state/board-filters.js";
 import {
   buildGraphViewModel,
@@ -101,6 +101,7 @@ export function BoardGraph({
   mutationBusy,
   activeFilter = null,
   disconnected = false,
+  workItemsById,
   onDispatchIntent,
 }: {
   scene: BoardScene;
@@ -112,6 +113,7 @@ export function BoardGraph({
   mutationBusy: boolean;
   activeFilter?: BoardFilterKey | null;
   disconnected?: boolean;
+  workItemsById?: ReadonlyMap<string, WorkItem>;
   onDispatchIntent: (intent: BoardIntent) => void;
 }) {
   const [rovingId, setRovingId] = useState<string | null>(null);
@@ -135,8 +137,9 @@ export function BoardGraph({
         focusedFeatureId,
         activeFilter,
         disconnected,
+        workItemsById,
       }),
-    [scene, nav, lens, hoveredFeatureId, focusedFeatureId, activeFilter, disconnected, uiLocale],
+    [scene, nav, lens, hoveredFeatureId, focusedFeatureId, activeFilter, disconnected, workItemsById, uiLocale],
   );
   const layout = useMemo(
     () => viewport ? layoutBoardGraph(scene.graph, viewport.mapClientWidthPx) : null,

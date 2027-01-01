@@ -1,20 +1,43 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { ConversationEntry, PendingDecisionEntry, Project, ProjectConversation, WorkItem } from "@ygg/protocol";
+import {
+  applyBoardSceneM8,
+  compileBoardScene,
+  compileBoardSceneM8,
+  type BoardView as BoardViewData,
+  type ConversationEntry,
+  type PendingDecisionEntry,
+  type Project,
+  type ProjectConversation,
+  type WorkItem,
+} from "@ygg/protocol";
 import { createM8StubRuntime, parseDemoConfig } from "../api/m8-stub.js";
 import { getStrings, setUiLocale, type UiLocale } from "../i18n/strings.js";
-import { BoardView, EmptyBoardWaitingRail, hasEmptyBoardWaitingContent } from "../views/BoardView.js";
+import {
+  BoardView,
+  EmptyBoardWaitingRail,
+  FeatureNode,
+  hasEmptyBoardWaitingContent,
+  L0AttentionRail,
+  L1FeatureRail,
+} from "../views/BoardView.js";
 import { ConversationComposer } from "../views/ConversationComposer.js";
 import { ConversationView } from "../views/ConversationView.js";
 import type { CardActionCallbacks } from "../views/ConversationCardView.js";
 import { MiddleHeader } from "../views/MiddleHeader.js";
+import { SidebarContent } from "../views/Sidebar.js";
 import {
+  buildBranchRailViewModel,
   buildEmptyBoardM8,
+  buildFeatureNodeViewModels,
+  buildL0RailViewModel,
+  buildL1RailViewModel,
   createBoardSceneM8State,
   createBoardSceneSyncController,
   dispatchBoardIntent,
   type BoardAnchorSelection,
 } from "./board.js";
+import { buildGraphViewModel } from "./board-graph.js";
 import { createCoordinatorStartStore } from "./coordinator-trouble.js";
 import { createDraftStore } from "./draft-store.js";
 import { addComposerAnchor, buildConversationMessagePayload } from "./m8-anchors.js";
@@ -26,6 +49,7 @@ import {
   type ComposerDraftState,
 } from "./m8-cards.js";
 import { describeCoordinatorActivity } from "./m8-coordinator.js";
+import { classifyWorkItemGroup, groupWorkItemsForSidebar } from "./m8-tasks.js";
 import { setProjectMode, getProjectMode, type UiPreferences } from "./preferences.js";
 import { createUnreadRepliesStore, latestCoordinatorReplySeq } from "./unread-replies.js";
 import { tabTitle, totalWaiting, waitingCount } from "./waiting.js";
@@ -662,4 +686,278 @@ describe("2.2 Empty Board waiting items, unread replies, header activity, return
     expect(loadingCalls).toBe(0);
     expect(stateCalls).toBeGreaterThanOrEqual(0);
   });
+});
+
+describe("2.3 Up next sidebar group and Working now for waiting Tasks (SC8)", () => {
+  test("a chain of Tasks puts queued and dependency-waiting Tasks under Up next and counts zero Working", () => {
+    const readyTask: WorkItem = {
+      id: "task-2",
+      projectId: "records",
+      number: 2,
+      title: "Auto-fetch title",
+      brief: "Auto-fetch title",
+      profileId: "default:codex",
+      state: "ready",
+      createdAt: "2026-12-03T09:00:00.000Z",
+      updatedAt: "2026-12-03T09:05:00.000Z",
+      branch: "ygg/task-2",
+      targetBranch: "main",
+      featureIds: ["save"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      candidateSha: "a".repeat(40),
+      baseSha: "b".repeat(40),
+      tipSha: "a".repeat(40),
+      targetSha: "b".repeat(40),
+      diffStat: "1 file changed",
+      checks: {
+        outcome: "passed",
+        candidateSha: "a".repeat(40),
+        command: "bun test",
+        cwd: ".",
+        timeoutSec: 60,
+        exitCode: 0,
+        finishedAt: "2026-12-03T09:05:00.000Z",
+        counts: { passed: 4, failed: 0, skipped: 0 },
+      },
+    };
+    const depWait1: WorkItem = {
+      id: "task-3",
+      projectId: "records",
+      number: 3,
+      title: "Add tags",
+      brief: "Add tags",
+      profileId: "default:codex",
+      state: "waiting",
+      wait: {
+        reason: "dependency",
+        detail: "Waiting for #2 to merge",
+        owner: { kind: "work_item", workItemId: "task-2" },
+        since: "2026-12-03T09:02:00.000Z",
+        nextCheckAt: "2026-12-03T09:03:00.000Z",
+      },
+      createdAt: "2026-12-03T09:02:00.000Z",
+      updatedAt: "2026-12-03T09:02:00.000Z",
+      branch: "ygg/task-3",
+      targetBranch: "main",
+      featureIds: ["tags"],
+      dependsOn: ["task-2"],
+      overlappingWorkItemIds: [],
+    };
+    const depWait2: WorkItem = {
+      id: "task-4",
+      projectId: "records",
+      number: 4,
+      title: "Export to markdown",
+      brief: "Export to markdown",
+      profileId: "default:codex",
+      state: "waiting",
+      wait: {
+        reason: "dependency",
+        detail: "Waiting for #3 to merge",
+        owner: { kind: "work_item", workItemId: "task-3" },
+        since: "2026-12-03T09:03:00.000Z",
+        nextCheckAt: "2026-12-03T09:04:00.000Z",
+      },
+      createdAt: "2026-12-03T09:03:00.000Z",
+      updatedAt: "2026-12-03T09:03:00.000Z",
+      branch: "ygg/task-4",
+      targetBranch: "main",
+      featureIds: ["export"],
+      dependsOn: ["task-3"],
+      overlappingWorkItemIds: [],
+    };
+
+    expect(classifyWorkItemGroup(readyTask)).toBe("ready");
+    expect(classifyWorkItemGroup(depWait1)).toBe("up_next");
+    expect(classifyWorkItemGroup(depWait2)).toBe("up_next");
+
+    const groups = groupWorkItemsForSidebar([readyTask, depWait1, depWait2]);
+    expect(groups.working).toEqual([]);
+    expect(groups.activeCount).toBe(0);
+    expect(groups.upNext.map(t => t.id)).toEqual(["task-3", "task-4"]);
+    expect(groups.upNextCount).toBe(2);
+    expect(groups.ready.map(t => t.id)).toEqual(["task-2"]);
+
+    for (const locale of ["en", "zh"] as const satisfies readonly UiLocale[]) {
+      setUiLocale(locale);
+      const strings = getStrings(locale);
+      const html = markup(
+        <SidebarContent
+          projects={[]}
+          selectedProjectId="records"
+          taskGroups={groups}
+          selectedTaskId={null}
+          onSelectProject={() => {}}
+          onOpenAddProject={() => {}}
+          onSelectTask={() => {}}
+          onOpenSettings={() => {}}
+          onCollapse={() => {}}
+          connectionStatus="Connected"
+          isDemoMode={false}
+        />,
+      );
+      expect(html).toContain(strings.sidebar.groups.up_next);
+      expect(html).toContain("Add tags");
+      expect(html).toContain("Export to markdown");
+      expect(html).not.toContain(`<span>${strings.sidebar.groups.working}</span>`);
+    }
+  });
+
+  for (const locale of ["en", "zh"] as const satisfies readonly UiLocale[]) {
+    test(`a feature whose only Task waits for an answer does not read Working now and shows once in the rail (${locale})`, () => {
+      setUiLocale(locale);
+      const strings = getStrings(locale);
+      const waitingTask: WorkItem = {
+        id: "task-wait-q",
+        projectId: "records",
+        number: 5,
+        title: "Add export filters",
+        brief: "Add export filters",
+        profileId: "default:codex",
+        state: "waiting",
+        wait: {
+          reason: "input",
+          detail: "Waiting for your answer",
+          owner: { kind: "user" },
+          since: "2026-12-03T09:10:00.000Z",
+          nextCheckAt: "2026-12-03T09:11:00.000Z",
+        },
+        createdAt: "2026-12-03T09:05:00.000Z",
+        updatedAt: "2026-12-03T09:10:00.000Z",
+        branch: "ygg/task-5",
+        targetBranch: "main",
+        featureIds: ["export"],
+        dependsOn: [],
+        overlappingWorkItemIds: [],
+      };
+      const questionCard: PendingDecisionEntry = {
+        id: "card-worker-q",
+        projectId: "records",
+        seq: 10,
+        createdAt: "2026-12-03T09:10:00.000Z",
+        kind: "card",
+        card: {
+          kind: "question",
+          sessionId: "worker-5",
+          workItemId: "task-wait-q",
+          text: "Include archived items in the markdown export?",
+          resolution: null,
+        },
+      };
+
+      const boardView: BoardViewData = {
+        head: "a".repeat(40),
+        boardRev: 2,
+        trunk: "Read-later app",
+        language: locale,
+        branches: [{ id: "main-branch", name: "Links", summary: "Manage links" }],
+        rowSpans: { "main-branch": [1] },
+        graphPlaces: { export: { col: 0, row: 0 } },
+        features: [
+          {
+            id: "export",
+            title: "Export to markdown",
+            shortName: "Export",
+            branchId: "main-branch",
+            place: 0,
+            paths: ["src/export.ts"],
+            behaviours: [],
+            samples: [],
+            status: "untested",
+            changedSinceSeen: false,
+            // Server marks the unmerged worker checkout active even while the worker waits for an answer.
+            active: true,
+            activeBy: [{ sessionId: "worker-5", title: "Task #5: Add export filters" }],
+          },
+        ],
+        relations: [],
+        unlinked: { files: [], commits: [] },
+        coverageGap: { count: 0, paths: [] },
+        sinceLastSeen: null,
+      };
+
+      const baseScene = compileBoardScene(boardView);
+      const m8Section = compileBoardSceneM8(
+        baseScene,
+        {
+          revision: 3,
+          workItems: [waitingTask],
+          cards: [questionCard],
+          includeWorkStatus: true,
+        },
+        locale,
+      );
+      const scene = applyBoardSceneM8(baseScene, m8Section);
+      const workItemsById = new Map([[waitingTask.id, waitingTask]]);
+
+      // 1. Tree feature node: shows needs-you mark, NO "Working now" signal
+      const [featureVm] = buildFeatureNodeViewModels(scene, "all", null, false, undefined, workItemsById);
+      expect(featureVm?.workStatus.isWorking).toBe(false);
+      expect(featureVm?.workStatus.hasNeedsYou).toBe(true);
+      expect(featureVm?.signal).toBeNull();
+      expect(featureVm?.ariaLabel).not.toContain(strings.board.railTitles.workingNow);
+
+      const nodeHtml = markup(
+        <FeatureNode
+          feature={featureVm!}
+          selected={false}
+          highlighted={false}
+          leaderHighlighted={false}
+          tabIndex={0}
+          mutationBusy={false}
+          setNodeRef={() => {}}
+          onDispatchIntent={() => {}}
+          onKeyDown={() => {}}
+          onMouseEnter={() => {}}
+          onMouseLeave={() => {}}
+          onFocus={() => {}}
+        />,
+      );
+      expect(nodeHtml).not.toContain(strings.board.railTitles.workingNow);
+      expect(nodeHtml).toContain("board-marker-needs-you");
+
+      // 2. Graph node: NO "Working now" signal
+      const graphVm = buildGraphViewModel(scene, { level: "L0" }, "all", { workItemsById });
+      expect(graphVm.nodes[0]?.signal).toBeNull();
+      expect(graphVm.nodes[0]?.workStatus.isWorking).toBe(false);
+
+      // 3. Branch rail: leaf does not read "Working now"
+      const branchVm = buildBranchRailViewModel(scene, "main-branch", workItemsById);
+      expect(branchVm?.leaves[0]?.line).not.toContain(strings.board.railTitles.workingNow);
+
+      // 4. L0 rail: shows the question decision card ONCE, and NO second "active" card
+      const l0Vm = buildL0RailViewModel(scene, undefined, workItemsById);
+      expect(l0Vm.attentionEntries).toHaveLength(1);
+      expect(l0Vm.attentionEntries[0]?.kind).toBe("decision");
+      const l0Html = markup(
+        <L0AttentionRail
+          rail={l0Vm}
+          workItemsById={workItemsById}
+          onDispatchIntent={() => {}}
+        />,
+      );
+      expect(l0Html).toContain("Include archived items in the markdown export?");
+      expect(l0Html).not.toContain(strings.board.railTitles.workingNow);
+      expect(l0Html).not.toContain('data-attention-code="active"');
+
+      // 5. L1 rail: shows "Waiting for you" with the question, and NO "Working now" section
+      const l1Vm = buildL1RailViewModel(scene, "export", workItemsById);
+      expect(l1Vm?.workingTasks).toEqual([]);
+      expect(l1Vm?.workingNow).toEqual([]);
+      expect(l1Vm?.waitingForYou?.decisions).toHaveLength(1);
+      const l1Html = markup(
+        <L1FeatureRail
+          rail={l1Vm!}
+          mutationBusy={false}
+          workItemsById={workItemsById}
+          onDispatchIntent={() => {}}
+          onJumpToSession={() => {}}
+        />,
+      );
+      expect(l1Html).toContain(strings.board.m8.titles.waitingForYou);
+      expect(l1Html).toContain("Include archived items in the markdown export?");
+      expect(l1Html).not.toContain(strings.board.railTitles.workingNow);
+    });
+  }
 });

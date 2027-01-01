@@ -109,6 +109,7 @@ export function SidebarContent({
   const totalTasks =
     taskGroups.needsYou.length +
     taskGroups.working.length +
+    taskGroups.upNext.length +
     taskGroups.ready.length +
     taskGroups.done.length +
     taskGroups.discarded.length;
@@ -252,6 +253,14 @@ export function SidebarContent({
                 onSelectTask={onSelectTask}
               />
               <TaskGroupList
+                title={STRINGS.sidebar.groups.up_next}
+                items={taskGroups.upNext}
+                conversationEntries={conversationEntries}
+                selectedTaskId={selectedTaskId}
+                disconnected={disconnected}
+                onSelectTask={onSelectTask}
+              />
+              <TaskGroupList
                 title={STRINGS.sidebar.groups.ready}
                 items={taskGroups.ready}
                 conversationEntries={conversationEntries}
@@ -352,7 +361,11 @@ export function SidebarView(props: SidebarViewProps) {
   const { drawerOpen, onSetDrawerOpen } = props;
   const disconnected = isConnectionDisconnected(props.connectionStatus, props.isDemoMode);
   const firstAttentionTask =
-    props.taskGroups.needsYou[0] ?? props.taskGroups.working[0] ?? props.taskGroups.ready[0] ?? null;
+    props.taskGroups.needsYou[0] ??
+    props.taskGroups.working[0] ??
+    props.taskGroups.upNext[0] ??
+    props.taskGroups.ready[0] ??
+    null;
 
   if (props.sidebarMode === "expanded") {
     return (

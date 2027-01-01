@@ -515,6 +515,7 @@ export const STRINGS_EN = {
     groups: {
       needs_you: "Needs you",
       working: "Working",
+      up_next: "Up next",
       ready: "Ready",
       done: "Done",
       discarded: "Discarded",
@@ -2055,6 +2056,7 @@ export const STRINGS_ZH: StringsCatalog = {
     groups: {
       needs_you: "需要你",
       working: "进行中",
+      up_next: "接下来",
       ready: "就绪",
       done: "已完成",
       discarded: "已丢弃",

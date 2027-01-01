@@ -1894,6 +1894,7 @@ export function App({
               const firstTask =
                 taskGroups.needsYou[0] ??
                 taskGroups.working[0] ??
+                taskGroups.upNext[0] ??
                 taskGroups.ready[0] ??
                 taskGroups.done[0] ??
                 taskGroups.discarded[0];

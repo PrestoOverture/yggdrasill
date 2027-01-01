@@ -355,11 +355,11 @@ describe("M8 Task sidebar grouping and actions", () => {
       makeWorkItem({ id: "t-discarded", number: 13, state: "discarded" }),
     ];
 
-    expect(classifyWorkItemGroup(items[0]!)).toBe("working"); // queued
+    expect(classifyWorkItemGroup(items[0]!)).toBe("up_next"); // queued
     expect(classifyWorkItemGroup(items[1]!)).toBe("working"); // working
     expect(classifyWorkItemGroup(items[2]!)).toBe("needs_you"); // waiting:approval
     expect(classifyWorkItemGroup(items[3]!)).toBe("needs_you"); // waiting:input
-    expect(classifyWorkItemGroup(items[4]!)).toBe("working"); // waiting:dependency(work_item)
+    expect(classifyWorkItemGroup(items[4]!)).toBe("up_next"); // waiting:dependency(work_item)
     expect(classifyWorkItemGroup(items[5]!)).toBe("needs_you"); // waiting:dependency(user)
     expect(classifyWorkItemGroup(items[6]!)).toBe("ready"); // ready
     expect(classifyWorkItemGroup(items[7]!)).toBe("working"); // landing
@@ -378,10 +378,13 @@ describe("M8 Task sidebar grouping and actions", () => {
       "t-interrupted",
       "t-wait-dep-user",
     ]);
-    // Priority order in working: landing (8) -> working (2) -> queued (1) -> waiting-dep-agent (5)
+    // Priority order in working: landing (8) -> working (2)
     expect(grouped.working.map(item => item.id)).toEqual([
       "t-landing",
       "t-working",
+    ]);
+    // Priority order in upNext: queued (1) -> waiting-dep-agent (5)
+    expect(grouped.upNext.map(item => item.id)).toEqual([
       "t-queued",
       "t-wait-dep-agent",
     ]);
@@ -391,7 +394,8 @@ describe("M8 Task sidebar grouping and actions", () => {
     // Discarded in its own quiet group, sorted newest number first
     expect(grouped.discarded.map(item => item.id)).toEqual(["t-discarded"]);
     expect(grouped.attentionCount).toBe(5);
-    expect(grouped.activeCount).toBe(4);
+    expect(grouped.activeCount).toBe(2);
+    expect(grouped.upNextCount).toBe(2);
     expect(grouped.readyCount).toBe(1);
   });
 
@@ -1310,6 +1314,7 @@ describe("M8 coordinator picker, stub runtime workflows, REST client, and protoc
     expect(
       groups.needsYou.length +
         groups.working.length +
+        groups.upNext.length +
         groups.ready.length +
         groups.done.length +
         groups.discarded.length,
@@ -3930,7 +3935,7 @@ describe("M9.1 Task evidence (15.3)", () => {
     expect(getActiveConflictMarkersFailure(readyTask, [conflictCard])).toBeNull();
   });
 
-  it("classifies and labels blocked dependency waits under needs_you while keeping unblocked waits under working", () => {
+  it("classifies and labels blocked dependency waits under needs_you while keeping unblocked waits under up_next", () => {
     const plainWaitTask = makeWorkItem({
       id: "dep-plain",
       number: 5,
@@ -3944,7 +3949,7 @@ describe("M9.1 Task evidence (15.3)", () => {
       },
     });
     expect(getWorkItemDependencyBlocker(plainWaitTask)).toBeNull();
-    expect(classifyWorkItemGroup(plainWaitTask)).toBe("working");
+    expect(classifyWorkItemGroup(plainWaitTask)).toBe("up_next");
     expect(getWorkItemStatusMeta(plainWaitTask)).toEqual({
       label: "Waiting on task",
       tone: "neutral",
@@ -3995,7 +4000,8 @@ describe("M9.1 Task evidence (15.3)", () => {
 
     const grouped = groupWorkItemsForSidebar([plainWaitTask, ...blockedTasks]);
     expect(grouped.needsYou.map(t => t.id)).toEqual(blockedTasks.map(t => t.id));
-    expect(grouped.working.map(t => t.id)).toEqual(["dep-plain"]);
+    expect(grouped.working).toEqual([]);
+    expect(grouped.upNext.map(t => t.id)).toEqual(["dep-plain"]);
     expect(grouped.attentionCount).toBe(3);
   });
 
