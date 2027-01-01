@@ -56,6 +56,7 @@ import { AgentSettingsPanel } from "./AgentSettingsPanel.js";
 import { BrowserSessionsView } from "./BrowserSessionsView.js";
 import { copyTextToClipboard } from "./clipboard.js";
 import { HistoryView } from "./HistoryView.js";
+import { LanguageSwitcher, useUiLocale } from "./LanguageSwitcher.js";
 import { NotificationSettings } from "./NotificationSettings.js";
 import { ProfilesManager } from "./ProfilesManager.js";
 
@@ -64,6 +65,7 @@ export type SettingsTab = "agents" | "project" | "profiles" | "browsers" | "hist
 type ProjectSettingsDialogProps = {
   initialTab?: SettingsTab;
   initialAgentsScope?: AgentsSettingsScope;
+  initialHistorySessionId?: string | null;
   initialConfirmDiscard?: boolean;
   initialAutonomySave?: WorkerAutonomySaveStatus;
   project: Project | null;
@@ -111,6 +113,7 @@ type ProjectSettingsDialogProps = {
 export function ProjectSettingsDialog({
   initialTab = "agents",
   initialAgentsScope,
+  initialHistorySessionId = null,
   initialConfirmDiscard = false,
   initialAutonomySave = { status: "idle" },
   project,
@@ -151,6 +154,7 @@ export function ProjectSettingsDialog({
   onDeleteProfile,
   onClose,
 }: ProjectSettingsDialogProps) {
+  useUiLocale();
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [instructions, setInstructions] = useState(settings?.instructions ?? "");
   const [decisions, setDecisions] = useState(settings?.decisions ?? "");
@@ -436,21 +440,24 @@ export function ProjectSettingsDialog({
         aria-labelledby="m8-settings-title"
       >
         <div className="modal-header">
-          <div>
+          <div className="m8-settings-header-title">
             <h2 id="m8-settings-title">{STRINGS.settings.title}</h2>
             {project && <p className="modal-subtitle">{project.name} · {project.path}</p>}
           </div>
-          <button
-            type="button"
-            className="btn-icon"
-            onClick={() => requestClose("close_button")}
-            aria-label="Close settings"
-          >
-            ×
-          </button>
+          <div className="m8-settings-header-actions">
+            <LanguageSwitcher />
+            <button
+              type="button"
+              className="btn-icon"
+              onClick={() => requestClose("close_button")}
+              aria-label={STRINGS.settings.closeSettings}
+            >
+              ×
+            </button>
+          </div>
         </div>
 
-        <div className="m8-settings-tabs" role="tablist" aria-label="Settings sections">
+        <div className="m8-settings-tabs" role="tablist" aria-label={STRINGS.settings.settingsSectionsLabel}>
           {tabs.map(entry => (
             <button
               key={entry.id}
@@ -744,6 +751,7 @@ export function ProjectSettingsDialog({
               timelines={timelines}
               coordinatorSessionId={conversation?.coordinator?.sessionId ?? null}
               workItemSessionIds={workItemSessionIds}
+              initialSessionId={initialHistorySessionId}
             />
           )}
         </div>

@@ -48,6 +48,7 @@ import type { AgentCatalogEntry } from "../state/catalog.js";
 import type { SelectCoordinatorOutcome } from "../state/m8-coordinator.js";
 import { resolveWorkerAutonomy } from "../state/m8-settings.js";
 import { copyTextToClipboard } from "./clipboard.js";
+import { useUiLocale } from "./LanguageSwitcher.js";
 import { ModelCombobox } from "./ModelCombobox.js";
 
 type PendingSwitchState = {
@@ -350,6 +351,7 @@ export function AgentSettingsPanel({
     void controller.openPage(profiles, agents, activeModels);
   }, [agents, appDraft, catalogLoading, profiles, projectDraft, scope]);
 
+  const uiLocale = useUiLocale();
   const viewModel = useMemo(
     () =>
       deriveAgentSettingsViewModel({
@@ -360,7 +362,7 @@ export function AgentSettingsPanel({
         queuedProfileIds: checksState.queuedProfileIds,
         errorsByProfileId: checksState.errorsByProfileId,
       }),
-    [profiles, agents, checksState],
+    [profiles, agents, checksState, uiLocale],
   );
 
   const activeCheckingCount =
@@ -395,7 +397,7 @@ export function AgentSettingsPanel({
         check: selectedCoordEntry?.check,
         profile: selectedCoordEntry?.profile,
       }),
-    [selectedCoordEntry?.check, selectedCoordEntry?.profile],
+    [selectedCoordEntry?.check, selectedCoordEntry?.profile, uiLocale],
   );
   const coordModelResolving = isModelIdPendingDisplayName({
     value: draft.coordinatorModel,

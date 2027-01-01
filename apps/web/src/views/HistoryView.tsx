@@ -1,16 +1,22 @@
-import { useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AgentEvent, Run } from "@ygg/protocol";
 import { stripControlCodes } from "../state/terminal-text.js";
 import { STRINGS } from "../i18n/strings.js";
 import { formatBoardTimestamp } from "../state/board.js";
 import { getRunStatusBadge, getTopologyLabel } from "../state/orchestration.js";
 import {
+  formatHistoryBriefingPreview,
   getHistoryEventPresentation,
+  isHistoryBriefingEvent,
+  isHistoryTimelineNearNewest,
   partitionHistorySessions,
+  resolveSelectedHistorySessionId,
+  scrollHistoryTimelineToNewest,
   type ManagedM8SessionRole,
   type SessionViewModel,
 } from "../state/viewModels.js";
 import { AgentQuotaHint } from "./AgentQuotaHint.js";
+import { useUiLocale } from "./LanguageSwitcher.js";
 
 type HistoryViewProps = {
   sessions: readonly SessionViewModel[];
@@ -18,21 +24,54 @@ type HistoryViewProps = {
   timelines: ReadonlyMap<string, readonly AgentEvent[]>;
   coordinatorSessionId?: string | null;
   workItemSessionIds?: ReadonlySet<string>;
+  initialSessionId?: string | null;
 };
 
 function SessionHistorySplit({
   entries,
   timelines,
+  initialSessionId = null,
 }: {
   entries: readonly { vm: SessionViewModel; managedRole?: ManagedM8SessionRole }[];
   timelines: ReadonlyMap<string, readonly AgentEvent[]>;
+  initialSessionId?: string | null;
 }) {
-  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(
-    entries[0]?.vm.session.id ?? null,
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(() =>
+    resolveSelectedHistorySessionId(entries, null, initialSessionId),
   );
 
+  const effectiveSessionId = resolveSelectedHistorySessionId(
+    entries,
+    selectedSessionId,
+    initialSessionId,
+  );
   const selectedEntry =
-    entries.find(entry => entry.vm.session.id === selectedSessionId) ?? entries[0] ?? null;
+    entries.find(entry => entry.vm.session.id === effectiveSessionId) ?? null;
+
+  const detailRef = useRef<HTMLDivElement | null>(null);
+  const timelineRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
+  const lastSessionIdRef = useRef<string | null>(null);
+  const jumpedInitialRef = useRef<string | null>(null);
+
+  const activeSessionId = selectedEntry?.vm.session.id ?? null;
+  const itemCount = selectedEntry?.vm.items.length ?? 0;
+
+  useLayoutEffect(() => {
+    const switched = lastSessionIdRef.current !== activeSessionId;
+    lastSessionIdRef.current = activeSessionId;
+    if (switched) stickToBottomRef.current = true;
+    if (stickToBottomRef.current) {
+      scrollHistoryTimelineToNewest(timelineRef.current);
+    }
+  }, [activeSessionId, itemCount]);
+
+  useEffect(() => {
+    if (!initialSessionId || initialSessionId !== activeSessionId) return;
+    if (jumpedInitialRef.current === initialSessionId) return;
+    jumpedInitialRef.current = initialSessionId;
+    detailRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [activeSessionId, initialSessionId]);
 
   return (
     <div className="m8-history-split">
@@ -65,31 +104,61 @@ function SessionHistorySplit({
       </ul>
 
       {selectedEntry && (
-        <div className="m8-history-detail">
+        <div className="m8-history-detail" ref={detailRef}>
           <div className="m8-history-detail-head">
             <strong>{selectedEntry.vm.title}</strong>
             <span className="meta-pill">{selectedEntry.vm.statusBadge.label}</span>
           </div>
-          <div className="m8-history-timeline">
+          <div
+            className="m8-history-timeline"
+            ref={timelineRef}
+            onScroll={event => {
+              stickToBottomRef.current = isHistoryTimelineNearNewest(event.currentTarget);
+            }}
+          >
             {selectedEntry.vm.items.length === 0 ? (
               <p className="muted-note">
                 {(timelines.get(selectedEntry.vm.session.id) ?? []).length === 0
-                  ? "No recorded session events."
-                  : "Session events folded empty."}
+                  ? STRINGS.settings.historyNoEvents
+                  : STRINGS.settings.historyEventsFoldedEmpty}
               </p>
             ) : (
               selectedEntry.vm.items.map(item => {
                 const presentation = getHistoryEventPresentation(selectedEntry.vm.session, item, {
                   managedRole: selectedEntry.managedRole ?? null,
                 });
+                const eventKey = `${selectedEntry.vm.session.id}:${item.key}`;
+
+                if (isHistoryBriefingEvent(presentation) && "text" in item) {
+                  const cleanText = stripControlCodes(item.text);
+                  const preview = formatHistoryBriefingPreview(cleanText);
+                  return (
+                    <details
+                      key={eventKey}
+                      className="m8-history-event m8-history-briefing"
+                      data-history-event-kind={presentation.kindCode}
+                    >
+                      <summary className="m8-history-briefing-summary">
+                        <span className="meta-pill">{presentation.label}</span>
+                        {preview && <span className="m8-history-briefing-preview">{preview}</span>}
+                      </summary>
+                      <div className="m8-history-event-text m8-history-briefing-body">
+                        {cleanText}
+                      </div>
+                    </details>
+                  );
+                }
+
                 return (
                   <div
-                    key={item.key}
+                    key={eventKey}
                     className="m8-history-event"
                     data-history-event-kind={presentation.kindCode}
                   >
                     <span className="meta-pill">{presentation.label}</span>
-                    {"text" in item && <span className="m8-history-event-text">{stripControlCodes(item.text)}</span>}
+                    {"text" in item && (
+                      <span className="m8-history-event-text">{stripControlCodes(item.text)}</span>
+                    )}
                     {"title" in item && item.title && (
                       <span className="m8-history-event-text">{stripControlCodes(item.title)}</span>
                     )}
@@ -116,7 +185,9 @@ export function HistoryView({
   timelines,
   coordinatorSessionId = null,
   workItemSessionIds,
+  initialSessionId = null,
 }: HistoryViewProps) {
+  useUiLocale();
   const { managedSessions, legacySessions } = useMemo(
     () =>
       partitionHistorySessions(sessions, {
@@ -144,7 +215,11 @@ export function HistoryView({
               {STRINGS.settings.managedSessionsTitle} ({managedSessions.length})
             </h3>
             <p className="muted-note">{STRINGS.settings.managedSessionsNotice}</p>
-            <SessionHistorySplit entries={managedSessions} timelines={timelines} />
+            <SessionHistorySplit
+              entries={managedSessions}
+              timelines={timelines}
+              initialSessionId={initialSessionId}
+            />
           </section>
         )}
 
@@ -160,7 +235,11 @@ export function HistoryView({
           {legacySessions.length === 0 ? (
             <p className="muted-note">{STRINGS.settings.noLegacySessions}</p>
           ) : (
-            <SessionHistorySplit entries={legacyEntries} timelines={timelines} />
+            <SessionHistorySplit
+              entries={legacyEntries}
+              timelines={timelines}
+              initialSessionId={initialSessionId}
+            />
           )}
         </section>
 

@@ -424,18 +424,15 @@ describe("Merge refusal rendering across all three surfaces (EN & ZH) and demo s
         taskGroups={groupWorkItemsForSidebar(itemsRes.workItems)}
         conversationEntries={conv.entries}
         selectedTaskId="task-1"
-        selectedFilePath={null}
         sidebarMode="expanded"
         canToggleExpandInPlace={true}
         onToggleExpandInPlace={() => {}}
         onSelectProject={() => {}}
         onOpenAddProject={() => {}}
         onSelectTask={() => {}}
-        onSelectFile={() => {}}
         onOpenSettings={() => {}}
         connectionStatus="Connected"
         isDemoMode={true}
-        files={[]}
       />,
     );
     expect(sidebarHtml).toContain(STRINGS_EN.task.status.readyMergeRefused);

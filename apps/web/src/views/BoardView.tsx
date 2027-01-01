@@ -157,6 +157,7 @@ import type { TaskPanelTab } from "./ConversationCardView.js";
 import { BoardTreeList } from "./BoardTreeList.js";
 import { BranchNode, FeatureNode } from "./BoardTreeNodes.js";
 import { DraftBoardDialog } from "./DraftBoardDialog.js";
+import { useUiLocale } from "./LanguageSwitcher.js";
 import { MoveFeatureDialog } from "./MoveFeatureDialog.js";
 
 export { FeatureNode };
@@ -623,7 +624,7 @@ export function BranchRail({
   rail: BranchRailViewModel;
   onDispatchIntent: (intent: BoardIntent) => void;
 }) {
-  const uiLocale = getUiLocale();
+  const uiLocale = useUiLocale();
   const strings = getStrings(uiLocale);
   return (
     <div className="board-rail-content" data-rail-level="branch">
@@ -2011,7 +2012,7 @@ export function BoardView({
     }
   }, [m8RefreshTick, projectId, refreshSceneM8]);
 
-  const uiLocale = getUiLocale();
+  const uiLocale = useUiLocale();
 
   const fallbackM8Handlers: BoardM8IntentHandlers = useMemo(
     () => {
@@ -2118,7 +2119,7 @@ export function BoardView({
       scene
         ? buildBoardHeaderViewModel(scene, nav, lens, activeSampleScene, undefined, activeFilter)
         : null,
-    [scene, nav, lens, activeSampleScene, activeFilter],
+    [scene, nav, lens, activeSampleScene, activeFilter, uiLocale],
   );
   const hudVm = headerVm?.hud ?? null;
   // The Verified filter can go away while it is on.
@@ -2126,14 +2127,14 @@ export function BoardView({
   useEffect(() => {
     if (verifiedGone) setActiveFilter(prev => (prev === "verified" ? null : prev));
   }, [verifiedGone]);
-  const trunkSentence = useMemo(() => (scene ? buildTrunkSentence(scene) : null), [scene]);
+  const trunkSentence = useMemo(() => (scene ? buildTrunkSentence(scene) : null), [scene, uiLocale]);
   const trunkNodeVm = useMemo(
     () => (scene ? buildTrunkNodeViewModel(scene, lens, project?.name) : null),
-    [scene, lens, project?.name],
+    [scene, lens, project?.name, uiLocale],
   );
   const branchNodeVms = useMemo(
     () => (scene ? buildBranchNodeViewModels(scene, lens) : []),
-    [scene, lens],
+    [scene, lens, uiLocale],
   );
   const effectiveRovingNode = useMemo(
     () => (treeAsList ? reconcileTreeListFocus : reconcileTreeFocus)(rovingNode, scene),
@@ -2169,13 +2170,13 @@ export function BoardView({
             revealedSampleFeatureIds,
           )
         : [],
-    [scene, lens, activeFilter, disconnected, revealedSampleFeatureIds],
+    [scene, lens, activeFilter, disconnected, revealedSampleFeatureIds, uiLocale],
   );
   const edgeVms = useMemo(() => (scene ? buildEdgeViewModels(scene, lens) : []), [scene, lens]);
-  const l0RailVm = useMemo(() => (scene ? buildL0RailViewModel(scene) : null), [scene]);
+  const l0RailVm = useMemo(() => (scene ? buildL0RailViewModel(scene) : null), [scene, uiLocale]);
   const branchRailVm = useMemo(
     () => (scene && nav.level === "branch" ? buildBranchRailViewModel(scene, nav.branchId) : null),
-    [scene, nav],
+    [scene, nav, uiLocale],
   );
   const taskNumberById = useMemo(
     () => new Map((workItems ?? []).map(item => [item.id, item.number])),
@@ -2190,7 +2191,7 @@ export function BoardView({
       scene && (nav.level === "L1" || nav.level === "L2")
         ? buildL1RailViewModel(scene, nav.featureId)
         : null,
-    [scene, nav],
+    [scene, nav, uiLocale],
   );
   const l2RailVm = useMemo(() => {
     if (
@@ -2216,6 +2217,7 @@ export function BoardView({
     taskNumberById,
     verifyErrorBySample,
     verifySubmittingKey,
+    uiLocale,
   ]);
 
   const activeTreeNode = hoveredNode ?? (treeHasFocus ? effectiveRovingNode : null);

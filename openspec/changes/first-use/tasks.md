@@ -9,10 +9,10 @@
 
 ## 2. Gemini: web without protocol changes
 
-- [ ] 2.1 Interface language from the browser and Settings; tests for Success Condition 5
-- [ ] 2.2 Remove the Files section with its texts, demo data and styles; Success Condition 8
-- [ ] 2.3 History opens at the newest event with the briefing collapsed; tests for that part of Success Condition 7
-- [ ] 2.4 Run the full checks; all green
+- [x] 2.1 Interface language from the browser and Settings; tests for Success Condition 5
+- [x] 2.2 Remove the Files section with its texts, demo data and styles; Success Condition 8
+- [x] 2.3 History opens at the newest event with the briefing collapsed; tests for that part of Success Condition 7
+- [x] 2.4 Run the full checks; all green
 
 ## 3. Gemini: web on top of group 1
 

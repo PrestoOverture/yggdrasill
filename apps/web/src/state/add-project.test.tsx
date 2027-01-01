@@ -67,7 +67,6 @@ function makeSidebarProps(
     selectedProjectId: null,
     taskGroups: groupWorkItemsForSidebar([]),
     selectedTaskId: null,
-    selectedFilePath: null,
     sidebarMode: "expanded",
     canToggleExpandInPlace: true,
     onToggleExpandInPlace: () => {},
@@ -78,11 +77,9 @@ function makeSidebarProps(
     addProjectError: flowState.error,
     onDismissAddProjectError: () => {},
     onSelectTask: () => {},
-    onSelectFile: () => {},
     onOpenSettings: () => {},
     connectionStatus: "Connected",
     isDemoMode: false,
-    files: [],
     ...overrides,
   };
 }
