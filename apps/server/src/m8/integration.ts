@@ -1,5 +1,5 @@
 import {
-  DEFAULT_TEST_TIMEOUT_SEC, MAX_CHANGED_TEST_FILES, type Board, type Project, type WorkItem, type WorkItemCandidate, type WorkItemCheck,
+  DEFAULT_TEST_TIMEOUT_SEC, MAX_CHANGED_TEST_FILES, type Board, type Project, type WorkItemCommitMessage, type WorkItem, type WorkItemCandidate, type WorkItemCheck,
   type WorkItemCheckSetup, type WorkItemHostCheck,
 } from "@ygg/protocol";
 import { lstat, mkdir, realpath, rm } from "node:fs/promises";
@@ -13,7 +13,7 @@ import { readChangedReport, reportStamp, runCommand } from "../board/run.js";
 import { ApiError } from "../http/errors.js";
 import { createIntegrationWorktree, discardSnapshotWorktree } from "../orchestration/worktrees.js";
 import { commitIdentity, reserveCandidate } from "./candidate-record.js";
-import { pathSubject } from "./commit-messages.js";
+import { commitText, pathSubject } from "./commit-messages.js";
 import { confine, scratchEnvironment } from "./confinement.js";
 import { candidateDiffEvidence, isTestPath } from "./diff-flags.js";
 import { setupCache, type SetupCacheOptions } from "./setup-cache.js";
@@ -155,7 +155,8 @@ export async function buildControl(project: Project, attempt: string, base: stri
   return { path, sha };
 }
 
-export async function buildCandidate(project: Project, item: WorkItem, attempt: string, dataDir: string, signal: AbortSignal) {
+export async function buildCandidate(project: Project, item: WorkItem, attempt: string, dataDir: string, signal: AbortSignal,
+  message?: WorkItemCommitMessage, redact: (text: string) => string = text => text) {
   const { baseSha, tipSha } = item;
   if (!baseSha || !tipSha) throw new Error("Missing committed worker evidence");
   const targetSha = await targetTip(project, item);
@@ -193,9 +194,15 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
   }
   const tree = await gitLine(path, "write-tree");
   const identity = await commitIdentity(project.path);
-  const subject = pathSubject(await changedPaths(path, targetSha, tree));
+  const { author, committer, identityFallback, signingRequested } = identity;
+  const commit = {
+    ...(message ?? { subject: pathSubject(await changedPaths(path, targetSha, tree), redact) }),
+    author: { name: redact(author.name), email: redact(author.email) },
+    committer: { name: redact(committer.name), email: redact(committer.email) },
+    identityFallback, signingRequested,
+  };
   const { candidateSha, recordSha } = await reserveCandidate(project.path,
-    { task: item.id, attempt, tree, targetSha, tipSha, boardRefSha }, subject, identity);
+    { task: item.id, attempt, tree, targetSha, tipSha, boardRefSha }, commitText(commit), identity);
   if (regeneration) {
     // Discard all installer side effects, including ignored files, before normal setup and checks.
     await discardSnapshotWorktree(project.path, `integration-${attempt}`);
@@ -208,7 +215,7 @@ export async function buildCandidate(project: Project, item: WorkItem, attempt: 
     candidateDiffEvidence(path, targetSha, candidateSha, { boardIsEntryPoint: !position?.refBlob }),
   ]);
   return { path, tree, check, recordSha, withoutConflict: !regeneration,
-    evidence: { baseSha, tipSha, targetSha, boardRefSha, boardRev: board?.rev, candidateSha,
+    evidence: { commit, baseSha, tipSha, targetSha, boardRefSha, boardRev: board?.rev, candidateSha,
       diffStat: [stat.trim(), regeneration].filter(Boolean).join("\n"), diffFlags,
       changedTestFiles: changedTestFiles.sort().slice(0, MAX_CHANGED_TEST_FILES) } };
 }

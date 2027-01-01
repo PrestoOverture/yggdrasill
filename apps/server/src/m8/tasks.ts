@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { MAX_CHANGED_TEST_FILES, workItemCandidateSchema } from "@ygg/protocol";
+import { MAX_CHANGED_TEST_FILES, workItemCandidateSchema, workItemCommitMessageSchema } from "@ygg/protocol";
 import type {
   AgentEvent, BoardM8TaskContext, BoardRun, CreateWorkItemRequest, LandRefusalDetails, LandWorkItemRequest, MergeFallback, Project, SessionMode, TaskFailure, TaskOutcomeCaughtBy,
-  ReassignWorkItemResponse, WorkItem, WorkItemCandidate, WorkItemCheck, WorkItemMessage, WorkItemReviewVerdict, WorkItemWait,
+  ReassignWorkItemResponse, UpdateWorkItemCommitMessageRequest, WorkItemCommitMessage, WorkItem, WorkItemCandidate, WorkItemCheck, WorkItemMessage, WorkItemReviewVerdict, WorkItemWait,
 } from "@ygg/protocol";
 import { changedBindingRev, makeAcceptanceLand } from "../acceptance/board-evidence.js";
 import { exposesPackage, type createAcceptancePackages, type PackageVersion } from "../acceptance/packages.js";
@@ -19,6 +19,7 @@ import { discardSnapshotWorktree, discardWorktree, mutateWorktrees, removeLanded
 import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
 import type { TaskRecord } from "../store/m8.js";
+import { commitGuidance, commitText } from "./commit-messages.js";
 import { verifiedCandidate } from "./candidate-record.js";
 import { isTestPath } from "./diff-flags.js";
 import {
@@ -44,6 +45,7 @@ const terminalStates = new Set(["cancelled", "discarded", "landed", "failed"]);
 const cancellable = new Set(["queued", "working", "waiting", "interrupted", "reviewing"]);
 const discardable = new Set(["queued", "ready", "failed", "interrupted", "cancelled"]);
 const clearCandidate = {
+  commit: undefined,
   boardRefSha: undefined, boardRev: undefined, frozenBindingRev: undefined,
   candidateSha: undefined, targetSha: undefined, checks: undefined, hostCheck: undefined,
   baseBehindBy: undefined, diffStat: undefined, diffFlags: undefined, changedTestFiles: undefined,
@@ -486,7 +488,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       return `${waiting.length} messages are waiting for this Task. Act on all of them in this turn. ` +
         `Where two differ, follow the one sent later.\n\n${list}`;
     }
-    const brief = `Task #${item.number}: ${item.title}\n\n${item.brief}\n\nWork only in the Task worktree. Use get_board to read the Board and ask_question for decisions from the person. Leave your changes unstaged. Do not run git add, commit, or push, even if repository instructions ask you to. Git metadata is read-only. The server stages and commits your changes at turn end.`;
+    const brief = `Task #${item.number}: ${item.title}\n\n${item.brief}\n\nWork only in the Task worktree. Use get_board to read the Board and ask_question for decisions from the person. Leave your changes unstaged. Do not run git add, commit, or push, even if repository instructions ask you to. Git metadata is read-only. The server stages and commits your changes at turn end. ${commitGuidance}`;
     if (!list) return brief;
     return `${brief}\n\nThe Task got these messages after the brief above was written. They override the brief wherever they differ, ` +
       `and a later message overrides an earlier one. Build the changed version from the start.\n\n${list}`;
@@ -520,6 +522,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         }
         const item = tx.task(update({
           ...latest, pendingFinish: undefined, conflictRepair: undefined, workerFinished: !hasQueued, integrationReport: latest.pendingFinish?.report,
+          commitMessageEdit: latest.commitMessageEdit?.tipSha === evidence.tipSha ? latest.commitMessageEdit : undefined,
         }, {
           ...clearCandidate, ...evidence, state: hasQueued ? "queued" : "working",
           detail: hasQueued ? undefined : "Worker finished. Integration and checks are pending",
@@ -612,7 +615,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
             ...latest, workerFinished: false, readyAt: undefined, pendingReady: undefined,
             pendingAcceptance: undefined, acceptanceResult: undefined, acceptanceRebuild: undefined,
             integrationRepairSent, started: true, activeDelivery: queued[0]?.id ?? taskId,
-            integrationBlocked: undefined, approval: undefined,
+            integrationBlocked: undefined, approval: undefined, workerCommitMessage: undefined,
           }, { ...clearCandidate, state: "working", lastActivityAt: date(), detail: undefined }));
           if (latest.integrationBlocked) refreshDependents(tx, latest.item);
           for (const message of queued) tx.delivery({ ...message, delivery: "delivered" });
@@ -729,7 +732,11 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         await cleanupIntegration(project, previous.integrationId);
         if (!allowed()) return;
         projectState.write(id, tx => tx.task({ ...current(), integrationId: attempt }));
-        const candidate = await buildCandidate(project, current().item, attempt, dataDir, signal);
+        const building = current();
+        const edit = building.commitMessageEdit;
+        const message = edit && edit.tipSha === building.item.tipSha ? edit.message : building.workerCommitMessage;
+        const candidate = await buildCandidate(project, building.item, attempt, dataDir, signal, message,
+          text => sessions.redactTaskPatch(text, false));
         if (!allowed()) return;
         projectState.write(id, tx => tx.task(update({ ...current(), candidateRecordSha: candidate.recordSha }, {
           ...candidate.evidence, detail: "Checking the integration candidate",
@@ -1196,7 +1203,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     });
   }
 
-  function selectedCandidate(project: Project, taskId: string, sha: string, action: "host-check" | "rebase" | "land") {
+  function selectedCandidate(project: Project, taskId: string, sha: string, action: "host-check" | "rebase" | "land" | "commit-message") {
     const host = action === "host-check";
     const record = check(project.id, taskId, host
       ? "The host check did not start because this Task could not be found. Open a Task from the project and try again."
@@ -1210,12 +1217,12 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         stopping.has(taskId) || landings.has(taskId)) {
       throw new ApiError(409, host
         ? "The host check did not start because the Task is not ready. Open the Task to see its current state and try again once it is ready."
-        : "The Task is not ready");
+        : "The Task is not ready", undefined, action === "commit-message" ? "task_not_ready" : undefined);
     }
     if (hasFollowUp(record)) {
       throw new ApiError(409, host
         ? "The host check did not start because a follow-up is queued. Let the follow-up finish, then review the next ready candidate and try again."
-        : "The Task has a queued follow-up");
+        : "The Task has a queued follow-up", undefined, action === "commit-message" ? "queued_follow_up" : undefined);
     }
     return { ...record, item: record.item };
   }
@@ -1257,6 +1264,41 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     });
     hostChecks.set(taskId, { controller, done });
     void done.catch(error => console.error("Host check failed", error));
+    return item;
+  }
+
+  function publicMessage(record: TaskRecord, { subject, body }: WorkItemCommitMessage) {
+    const redact = (text: string) => sessions.redactTaskPatch(text, false);
+    const safe = workItemCommitMessageSchema.safeParse({ subject: redact(subject), ...(body && { body: redact(body) }) });
+    const refusal = () => new ApiError(409, "Remove private data and internal identifiers from the message", undefined, "private_commit_message");
+    if (!safe.success) throw refusal();
+    const text = commitText(safe.data);
+    const internal = [record.item.id, record.item.projectId, record.item.sessionId, record.integrationId];
+    if (internal.some(id => id && text.includes(id))) throw refusal();
+    try {
+      guardWorkerText(record, text);
+    } catch (error) {
+      if (error instanceof ApiError) throw refusal();
+      throw error;
+    }
+    return safe.data;
+  }
+
+  function setWorkerCommitMessage(projectId: string, sessionId: string, message: WorkItemCommitMessage) {
+    const record = db.tasks.byField(projectId, "$.item.sessionId", sessionId)[0];
+    if (!record?.activeDelivery || stopping.has(record.item.id)) {
+      throw new ApiError(409, "A commit message requires an active Task turn");
+    }
+    db.tasks.set(projectId, record.item.id, { ...record, workerCommitMessage: publicMessage(record, message) });
+    return { saved: true };
+  }
+
+  function updateCommitMessage(project: Project, taskId: string, request: UpdateWorkItemCommitMessageRequest) {
+    const record = selectedCandidate(project, taskId, request.candidateSha, "commit-message");
+    requireNoHostCheck(taskId, "host_check_running");
+    const commitMessageEdit = { tipSha: record.item.tipSha, message: publicMessage(record, request) };
+    const item = rebuild(project, { ...record, commitMessageEdit });
+    pump(project);
     return item;
   }
 
@@ -1936,7 +1978,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   return {
     check, records, occupied, prepare, boardContext, queue, queuedRoute, reassign, cancel, discard, rebaseRetest, land, takeBackMerge, activity, refreshWait, reconcile, watchdog, pump,
     sweepTemp,
-    runHostCheck, approveCandidate, requestRework, decideAcceptance, retryAcceptance, stageAcceptanceCheck, watchReviews, guardWorkerText, scanWorkerEvent,
+    setWorkerCommitMessage, updateCommitMessage, runHostCheck, approveCandidate, requestRework, decideAcceptance, retryAcceptance, stageAcceptanceCheck, watchReviews, guardWorkerText, scanWorkerEvent,
     stop() {
       stopped = true;
       const checks = [...integrations.values(), ...hostChecks.values()];

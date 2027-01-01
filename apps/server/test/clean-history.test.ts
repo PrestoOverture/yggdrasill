@@ -76,3 +76,88 @@ for (const problem of ["missing", "replaced"] as const) {
     expect(await restarted.cards("task_landed")).toHaveLength(1);
   });
 }
+
+mergeTest("the preview uses changed paths and flags missing Git identity and unsigned commits", async h => {
+  await h.git("config", "commit.gpgsign", "true");
+  await h.finished("添加参数", { "option.ts": "option" });
+  const server = await h.start();
+  const ready = await server.state(1, "ready");
+  const fallback = { name: "Yggdrasill", email: "ygg@localhost" };
+  expect(ready.commit).toEqual({ author: fallback, committer: fallback, subject: "Update option.ts",
+    identityFallback: true, signingRequested: true });
+  expect((await server.cards("task_ready"))[0].candidate.commit).toEqual(ready.commit!);
+  expect(await h.git("show", "-s", "--format=%an <%ae>%n%cn <%ce>%n%s%n%G?", ready.candidateSha!))
+    .toBe("Yggdrasill <ygg@localhost>\nYggdrasill <ygg@localhost>\nUpdate option.ts\nN");
+});
+
+mergeTest("message edits refuse unsafe input, stale candidates and concurrent host checks", async h => {
+  await h.skipCases(1);
+  await h.finished("Add one", { "one.txt": "one" });
+  const server = await h.start();
+  const { candidateSha, targetSha, id } = await server.state(1, "ready");
+  const edit = (subject: string, body?: string) => server.editMessage(1, { candidateSha, subject, body });
+  for (const invalid of ["", " ", "bad\nsubject", "tabs\t", "trailing\r", "a".repeat(121), "Task #7", "\u202eabc"]) {
+    expect(await edit(invalid)).toMatchObject({ status: 400, body: { issues: [{ path: "subject" }] } });
+  }
+  for (const invalid of ["nul\0", "\x1b[31mred", "\nYgg-Integration: abc", "a".repeat(4001)]) {
+    expect(await edit("Subject", invalid)).toMatchObject({ status: 400, body: { issues: [{ path: "body" }] } });
+  }
+  expect(await edit("Subject", id)).toMatchObject({ status: 409, body: { code: "private_commit_message" } });
+  expect(await server.editMessage(1, { candidateSha: targetSha, subject: "Old" }))
+    .toMatchObject({ status: 409, body: { code: "candidate_changed", candidateSha } });
+  expect((await server.task(1)).candidateSha).toBe(candidateSha!);
+  await h.holdChecks();
+  expect((await server.host(1)).status).toBe(202);
+  expect(await edit("Subject")).toMatchObject({ status: 409, body: { code: "host_check_running" } });
+  await h.releaseChecks();
+  await server.when(1, "host check ends", item => !!item.hostCheck);
+  expect(await edit("Subject")).toMatchObject({ status: 202 });
+  const rebuilt = await server.state(1, "ready");
+  expect(rebuilt.hostCheck).toBeUndefined();
+  expect(rebuilt.candidateSha).not.toBe(candidateSha);
+  expect(await edit("Old")).toMatchObject({ status: 409, body: { code: "candidate_changed", candidateSha: rebuilt.candidateSha } });
+});
+
+mergeTest("editing rechecks the commit, carries approval, waits for a click and survives a moved target", async h => {
+  await h.finished("Add one", { "one.txt": "one" });
+  const server = await h.start();
+  const first = await server.state(1, "ready");
+  const subject = "fix: handle `one` and $(exit 1)";
+  const body = "Keep the previous default.\n\n-a '$var' \"quoted\"";
+  await h.holdChecks();
+  const edited = await server.editMessage(1, { candidateSha: first.candidateSha, subject, body });
+  expect(edited).toMatchObject({ status: 202, body: { state: "working" } });
+  const checking = await server.when(1, "checking the new message", item => item.phase === "checking");
+  expect(checking.candidateSha).not.toBe(first.candidateSha);
+  expect(checking.checks).toBeUndefined();
+  expect(checking.pendingMerge).toBeUndefined();
+  expect(await h.git("show", "-s", "--format=%B", checking.candidateSha!)).toBe(`${subject}\n\n${body}\n`);
+  await h.releaseChecks();
+  const ready = await server.state(1, "ready");
+  expect(ready).toMatchObject({ candidateSha: checking.candidateSha, tipSha: first.tipSha, commit: { subject, body },
+    checks: { outcome: "passed", candidateSha: checking.candidateSha }, reviewVerdict: { outcome: "approved" } });
+  expect(ready.reviewVerdict!.summary).toContain("approval carried over");
+  expect(await h.git("rev-parse", "main")).toBe(first.targetSha!);
+  const moved = await h.commit({ "two.txt": "two" });
+  await server.click(1);
+  const landed = await server.state(1, "landed");
+  expect(landed).toMatchObject({ targetSha: moved, commit: { subject, body }, checks: { outcome: "passed", candidateSha: landed.candidateSha } });
+  expect(landed.candidateSha).not.toBe(ready.candidateSha);
+  expect(await h.git("show", "-s", "--format=%B", "main")).toBe(`${subject}\n\n${body}\n`);
+  expect(await h.git("show", "-s", "--format=%P", "main")).toBe(moved);
+  expect((await server.cards("task_ready"))[0].candidate.commit).toEqual(first.commit!);
+});
+
+mergeTest("a message edit ends at the next changed worker tip", async h => {
+  await h.worker("if test -f one.txt; then echo two > two.txt; else echo one > one.txt; fi");
+  h.queued("Two files", "Add one");
+  const server = await h.start();
+  const first = await server.state(1, "ready");
+  expect((await server.editMessage(1, { candidateSha: first.candidateSha, subject: "Just one" })).status).toBe(202);
+  const edited = await server.state(1, "ready");
+  expect(edited.commit?.subject).toBe("Just one");
+  await server.message(1, "Add two");
+  const next = await server.when(1, "next worker change", item => item.state === "ready" && item.tipSha !== first.tipSha);
+  expect(next.commit?.subject).toBe("Update one.txt and 1 other file");
+  expect(h.record(1).commitMessageEdit).toBeUndefined();
+});

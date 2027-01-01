@@ -4,7 +4,7 @@ import {
   DEFAULT_MAX_CONCURRENT_TASKS, DEFAULT_WORKER_AUTONOMY, NEW_PROJECT_WORKER_AUTONOMY, type AgentSettingsResponse, type AcceptanceRunReport, type PendingDecisionEntry, type ConversationEntry,
   type ConversationMessageEntry, type CreateWorkItemRequest,
   type ProjectConversation, type ProjectSettings, type ProjectWaiting, type TaskOutcome, type TaskOutcomeCaughtBy,
-  type WorkItem, type WorkItemCandidate, type WorkItemCandidateDiffFlags, type WorkItemMessage, type WorkItemReviewVerdict,
+  type WorkItem, type WorkItemCommitMessage, type WorkItemCandidate, type WorkItemCandidateDiffFlags, type WorkItemMessage, type WorkItemReviewVerdict,
 } from "@ygg/protocol";
 import type { ProviderParts } from "../agents/provider-environment.js";
 import type { BoardUpkeep } from "../board/upkeep.js";
@@ -86,6 +86,8 @@ export type TaskRecord = {
   integrationReport?: string;
   integrationId?: string;
   candidateRecordSha?: string;
+  workerCommitMessage?: WorkItemCommitMessage;
+  commitMessageEdit?: { tipSha: string; message: WorkItemCommitMessage };
   integrationAttempt?: number;
   integrationBlocked?: boolean;
   hostCheckId?: string;

@@ -21,9 +21,12 @@ async function identity(root: string, role: "AUTHOR" | "COMMITTER") {
 }
 
 export async function commitIdentity(root: string) {
-  const [author, committer] = await Promise.all([identity(root, "AUTHOR"), identity(root, "COMMITTER")]);
+  const [author, committer, signing] = await Promise.all([
+    identity(root, "AUTHOR"), identity(root, "COMMITTER"),
+    gitLine(root, "config", "--bool", "--get", "commit.gpgsign").catch(() => ""),
+  ]);
   const fallback = { name: "Yggdrasill", email: "ygg@localhost" };
-  return { author: author ?? fallback, committer: committer ?? fallback, fallback: !author || !committer };
+  return { author: author ?? fallback, committer: committer ?? fallback, identityFallback: !author || !committer, signingRequested: signing === "true" };
 }
 
 /** Only the tested target is a parent of the public commit. The private commit retains both histories. */
@@ -63,6 +66,7 @@ export async function verifiedCandidate(root: string, item: Extract<WorkItem, { 
   attempt: string | undefined, recordSha: string | undefined) {
   const { id: task, candidateSha, targetSha, tipSha, boardRefSha } = item;
   if (!recordSha) {
+    if (item.commit) return false;
     // Candidates built by earlier versions retained the worker as an ancestor.
     return gitLine(root, "--no-replace-objects", "merge-base", "--is-ancestor", tipSha, candidateSha)
       .then(() => true, () => false);

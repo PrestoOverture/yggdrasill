@@ -7909,3 +7909,34 @@ sandboxTest("the coordinator persists agreed later phases before dispatch and qu
     expect(after.decisionSummary).toMatchObject({ failedTasks: 0, planned: 1 });
   } finally { await h.close(); }
 }, testTimeout);
+
+sandboxTest("the worker writes a redacted cumulative message in the repository's style on each turn", async () => {
+  const secret = "commit-message-fixture-secret";
+  const h = await harness({ workerEnv: { FIXTURE_TOKEN: secret } });
+  try {
+    await h.select();
+    await h.configureChecks("true");
+    await gitLine(h.root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+      "commit", "--allow-empty", "--no-gpg-sign", "-m", "fix: check delays");
+    await h.create({ title: "添加延时", brief: "commit fixture" });
+    const first = await h.ready(1);
+    const prompt = h.store.replayEvents(0, first.sessionId!).flatMap(({ event }) => event.kind === "user_message" ? [event.text] : [])[0];
+    expect(prompt).toMatch(/every turn.*set_commit_message.*whole change.*later instructions.*contribution guide.*recent non-merge.*English/s);
+    expect(first.commit?.subject).toBe("fix: handle delays");
+    expect(first.commit?.body).toStartWith("Keep the existing default.\n");
+    expect(JSON.stringify(first.commit)).not.toContain(secret);
+    await h.send("#1 同时更新测试");
+    const next = await h.ready(1, item => item.candidateSha !== first.candidateSha);
+    expect(next).toMatchObject({ title: "添加延时", commit: { subject: "fix: handle delays and test them" } });
+    expect(next.tipSha).not.toBe(first.tipSha);
+    expect(JSON.stringify(h.store.m8.tasks.get(h.project.id, next.id))).not.toContain(secret);
+    const request = { candidateSha: next.candidateSha, subject: `fix: delays ${secret}`, body: secret };
+    await h.api("POST", `${h.taskPath(next)}/commit-message`, 202, request);
+    const edited = await h.ready(1, item => item.candidateSha !== next.candidateSha);
+    expect(edited.commit?.subject).toStartWith("fix: delays ");
+    expect(JSON.stringify(edited.commit)).not.toContain(secret);
+    await h.land(edited);
+    await h.card("task_landed");
+    expect(await gitLine(h.root, "show", "-s", "--format=%B", "HEAD")).toBe(`${edited.commit!.subject}\n\n${edited.commit!.body}\n`);
+  } finally { await h.close(); }
+}, testTimeout);
