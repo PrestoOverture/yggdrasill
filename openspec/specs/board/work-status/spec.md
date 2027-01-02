@@ -98,11 +98,15 @@ Working SHALL include declared or observed features of Tasks working, in review 
 - **THEN** the linked waiting review still contributes to Working without claiming execution
 
 ### Requirement: Planned
-Planned SHALL include declared upcoming work and agreed non-deferred scope that isn't Merged. Explicit partial scope always stays Planned, including after a passing candidate.
+Planned SHALL include declared upcoming work and agreed non-deferred scope that is neither Merged nor being worked on. Explicit partial scope always stays Planned, including after a passing candidate.
 
 #### Scenario: Undispatched phase
 - **WHEN** a planned feature has no Task
 - **THEN** it still appears in Planned
+
+#### Scenario: Two running Tasks
+- **WHEN** both features of a project are being worked on
+- **THEN** Working counts two and Planned none
 
 ### Requirement: Merged Tasks
 The overview SHALL count and link landed Tasks whose candidates are in current HEAD history, separately from the features they delivered.

@@ -19,4 +19,4 @@
 ## 3. Claude: review and acceptance
 
 - [x] 3.1 Review, rerun the checks, merge, rerun on `main`
-- [ ] 3.2 Live trial (Success Condition 8)
+- [x] 3.2 Live trial (Success Condition 8): trial r, 12.8 s, one card, 53 s; see trial/report-r.md

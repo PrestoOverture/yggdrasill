@@ -276,3 +276,10 @@ The switch between Conversation and Board SHALL keep its place when the view cha
 #### Scenario: Board with an open panel
 - **WHEN** the person switches to the Board while a Task's panel is open
 - **THEN** the switch stays where it was
+
+### Requirement: Projects with the same name
+Projects that share a name SHALL show their parent folder beside it in the sidebar.
+
+#### Scenario: Two folders named money
+- **WHEN** the projects `o/money` and `p/money` are open
+- **THEN** the sidebar tells them apart by their parent folder
