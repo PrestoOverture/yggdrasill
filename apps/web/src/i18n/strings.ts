@@ -425,8 +425,11 @@ export const STRINGS_EN = {
       timeoutSec?: number;
       error?: string;
       resultCount: number;
+      omitResultCount?: boolean;
     }) => {
-      const results = `${run.resultCount} ${run.resultCount === 1 ? "result" : "results"}`;
+      const results = run.omitResultCount
+        ? null
+        : `${run.resultCount} ${run.resultCount === 1 ? "result" : "results"}`;
       const outcome = run.timedOut
         ? `timed out${run.timeoutSec === undefined ? "" : ` after ${run.timeoutSec} s`}`
         : run.exitCode
@@ -436,7 +439,14 @@ export const STRINGS_EN = {
             : run.exitCode === null
               ? "did not finish"
               : "completed";
-      const base = `Last run ${outcome} · ${run.commit.slice(0, 7)} · ${run.startedAtLabel} · ${results}`;
+      const base = [
+        `Last run ${outcome}`,
+        run.commit.slice(0, 7),
+        run.startedAtLabel,
+        results,
+      ]
+        .filter(Boolean)
+        .join(" · ");
       return run.error ? `${base} · ${run.error}` : base;
     },
     disabledReasons: {
@@ -1881,7 +1891,7 @@ export const STRINGS_EN = {
     },
     liveBarMoreTasks: (count: number) => `+${count} more`,
     decisionsTray: {
-      heading: (count: number) => `${count} pending`,
+      heading: (count: number) => `${count} needs you`,
       moreCount: (remaining: number) => `+${remaining} more`,
       showAll: (count: number) => `Show all (${count})`,
       collapseExtra: "Show next only",
@@ -1975,6 +1985,7 @@ export const STRINGS_EN = {
       "Please set up checks for this project: there is no test command yet. Set a test command that writes a JUnit report to $YGG_JUNIT_PATH.",
     fixMessage: (problem: string, detail: string) => `Please fix this project's checks. ${problem}: ${detail}`,
     unboundCount: (n: number) => `${n} unbound ${n === 1 ? "test" : "tests"}`,
+    unlinkedCount: (n: number) => `${n} ${n === 1 ? "test" : "tests"} not linked to a feature`,
     bindMessage: (feature: string) => `Bind the unbound tests for “${feature}”.`,
     bindProjectMessage: "Bind the unbound tests to the Board.",
     sending: "Sending…",
@@ -1988,6 +1999,8 @@ export const STRINGS_EN = {
   },
   boardFilters: {
     featuresPrefix: "Features",
+    featurePillTitle: (label: string, count: number) =>
+      `${label}: ${count} ${count === 1 ? "feature" : "features"}`,
     groupLabel: "Filter features",
     working: "Working",
     planned: "Planned",
@@ -2467,6 +2480,7 @@ export const STRINGS_ZH: StringsCatalog = {
       timeoutSec?: number;
       error?: string;
       resultCount: number;
+      omitResultCount?: boolean;
     }) => {
       const outcome = run.timedOut
         ? run.timeoutSec === undefined
@@ -2479,7 +2493,14 @@ export const STRINGS_ZH: StringsCatalog = {
             : run.exitCode === null
               ? "未完成"
               : "已完成";
-      const base = `上次运行${outcome} · ${run.commit.slice(0, 7)} · ${run.startedAtLabel} · ${run.resultCount} 条结果`;
+      const base = [
+        `上次运行${outcome}`,
+        run.commit.slice(0, 7),
+        run.startedAtLabel,
+        run.omitResultCount ? null : `${run.resultCount} 条结果`,
+      ]
+        .filter(Boolean)
+        .join(" · ");
       return run.error ? `${base} · ${run.error}` : base;
     },
     disabledReasons: {
@@ -3855,7 +3876,7 @@ export const STRINGS_ZH: StringsCatalog = {
     },
     liveBarMoreTasks: (count: number) => `还有 ${count} 项`,
     decisionsTray: {
-      heading: (count: number) => `${count} 项待处理`,
+      heading: (count: number) => `${count} 项需要你`,
       moreCount: (remaining: number) => `还有 ${remaining} 项`,
       showAll: (count: number) => `展开全部 (${count})`,
       collapseExtra: "仅显示下一项",
@@ -3888,7 +3909,7 @@ export const STRINGS_ZH: StringsCatalog = {
     failedTasks: (n: number) => `${n} 个任务失败`,
     planned: (n: number) => `${n} 项计划中`,
     untested: (n: number) => `${n} 项没测`,
-    tasksMerged: (n: number) => `已合并 ${n} 个任务`,
+    tasksMerged: (n: number) => `${n} 个任务已合并`,
     problemKinds: {
       failure: "有测试失败",
       acceptance: "验收提出了疑虑",
@@ -3949,6 +3970,7 @@ export const STRINGS_ZH: StringsCatalog = {
       "请为本项目配置检查：现在还没有测试命令。请设置一个把 JUnit 报告写到 $YGG_JUNIT_PATH 的测试命令。",
     fixMessage: (problem: string, detail: string) => `请修复本项目的检查。${problem}：${detail}`,
     unboundCount: (n: number) => `${n} 个测试未绑定`,
+    unlinkedCount: (n: number) => `${n} 项测试未绑定到功能`,
     bindMessage: (feature: string) => `请把“${feature}”的未绑定测试绑定到看板。`,
     bindProjectMessage: "请把未绑定的测试绑定到看板。",
     sending: "正在发送…",
@@ -3962,6 +3984,7 @@ export const STRINGS_ZH: StringsCatalog = {
   },
   boardFilters: {
     featuresPrefix: "功能",
+    featurePillTitle: (label: string, count: number) => `${label}：${count} 个功能`,
     groupLabel: "筛选功能",
     working: "进行中",
     planned: "已规划",

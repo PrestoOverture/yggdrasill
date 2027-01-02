@@ -1106,7 +1106,7 @@ describe("clear-handover 2.5: Sidebar coordinator requests, review inline code, 
       expect(groups.attentionCount).toBe(3);
       expect(groups.needsYou.length + groups.needsYouDecisions.length).toBe(groups.attentionCount);
       expect(liveBar.needsYouCount).toBe(summary.count);
-      expect(tray.totalCount).toBe(pendingDecisions.length);
+      expect(tray.totalCount).toBe(summary.count);
 
       const sidebarHtml = renderToStaticMarkup(
         <SidebarContent

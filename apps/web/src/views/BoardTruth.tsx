@@ -487,8 +487,8 @@ export function UnboundTests({ view, ask, locale }: { view: UnboundTestsView; as
       )}
       {(!several || expanded) && (
         <ul className="board-truth-tests">
-          {view.tests.map(test => (
-            <li key={`${test.file}\n${test.name}`}>
+          {view.tests.map((test, index) => (
+            <li key={`${test.file}\n${test.name}\n${index}`}>
               <span>{test.name}</span>
               <code>{test.file}</code>
             </li>

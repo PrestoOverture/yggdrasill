@@ -840,45 +840,55 @@ function upNextPriority(item: WorkItem): number {
 }
 
 export type NeedsYouSummary = {
-  /** Tasks classified into "Needs you" (including reviews waiting for an approval). */
+  /** Tasks classified into "Needs you" (including reviews waiting for an approval), in priority order. */
   tasks: readonly WorkItem[];
+  /** Needs-you Tasks without an open approval or question card in `pendingDecisions` (failed, interrupted, or blocked). */
+  tasksWithoutCard: readonly WorkItem[];
+  /** All open decision cards in ascending seq order. */
+  decisions: readonly PendingDecisionEntry[];
   /** Pending decision cards not already represented by one of those Tasks (e.g. coordinator-only approvals/questions). */
   extraDecisions: readonly PendingDecisionEntry[];
-  /** Authoritative "Needs you" count shared by sidebar, icon rail, live bar, tray heading, and project badge. */
+  /** Authoritative "Needs you" count shared by tray, sidebar, bar, collapsed rail, and project list. */
   count: number;
 };
 
 /**
- * Single source of truth for "Needs you" across the sidebar, icon rail, live bar,
- * pending-decisions tray heading, and selected project badge.
+ * Single source of truth for what waits for the person across the tray, sidebar,
+ * live bar, collapsed icon rail, and project list.
+ * Guarantees `tasks.length + extraDecisions.length === decisions.length + tasksWithoutCard.length === count`.
  */
 export function summarizeNeedsYou(
   workItems: readonly WorkItem[],
   pendingDecisions: readonly PendingDecisionEntry[] = [],
 ): NeedsYouSummary {
-  const tasks: WorkItem[] = [];
-  const coveredWorkItemIds = new Set<string>();
-  const coveredDecisionCardIds = new Set<string>();
+  const decisions = [...pendingDecisions].sort((a, b) => a.seq - b.seq);
+  const tasks = workItems
+    .filter(item => classifyWorkItemGroup(item) === "needs_you")
+    .sort((a, b) => needsYouPriority(a) - needsYouPriority(b) || a.number - b.number);
 
-  for (const item of workItems) {
-    if (classifyWorkItemGroup(item) !== "needs_you") continue;
-    tasks.push(item);
-    coveredWorkItemIds.add(item.id);
+  const matchedTaskIds = new Set<string>();
+  const absorbedCardIds = new Set<string>();
+
+  for (const item of tasks) {
     const reviewBlockerId = getReviewApprovalBlockerCardId(item);
-    if (reviewBlockerId) {
-      coveredDecisionCardIds.add(reviewBlockerId);
+    const matchedCard =
+      (reviewBlockerId
+        ? decisions.find(d => !absorbedCardIds.has(d.id) && d.id === reviewBlockerId)
+        : undefined) ??
+      decisions.find(d => !absorbedCardIds.has(d.id) && d.card.workItemId === item.id);
+    if (matchedCard) {
+      matchedTaskIds.add(item.id);
+      absorbedCardIds.add(matchedCard.id);
     }
   }
 
-  const extraDecisions: PendingDecisionEntry[] = [];
-  for (const decision of pendingDecisions) {
-    if (coveredDecisionCardIds.has(decision.id)) continue;
-    if (decision.card.workItemId && coveredWorkItemIds.has(decision.card.workItemId)) continue;
-    extraDecisions.push(decision);
-  }
+  const tasksWithoutCard = tasks.filter(item => !matchedTaskIds.has(item.id));
+  const extraDecisions = decisions.filter(decision => !absorbedCardIds.has(decision.id));
 
   return {
     tasks,
+    tasksWithoutCard,
+    decisions,
     extraDecisions,
     count: tasks.length + extraDecisions.length,
   };

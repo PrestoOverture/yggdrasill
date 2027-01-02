@@ -16,8 +16,8 @@
 ## 3. Gemini: web
 
 - [ ] 3.1 The activity line says that the tests run while they do; the Board doesn't repeat the coordinator's activity in its rail when the bar above the composer shows it
-- [ ] 3.2 The Board's numbers add up: tests of the run = linked + not linked, and merged features aren't mistaken for merged Tasks; one count of what waits for the person everywhere; Success Condition 6
-- [ ] 3.3 Web tests in both languages; web checks green
+- [x] 3.2 The Board's numbers add up: tests of the run = linked + not linked, and merged features aren't mistaken for merged Tasks; one count of what waits for the person everywhere; Success Condition 6
+- [x] 3.3 Web tests in both languages; web checks green
 
 ## 4. Claude: review and acceptance
 
