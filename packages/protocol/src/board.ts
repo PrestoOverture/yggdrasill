@@ -155,6 +155,8 @@ export const unlocatedResultSchema = z.object({
   status: testResultSchema.shape.status,
   failureKind: testResultFailureKindSchema.optional(),
   message: z.string().optional(),
+  /** Not a test: a Go package, named here, that failed outside its tests, such as one that didn't build. */
+  packageFailure: z.literal(true).optional(),
 });
 export type UnlocatedResult = z.infer<typeof unlocatedResultSchema>;
 

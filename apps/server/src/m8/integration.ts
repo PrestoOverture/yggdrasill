@@ -18,6 +18,7 @@ import { commitIdentity, reserveCandidate } from "./candidate-record.js";
 import { commitText, pathSubject } from "./commit-messages.js";
 import { confine, scratchEnvironment } from "./confinement.js";
 import { candidateDiffEvidence, isTestPath } from "./diff-flags.js";
+import { goModules } from "./go-modules.js";
 import { setupCache, type SetupCacheOptions } from "./setup-cache.js";
 import { checkoutLayout, dependencyKey } from "./setup-inputs.js";
 
@@ -498,9 +499,15 @@ async function runCandidateCheck(path: string, candidateSha: string, check: Retu
     const stableEnv = checkEnvironment();
     const env = { ...stableEnv, ...runtime.env };
     phase = "setup";
-    const setup = await dependencySetup(path, directory, candidateSha);
+    const packages = await dependencySetup(path, directory, candidateSha);
+    // A host check uses the person's Go as they have it.
+    const modules = !packages && runtime.setupLauncher
+      ? await goModules(path, directory, candidateSha, runtime.env.TMPDIR, stableEnv) : undefined;
+    const setup = packages ?? modules;
     if (setup) {
       const [executable, ...args] = setup.command;
+      const installEnv = { ...env, ...modules?.setupEnv };
+      const cacheArgs = packages?.cacheArgs(runtime.env.XDG_CACHE_HOME) ?? [];
       signal.throwIfAborted();
       const started = performance.now();
       let result: Awaited<ReturnType<typeof runCommand>> | undefined;
@@ -512,27 +519,32 @@ async function runCandidateCheck(path: string, candidateSha: string, check: Retu
           let fallbackReason = "Could not determine the package manager version";
           try {
             layout = checkoutLayout(path);
-            const manager = await packageManagerVersion(executable, path, directory, timeoutSec * 1000,
-              env, runtime.versionLauncher, signal);
-            if (manager) {
-              key = dependencyKey(path, directory, cwd, layout, [...setup.command, ...setup.cacheArgs("<scratch>")],
-                setup.lockfile, manager.executable, manager.version, stableEnv);
+            if (modules) {
+              key = modules.key();
               fallbackReason = "Install inputs are outside the supported layout";
+            } else if (packages) {
+              const manager = await packageManagerVersion(executable, path, directory, timeoutSec * 1000,
+                env, runtime.versionLauncher, signal);
+              if (manager) {
+                key = dependencyKey(path, directory, cwd, layout, [...packages.command, ...packages.cacheArgs("<scratch>")],
+                  packages.lockfile, manager.executable, manager.version, stableEnv);
+                fallbackReason = "Install inputs are outside the supported layout";
+              }
             }
           } catch {
             fallbackReason = "Could not verify the dependency inputs";
           }
           signal.throwIfAborted();
-          cacheEvidence = await runtime.cache.restore(key, fallbackReason);
+          cacheEvidence = await runtime.cache.restore(key, fallbackReason, modules?.store);
         }
         signal.throwIfAborted();
         if (cacheEvidence?.mode === "warm") {
           result = { exitCode: 0, timedOut: false };
         } else {
-          result = await runCommand([executable, ...args, ...setup.cacheArgs(runtime.env.XDG_CACHE_HOME)], directory,
-            undefined, timeoutSec * 1000, { env, launcher: runtime.setupLauncher, signal, output });
+          result = await runCommand([executable, ...args, ...cacheArgs], directory,
+            undefined, timeoutSec * 1000, { env: installEnv, launcher: runtime.setupLauncher, signal, output });
           if (result.exitCode === 0 && !signal.aborted && runtime.cache && key && layout) {
-            const reason = await runtime.cache.save(key, layout);
+            const reason = await runtime.cache.save(key, layout, modules?.store);
             if (reason && cacheEvidence?.mode === "cold") cacheEvidence = { mode: "fallback", reason };
           }
         }
@@ -565,7 +577,7 @@ async function runCandidateCheck(path: string, candidateSha: string, check: Retu
     const reportDir = await createReportFolder(join(runtime.env.TMPDIR, "reports"));
     signal.throwIfAborted();
     const result = await runCommand(command, directory, report, timeoutSec * 1000, {
-      env, launcher: runtime.launcher, signal, output, reportDir: reportDir.path,
+      env: { ...env, ...modules?.testEnv }, launcher: runtime.launcher, signal, output, reportDir: reportDir.path,
     });
     const testCwd = relative(path, directory);
     const { report: junit, problem } = await validateReport(() => readReports(path, testCwd, reportDir, before,
@@ -589,7 +601,11 @@ async function runCandidateCheck(path: string, candidateSha: string, check: Retu
     const names = redact && problem?.omissions && junit?.cases.flatMap(test => test.status === "failed" && test.name ? [test.name] : [])
       .slice(0, 5).map(name => JSON.stringify(redact(name).slice(0, 160)));
     const failing = names?.length ? ` Failing cases include ${names.join(", ")}.` : "";
-    const detail = diagnostic(`Test phase failed. ${reason}.${reportDetail}${failing}`);
+    // A Go command sends its output into the report, so the reasons are there and not in the output.
+    const said = redact ? (junit?.cases ?? []).filter(test => test.status === "failed" &&
+      (test.packageFailure || (test.file?.endsWith(".go") && !tail.toString("utf8").trim())))
+      .slice(0, 5).map(test => `\n\n${redact(test.name ?? "").slice(0, 160)}:\n${redact(test.message ?? "").slice(0, 600)}`).join("") : "";
+    const detail = diagnostic(`Test phase failed. ${reason}.${reportDetail}${failing}${said}`);
     return { ...finished, outcome, exitCode: result.exitCode, failureKind, detail };
   } catch (error) {
     const reason = phase === "setup" ? "Could not complete dependency setup" : "Could not run the pinned Board check";

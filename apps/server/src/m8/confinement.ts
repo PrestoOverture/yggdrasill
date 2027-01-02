@@ -383,6 +383,8 @@ async function launchBoundary(role: ManagedRole | "integration-check", cwd: stri
       ...env, ...workerEnv, ...(coordinator && coordinatorReadEnvironment),
       // Claude's macOS scratchpad and shell files use /tmp unless overridden separately.
       ...(!integration && options.agentId === "claude" && { CLAUDE_CODE_TMPDIR: scratch }),
+      // Go can't use a build cache it can't write: it then misses even standard packages that the person's cache lacks.
+      ...(integration && { GOCACHE: join(env.XDG_CACHE_HOME, "go-build"), GOTMPDIR: scratch }),
       YGG_CONFINED: "1",
     };
     return {

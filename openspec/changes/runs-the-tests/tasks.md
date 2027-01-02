@@ -7,13 +7,13 @@
 - [x] 1.3 Guidance: asked about the tests, run them and answer with the numbers; never ask the person to install a reporter; a command without a report is better than none
 - [x] 1.5 For the Board's numbers: counts of the whole run, results not linked to a feature in the same unit, Tasks without a card in a project's waiting count
 - [x] 1.6 Draft instructions: outline first, a run of the tests at the end
-- [ ] 1.4 Affected server and protocol suites and the typecheck; all green
+- [x] 1.4 Affected server and protocol suites and the typecheck; all green (green but two `a wish during post-merge upkeep` tests in `m8.test.ts`, which fail on `main` since a8a722f8)
 
 ## 2. Codex: Go
 
-- [ ] 2.1 `go test -json` read as a report, results tied to files, the recipe; Success Condition 4
-- [ ] 2.2 `go mod download` in the setup phase, reuse where the cache rules allow it; Success Condition 5
-- [ ] 2.3 Affected server and protocol suites and the typecheck; all green
+- [x] 2.1 `go test -json` read as a report, results tied to files, the recipe; Success Condition 4
+- [x] 2.2 `go mod download` in the setup phase, reuse where the cache rules allow it; Success Condition 5
+- [x] 2.3 Affected server and protocol suites and the typecheck; all green (green but two `a wish during post-merge upkeep` tests in `m8.test.ts`, which fail on `main` since a8a722f8)
 
 ## 3. Gemini: web
 

@@ -155,8 +155,10 @@ export function createTestRuns({ db, dataDir, date, redact, publishBoard }: {
       ...(result.reportProblem && result.reportProblem.kind !== "unmatched" && { reportProblem: result.reportProblem.text }),
       ...(result.detail && { detail: clip(result.detail, maxOutputLength) }),
       uncommitted, recorded,
-      failing: failed.slice(0, maxFailures).map(({ name, file, message }) => ({
-        name: clip(name ?? "(unnamed test)", maxNameLength), ...(file && { file: redact(file) }),
+      failing: failed.slice(0, maxFailures).map(({ name, file, suite, message }) => ({
+        // A result without a file keeps the package or class that tells it apart.
+        name: clip([!file && suite, name ?? "(unnamed test)"].filter(Boolean).join(" "), maxNameLength),
+        ...(file && { file: redact(file) }),
         ...(message && { message: clip(message, maxMessageLength) }),
       })),
       omittedFailures: Math.max(0, failed.length - maxFailures),

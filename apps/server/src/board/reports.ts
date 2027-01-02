@@ -4,6 +4,7 @@ import { join, relative } from "node:path";
 import { MAX_JUNIT_DEPTH, MAX_JUNIT_REPORTS, type ReportProblem } from "@ygg/protocol";
 import { boardDir, isMissing } from "./files.js";
 import { BoardError } from "./git.js";
+import { isGoTestReport } from "./go-test.js";
 
 /** One JUnit report, and the folder its relative paths resolve from, relative to the repository. */
 export type Report = { xml: string; testCwd?: string; packageReport?: boolean };
@@ -15,6 +16,7 @@ export const severalReportsGuidance = 'For tests in several packages, write one 
   "relative paths in such a report resolve from that package, so equal file names stay apart. Never stitch reports together. " +
   'Keep every exit code, for example: status=0; (cd backend && mkdir -p "$YGG_JUNIT_DIR/backend" && vitest run --reporter=junit --outputFile="$YGG_JUNIT_DIR/backend/report.xml") || status=$?; ' +
   '(cd frontend && mkdir -p "$YGG_JUNIT_DIR/frontend" && vitest run --reporter=junit --outputFile="$YGG_JUNIT_DIR/frontend/report.xml") || status=$?; exit $status. ' +
+  "A Go module's report is the output of go test -json, as in (cd PACKAGE && mkdir -p \"$YGG_JUNIT_DIR/PACKAGE\" && go test -json ./... > \"$YGG_JUNIT_DIR/PACKAGE/report.json\"). " +
   "Checks can't write to /tmp. Use $TMPDIR.";
 
 function fileStamp(info: BigIntStats): string {
@@ -63,6 +65,8 @@ export async function readReports(root: string, testCwd: string | undefined, dir
         return;
       }
       const xml = await file.readFile("utf8");
+      // A runner can leave other JSON in the folder, such as its coverage.
+      if (source === "entry" && path.endsWith(".json") && !isGoTestReport(xml)) return;
       seen.add(id);
       if (source === "entry") found++;
       reports.push({ xml, ...scope });
@@ -87,8 +91,8 @@ export async function readReports(root: string, testCwd: string | undefined, dir
       if (entry.isDirectory()) {
         if (depth >= MAX_JUNIT_DEPTH) omissions.add("depth");
         else await read(path, depth + 1).catch(() => omissions.add("entry"));
-      } else if (entry.name.endsWith(".xml") && !omissions.has("count")) {
-        if (!entry.isFile()) omissions.add("entry");
+      } else if (/\.(?:xml|json)$/.test(entry.name) && !omissions.has("count")) {
+        if (!entry.isFile()) { if (entry.name.endsWith(".xml")) omissions.add("entry"); }
         else await readFile(path, "entry", scope).catch(() => omissions.add("entry"));
       }
     }

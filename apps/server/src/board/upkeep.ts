@@ -2,6 +2,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import type { Board, BoardView, TestIdentity } from "@ygg/protocol";
 import { inspectTestBinding, testTemplates } from "./body-hash.js";
 import { boardPath, loadBoard } from "./files.js";
+import { declaresGoTest } from "./go-test.js";
 import { BoardError, createGitReader, gitFields, isBoardMetadataPath, readCommittedSource } from "./git.js";
 import { inSuiteAndPrefix } from "./groups.js";
 import { boundTestMatcher, testTemplateMatcher, type ReportedTest } from "./junit.js";
@@ -72,6 +73,7 @@ export async function runnerRecipes(root: string) {
 /** Whether the file already declared this result's test before the Merge. */
 function declared(result: ReportedTest, source: string): boolean {
   const { file, name, caseName } = result;
+  if (file.endsWith(".go")) return declaresGoTest(source, name);
   const binding = inspectTestBinding(file, source, name);
   if (!("suggestions" in binding) && (binding.verified || binding.bodyHash)) return true;
   if (testTemplates(file, source).some(test => testTemplateMatcher(test.name, test.title)?.(result))) {
