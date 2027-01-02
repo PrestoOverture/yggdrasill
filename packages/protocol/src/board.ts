@@ -16,7 +16,24 @@ export const testIdentitySchema = z.object({
   name: z.string(),
 });
 
+/**
+ * A group of tests that one sample stands for: a file; a suite or class in it; or the tests of a file or suite whose own
+ * names start with a prefix that ends at a separator. `file` is repository-relative, `suite` is a pytest class or the
+ * enclosing suites joined with " > ".
+ */
+export const testGroupSchema = z.object({
+  file: z.string().min(1),
+  suite: z.string().min(1).optional(),
+  prefix: z.string().min(1).optional(),
+});
+
+export const testCountsSchema = z.object({
+  passed: z.int().nonnegative(), failed: z.int().nonnegative(), skipped: z.int().nonnegative(),
+});
+
 export const sampleSchema = behaviourSchema.extend({
+  /** Instead of `test`, which wins if a stored sample has both. */
+  covers: testGroupSchema.optional(),
   input: z.string().optional(),
   output: z.string().optional(),
   test: testIdentitySchema.extend({ bodyHash: z.string().optional() }).optional(),
@@ -118,6 +135,8 @@ export type TestResultFailureKind = z.infer<typeof testResultFailureKindSchema>;
 
 export const testResultSchema = testIdentitySchema.extend({
   caseName: z.string().optional(),
+  /** The class of a Python test, which its name leaves out; "" for a module's own function. */
+  suite: z.string().optional(),
   status: z.enum(["passed", "failed", "skipped"]),
   failureKind: testResultFailureKindSchema.optional(),
   message: z.string().optional(),
@@ -132,6 +151,7 @@ export const unlocatedResultSchema = z.object({
   name: z.string(),
   /** The files that could own it. Empty when no source declares its name. */
   files: z.array(z.string()),
+  suite: z.string().optional(),
   status: testResultSchema.shape.status,
   failureKind: testResultFailureKindSchema.optional(),
   message: z.string().optional(),
@@ -237,6 +257,8 @@ export const sampleViewSchema = sampleSchema.extend({
   status: sampleStatusSchema,
   reasons: z.array(z.string()),
   result: testResultSchema.optional(),
+  /** The tests of the last run that this sample stands for. */
+  tests: testCountsSchema.optional(),
   runCommit: z.string().optional(),
   verification: sampleVerificationSchema.optional(),
 });
@@ -244,6 +266,8 @@ export const sampleViewSchema = sampleSchema.extend({
 export const featureViewSchema = featureSchema.extend({
   unboundTests: z.array(testIdentitySchema).optional(),
   status: sampleStatusSchema,
+  /** The tests of the last run behind this feature's samples, each counted once. */
+  tests: testCountsSchema.optional(),
   changedSinceSeen: z.boolean(),
   active: z.boolean(),
   activeBy: z.array(z.object({ sessionId: z.string(), title: z.string() })).readonly().optional(),
@@ -286,11 +310,15 @@ export const boardViewSchema = z.object({
   unscopedFailures: z.array(testIdentitySchema).optional(),
   runningRun: runningBoardRunSchema.optional(),
   runningVerify: runningBoardVerifySchema.optional(),
+  /** Tests behind the features that aren't deferred, each counted once: in all and by branch ID. */
+  tests: z.object({ all: testCountsSchema, branches: z.record(z.string(), testCountsSchema) }).optional(),
 });
 
 export type Layer = z.infer<typeof layerSchema>;
 export type Behaviour = z.infer<typeof behaviourSchema>;
 export type TestIdentity = z.infer<typeof testIdentitySchema>;
+export type TestGroup = z.infer<typeof testGroupSchema>;
+export type TestCounts = z.infer<typeof testCountsSchema>;
 export type Sample = z.infer<typeof sampleSchema>;
 export type Feature = z.infer<typeof featureSchema>;
 export type Branch = z.infer<typeof branchSchema>;

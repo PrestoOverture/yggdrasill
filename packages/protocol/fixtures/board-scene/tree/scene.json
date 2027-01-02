@@ -12,6 +12,8 @@
       "changed": 0,
       "active": 0
     },
+    "withoutTest": 1,
+    "tally": "1 项没有测试",
     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "lastRun": null,
     "running": false,
@@ -72,6 +74,8 @@
           "code": "failed",
           "text": "失败"
         },
+        "withoutTest": 1,
+        "tally": "1 项没有测试",
         "rect": {
           "x": 4.6,
           "y": 4.5,
@@ -235,6 +239,8 @@
           "text": "没测"
         },
         "signal": null,
+        "withoutTest": 1,
+        "tally": "1 项没有测试",
         "salience": "normal",
         "sampleCount": 1,
         "samples": [
@@ -1227,6 +1233,8 @@
           "code": "failed",
           "text": "失败"
         },
+        "withoutTest": 1,
+        "tally": "1 项没有测试",
         "summary": "查找、编辑和归档共享记录。",
         "leaves": [
           {
@@ -1253,6 +1261,8 @@
               "code": "untested",
               "text": "没测"
             },
+            "withoutTest": 1,
+            "tally": "1 项没有测试",
             "line": "此样例尚未绑定测试。",
             "intent": {
               "code": "zoom_to_feature",
@@ -1585,6 +1595,8 @@
           "passed_unfalsified": 0,
           "passed_verified": 0
         },
+        "withoutTest": 1,
+        "tally": "1 项没有测试",
         "primaryReason": {
           "code": "no_test_bound",
           "text": "此样例尚未绑定测试。"

@@ -4,9 +4,10 @@ import { boardPositionSchema, boardVerifyRequestSchema, commitBoardRequestSchema
 import {
   boardViewSchema, featureScopeSchema, checkHealthSchema, testIdentitySchema, graphCellSchema, GRAPH_COLS, layerSchema, placeBoardFeatures, placeBoardSamples,
   relationViewSchema, resolveBoardRowSpans, runningBoardVerifySchema, SAMPLES_PER_ROW, sampleStatusSchema, sampleVerificationSchema,
-  MAX_JUNIT_DEPTH, MAX_JUNIT_REPORTS, testResultFailureKindSchema, testResultSchema,
+  MAX_JUNIT_DEPTH, MAX_JUNIT_REPORTS, testCountsSchema, testGroupSchema, testResultFailureKindSchema, testResultSchema,
   UNSORTED_BRANCH_ID, validBoardRelations,
-  type Behaviour, type BoardView, type FeatureView, type ReportProblem, type SampleStatus, type SampleView, type UnlocatedResult,
+  type Behaviour, type BoardView, type FeatureView, type ReportProblem, type SampleStatus, type SampleView, type TestCounts,
+  type UnlocatedResult,
 } from "./board.js";
 import { resolveGraphPlaces } from "./board-graph-places.js";
 import {
@@ -93,7 +94,18 @@ const itemSchema = z.object({
 const sampleSceneFields = itemSchema.extend({
   input: z.string().optional(), output: z.string().optional(), status: statusTokenSchema,
   reasons: z.array(reasonTokenSchema),
+  /** Present when the sample stands for a group of tests. */
+  covers: testGroupSchema.optional(),
+  /** Tests of the last run behind the sample. */
+  tests: testCountsSchema.optional(),
 });
+/**
+ * The numbers beside a state: the last run's tests, the samples that have no test, and both as one line in the Board's
+ * language. Each is absent when there is nothing to count.
+ */
+const tallyFields = {
+  tests: testCountsSchema.optional(), withoutTest: z.int().positive().optional(), tally: z.string().optional(),
+};
 const sampleDetailSchema = sampleSceneFields.extend({ summary: z.string().nullable(), intents: intentsSchema });
 const countAndItems = <T extends z.ZodType>(item: T) => z.object({
   count: z.number(), visibleCount: z.number(), items: z.array(item),
@@ -109,6 +121,7 @@ const featureDetailSchema = z.object({
   branch: intentLinkSchema,
   summary: z.string().nullable(),
   sampleCounts: sampleCountsSchema,
+  ...tallyFields,
   primaryReason: reasonTokenSchema.nullable(),
   concern: acceptanceConcernSchema.optional(),
   sinceLastSeen: z.object({
@@ -126,10 +139,12 @@ const featureDetailSchema = z.object({
   ...boardM8RailFeatureFieldsSchema.shape,
 });
 
-const branchContentSchema = branchParams.extend({ name: z.string(), statusLine: z.string(), status: statusTokenSchema });
+const branchContentSchema = branchParams.extend({
+  name: z.string(), statusLine: z.string(), status: statusTokenSchema, ...tallyFields,
+});
 const leafContentSchema = featureParams.extend({
   scope: featureScopeSchema.optional(),
-  name: z.string(), status: statusTokenSchema, concern: acceptanceConcernSchema.optional(),
+  name: z.string(), status: statusTokenSchema, concern: acceptanceConcernSchema.optional(), ...tallyFields,
 });
 const nodeSchema = z.object({ rect: rectSchema, status: statusTokenSchema, salience: salienceSchema, intents: intentsSchema });
 const mapSampleSchema = z.object({
@@ -177,6 +192,8 @@ export const boardSceneSchema = z.object({
       /** Features that were put off. They are in no other count, so with them the counts add up to the map. */
       deferred: z.number().optional(),
     }),
+    /** As beside a feature, for all features that aren't deferred. */
+    ...tallyFields,
     head: z.string(), lastRun: lastRunSchema.nullable(), running: z.boolean(),
     runningVerify: runningBoardVerifySchema.optional(),
     /** How many tracked files belong to no feature, and the first of their paths. */
@@ -263,6 +280,8 @@ export type BoardSceneOptions = {
   m8?: BoardM8Snapshot;
 };
 
+type Tally = Partial<TestCounts> & { withoutTest?: number };
+
 const TEXT = {
   en: {
     status: {
@@ -288,6 +307,7 @@ const TEXT = {
     },
     sampleScene: {
       sourceMissing: "Source not found.", bindingAuthor: "Binding author unknown.",
+      groupSource: "This sample stands for a group of tests.",
       result: { passed: "passed", failed: "failed", skipped: "skipped" },
       structureProof: (sha: string) => `Acceptance (structure) @${sha.slice(0, 7)}`,
     },
@@ -324,6 +344,11 @@ const TEXT = {
     passedCount: (count: number) => `${count} passed`,
     verifiedCount: (count: number) => `${count} verified`,
     noSamples: "No samples yet.",
+    skippedTests: (count: number) => `${count} ${count === 1 ? "test" : "tests"} skipped`,
+    tally: ({ withoutTest, failed, passed, skipped }: Tally) => [
+      withoutTest && `${withoutTest} without a test`, failed && `${failed} failed`,
+      passed && `${passed} passed`, skipped && `${skipped} skipped`,
+    ].filter(Boolean).join(" · "),
     statusSentence: (count: number, total: number, status: SampleStatus, explanation?: string) => {
       const phrase = status === "passed_unfalsified" ? "passed without independent acceptance proof"
         : status === "passed_verified" ? "passed and earned verification"
@@ -373,6 +398,7 @@ const TEXT = {
     },
     sampleScene: {
       sourceMissing: "未找到测试源码。", bindingAuthor: "绑定者未知。",
+      groupSource: "此样例代表一组测试。",
       result: { passed: "通过", failed: "失败", skipped: "跳过" },
       structureProof: (sha: string) => `验收（结构）@${sha.slice(0, 7)}`,
     },
@@ -408,6 +434,11 @@ const TEXT = {
     passedCount: (count: number) => `${count} 个样例通过`,
     verifiedCount: (count: number) => `${count} 个样例有独立验收证明`,
     noSamples: "暂无样例。",
+    skippedTests: (count: number) => `${count} 项测试跳过`,
+    tally: ({ withoutTest, failed, passed, skipped }: Tally) => [
+      withoutTest && `${withoutTest} 项没有测试`, failed && `${failed} 项失败`,
+      passed && `${passed} 项通过`, skipped && `${skipped} 项跳过`,
+    ].filter(Boolean).join(" · "),
     statusSentence: (count: number, total: number, status: SampleStatus, explanation?: string) => {
       const outcome = ({ failed: "失败", stale: "已过期", untested: "没测", passed_unfalsified: "通过但无独立验收证明", passed_verified: "通过且已验证" })[status];
       return `${total} 个样例中有 ${count} 个${outcome}${explanation ? `：${explanation}` : "。"}`;
@@ -508,7 +539,26 @@ function sampleFields(sample: SampleView, text: SceneText) {
     ...(sample.input !== undefined && { input: sample.input }),
     ...(sample.output !== undefined && { output: sample.output }),
     status: statusToken(sample.status, text), reasons: reasons(sample, text),
+    ...(sample.covers && !sample.test && { covers: sample.covers }),
+    ...(sample.tests && { tests: sample.tests }),
   };
+}
+
+function sumTests(counts: readonly (TestCounts | undefined)[]): TestCounts | undefined {
+  let sum: TestCounts | undefined;
+  for (const tests of counts) {
+    if (!tests) continue;
+    sum ??= { passed: 0, failed: 0, skipped: 0 };
+    sum.passed += tests.passed;
+    sum.failed += tests.failed;
+    sum.skipped += tests.skipped;
+  }
+  return sum;
+}
+
+function tallyOf(tests: TestCounts | undefined, withoutTest: number, text: SceneText) {
+  const tally = text.tally({ ...tests, withoutTest });
+  return { ...(tests && { tests }), ...(withoutTest && { withoutTest }), ...(tally && { tally }) };
 }
 
 const available = { enabled: true, disabledReason: null } as const;
@@ -666,10 +716,14 @@ function mapTree(view: BoardView, rowSpans: Record<string, number[]>, byBranch: 
       samplesPassed.passed_unfalsified += sampleCounts.passed_unfalsified ?? 0;
     }
     const passed = samplesPassed.passed_verified + samplesPassed.passed_unfalsified;
+    const counted = ordered.filter(feature => feature.scope?.state !== "deferred");
+    const tests = view.tests ? view.tests.branches[branchId] : sumTests(counted.map(feature => feature.tests));
+    const withoutTest = counted.reduce((sum, feature) => sum + (feature.withoutTest ?? 0), 0);
     const statusLine = [
       text.featureCount(ordered.length),
       ...(["failed", "stale", "untested"] as const).flatMap(status =>
         counts[status] ? [text.statusCount(counts[status], status)] : []),
+      ...(tests?.skipped ? [text.skippedTests(tests.skipped)] : []),
       ...(legacy ? [
         ...(verified ? [text.statusCount(verified, "passed_verified")] : []),
         ...(verified && unverified ? [text.statusCount(unverified, "passed_unfalsified")] : []),
@@ -678,14 +732,17 @@ function mapTree(view: BoardView, rowSpans: Record<string, number[]>, byBranch: 
         ...(samplesPassed.passed_verified ? [text.verifiedCount(samplesPassed.passed_verified)] : []),
       ]),
     ].join(" · ");
-    const content = { branchId, name, statusLine, status: statusToken(worst, text) };
+    const content = { branchId, name, statusLine, status: statusToken(worst, text), ...tallyOf(tests, withoutTest, text) };
     branches.push({ ...content, name: nodeName(name, 8, 24),
       rect: nodeRect(BRANCH_X, top + (height - NODE_H) / 2, BRANCH_W),
       salience: maxSalience(ordered), sampleCount, intents: [zoomToBranch(branchId)] });
     railBranches.push({ ...content, summary: summary ?? null,
-      leaves: ordered.map(({ featureId, name, status, signal, concern }) => ({
+      leaves: ordered.map(({ featureId, name, status, signal, concern, tests, withoutTest, tally, scope }) => ({
         featureId, name, status, ...(concern && { concern }),
-        line: signal?.text ?? detailsById.get(featureId)?.primaryReason?.text ?? null,
+        ...(tests && { tests }), ...(withoutTest && { withoutTest }), ...(tally && { tally }),
+        // Numbers that qualify the state come before its reason.
+        line: signal?.text ?? (scope?.state !== "deferred" && (tests?.skipped || (withoutTest && tests)) ? tally : undefined)
+          ?? detailsById.get(featureId)?.primaryReason?.text ?? null,
         intent: zoomToFeature(featureId),
       })),
       intents: [{ code: "zoom_out", ...available }, { code: "zoom_to_map", ...available }],
@@ -946,6 +1003,9 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
         intent: zoomToSample(featureId, sampleId) }] : [];
     });
 
+    const withoutTest = feature.samples.filter(sample => sample.reasons.includes("no_test_bound")).length;
+    const tally = tallyOf(feature.tests, withoutTest, text);
+
     const commits = commitsFor(feature, view, opts);
     const sessions = feature.active ? (feature.activeBy ?? []).map(({ sessionId, title }) => ({ sessionId, title })) : [];
     const workingText = sessions.length
@@ -983,6 +1043,7 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
       ...(scope && { scope }),
       featureId, branchId, place, name: nodeName(feature.shortName?.trim() || title, 6, 20), status: token, signal,
       ...(concern && { concern }),
+      ...tally,
       salience: status === "failed" ? "urgent" : feature.active ? "active"
         : changedSinceSeen || changedSampleIds.size ? "changed" : "normal",
       sampleCount: samples.length, samples: mapSamples,
@@ -996,7 +1057,7 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
       statusSentence: deferred ? primaryReason!.text : ownedFailure ? failureText : samples.length
         ? text.statusSentence(sampleCounts[status], samples.length, status, primaryReason?.text) : text.noSamples,
       branch: { text: branchNames.get(branchId)!, intent: zoomToBranch(branchId) },
-      summary: feature.summary ?? null, sampleCounts, primaryReason,
+      summary: feature.summary ?? null, sampleCounts, ...tally, primaryReason,
       intents: [
         { code: "zoom_out", ...available }, { code: "zoom_to_map", ...available },
         { code: "ask_agent", params: { anchor: { featureId } }, ...available }, runTests,
@@ -1022,6 +1083,10 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
     }
   }
 
+  const counted = view.features.filter(feature => feature.scope?.state !== "deferred");
+  const totals = tallyOf(view.tests ? view.tests.all : sumTests(counted.map(feature => feature.tests)),
+    counted.reduce((sum, feature) => sum + feature.samples.filter(sample => sample.reasons.includes("no_test_bound")).length, 0),
+    text);
   const attention = [...failures, ...concerns, ...active, ...changed];
   const run = view.lastRun;
   const checkHealth = hasTestCommand === false
@@ -1037,7 +1102,7 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
     version: 4,
     language,
     hud: {
-      counts: { ...counts, ...(deferredFeatures && { deferred: deferredFeatures }) }, head: view.head, lastRun, running, coverageGap: view.coverageGap.count,
+      counts: { ...counts, ...(deferredFeatures && { deferred: deferredFeatures }) }, ...totals, head: view.head, lastRun, running, coverageGap: view.coverageGap.count,
       ...(view.coverageGap.paths.length && { unmappedFiles: view.coverageGap.paths.slice(0, MAX_SCENE_UNMAPPED_FILES) }),
       ...(view.boardSync && { boardSync: view.boardSync, boardSyncIntents: syncIntents(view) }),
       ...(checkHealth && { checkHealth }),

@@ -12,6 +12,8 @@
       "changed": 2,
       "active": 2
     },
+    "withoutTest": 1,
+    "tally": "1 without a test",
     "head": "abcdef0123456789abcdef0123456789abcdef01",
     "lastRun": {
       "id": "run-1",
@@ -79,6 +81,8 @@
           "code": "failed",
           "text": "failed"
         },
+        "withoutTest": 1,
+        "tally": "1 without a test",
         "rect": {
           "x": 4.6,
           "y": 3,
@@ -326,6 +330,8 @@
           "text": "untested"
         },
         "signal": null,
+        "withoutTest": 1,
+        "tally": "1 without a test",
         "salience": "needs_you",
         "sampleCount": 1,
         "samples": [
@@ -1047,6 +1053,8 @@
           "code": "failed",
           "text": "failed"
         },
+        "withoutTest": 1,
+        "tally": "1 without a test",
         "summary": null,
         "leaves": [
           {
@@ -1090,6 +1098,8 @@
               "code": "untested",
               "text": "untested"
             },
+            "withoutTest": 1,
+            "tally": "1 without a test",
             "line": "No test is bound to this sample.",
             "intent": {
               "code": "zoom_to_feature",
@@ -1569,6 +1579,8 @@
           "passed_unfalsified": 0,
           "passed_verified": 0
         },
+        "withoutTest": 1,
+        "tally": "1 without a test",
         "primaryReason": {
           "code": "no_test_bound",
           "text": "No test is bound to this sample."

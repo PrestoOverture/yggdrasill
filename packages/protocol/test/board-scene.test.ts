@@ -475,3 +475,31 @@ test("a live branch line counts passes without proof as passed, and the overview
   expect(scene.map.branches[0].statusLine).toBe("3 features · 4 passed");
   expect(scene.hud.counts).toMatchObject({ passed: 2, untested: 0, deferred: 1 });
 });
+
+test("the numbers behind a state stand beside a feature, its branch and the overview, each test counted once", async () => {
+  const view = boardViewSchema.parse(await fixtureFile("tree", "view").json());
+  const branchId = view.branches![0].id;
+  const feature = view.features.find(feature => feature.branchId === branchId && feature.samples.length)!;
+  const covers = { file: "test/test_output.py", prefix: "test_grid_" };
+  const group: SampleView = {
+    id: "grid", text: "画表格", layer: "intent", covers, status: "passed_unfalsified", reasons: [],
+    tests: { passed: 98, failed: 0, skipped: 3 },
+  };
+  const missing: SampleView = { id: "none", text: "没有测试", layer: "intent", status: "untested", reasons: ["no_test_bound"] };
+  feature.samples = [group, missing];
+  feature.status = "untested";
+  feature.tests = group.tests;
+  view.tests = { all: group.tests!, branches: { [branchId]: group.tests! } };
+  const scene = boardSceneSchema.parse(compileBoardScene(view));
+  const tally = "1 项没有测试 · 98 项通过 · 3 项跳过";
+  const detail = scene.rail.features.find(entry => entry.featureId === feature.id)!;
+  expect(detail).toMatchObject({ tests: group.tests, withoutTest: 1, tally });
+  expect(detail.samples.items[0]).toMatchObject({ covers, tests: group.tests });
+  const branch = scene.rail.branches.find(entry => entry.branchId === branchId)!;
+  expect(branch.tests).toEqual(group.tests);
+  expect(branch.statusLine).toContain("3 项测试跳过");
+  expect(branch.leaves.find(leaf => leaf.featureId === feature.id)).toMatchObject({ withoutTest: 1, line: tally });
+  expect(scene.map.features.find(leaf => leaf.featureId === feature.id)?.tests).toEqual(group.tests);
+  expect(scene.hud.tests).toEqual(group.tests);
+  expect(scene.hud.withoutTest).toBeGreaterThanOrEqual(1);
+});
