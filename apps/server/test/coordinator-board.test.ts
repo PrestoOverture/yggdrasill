@@ -73,6 +73,9 @@ sandboxTest("a draft starts the selected coordinator with one localized line and
     expect(prompt.text.split(draft.text)).toHaveLength(2);
     expect(prompt.text).toContain(draftBoardPrompt);
     expect(prompt.text).not.toContain(bindTestsPrompt);
+    // What get_board would answer first is there already.
+    expect(prompt.text).toContain('{"rev":0,"note":"This project has no Board yet.');
+    expect(prompt.text).toContain('"files":["tracked.txt"]');
     const { entries, pendingDecisions } = await h.history();
     expect(entries.filter(entry => entry.kind === "message" && entry.message.role === "user")).toEqual([sent]);
     expect(pendingDecisions).toEqual([]);
@@ -99,6 +102,8 @@ sandboxTest("a draft on the live coordinator can inspect and write the Board wit
       ] } },
     ]);
     await send(h, { text, intent: "draft_board" });
+    // The turn starts once the Board was looked for.
+    await until("the draft", () => h.prompts().at(-1)?.text.startsWith(text) || undefined);
     expect((await h.status("idle")).coordinator?.sessionId).toBe(coordinator!.sessionId);
     expect(h.prompts().at(-1)?.text).toContain(draftBoardPrompt);
     const { entries } = await h.history();
@@ -106,6 +111,10 @@ sandboxTest("a draft on the live coordinator can inspect and write the Board wit
     expect(entries.some(entry => entry.kind === "message" && entry.message.role === "coordinator" &&
       entry.message.text.includes("main checkout"))).toBeTrue();
     expect((await loadBoard(h.project.path)).features[0].id).toBe("grid");
+    await send(h, draft);
+    await until("another draft", () => h.prompts().at(-1)?.text.startsWith(draft.text) || undefined);
+    await h.status("idle");
+    expect(h.prompts().at(-1)?.text).not.toContain("This project has no Board yet");
   } finally { await h.close(); }
 });
 

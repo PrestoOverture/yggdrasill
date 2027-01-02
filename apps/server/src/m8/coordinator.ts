@@ -9,6 +9,9 @@ import type {
 } from "@ygg/protocol";
 import type { PackageWake } from "../acceptance/packages.js";
 import { boardInstructions } from "../board/draft-prompt.js";
+import { loadBoard } from "../board/files.js";
+import { BoardError } from "../board/git.js";
+import { boardOverview } from "../board/overview.js";
 import { recordedResults } from "../board/junit.js";
 import { combineUpkeep, remainingUpkeep, runnerRecipes, type BoardUpkeep } from "../board/upkeep.js";
 import { ApiError } from "../http/errors.js";
@@ -730,6 +733,19 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     };
   }
 
+  /** What get_board would answer first to a request to draft the first Board. It saves the agent that call. */
+  async function firstOverview(project: Project, messageIds: readonly (string | undefined)[]) {
+    const drafts = messageIds.some(messageId => {
+      const entry = messageId && db.entries.get(project.id, messageId);
+      return entry && entry.kind === "message" && entry.message.role === "user" && entry.message.intent === "draft_board";
+    });
+    if (!drafts) return;
+    const missing = await loadBoard(project.path).then(() => false, error => error instanceof BoardError && error.message === "Board not found");
+    if (!missing) return;
+    const overview = await boardOverview(project.path, (text, truncated) => sessions.redactTaskPatch(text, truncated)).catch(() => undefined);
+    return overview && `get_board now answers this, so you needn't call it before the outline:\n${JSON.stringify({ rev: 0, ...overview })}`;
+  }
+
   async function run(project: Project, scheduled: CoordinatorTurn, sessionId: string, signal: AbortSignal) {
     const id = project.id;
     // Said with whatever this turn is.
@@ -775,6 +791,9 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
       const following = followingReviews(project, sessionId);
       if (following) text += `\n\n${following}`;
     }
+    const overview = scheduled.kind === "wake" ? undefined
+      : await firstOverview(project, (brief?.carried ?? together?.carried)?.messageIds ?? [turn.conversationMessageId]);
+    if (overview) text += `\n\n${overview}`;
     const withNews = (words: string) => news && !brief ? `${words}\n\n${news.text}` : words;
     text = withNews(text);
     let replyThrough = 0;
