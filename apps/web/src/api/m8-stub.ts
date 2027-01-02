@@ -131,6 +131,11 @@ export const DEMO_MERGE_NOTE = {
 } as const;
 
 export const DEMO_LONG_QUESTION_ID = "question-long-plan-1";
+export const DEMO_ANSWERED_LONG_QUESTION_ID = "question-answered-long-1";
+export const DEMO_ANSWERED_LONG_ANSWER_ID = "msg-answered-long-1";
+export const DEMO_ANSWERED_HELD_QUESTION_ID = "question-answered-held-1";
+export const DEMO_ANSWERED_HELD_ANSWER_ID = "msg-answered-held-1";
+export const DEMO_ANSWERED_NEWEST_MSG_ID = "msg-answered-newest-1";
 export const DEMO_CJK_EMPHASIS_MSG_ID = "msg-cjk-emphasis-1";
 export const DEMO_STOPPED_MSG_ID = "msg-stopped-after-stop";
 export const DEMO_HELD_MSG_ID = "msg-held-after-stop";
@@ -243,6 +248,80 @@ const DEMO_CHAIN_NOTES = {
   },
 } as const;
 
+export function buildDemoAnsweredLongQuestion(locale: UiLocale = getUiLocale()): {
+  longQuestion: string;
+  longAnswer: string;
+  heldQuestion: string;
+  heldAnswer: string;
+  newestReply: string;
+} {
+  if (locale === "zh") {
+    const planLines: string[] = [
+      "收到！关于**「每条记录加备注」**和**「年度总览页」**，先快速对齐一下方案：",
+      "",
+      "### 一、每条记录加备注",
+      "- 在记录列表的「备注」列支持直接行内补充、修改或清空（限 200 字并持久化保存）。",
+      "- CSV 导出与删除撤销同步保留最新备注。",
+      "",
+      "### 二、年度总览页（`/annual`）",
+      "1. 独立页面 `/annual`，顶部带「年度总览」与「返回账本」切换入口。",
+      "2. 包含年份切换、年度统计卡片、1–12 月支出柱状图以及点击月份跳回当月明细。",
+      "3. 详细字段约定见 [接口说明](https://example.com/annual-spec)。",
+      "",
+      "### 三、执行安排",
+    ];
+    for (let i = 1; i <= 12; i += 1) {
+      planLines.push(`${i}. 检查步骤 ${i}：确认数据兼容、补齐单测并校验边界情况。`);
+    }
+    planLines.push("", "如果同意，我就并行启动两个任务；只想先做其中一项也可以直接告诉我。");
+
+    return {
+      longQuestion: planLines.join("\n"),
+      longAnswer: "好，按推荐方案并行开工，两个任务一起做。",
+      heldQuestion: [
+        "关于年度总览页里的月度支出柱状图，除了按月汇总金额之外，是否还需要把花费最高的那一个月高亮标出，并在悬停时展示该月前三大分类占比以及环比变化？",
+        "",
+        "- 方案 A（推荐）：高亮最高支出月份，悬停显示分类占比。",
+        "- 方案 B：只标出最高支出月份的金额标签。",
+      ].join("\n"),
+      heldAnswer: "用方案 A，顺便把最高月份的金额也标出来。",
+      newestReply: "已按你的确认安排好两个任务，正在同步准备执行工作区。",
+    };
+  }
+
+  const planLines: string[] = [
+    "Got it — aligning both **inline record notes** and the **annual overview page** in one go:",
+    "",
+    "### 1. Inline record notes",
+    "- Allow editing or clearing the `note` column directly in the record table (up to 200 chars, persisted).",
+    "- Keep CSV export and undo-delete in sync with the latest note.",
+    "",
+    "### 2. Annual overview page (`/annual`)",
+    "1. Dedicated `/annual` route with a quick switch back to the ledger.",
+    "2. Year switcher, annual summary cards, 12-month spending bar chart, and click-through to a month.",
+    "3. Full schema notes at [annual spec](https://example.com/annual-spec).",
+    "",
+    "### 3. Rollout steps",
+  ];
+  for (let i = 1; i <= 12; i += 1) {
+    planLines.push(`${i}. Step ${i}: verify compatibility, add unit coverage, and check edge cases.`);
+  }
+  planLines.push("", "Reply to go ahead with both tasks in parallel, or let me know what to adjust.");
+
+  return {
+    longQuestion: planLines.join("\n"),
+    longAnswer: "Go ahead with the recommended plan and start both tasks in parallel.",
+    heldQuestion: [
+      "For the monthly spending bar chart on the annual overview page, should we highlight the highest-spending month and also show its top three categories plus month-over-month delta in the tooltip?",
+      "",
+      "- Option A (recommended): highlight peak month and show top categories on hover.",
+      "- Option B: highlight peak month with its total amount only.",
+    ].join("\n"),
+    heldAnswer: "Go with Option A and label the peak month total.",
+    newestReply: "Both tasks are lined up from your confirmation; preparing their workspaces now.",
+  };
+}
+
 function getDemoMergeNote(locale: UiLocale = getUiLocale()): string {
   return locale === "zh" ? DEMO_MERGE_NOTE.zh : DEMO_MERGE_NOTE.en;
 }
@@ -300,6 +379,21 @@ function localizeDemoEntry(entry: ConversationEntry): ConversationEntry {
         },
       };
     }
+    if (entry.id === DEMO_ANSWERED_LONG_ANSWER_ID && entry.message.role === "user") {
+      const localizedText = buildDemoAnsweredLongQuestion(getUiLocale()).longAnswer;
+      if (entry.message.text === localizedText) return entry;
+      return { ...entry, message: { ...entry.message, text: localizedText } };
+    }
+    if (entry.id === DEMO_ANSWERED_HELD_ANSWER_ID && entry.message.role === "user") {
+      const localizedText = buildDemoAnsweredLongQuestion(getUiLocale()).heldAnswer;
+      if (entry.message.text === localizedText) return entry;
+      return { ...entry, message: { ...entry.message, text: localizedText } };
+    }
+    if (entry.id === DEMO_ANSWERED_NEWEST_MSG_ID && entry.message.role === "coordinator") {
+      const localizedText = buildDemoAnsweredLongQuestion(getUiLocale()).newestReply;
+      if (entry.message.text === localizedText) return entry;
+      return { ...entry, message: { ...entry.message, text: localizedText } };
+    }
     return entry;
   }
   if (entry.kind !== "card") return entry;
@@ -313,6 +407,16 @@ function localizeDemoEntry(entry: ConversationEntry): ConversationEntry {
         text: localizedText,
       },
     };
+  }
+  if (entry.card.kind === "question" && entry.id === DEMO_ANSWERED_LONG_QUESTION_ID) {
+    const localizedText = buildDemoAnsweredLongQuestion(getUiLocale()).longQuestion;
+    if (entry.card.text === localizedText) return entry;
+    return { ...entry, card: { ...entry.card, text: localizedText } };
+  }
+  if (entry.card.kind === "question" && entry.id === DEMO_ANSWERED_HELD_QUESTION_ID) {
+    const localizedText = buildDemoAnsweredLongQuestion(getUiLocale()).heldQuestion;
+    if (entry.card.text === localizedText) return entry;
+    return { ...entry, card: { ...entry.card, text: localizedText } };
   }
   if (entry.card.kind !== "task_ready") return entry;
   const verdict = entry.card.candidate.reviewVerdict;
@@ -5223,6 +5327,61 @@ function buildRichDemoDiff(): string {
     if (boardOptions.waiting === "projects") askInConduit("approval");
   }
 
+  if (boardOptions.projects === "same-name") {
+    const sameNameProjects: readonly Project[] = [
+      { id: "money-o", name: "money", path: "/workspace/o/money", addedAt: "2026-12-03T09:10:00.000Z" },
+      { id: "money-p", name: "money", path: "/workspace/p/money", addedAt: "2026-12-03T09:11:00.000Z" },
+      { id: "api-work", name: "api", path: "/workspace/work/app/api", addedAt: "2026-12-03T09:12:00.000Z" },
+      { id: "api-personal", name: "api", path: "/workspace/personal/app/api", addedAt: "2026-12-03T09:13:00.000Z" },
+    ];
+    for (const proj of sameNameProjects) {
+      projects.push(proj);
+      projectRevisions.set(proj.id, 1);
+      settingsByProject.set(
+        proj.id,
+        projectSettingsSchema.parse({
+          ...settingsByProject.get("records"),
+          projectId: proj.id,
+        }),
+      );
+      conversationsByProject.set(
+        proj.id,
+        projectConversationSchema.parse({
+          projectId: proj.id,
+          coordinator: {
+            profileId: "default:claude",
+            sessionId: `coordinator-${proj.id}`,
+            status: "idle",
+          },
+        }),
+      );
+      workItemsByProject.set(proj.id, []);
+      entriesByProject.set(proj.id, []);
+    }
+    appendEntry(
+      "money-p",
+      {
+        id: "money-p-approval",
+        projectId: "money-p",
+        seq: 1,
+        createdAt: new Date(demoNow - 4 * 60_000).toISOString(),
+        kind: "card",
+        card: {
+          kind: "approval",
+          sessionId: "coordinator-money-p",
+          requestId: "money-p-approval",
+          title: "bun test",
+          options: [
+            { optionId: "once", name: "Allow once", kind: "allow_once" },
+            { optionId: "reject", name: "Reject", kind: "reject_once" },
+          ],
+          resolution: null,
+        },
+      },
+      nextRev("money-p"),
+    );
+  }
+
   if (boardOptions.tasks === "loose" || boardOptions.merged === "clone") {
     const items = workItemsByProject.get("records") ?? [];
     const running = items.find(item => item.id === "task-2");
@@ -5985,6 +6144,91 @@ function buildRichDemoDiff(): string {
         resolution: null,
       },
     }));
+  }
+  if (boardOptions.decisions === "answered-long") {
+    const items = workItemsByProject.get("records") ?? [];
+    workItemsByProject.set("records", items.filter(item => item.state !== "ready"));
+    const entries = (entriesByProject.get("records") ?? []).filter(entry => entry.kind !== "card" ||
+      (entry.card.kind !== "approval" && entry.card.kind !== "question") || entry.card.resolution !== null);
+    entriesByProject.set("records", entries);
+    const copy = buildDemoAnsweredLongQuestion(getUiLocale());
+    let seq = (entries.at(-1)?.seq ?? 0) + 1;
+    entries.push(
+      conversationEntrySchema.parse({
+        id: DEMO_ANSWERED_LONG_QUESTION_ID,
+        projectId: "records",
+        seq: seq++,
+        createdAt: new Date(demoNow - 5 * 60_000).toISOString(),
+        kind: "card",
+        card: {
+          kind: "question",
+          sessionId: "coordinator-1",
+          text: copy.longQuestion,
+          resolution: {
+            status: "answered",
+            messageId: DEMO_ANSWERED_LONG_ANSWER_ID,
+            resolvedAt: new Date(demoNow - 4 * 60_000).toISOString(),
+          },
+        },
+      }),
+      conversationEntrySchema.parse({
+        id: DEMO_ANSWERED_LONG_ANSWER_ID,
+        projectId: "records",
+        seq: seq++,
+        createdAt: new Date(demoNow - 4 * 60_000).toISOString(),
+        kind: "message",
+        message: {
+          role: "user",
+          text: copy.longAnswer,
+          anchors: [],
+          questionCardId: DEMO_ANSWERED_LONG_QUESTION_ID,
+        },
+      }),
+      conversationEntrySchema.parse({
+        id: DEMO_ANSWERED_HELD_QUESTION_ID,
+        projectId: "records",
+        seq: seq++,
+        createdAt: new Date(demoNow - 3 * 60_000).toISOString(),
+        kind: "card",
+        card: {
+          kind: "question",
+          sessionId: "coordinator-1",
+          text: copy.heldQuestion,
+          resolution: {
+            status: "answered",
+            messageId: DEMO_ANSWERED_HELD_ANSWER_ID,
+            resolvedAt: new Date(demoNow - 2 * 60_000).toISOString(),
+          },
+        },
+      }),
+      conversationEntrySchema.parse({
+        id: DEMO_ANSWERED_HELD_ANSWER_ID,
+        projectId: "records",
+        seq: seq++,
+        createdAt: new Date(demoNow - 2 * 60_000).toISOString(),
+        kind: "message",
+        message: {
+          role: "user",
+          text: copy.heldAnswer,
+          anchors: [],
+          questionCardId: DEMO_ANSWERED_HELD_QUESTION_ID,
+          held: true,
+        },
+      }),
+      conversationEntrySchema.parse({
+        id: DEMO_ANSWERED_NEWEST_MSG_ID,
+        projectId: "records",
+        seq: seq++,
+        createdAt: new Date(demoNow - 60_000).toISOString(),
+        kind: "message",
+        message: {
+          role: "coordinator",
+          sessionId: "coordinator-1",
+          status: "complete",
+          text: copy.newestReply,
+        },
+      }),
+    );
   }
   if (boardOptions.setup === "new") delete appAgentSettings.orchestration.workers;
 

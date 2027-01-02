@@ -47,6 +47,7 @@ import {
   formatLocalizedDateTime,
   resolveActivePendingApprovalPointerId,
   resolveDemoClockMs,
+  type ConversationTimelineItem,
   type RoutedChipViewModel,
   type TaskRowViewModel,
 } from "../state/m8-legibility.js";
@@ -64,7 +65,13 @@ import { ConversationTaskRow, type ConversationTaskRowProps } from "./Conversati
 import { candidateFrozenBindingRev } from "../state/board-truth.js";
 import { ConversationLiveBar, PendingDecisionsTray } from "./PendingDecisionsTray.js";
 import { useLiveClockNowMs } from "./WaitingTime.js";
-import { CopyMarkdownButton, InlineMarkdownText, MarkdownText, UserMessageText } from "./MarkdownText.js";
+import {
+  CollapsedQuestionPreview,
+  CopyMarkdownButton,
+  InlineMarkdownText,
+  MarkdownText,
+  UserMessageText,
+} from "./MarkdownText.js";
 import { localizeDraftServerMessage } from "../state/board-draft.js";
 import { CoordinatorNotice } from "./CoordinatorNotice.js";
 import {
@@ -87,6 +94,7 @@ import {
   distanceFromBottom,
   hasTranscriptLayoutShift,
   isEarlierPagePrepended,
+  isNearBottom,
   pinScrollOnSend,
   recordProgrammaticScrollToBottom,
   reduceTranscriptFocusScroll,
@@ -269,6 +277,85 @@ function HeldNote() {
 
 function QueuedNote() {
   return <div className="m8-msg-queued" data-message-queued="true">{STRINGS.conversation.queuedMessage}</div>;
+}
+
+export type QaLineTimelineItem = Extract<ConversationTimelineItem, { kind: "qa_line" }>;
+
+export function CollapsedQaLine({
+  item,
+  expanded,
+  onToggle,
+  onOpenTask,
+  onMouseDownToggle,
+  onMouseLeaveToggle,
+}: {
+  item: QaLineTimelineItem;
+  expanded: boolean;
+  onToggle: () => void;
+  onOpenTask?: (workItemId: string) => void;
+  onMouseDownToggle?: () => void;
+  onMouseLeaveToggle?: () => void;
+}) {
+  const answerText =
+    item.status === "answered"
+      ? (item.answerText ?? STRINGS.cards.questionAnswered)
+      : item.cancelledByUserMessage
+        ? STRINGS.cards.questionSuperseded
+        : STRINGS.cards.questionCancelled;
+  const bodyId = `m8-qa-body-${item.id}`;
+  return (
+    <div
+      className={`m8-qa-collapsed-line${expanded ? " is-expanded" : ""}`}
+      data-qa-line={item.id}
+      data-qa-status={item.status}
+      data-qa-expanded={expanded ? "true" : "false"}
+    >
+      <div className="m8-qa-summary-row">
+        {item.workItemId && (
+          <button
+            type="button"
+            className="m8-qa-origin-link"
+            onClick={() => onOpenTask?.(item.workItemId!)}
+          >
+            {item.originLabel}
+          </button>
+        )}
+        <button
+          type="button"
+          className="m8-qa-toggle"
+          data-qa-toggle={item.id}
+          aria-expanded={expanded}
+          aria-controls={expanded ? bodyId : undefined}
+          onMouseDown={onMouseDownToggle}
+          onMouseLeave={onMouseLeaveToggle}
+          onClick={onToggle}
+        >
+          {!item.workItemId && (
+            <span className="m8-qa-origin">{item.originLabel}</span>
+          )}
+          <span className="m8-qa-chevron" aria-hidden="true">
+            {expanded ? "▾" : "▸"}
+          </span>
+          <span className="m8-qa-text">
+            {STRINGS.legibility.decisionsTray.qaQuestionPrefix}
+            <CollapsedQuestionPreview text={item.questionText} />
+            {STRINGS.legibility.decisionsTray.qaAnswerSeparator}
+            <InlineMarkdownText text={answerText} inertLinks />
+          </span>
+        </button>
+      </div>
+      {expanded && (
+        <div
+          id={bodyId}
+          className="m8-qa-expanded-body"
+          data-qa-expanded-body="true"
+        >
+          <MarkdownText text={item.questionText} className="m8-qa-question-md" showCopy={false} />
+        </div>
+      )}
+      {item.stopped ? <StoppedNote /> : item.held ? <HeldNote /> : null}
+    </div>
+  );
 }
 
 type LiveConversationTaskRowProps = Omit<ConversationTaskRowProps, "row"> & {
@@ -580,6 +667,8 @@ export function ConversationView({
   /** Where the last Merge was clicked: its confirmation and errors show there. */
   const [landOrigin, setLandOrigin] = useState<"row" | "tray">("row");
   const [landErrorTaskId, setLandErrorTaskId] = useState<string | null>(null);
+  const [expandedQaIds, setExpandedQaIds] = useState<ReadonlySet<string>>(() => new Set());
+  const qaToggleWasAtBottomRef = useRef(false);
 
   const streamRef = useRef<HTMLDivElement | null>(null);
   const itemsRef = useRef<HTMLDivElement | null>(null);
@@ -706,6 +795,8 @@ export function ConversationView({
   }, [projectId, coordinatorKey]);
 
   useEffect(() => {
+    setExpandedQaIds(new Set());
+    qaToggleWasAtBottomRef.current = false;
     scrollStateRef.current = createConversationScrollState();
     readingAnchorRef.current = null;
     prevEntriesBoundsRef.current = {
@@ -945,6 +1036,7 @@ export function ConversationView({
     liveBar.visible,
     liveBar.runningTasks.length,
     liveBar.runningTasksOverflow,
+    expandedQaIds,
     captureReadingAnchor,
     restoreReadingAnchor,
     scrollToBottom,
@@ -1275,38 +1367,56 @@ export function ConversationView({
               }
 
               if (item.kind === "qa_line") {
-                const answerText =
-                  item.status === "answered"
-                    ? (item.answerText ?? STRINGS.cards.questionAnswered)
-                    : item.cancelledByUserMessage
-                      ? STRINGS.cards.questionSuperseded
-                      : STRINGS.cards.questionCancelled;
+                const isExpanded = expandedQaIds.has(item.id);
                 return (
-                  <div
+                  <CollapsedQaLine
                     key={item.id}
-                    className="m8-qa-collapsed-line"
-                    data-qa-line={item.id}
-                    data-qa-status={item.status}
-                  >
-                    {item.workItemId ? (
-                      <button
-                        type="button"
-                        className="m8-qa-origin-link"
-                        onClick={() => cardCallbacks.onOpenTask(item.workItemId!, "thread")}
-                      >
-                        {item.originLabel}
-                      </button>
-                    ) : (
-                      <span className="m8-qa-origin">{item.originLabel}</span>
-                    )}
-                    <span className="m8-qa-text">
-                      {STRINGS.legibility.decisionsTray.qaQuestionPrefix}
-                      <InlineMarkdownText text={item.questionText} />
-                      {STRINGS.legibility.decisionsTray.qaAnswerSeparator}
-                      <InlineMarkdownText text={answerText} />
-                      {item.stopped ? <StoppedNote /> : item.held ? <HeldNote /> : null}
-                    </span>
-                  </div>
+                    item={item}
+                    expanded={isExpanded}
+                    onOpenTask={taskId => cardCallbacks.onOpenTask(taskId, "thread")}
+                    onMouseDownToggle={() => {
+                      const el = streamRef.current;
+                      qaToggleWasAtBottomRef.current = Boolean(
+                        el &&
+                          (scrollStateRef.current.stickToBottom ||
+                            isNearBottom({
+                              scrollTop: el.scrollTop,
+                              scrollHeight: el.scrollHeight,
+                              clientHeight: el.clientHeight,
+                            })),
+                      );
+                    }}
+                    onMouseLeaveToggle={() => {
+                      qaToggleWasAtBottomRef.current = false;
+                    }}
+                    onToggle={() => {
+                      const el = streamRef.current;
+                      const wasAtBottom =
+                        qaToggleWasAtBottomRef.current ||
+                        Boolean(
+                          el &&
+                            (scrollStateRef.current.stickToBottom ||
+                              isNearBottom({
+                                scrollTop: el.scrollTop,
+                                scrollHeight: el.scrollHeight,
+                                clientHeight: el.clientHeight,
+                              })),
+                        );
+                      qaToggleWasAtBottomRef.current = false;
+                      if (wasAtBottom && el) {
+                        scrollStateRef.current = {
+                          stickToBottom: true,
+                          lastScrollTop: el.scrollTop,
+                        };
+                      }
+                      setExpandedQaIds(prev => {
+                        const next = new Set(prev);
+                        if (next.has(item.id)) next.delete(item.id);
+                        else next.add(item.id);
+                        return next;
+                      });
+                    }}
+                  />
                 );
               }
 

@@ -21,6 +21,7 @@ import {
   type MarkdownCopyState,
   type MarkdownInlineNode,
 } from "../state/markdown.js";
+import { QA_PREVIEW_MAX_WEIGHT, summarizeCollapsedQuestion } from "../state/qa-summary.js";
 import { stripControlCodes } from "../state/terminal-text.js";
 
 function renderInlineNodes(
@@ -361,7 +362,10 @@ export const MarkdownText = memo(function MarkdownText({
   );
 });
 
-function renderInlineFlattenedBlocks(blocks: readonly MarkdownBlockNode[]): ReactNode[] {
+function renderInlineFlattenedBlocks(
+  blocks: readonly MarkdownBlockNode[],
+  inertLinks = false,
+): ReactNode[] {
   const parts: ReactNode[] = [];
   blocks.forEach((block, index) => {
     if (index > 0) {
@@ -372,7 +376,7 @@ function renderInlineFlattenedBlocks(blocks: readonly MarkdownBlockNode[]): Reac
       case "inline_group":
       case "heading":
         parts.push(
-          <Fragment key={index}>{renderInlineNodes(block.children, false, false)}</Fragment>,
+          <Fragment key={index}>{renderInlineNodes(block.children, false, inertLinks)}</Fragment>,
         );
         break;
       case "code":
@@ -384,7 +388,7 @@ function renderInlineFlattenedBlocks(blocks: readonly MarkdownBlockNode[]): Reac
         break;
       case "blockquote":
         parts.push(
-          <Fragment key={index}>{renderInlineFlattenedBlocks(block.children)}</Fragment>,
+          <Fragment key={index}>{renderInlineFlattenedBlocks(block.children, inertLinks)}</Fragment>,
         );
         break;
       case "list":
@@ -393,7 +397,7 @@ function renderInlineFlattenedBlocks(blocks: readonly MarkdownBlockNode[]): Reac
             {block.items.map((item, itemIndex) => (
               <Fragment key={itemIndex}>
                 {itemIndex > 0 ? "; " : ""}
-                {renderInlineFlattenedBlocks(item.children)}
+                {renderInlineFlattenedBlocks(item.children, inertLinks)}
               </Fragment>
             ))}
           </Fragment>,
@@ -409,7 +413,7 @@ function renderInlineFlattenedBlocks(blocks: readonly MarkdownBlockNode[]): Reac
                 {row.map((cell, cellIndex) => (
                   <Fragment key={cellIndex}>
                     {cellIndex > 0 ? " · " : ""}
-                    {renderInlineNodes(cell.children, false, false)}
+                    {renderInlineNodes(cell.children, false, inertLinks)}
                   </Fragment>
                 ))}
               </Fragment>
@@ -435,8 +439,10 @@ function renderInlineFlattenedBlocks(blocks: readonly MarkdownBlockNode[]): Reac
  */
 export const InlineMarkdownText = memo(function InlineMarkdownText({
   text: rawText,
+  inertLinks = false,
 }: {
   text: string;
+  inertLinks?: boolean;
 }) {
   const text = useMemo(() => stripControlCodes(rawText), [rawText]);
   const doc = useMemo(() => parseMarkdownDocument(text), [text]);
@@ -446,7 +452,28 @@ export const InlineMarkdownText = memo(function InlineMarkdownText({
   if (doc.blocks.length === 0) {
     return null;
   }
-  return <>{renderInlineFlattenedBlocks(doc.blocks)}</>;
+  return <>{renderInlineFlattenedBlocks(doc.blocks, inertLinks)}</>;
+});
+
+/**
+ * Renders the first line of a resolved/cancelled question for the collapsed Q/A summary,
+ * cut cleanly with "…" when long and keeping links inert so it is safe inside a button.
+ */
+export const CollapsedQuestionPreview = memo(function CollapsedQuestionPreview({
+  text: rawText,
+  maxWeight = QA_PREVIEW_MAX_WEIGHT,
+}: {
+  text: string;
+  maxWeight?: number;
+}) {
+  const summary = useMemo(
+    () => summarizeCollapsedQuestion(rawText, maxWeight),
+    [rawText, maxWeight],
+  );
+  if (summary.nodes.length === 0) {
+    return null;
+  }
+  return <>{renderInlineNodes(summary.nodes, false, true)}</>;
 });
 
 function renderUserPlainText(text: string): ReactNode {

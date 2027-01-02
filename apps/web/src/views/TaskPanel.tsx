@@ -72,7 +72,6 @@ import {
   type PendingLandConfirmation,
   type RunHostCheckFn,
 } from "../state/m8-checks.js";
-import { resolveAlsoTouchedForTask } from "../state/board-m8.js";
 import { computeTaskAttempt, formatAttemptLabel } from "../state/m8-legibility.js";
 import { resolveConflictRepair } from "../state/pending-merge.js";
 import {
@@ -660,10 +659,6 @@ export function TaskPanel({
       }),
     [workItem, workItems, taskCards, uiLocale],
   );
-  const panelAlsoTouched = useMemo(
-    () => resolveAlsoTouchedForTask(boardScene, workItem.id, { locale: uiLocale }),
-    [boardScene, workItem.id, uiLocale],
-  );
   const unreviewedReady = isReadyUnreviewed(workItem) && !workItem.pendingMerge;
   const unreviewedReason = unreviewedReady ? formatNotReviewedReason(workItem.reviewVerdict) : null;
   const reviewStopped = isReviewStopped(workItem);
@@ -1235,16 +1230,6 @@ export function TaskPanel({
             </span>
           )}
         </div>
-
-        {panelAlsoTouched && (
-          <p
-            className="m8-task-also-touched"
-            data-also-touched="true"
-            title={panelAlsoTouched.tooltip}
-          >
-            {panelAlsoTouched.text}
-          </p>
-        )}
 
         <ReviewVerdictLine
           verdict={workItem.reviewVerdict}

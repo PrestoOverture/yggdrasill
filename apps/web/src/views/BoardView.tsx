@@ -766,15 +766,6 @@ export function L0AttentionRail({
                                 {featuresLine}
                               </span>
                             )}
-                            {task.alsoTouched && (
-                              <span
-                                className="board-also-touched"
-                                data-also-touched="true"
-                                title={task.alsoTouched.tooltip}
-                              >
-                                {task.alsoTouched.text}
-                              </span>
-                            )}
                           </button>
                           {task.blockedBy?.kind === "coordinator_approval" && (
                             <div className="board-m8-review-blocked-row">
@@ -947,7 +938,6 @@ export function L0AttentionRail({
         />
         <WithoutFeatureSection
           tasks={withoutFeatureTasks.filter(task => !isCheckedAgain(workItemsById?.get(task.workItemId)))}
-          scene={truth?.scene}
           reviewLimit={reviewLimit}
           workItemsById={workItemsById}
           taskActivities={taskActivities}
@@ -961,7 +951,6 @@ export function L0AttentionRail({
         {truth && (
           <MergedTasksLine
             tasks={truth.scene.m8?.mergedTasks ?? []}
-            scene={truth.scene}
             onDispatchM8={dispatchM8}
             onChoose={truth.onOpenMergedTask}
             locale={rail.boardLocale}
@@ -1596,15 +1585,6 @@ export function L1FeatureRail({
                             {activityLabel}
                           </div>
                         )}
-                        {entry.alsoTouched && (
-                          <div
-                            className="board-also-touched"
-                            data-also-touched="true"
-                            title={entry.alsoTouched.tooltip}
-                          >
-                            {entry.alsoTouched.text}
-                          </div>
-                        )}
                         {entry.blockedBy?.kind === "coordinator_approval" && (
                           <div className="board-m8-review-blocked-row">
                             <button
@@ -1701,15 +1681,6 @@ export function L1FeatureRail({
                         )}
                       </span>
                     </span>
-                    {entry.alsoTouched && (
-                      <span
-                        className="board-also-touched"
-                        data-also-touched="true"
-                        title={entry.alsoTouched.tooltip}
-                      >
-                        {entry.alsoTouched.text}
-                      </span>
-                    )}
                   </button>
                 );
               })}

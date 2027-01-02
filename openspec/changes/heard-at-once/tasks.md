@@ -10,11 +10,11 @@
 
 ## 2. Gemini: web
 
-- [ ] 2.1 A queued message says that the coordinator gets to it soon, not that it waits for the end of the turn
-- [ ] 2.2 An answered question is one line: its first line and the answer, with the whole text on a click
-- [ ] 2.3 The Board's entries of running and merged Tasks don't list other features they touched
-- [ ] 2.4 Projects with the same name show their parent folder in the sidebar
-- [ ] 2.5 Demo states and web tests in both languages; web checks green
+- [x] 2.1 A queued message says that the coordinator gets to it soon, not that it waits for the end of the turn
+- [x] 2.2 An answered question is one line: its first line and the answer, with the whole text on a click
+- [x] 2.3 The Board's entries of running and merged Tasks don't list other features they touched
+- [x] 2.4 Projects with the same name show their parent folder in the sidebar
+- [x] 2.5 Demo states and web tests in both languages; web checks green
 
 ## 3. Claude: review and acceptance
 

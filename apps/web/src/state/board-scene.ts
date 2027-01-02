@@ -58,9 +58,7 @@ import {
   buildL1WaitingForYou,
   dedupeWorkingTasks,
   localizeBoardDisabledReason,
-  resolveAlsoTouchedForTask,
   sortMergedTasksNewestFirst,
-  type AlsoTouchedViewModel,
   type BoardFeatureMarkersViewModel,
   type L0AttentionEntry,
   type L0ReadyGroupViewModel,
@@ -529,13 +527,9 @@ export type L1SampleCountItem = {
   visual: StatusVisual;
 };
 
-export type L1WorkingTaskViewModel = BoardM8Working & {
-  alsoTouched: AlsoTouchedViewModel | null;
-};
+export type L1WorkingTaskViewModel = BoardM8Working;
 
-export type L1MergedTaskViewModel = BoardM8Merged & {
-  alsoTouched: AlsoTouchedViewModel | null;
-};
+export type L1MergedTaskViewModel = BoardM8Merged;
 
 export type L1RailViewModel = {
   level: "L1";
@@ -2094,10 +2088,6 @@ export function buildL1RailViewModel(
   ]).map(entry => ({
     ...entry,
     task: { ...entry.task, label: strings.boardEvidence.taskRef(entry.task.number) },
-    alsoTouched: resolveAlsoTouchedForTask(scene, entry.task.workItemId, {
-      excludeFeatureId: featureId,
-      locale: uiLocale,
-    }),
   }));
   const seenSessions = new Set<string>();
   const workingNow =
@@ -2120,10 +2110,6 @@ export function buildL1RailViewModel(
     .map(entry => ({
       ...entry,
       task: { ...entry.task, label: strings.boardEvidence.taskRef(entry.task.number) },
-      alsoTouched: resolveAlsoTouchedForTask(scene, entry.task.workItemId, {
-        excludeFeatureId: featureId,
-        locale: uiLocale,
-      }),
     }));
   const mergedTaskOrder = new Map(
     sortMergedTasksNewestFirst(mergedTasksUnsorted.map(entry => entry.task)).map((task, idx) => [
@@ -2147,10 +2133,6 @@ export function buildL1RailViewModel(
     .map(entry => ({
       ...entry,
       task: { ...entry.task, label: strings.boardEvidence.taskRef(entry.task.number) },
-      alsoTouched: resolveAlsoTouchedForTask(scene, entry.task.workItemId, {
-        excludeFeatureId: featureId,
-        locale: uiLocale,
-      }),
     }));
   const touchedTaskOrder = new Map(
     sortMergedTasksNewestFirst(touchedTasksUnsorted.map(entry => entry.task)).map((task, idx) => [

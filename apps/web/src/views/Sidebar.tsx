@@ -14,6 +14,10 @@ import {
 } from "../state/m8-tasks.js";
 import { isReadyUnreviewed, isReviewStopped } from "../state/m8-checks.js";
 import { isConnectionDisconnected } from "../state/reconnect.js";
+import {
+  formatProjectDisplayName,
+  resolveProjectParentLabels,
+} from "../state/project-labels.js";
 import type { TaskActivityByWorkItem, TaskActivityValue } from "../state/task-activity.js";
 import { waitingCount } from "../state/waiting.js";
 import { useLiveClockNowMs, WaitingClockContext } from "./WaitingTime.js";
@@ -294,6 +298,7 @@ export function SidebarContent({
     ? STRINGS.shell.connection.Demo
     : STRINGS.shell.connection[connectionStatus];
   const busyLabel = addProjectBusyLabel ?? STRINGS.addProject.choosingFolder;
+  const projectParents = resolveProjectParentLabels(projects);
 
   return (
     <div className="m8-sidebar-inner">
@@ -363,6 +368,13 @@ export function SidebarContent({
                     : project.waiting
                       ? waitingCount(project.waiting)
                       : 0;
+                const parent = projectParents.get(project.id) ?? null;
+                const displayName = formatProjectDisplayName(project.name, parent);
+                const ariaLabel = waiting
+                  ? `${displayName} · ${STRINGS.waiting.project(waiting)}`
+                  : parent
+                    ? displayName
+                    : undefined;
                 return (
                   <li key={project.id}>
                     <button
@@ -370,9 +382,16 @@ export function SidebarContent({
                       className={`m8-project-row ${active ? "is-active" : ""}`}
                       onClick={() => onSelectProject(project.id)}
                       title={project.path}
-                      aria-label={waiting ? `${project.name} · ${STRINGS.waiting.project(waiting)}` : undefined}
+                      aria-label={ariaLabel}
                     >
-                      <span className="m8-project-name">{project.name}</span>
+                      <span className="m8-project-label">
+                        <span className="m8-project-name">{project.name}</span>
+                        {parent && (
+                          <span className="m8-project-parent" data-project-parent={parent}>
+                            {parent}
+                          </span>
+                        )}
+                      </span>
                       {waiting > 0 && (
                         <span className="m8-project-waiting" data-project-waiting={waiting} title={STRINGS.waiting.project(waiting)}>
                           {waiting}
@@ -549,6 +568,7 @@ export type SidebarViewProps = SidebarProps & {
 export function SidebarView(props: SidebarViewProps) {
   const { drawerOpen, onSetDrawerOpen } = props;
   const disconnected = isConnectionDisconnected(props.connectionStatus, props.isDemoMode);
+  const projectParents = resolveProjectParentLabels(props.projects);
   const firstAttentionTask =
     props.taskGroups.needsYou[0] ??
     props.taskGroups.working[0] ??
@@ -673,7 +693,9 @@ export function SidebarView(props: SidebarViewProps) {
                   ? waitingCount(project.waiting)
                   : 0;
             if (waiting === 0) return null;
-            const label = `${project.name} · ${STRINGS.waiting.project(waiting)}`;
+            const parent = projectParents.get(project.id) ?? null;
+            const displayName = formatProjectDisplayName(project.name, parent);
+            const label = `${displayName} · ${STRINGS.waiting.project(waiting)}`;
             return (
               <button
                 key={project.id}

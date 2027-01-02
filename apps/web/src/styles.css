@@ -2707,21 +2707,6 @@ pre {
   overflow-wrap: anywhere;
 }
 
-.board-also-touched,
-.m8-task-also-touched {
-  display: block;
-  margin: 0;
-  font-size: 11px;
-  line-height: 1.35;
-  font-weight: 400;
-  color: var(--text-muted);
-  overflow-wrap: anywhere;
-}
-
-.m8-task-also-touched {
-  margin-top: 2px;
-}
-
 .board-attention-tag[data-attention-code="acceptance_overridden"] {
   display: inline-flex;
   color: var(--board-concern);
