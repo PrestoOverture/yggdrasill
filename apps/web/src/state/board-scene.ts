@@ -1161,7 +1161,7 @@ export function formatLocalizedBranchStatusLine(
   verifiedSamples: number,
   unfalsifiedSamples: number,
   locale: UiLocale = getUiLocale(),
-  skippedTests = 0,
+  testsOrSkipped: { passed: number; failed: number; skipped: number } | number = 0,
 ): string {
   const strings = getStrings(locale);
   const parts: string[] = [strings.board.featureCount(featureCount)];
@@ -1170,8 +1170,22 @@ export function formatLocalizedBranchStatusLine(
       parts.push(strings.board.branchStatusCount(featureStatusCounts[status], status));
     }
   }
+  const hasTestCounts =
+    typeof testsOrSkipped === "object" &&
+    testsOrSkipped !== null &&
+    (testsOrSkipped.passed > 0 || testsOrSkipped.failed > 0 || testsOrSkipped.skipped > 0);
+  if (hasTestCounts) {
+    if (testsOrSkipped.passed > 0) {
+      parts.push(strings.board.sampleGroup.passedCount(testsOrSkipped.passed));
+    }
+    if (testsOrSkipped.skipped > 0) {
+      parts.push(strings.board.sampleGroup.skippedCount(testsOrSkipped.skipped));
+    }
+    return parts.join(" · ");
+  }
+  const skippedTests = typeof testsOrSkipped === "number" ? testsOrSkipped : 0;
   if (skippedTests > 0) {
-    parts.push(strings.board.branchSkippedTests(skippedTests));
+    parts.push(strings.board.sampleGroup.skippedCount(skippedTests));
   }
   const passedSamples = verifiedSamples + unfalsifiedSamples;
   if (passedSamples > 0) {
@@ -1613,7 +1627,7 @@ export function buildBranchNodeViewModels(
       verifiedSamples,
       unfalsifiedSamples,
       uiLocale,
-      branch.tests?.skipped ?? 0,
+      branch.tests,
     );
     const selectIntent =
       branch.intents.find(
@@ -1977,7 +1991,7 @@ export function buildBranchRailViewModel(
       sampleCountTotals.passed_verified,
       sampleCountTotals.passed_unfalsified,
       uiLocale,
-      branch.tests?.skipped ?? 0,
+      branch.tests,
     ),
     status: { token: branch.status, visual: getStatusVisual(branch.status.code) },
     sampleCounts,

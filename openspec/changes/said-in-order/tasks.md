@@ -9,11 +9,11 @@
 
 ## 2. Gemini: web
 
-- [ ] 2.1 The short answer as one button on the card
-- [ ] 2.2 A question card uses the height there is
-- [ ] 2.3 The header says which project of the same name is open
-- [ ] 2.4 Skipped tests stand once in each place; a branch's line counts tests, not samples and tests
-- [ ] 2.5 Demo states and web tests in both languages; web checks green
+- [x] 2.1 The short answer as one button on the card
+- [x] 2.2 A question card uses the height there is
+- [x] 2.3 The header says which project of the same name is open
+- [x] 2.4 Skipped tests stand once in each place; a branch's line counts tests, not samples and tests
+- [x] 2.5 Demo states and web tests in both languages; web checks green
 
 ## 3. Claude: review and acceptance
 

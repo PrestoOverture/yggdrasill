@@ -50,6 +50,10 @@
  *                                               that no Task names
  *   decisions=confirm                           only two confirmations of another Task wait
  *                                               (fewer-approvals); works without `view=board` too
+ *   decisions=short-answer                      three short messages above one 16-line recommended
+ *                                               plan carrying a one-click shortAnswer button
+ *   decisions=two-questions                     two open question cards (first with shortAnswer,
+ *                                               second without) to inspect multi-card tray room
  *   decisions=long-question                     a single pending coordinator question with a 60-line
  *                                               proposal (keep-up-with-the-person 2.1); works with
  *                                               and without `view=board`
@@ -164,7 +168,7 @@ export type DemoBoardOptions = {
   commit?: "fallback" | "signing" | "both" | "legacy" | "refuse-queued" | "refuse-private" | "refuse-changed";
   checks?: "missing" | "report" | "unlocated" | "runner";
   coordinator?: "none" | "offline" | DemoCoordinatorTrouble;
-  decisions?: "none" | "confirm" | "long-question" | "answered-long";
+  decisions?: "none" | "confirm" | "short-answer" | "two-questions" | "long-question" | "answered-long";
   projects?: "same-name";
   setup?: "new";
   verified?: "none" | "off";
@@ -188,7 +192,7 @@ const CHOICES = {
   commit: ["fallback", "signing", "both", "legacy", "refuse-queued", "refuse-private", "refuse-changed"],
   checks: ["missing", "report", "unlocated", "runner"],
   coordinator: ["none", "offline", "error", "error-empty", "quota", "quota-empty", "waiting", "waiting-slow", "changed", "changed-wake", "changed-busy", "changed-empty", "quota-reset", "error-reply", "stopped-held", "running-queued"],
-  decisions: ["none", "confirm", "long-question", "answered-long"],
+  decisions: ["none", "confirm", "short-answer", "two-questions", "long-question", "answered-long"],
   projects: ["same-name"],
   setup: ["new"],
   verified: ["none", "off"],

@@ -134,6 +134,8 @@ export const DEMO_MERGE_NOTE = {
 } as const;
 
 export const DEMO_LONG_QUESTION_ID = "question-long-plan-1";
+export const DEMO_SHORT_ANSWER_QUESTION_ID = "question-short-answer-1";
+export const DEMO_SECOND_QUESTION_ID = "question-second-plan-2";
 export const DEMO_ANSWERED_LONG_QUESTION_ID = "question-answered-long-1";
 export const DEMO_ANSWERED_LONG_ANSWER_ID = "msg-answered-long-1";
 export const DEMO_ANSWERED_HELD_QUESTION_ID = "question-answered-held-1";
@@ -175,6 +177,96 @@ export function buildDemoCjkEmphasisReply(locale: UiLocale = getUiLocale()): str
     "- Click **「导出全部 CSV」**按钮 for all records, *「按月导出」*按钮 for the current month, and ~~「旧版导出」~~入口 has been removed.",
     "- Adjacent punctuation works in both directions: **（Summary）**note, **《Guide》**doc, and **Export：**direct download.",
     "- Inline code stays literal: `**「导出全部 CSV」**按钮`, and external links stay active: [Read **「CSV Guide」**docs](https://example.com/csv-guide).",
+  ].join("\n");
+}
+
+export function buildDemoShortAnswerQuestion(locale: UiLocale = getUiLocale()): {
+  text: string;
+  shortAnswer: string;
+  leadMessages: readonly { role: "user" | "coordinator"; text: string }[];
+} {
+  if (locale === "zh") {
+    return {
+      shortAnswer: "按推荐的做",
+      leadMessages: [
+        { role: "user", text: "加一个年度总览页，按月显示支出柱状图。" },
+        { role: "user", text: "每条记录可以加备注。" },
+        { role: "coordinator", text: "我先查看项目现有结构和看板状态，确认年度总览页与备注功能的实现方案。" },
+      ],
+      text: [
+        "已查看当前项目结构（零外部依赖）。有两处设计需要先和你确认后再开始开发：",
+        "",
+        "1. 年度总览页与按月支出柱状图",
+        "- 方案 A（推荐）：新增独立的「年度总览」页面，顶部导航在「日常记账」与「年度总览」间切换；用纯前端矢量柱状图展示选定年份 1–12 月支出，显示年度合计、月均与最高支出月，支持切换年份和点击月份跳到月度统计。",
+        "- 方案 B：不新增独立页面，在首页统计区用页签切换「月度 / 年度」。",
+        "2. 每条记录可加备注",
+        "- 现状：新建支出时已支持填备注，表格与导出 CSV 也有备注列，但已保存的记录还不能行内补充或修改。",
+        "- 方案 A（推荐）：为每条记录增加行内补充、修改与清空备注的能力，保存后即时持久化并同步到导出文件。",
+        "- 方案 B：只保留新建时填写备注，跳过行内编辑。",
+        "",
+        "按两项方案 A 并行启动 2 个任务：",
+        "- 任务 1：新增独立「年度总览」页面、按月支出柱状图、年度汇总与年份切换，补齐页面测试。",
+        "- 任务 2：补齐已保存记录的行内备注编辑、清空与 CSV 同步，补齐存储与导出测试。",
+        "- 两项改动互相独立，完成后各自提交检查，等待你合并。",
+        "",
+        "可直接点击右侧按钮按推荐方案启动，或在输入框补充调整意见。",
+      ].join("\n"),
+    };
+  }
+  return {
+    shortAnswer: "Go with plan A",
+    leadMessages: [
+      { role: "user", text: "Add an annual overview page with a monthly spending bar chart." },
+      { role: "user", text: "Let every record hold an editable note." },
+      { role: "coordinator", text: "I will check the current layout and Board status first, then confirm the plan for both." },
+    ],
+    text: [
+      "I checked the project layout (zero external dependencies). Two choices to confirm before starting work:",
+      "",
+      "1. Annual overview page and monthly bar chart",
+      "- Plan A (recommended): add a dedicated Annual Overview route with a top switch between Ledger and Annual; render a pure SVG 1–12 month bar chart showing yearly total, monthly average, peak month, year switching, and click-through to the month view.",
+      "- Plan B: keep a single page and switch Monthly / Annual inside the summary strip.",
+      "2. Editable note on every record",
+      "- Today: new records accept a note and CSV export includes the column, but saved rows cannot be edited inline.",
+      "- Plan A (recommended): add inline edit and clear for saved record notes, persisted immediately and reflected in CSV export.",
+      "- Plan B: keep notes create-only and skip inline editing.",
+      "",
+      "Two parallel Tasks under Plan A:",
+      "- Task 1: add the Annual Overview page, monthly bar chart, summary totals, and year switch with tests.",
+      "- Task 2: add inline note editing, clearing, and CSV sync for saved records with storage and export tests.",
+      "- Both Tasks stay independent and will wait for your Merge once checks pass.",
+      "",
+      "Click the recommended button to start both Tasks, or type any adjustment below.",
+    ].join("\n"),
+  };
+}
+
+export function buildDemoSecondQuestion(locale: UiLocale = getUiLocale()): string {
+  if (locale === "zh") {
+    return [
+      "导出 CSV 时是否默认带上表头与 UTF-8 BOM，方便在表格软件里直接打开？",
+      "",
+      "- 选「带 BOM」：在常见表格软件里打开中文列名不会乱码。",
+      "- 选「纯 UTF-8」：适合命令行脚本直接解析。",
+      "- 默认文件名沿用 `ledger-YYYY.csv` 格式。",
+      "- 日期列保持 `YYYY-MM-DD`，金额保留两位小数。",
+      "- 空备注列输出为空字符串，不写占位符。",
+      "- 如需自定义分隔符或列顺序，请一起补充。",
+      "",
+      "请直接回复你的选择。",
+    ].join("\n");
+  }
+  return [
+    "Should CSV export include a UTF-8 BOM by default so spreadsheets open non-ASCII headers cleanly?",
+    "",
+    "- With BOM: spreadsheet apps display accented and CJK headers without mojibake.",
+    "- Plain UTF-8: cleaner for CLI pipelines and diff tools.",
+    "- Default filename stays `ledger-YYYY.csv`.",
+    "- Date column stays `YYYY-MM-DD` and amounts keep two decimal places.",
+    "- Empty notes export as blank cells without placeholders.",
+    "- Mention any custom delimiter or column order you need.",
+    "",
+    "Reply with the option you prefer.",
   ].join("\n");
 }
 
@@ -400,6 +492,31 @@ function localizeDemoEntry(entry: ConversationEntry): ConversationEntry {
     return entry;
   }
   if (entry.kind !== "card") return entry;
+  if (entry.card.kind === "question" && entry.id === DEMO_SHORT_ANSWER_QUESTION_ID) {
+    const localized = buildDemoShortAnswerQuestion(getUiLocale());
+    if (entry.card.text === localized.text && entry.card.shortAnswer === localized.shortAnswer) {
+      return entry;
+    }
+    return {
+      ...entry,
+      card: {
+        ...entry.card,
+        text: localized.text,
+        shortAnswer: localized.shortAnswer,
+      },
+    };
+  }
+  if (entry.card.kind === "question" && entry.id === DEMO_SECOND_QUESTION_ID) {
+    const localizedText = buildDemoSecondQuestion(getUiLocale());
+    if (entry.card.text === localizedText) return entry;
+    return {
+      ...entry,
+      card: {
+        ...entry.card,
+        text: localizedText,
+      },
+    };
+  }
   if (entry.card.kind === "question" && entry.id === DEMO_LONG_QUESTION_ID) {
     const localizedText = buildDemoLongQuestionProposal(getUiLocale());
     if (entry.card.text === localizedText) return entry;
@@ -6390,6 +6507,58 @@ function buildRichDemoDiff(): string {
         },
       }));
     }
+  }
+  if (boardOptions.decisions === "short-answer" || boardOptions.decisions === "two-questions") {
+    workItemsByProject.set("records", []);
+    const shortQ = buildDemoShortAnswerQuestion(getUiLocale());
+    let seq = 1;
+    const seeded: ConversationEntry[] = shortQ.leadMessages.map((msg, index) =>
+      conversationEntrySchema.parse({
+        id: `short-answer-lead-${index + 1}`,
+        projectId: "records",
+        seq: seq++,
+        createdAt: new Date(demoNow - (6 - index) * 60_000).toISOString(),
+        kind: "message",
+        message:
+          msg.role === "user"
+            ? { role: "user", text: msg.text, anchors: [] }
+            : { role: "coordinator", sessionId: "coordinator-1", status: "complete", text: msg.text },
+      }),
+    );
+    seeded.push(
+      conversationEntrySchema.parse({
+        id: DEMO_SHORT_ANSWER_QUESTION_ID,
+        projectId: "records",
+        seq: seq++,
+        createdAt: new Date(demoNow - 2 * 60_000).toISOString(),
+        kind: "card",
+        card: {
+          kind: "question",
+          sessionId: "coordinator-1",
+          text: shortQ.text,
+          shortAnswer: shortQ.shortAnswer,
+          resolution: null,
+        },
+      }),
+    );
+    if (boardOptions.decisions === "two-questions") {
+      seeded.push(
+        conversationEntrySchema.parse({
+          id: DEMO_SECOND_QUESTION_ID,
+          projectId: "records",
+          seq: seq++,
+          createdAt: new Date(demoNow - 60_000).toISOString(),
+          kind: "card",
+          card: {
+            kind: "question",
+            sessionId: "coordinator-1",
+            text: buildDemoSecondQuestion(getUiLocale()),
+            resolution: null,
+          },
+        }),
+      );
+    }
+    entriesByProject.set("records", seeded);
   }
   if (boardOptions.decisions === "long-question") {
     const items = workItemsByProject.get("records") ?? [];

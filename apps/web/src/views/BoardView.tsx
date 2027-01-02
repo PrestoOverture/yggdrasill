@@ -181,12 +181,16 @@ import {
   BoardM8ReadyCard,
   BoardM8ReadyLineGroup,
   BoardM8RebuildingCard,
+  QuestionShortAnswersContext,
   TaskConfirmationsContext,
   type BoardM8DispatchFn,
   type BoardM8ReadyLineEntry,
 } from "./BoardM8Cards.js";
 import { buildBoardInterruptedTasks } from "../state/board-m8.js";
-import { taskConfirmationsByCardId } from "../state/task-confirmation.js";
+import {
+  questionShortAnswersByCardId,
+  taskConfirmationsByCardId,
+} from "../state/task-confirmation.js";
 import { MergeRebuildNotice } from "./CheckEvidence.js";
 import { ConcernIcon, ConcernMarker, SampleDotGlyph, SampleTooltipContent, StatusIcon, StatusTokenBadge, TreeStatusGlyph } from "./BoardNodeContent.js";
 import type { TaskPanelTab } from "./ConversationCardView.js";
@@ -3039,6 +3043,10 @@ export function BoardView({
     () => taskConfirmationsByCardId(conversationEntries ?? [], pendingDecisions),
     [conversationEntries, pendingDecisions],
   );
+  const questionShortAnswers = useMemo(
+    () => questionShortAnswersByCardId(conversationEntries ?? [], pendingDecisions),
+    [conversationEntries, pendingDecisions],
+  );
 
   // Keyboard focus, when the control that had it is removed by its own action.
   const boardViewRef = useRef<HTMLElement>(null);
@@ -3826,6 +3834,7 @@ export function BoardView({
               aria-label="Board detail rail"
             >
               <TaskConfirmationsContext.Provider value={taskConfirmations}>
+                <QuestionShortAnswersContext.Provider value={questionShortAnswers}>
                 {rightPanelOverride ? (
                   rightPanelOverride
                 ) : (
@@ -3850,6 +3859,7 @@ export function BoardView({
                     onOpenAgentSettings={onOpenAgentSettings}
                   />
                 )}
+                </QuestionShortAnswersContext.Provider>
               </TaskConfirmationsContext.Provider>
             </aside>
           </div>
@@ -4719,6 +4729,7 @@ export function BoardView({
         >
           {activeFilter === "unmapped" && !rightPanelOverride && <UnmappedFiles scene={scene} locale={uiLocale} />}
           <TaskConfirmationsContext.Provider value={taskConfirmations}>
+            <QuestionShortAnswersContext.Provider value={questionShortAnswers}>
             {rightPanelOverride ? (
               rightPanelOverride
             ) : (
@@ -4898,6 +4909,7 @@ export function BoardView({
             )}
               </>
             )}
+            </QuestionShortAnswersContext.Provider>
           </TaskConfirmationsContext.Provider>
         </aside>
       </div>

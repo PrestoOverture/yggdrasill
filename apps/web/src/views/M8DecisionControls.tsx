@@ -27,7 +27,11 @@ import {
   measureQuestionScrollOverflow,
   type QuestionScrollOverflow,
 } from "../state/question-scroll.js";
-import type { TaskAnswer } from "../state/task-confirmation.js";
+import {
+  canUseQuestionShortAnswer,
+  normalizeQuestionShortAnswer,
+  type TaskAnswer,
+} from "../state/task-confirmation.js";
 import { stripControlCodes } from "../state/terminal-text.js";
 
 export type ApprovalOptionControlItem = {
@@ -767,6 +771,7 @@ export function QuestionAnswerForm({
   disabledReason,
   requestKey,
   taskConfirmation = false,
+  shortAnswer,
   onSubmitAnswer,
 }: {
   ariaLabel?: string;
@@ -782,44 +787,86 @@ export function QuestionAnswerForm({
   requestKey: string;
   /** The card asks whether to create another Task: two buttons take the place of the text field. */
   taskConfirmation?: boolean;
+  /** Optional one-click recommended short answer, sent verbatim like a typed answer. */
+  shortAnswer?: string;
   onSubmitAnswer: (text: string) => AnswerOutcome | Promise<AnswerOutcome>;
 }) {
   const strings = getStrings(locale);
   const resolvedPlaceholder = placeholder ?? strings.cards.questionPlaceholder;
   const resolvedSubmitLabel = submitLabel ?? strings.cards.questionSubmit;
   const resolvedSubmittingLabel = submittingLabel ?? strings.cards.questionSubmitting;
+  const normalizedShortAnswer = taskConfirmation
+    ? null
+    : normalizeQuestionShortAnswer(shortAnswer);
   const [questionText, setQuestionText] = useState("");
   const [refused, setRefused] = useState(false);
+  const [refusedAnswer, setRefusedAnswer] = useState<string | null>(null);
   const [choice, setChoice] = useState<TaskAnswer | null>(null);
+  const [localBusy, setLocalBusy] = useState(false);
+  const [activeKind, setActiveKind] = useState<"typed" | "short" | null>(null);
+  const inFlightRef = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const formId = useId();
   const confirmKey = `answer:${requestKey}`;
   const confirm = useCoordinatorConfirm(confirmKey);
   const confirming = confirm?.confirming ?? false;
+  const isBusy = busy || localBusy;
+  const hasDraft = questionText.length > 0;
+  const shortAnswerEnabled = canUseQuestionShortAnswer({
+    shortAnswer: normalizedShortAnswer,
+    draftText: questionText,
+    busy: isBusy,
+    confirming,
+    canAnswer,
+  });
   // A confirmed answer closes the question later than the confirmation itself goes away.
   const confirmed = useRef(false);
   useEffect(() => () => {
     if (confirmed.current) focusAfterConfirm();
   }, []);
 
-  async function send(chosen: TaskAnswer | null = choice) {
-    const trimmed = taskConfirmation ? (chosen ?? "") : questionText.trim();
-    if (!trimmed || busy || !canAnswer) return;
+  async function send(
+    chosen: TaskAnswer | null = choice,
+    overrideText?: string,
+    kind: "typed" | "short" = "typed",
+  ) {
+    const trimmed = taskConfirmation
+      ? (chosen ?? "")
+      : overrideText !== undefined
+        ? overrideText.trim()
+        : questionText.trim();
+    if (!trimmed || inFlightRef.current || isBusy || !canAnswer) return;
+    inFlightRef.current = true;
+    setLocalBusy(true);
+    setActiveKind(kind);
     confirm?.clear();
-    const outcome = await onSubmitAnswer(trimmed);
-    setRefused(outcome === "coordinator_changed");
-    if (outcome !== false && outcome !== "coordinator_changed") {
-      setQuestionText("");
+    try {
+      const outcome = await onSubmitAnswer(trimmed);
+      const wasRefused = outcome === "coordinator_changed";
+      setRefused(wasRefused);
+      setRefusedAnswer(wasRefused ? trimmed : null);
+      if (outcome !== false && !wasRefused && kind === "typed") {
+        setQuestionText("");
+      }
+    } finally {
+      inFlightRef.current = false;
+      setLocalBusy(false);
+      setActiveKind(null);
     }
   }
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    if (!confirming) void send();
+    if (!confirming) void send(null, undefined, "typed");
+  }
+
+  function handleShortAnswerClick() {
+    if (!shortAnswerEnabled || !normalizedShortAnswer) return;
+    void send(null, normalizedShortAnswer, "short");
   }
 
   function choose(answer: TaskAnswer) {
-    if (confirming) return;
+    if (confirming || inFlightRef.current || isBusy) return;
     setChoice(answer);
     void send(answer);
   }
@@ -842,11 +889,11 @@ export function QuestionAnswerForm({
             data-task-answer={answer}
             // A refused choice stays marked: it is what "Confirm and send" sends.
             aria-pressed={refused ? choice === answer : undefined}
-            disabled={busy || confirming || !canAnswer}
+            disabled={isBusy || confirming || !canAnswer}
             title={!canAnswer ? disabledReason : undefined}
             onClick={() => choose(answer)}
           >
-            {busy && choice === answer
+            {isBusy && choice === answer
               ? resolvedSubmittingLabel
               : answer === "confirm" ? strings.cards.taskConfirm : strings.cards.taskDecline}
           </button>
@@ -859,27 +906,51 @@ export function QuestionAnswerForm({
           type="text"
           className="input"
           value={questionText}
-          disabled={busy || !canAnswer}
+          disabled={isBusy || !canAnswer}
           placeholder={resolvedPlaceholder}
           aria-label={ariaLabel}
           aria-labelledby={ariaLabelledBy}
           title={!canAnswer ? disabledReason : undefined}
-          onChange={event => setQuestionText(event.target.value)}
+          onChange={event => {
+            setQuestionText(event.target.value);
+            if (refusedAnswer && event.target.value.trim()) {
+              setRefusedAnswer(null);
+            }
+          }}
         />
+        {normalizedShortAnswer && (
+          <button
+            type="button"
+            className={`btn btn-sm m8-question-short-answer-btn ${!hasDraft ? "btn-primary" : "btn-subtle"}`}
+            data-action="short-answer"
+            data-short-answer={normalizedShortAnswer}
+            disabled={!shortAnswerEnabled}
+            title={!canAnswer ? disabledReason : undefined}
+            onClick={handleShortAnswerClick}
+          >
+            {isBusy && activeKind === "short" ? resolvedSubmittingLabel : normalizedShortAnswer}
+          </button>
+        )}
         <button
           type="submit"
-          className="btn btn-sm btn-primary"
-          disabled={busy || confirming || !canAnswer || !questionText.trim()}
+          className={`btn btn-sm ${normalizedShortAnswer && !hasDraft ? "btn-subtle" : "btn-primary"}`}
+          disabled={isBusy || confirming || !canAnswer || !questionText.trim()}
           title={!canAnswer ? disabledReason : undefined}
         >
-          {busy ? resolvedSubmittingLabel : resolvedSubmitLabel}
+          {isBusy && activeKind !== "short" ? resolvedSubmittingLabel : resolvedSubmitLabel}
         </button>
       </form>
     )}
     {refused && (
       <ConfirmChangedCoordinator
         requestKey={confirmKey}
-        repeat={() => send()}
+        repeat={() =>
+          send(
+            choice,
+            !questionText.trim() && refusedAnswer ? refusedAnswer : undefined,
+            !questionText.trim() && refusedAnswer === normalizedShortAnswer ? "short" : "typed",
+          )
+        }
         onConfirmClick={() => { confirmed.current = true; }}
         focusFallbacks={[`[data-question-form="${formId}"] :is(input, button)`]}
         locale={locale}

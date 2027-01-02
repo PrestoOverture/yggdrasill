@@ -196,6 +196,7 @@ export type TaskPanelProps = {
   connectionStatus?: ConnectionStatus;
   isDemoMode?: boolean;
   initialConfirmDiscard?: boolean;
+  initialLandConfirm?: PendingLandConfirmation;
   messageDraft?: string;
   onChangeMessageDraft?: (taskId: string, draft: string) => void;
   commitMessageDraft?: CommitMessageDraft | null;
@@ -439,6 +440,7 @@ export function TaskPanel({
   connectionStatus = "Connected",
   isDemoMode = false,
   initialConfirmDiscard = false,
+  initialLandConfirm,
   messageDraft: controlledMessageDraft,
   onChangeMessageDraft,
   commitMessageDraft: controlledCommitDraft,
@@ -564,7 +566,9 @@ export function TaskPanel({
   const [pendingLandConfirm, setPendingLandConfirm] = useState<{
     workItemId: string;
     confirmation: PendingLandConfirmation;
-  } | null>(null);
+  } | null>(() =>
+    initialLandConfirm ? { workItemId: workItem.id, confirmation: initialLandConfirm } : null,
+  );
   const [pendingHostCheckConfirm, setPendingHostCheckConfirm] = useState<{
     workItemId: string;
     confirmation: PendingHostCheckConfirmation;
@@ -2043,11 +2047,13 @@ export function TaskPanel({
                   <div className="m8-checks-partial-card">
                     <strong>{STRINGS.task.checksPartialTitle}</strong>
                     {workItem.checks.skips ? (
-                      <CheckSkipsEvidence
-                        skips={workItem.checks.skips}
-                        targetBranch={workItem.targetBranch}
-                        compact
-                      />
+                      !(activeLandConfirm?.kind === "partial" && activeLandConfirm.skips) && (
+                        <CheckSkipsEvidence
+                          skips={workItem.checks.skips}
+                          targetBranch={workItem.targetBranch}
+                          compact
+                        />
+                      )
                     ) : (
                       <p>{STRINGS.task.checksPartialBody(workItem.checks.counts.skipped)}</p>
                     )}
