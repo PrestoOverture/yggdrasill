@@ -351,11 +351,11 @@ test("the detail of a group counts only what its siblings leave it, and names no
     expect(detail.history).toMatchObject([{ result: { code: "failed" } }]);
     expect(detail.failureMessage).toBe("pytest > test_grid[c > d]: boom");
     expect(detail.groupTests).toEqual({ remaining: 0, items: [
-      { name: "pytest > test_grid[c > d]", status: "failed" },
-      { name: "pytest > test_grid[a-b]", status: "passed" },
-      { name: "pytest > test_gridded", status: "passed" },
-      { name: "pytest > test_simple", status: "passed" },
-      { name: "pytest > test_simple_grid", status: "passed" },
+      { name: "test_grid[c > d]", status: "failed" },
+      { name: "test_grid[a-b]", status: "passed" },
+      { name: "test_gridded", status: "passed" },
+      { name: "test_simple", status: "passed" },
+      { name: "test_simple_grid", status: "passed" },
     ] });
     expect(detail.verifyIntent?.enabled).toBe(false);
   });
@@ -384,7 +384,7 @@ test("only the sample detail lists its latest public tests, with failures and sk
     expect(scene.groupTests?.items.slice(0, 3)).toEqual([
       { name: "TestB > test_case[a > b]", status: "failed" },
       { name: "TestA > test_case[a > b]", status: "skipped" },
-      { name: "pytest > test_0", status: "passed" },
+      { name: "test_0", status: "passed" },
     ]);
     expect((await createBoardSampleScene(repo, "one", "separate")).groupTests).toBeUndefined();
     expect(JSON.stringify(compileBoardScene(await project.view()))).not.toContain("groupTests");
@@ -425,7 +425,7 @@ test("a hidden acceptance case for a group proves nothing", async () => {
     expect(view.features[0].samples[0]).toMatchObject({ status: "passed_unfalsified" });
     expect(view.features[0].samples[0].verification?.state).not.toBe("verified");
     const scene = await createBoardSampleScene(await openRepository(project.root), "f", "group", [land]);
-    expect(scene.groupTests).toEqual({ items: [{ name: "pytest > test_one", status: "passed" }], remaining: 0 });
+    expect(scene.groupTests).toEqual({ items: [{ name: "test_one", status: "passed" }], remaining: 0 });
     expect(JSON.stringify(scene)).not.toContain(newRed.test);
   });
 });
