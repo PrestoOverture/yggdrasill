@@ -52,6 +52,9 @@ export type PendingReview = {
   stopped?: true;
 };
 
+/** What the person did to a Task that no coordinator turn has said yet. */
+export type TaskNews = { id: string; workItemId: string; action: "cancelled" | "discarded" | "continued" };
+
 export type ProjectState = {
   revision: number;
   seq: number;
@@ -65,6 +68,7 @@ export type ProjectState = {
   providerParts?: ProviderParts;
   awaitingMessage?: boolean;
   turn?: CoordinatorTurn;
+  taskNews?: TaskNews[];
   /** Lines the person clicked Merge for, until each has a result. A start reports what a stopped server left here. */
   lineMerges?: LineMerge[];
 };

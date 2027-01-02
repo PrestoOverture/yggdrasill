@@ -5729,11 +5729,11 @@ sandboxTest("commits coordinator Board tools with supplied or derived summaries"
   try {
     await h.select();
     await h.call({ name: "set_board_meta", args: { expectedRev: 1, trunk: "New trunk", commitSummary: "Clarify the project trunk" } });
-    await h.reply('"trunk":"New trunk"');
+    await h.reply('"rev":2,"applied":1');
     await h.call({ name: "apply_board_changes", args: { expectedRev: 2,
       changes: [{ op: "upsert_feature", featureId: "one", title: "First feature" }, { op: "set_board_meta", language: "en" }],
     } });
-    await h.reply('"title":"First feature"');
+    await h.reply('"rev":3,"applied":2');
     expect(await gitLine(h.root, "log", "-2", "--format=%s", localBoard)).toBe(
       "upsert feature, set board meta\nClarify the project trunk",
     );
@@ -5748,7 +5748,7 @@ sandboxTest("commits Board edits, keeps the person's staged files and refuses un
     await gitLine(h.root, "add", "--", "staged.txt");
     const index = await readFile(join(h.root, ".git/index"));
     await h.call({ name: "set_board_meta", args: { expectedRev: 1, trunk: "New trunk" } });
-    await h.reply('"trunk":"New trunk"');
+    await h.reply('"rev":2,"applied":1');
     expect(await gitLine(h.root, "rev-parse", "HEAD")).toBe(h.head);
     expect(await readFile(join(h.root, ".git/index"))).toEqual(index);
     expect(await gitLine(h.root, "rev-list", "--count", `${h.head}..${localBoard}`)).toBe("1");

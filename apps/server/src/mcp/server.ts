@@ -53,6 +53,8 @@ export function createMcpService(options: {
   store: Store; origin: () => string; bridgePath: string;
   publishBoard?: (projectId: string, rev: number) => void;
   redact?: (sessionId: string, text: string) => string;
+  /** As `inspect` redacts what it shows of the project. */
+  redactFile?: (text: string, truncated: boolean) => string;
 }) {
   const sessions = new Map<string, McpSession>();
   const providers: ToolProvider[] = [];
@@ -96,7 +98,8 @@ export function createMcpService(options: {
     if (role === "coordinator") {
       server.onResult = (result, requestId) => carrier?.(projectId, sessionId, turnId, result, wanted(requestId)) ?? result;
     }
-    registerBoardReadTool(server, projectPath, authorize, () => options.store.m8.verifications.listAll(projectId));
+    registerBoardReadTool(server, projectPath, authorize, () => options.store.m8.verifications.listAll(projectId),
+      (text, truncated) => options.redactFile?.(text, truncated) ?? text);
     if (role === "coordinator" || (role !== "task-worker" && session.access !== "ro")) {
       // Recheck that same turn before Git advances the ref, even if the write waited on another Board mutation.
       registerBoardTools(server, {

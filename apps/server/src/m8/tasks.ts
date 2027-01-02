@@ -34,6 +34,7 @@ import { settleCheckoutUpdate } from "./checkout-recovery.js";
 import { advanceCandidate, candidateLanded, LandRefusal, type CheckoutUpdate } from "./land.js";
 import type { ProjectStateManager, ProjectStateWrite } from "./project-state.js";
 import { createSkipComparison } from "./skips.js";
+import { noteTaskNews } from "./task-news.js";
 import { sweepWorkerTemp } from "./worker-temp.js";
 import {
   boardOverlap, candidatePatch, ensureTaskWorktree, finishTaskWorktree, legacyHistory, openTaskWorktree,
@@ -545,6 +546,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       conversationMessageId: opts.conversationMessageId, questionCardId: opts.questionCardId,
     };
     tx.delivery(message);
+    // Nobody else starts a stopped Task again, so the coordinator has to hear of it.
+    if (source === "user" && item.state === "interrupted") noteTaskNews(tx.project, item.id, "continued");
     pauseAbove(tx, item);
     if (opts.route && opts.conversationMessageId) {
       tx.card({
@@ -603,6 +606,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       const revised = beforeMessage(target);
       if (revised !== target) tx.task(revised);
       tx.delivery({ ...message, workItemId: targetId });
+      if (message.source === "user" && target.item.state === "interrupted") noteTaskNews(tx.project, targetId, "continued");
       pauseAbove(tx, target.item);
       return tx.entry({ ...route, card: { ...card, ...cardFields(target.item), previousWorkItemId: taskId } });
     });
@@ -2183,7 +2187,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     }
   }
 
-  async function cancel(project: Project, taskId: string) {
+  async function cancel(project: Project, taskId: string, by: "person" | "coordinator" = "person") {
     const { id } = project;
     const record = check(id, taskId);
     if (record.item.state === "cancelled") return record.item;
@@ -2201,6 +2205,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         }, { state: "cancelled", detail: undefined });
         const item = tx.task(cancelled);
         db.outcomes.append(cancelled, date(), "cancelled");
+        if (by === "person") noteTaskNews(tx.project, taskId, "cancelled");
         refreshDependents(tx, item);
         strandAbove(tx, item);
         return item;
@@ -2251,6 +2256,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         });
         const item = tx.task(discarded);
         db.outcomes.append(discarded, date(), "discarded");
+        // Only the person can discard.
+        noteTaskNews(tx.project, taskId, "discarded");
         refreshDependents(tx, item);
         if (!goneStates.has(record.item.state)) strandAbove(tx, item);
         return item;

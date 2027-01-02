@@ -24,6 +24,7 @@ import { createCoordinatorSteps, tellsMore } from "./coordinator-steps.js";
 import { isSign } from "./task-activity.js";
 import { instructionText, personInstructions } from "./person-instructions.js";
 import { restartDetail, type ProjectStateManager, type ProjectStateWrite } from "./project-state.js";
+import { taskNews } from "./task-news.js";
 import { checkSummary, isTurnActivity, readyToLandDetail, type TaskSignal } from "./tasks.js";
 
 const confirmationTtlMs = 5 * 60_000;
@@ -358,7 +359,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     return `Right after this turn the server has you review ${numbers.join(", ")}, without anybody asking. Don't offer or promise to wait with that.`;
   }
 
-  async function briefing(project: Project, sessionId: string) {
+  async function briefing(project: Project, sessionId: string, news?: string) {
     const { id } = project;
     const { instructions, decisions } = db.project(id).settings;
     const records = db.tasks.list(id);
@@ -466,6 +467,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
         `The person pressed Stop on these messages. Don't answer them or carry them out unless a later message asks for it:\n${stoppedMessages.join("\n")}`,
       ] : []),
       ...(following ? [following] : []),
+      ...(news ? [news] : []),
       ...(unanswered.length ? [`Unanswered person messages:\n${unanswered.reverse().join("")}`] : []),
     ].join("\n\n");
     return { text, carried: carried.messageIds.length ? carried : undefined, chains: [...new Set(chains)] };
@@ -730,7 +732,10 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
 
   async function run(project: Project, scheduled: CoordinatorTurn, sessionId: string, signal: AbortSignal) {
     const id = project.id;
-    const brief = scheduled.kind === "briefing" ? await briefing(project, sessionId) : undefined;
+    // Said with whatever this turn is.
+    const pending = taskNews(db, id, project.path);
+    const news = pending instanceof Promise ? await pending : pending;
+    const brief = scheduled.kind === "briefing" ? await briefing(project, sessionId, news?.text) : undefined;
     let resumed: BoardUpkeep | undefined;
     if (scheduled.resumeUpkeep) {
       const tasks = db.tasks.list(id);
@@ -770,6 +775,8 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
       const following = followingReviews(project, sessionId);
       if (following) text += `\n\n${following}`;
     }
+    const withNews = (words: string) => news && !brief ? `${words}\n\n${news.text}` : words;
+    text = withNews(text);
     let replyThrough = 0;
     try {
       const result = await sessions.promptAndWait(sessionId, text, () => projectState.stage(id, tx => {
@@ -803,8 +810,8 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
         const active = { ...turn, state: "running" as const, failed: undefined, lastActivityAt: now() };
         db.turns.set(id, turn.id, active);
         tx.project.turn = active;
-      }).publish, turn.review ? reviewText(project, turn, sessionId, false) :
-        turn.acceptanceSignals?.length ? wakeText({ ...turn, acceptanceSignals: undefined }, resumed) : undefined);
+      }).publish, turn.review ? withNews(reviewText(project, turn, sessionId, false)!) :
+        turn.acceptanceSignals?.length ? withNews(wakeText({ ...turn, acceptanceSignals: undefined }, resumed)) : undefined);
       if (stopped || signal.aborted) return;
       projectState.write(id, tx => {
         const latest = db.turns.get(id, turn.id) ?? turn;
@@ -812,6 +819,8 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
           (turn.review && (result.stopReason === "refusal" || result.stopReason === "max_tokens"));
         const yielded = makesWay(turn) && db.waitingMessageIds(id).length > 0;
         if (result.stopReason === "end_turn" && turn.kind === "briefing") delete tx.project.stoppedReplyId;
+        // A turn that ended in an error may not have heard it. What the person did meanwhile stays.
+        if (news && result.stopReason !== "error") tx.project.taskNews = tx.project.taskNews?.filter(({ id }) => !news.ids.has(id));
         if (!yielded && result.stopReason === "end_turn" && (turn.kind !== "briefing" || turn.carried) && result.finalMessage.trim()) {
           // The turn may have taken in later messages meanwhile.
           tx.project.lastCoordinatorReplySeq = Math.max(tx.project.lastCoordinatorReplySeq ?? 0, replyThrough, latest.carried?.throughSeq ?? 0);

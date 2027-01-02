@@ -38,8 +38,10 @@ function packageRunners(pkg: string) {
   }
 }
 
-export async function runnerRecipes(root: string) {
+/** With `tracked`, only those manifests are read. */
+export async function runnerRecipes(root: string, tracked?: ReadonlySet<string>) {
   async function manifest(name: string) {
+    if (tracked && !tracked.has(name)) return "";
     try {
       const file = await boardPath(root, name);
       const info = await stat(file);
