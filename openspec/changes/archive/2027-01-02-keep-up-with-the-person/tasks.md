@@ -29,4 +29,4 @@
 ## 3. Claude: review and acceptance
 
 - [x] 3.1 Review, rerun the checks, merge, rerun on `main`
-- [ ] 3.2 Live trial (Success Condition 6)
+- [x] 3.2 Live trial (Success Condition 6): trial p, see trial/report-p.md
