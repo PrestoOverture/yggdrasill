@@ -23,9 +23,10 @@ export function resolveBoardComposerStatus(params: {
   sentTarget: BoardComposerSentTarget | null;
   coordinatorActivity: { label: string; tone: "active" | "warning" } | null;
   disconnected: boolean;
+  heldCount?: number;
   locale?: UiLocale;
 }): BoardComposerStatusLine | null {
-  const { conversation, sentTarget, coordinatorActivity, disconnected, locale } = params;
+  const { conversation, sentTarget, coordinatorActivity, disconnected, heldCount = 0, locale } = params;
   const strings = getStrings(locale);
 
   if (sentTarget?.kind === "task") {
@@ -38,15 +39,30 @@ export function resolveBoardComposerStatus(params: {
 
   const trouble = disconnected ? null : buildCoordinatorTrouble(conversation);
   if (trouble && (trouble.waiting > 0 || sentTarget?.kind === "coordinator")) {
-    const count = Math.max(1, trouble.waiting);
+    const count = Math.max(1, trouble.waiting, heldCount);
     return {
       kind: "waiting",
       tone: trouble.kind === "waiting" ? "warning" : "danger",
-      text: strings.board.composer.waitingForCoordinator(count),
+      text:
+        trouble.kind === "waiting" && heldCount > 0
+          ? strings.coordinatorTrouble.waitingHeld(count)
+          : strings.board.composer.waitingForCoordinator(count),
     };
   }
 
   const status = conversation?.coordinator?.status;
+  if (
+    !disconnected &&
+    heldCount > 0 &&
+    (status === "closed" || status === "interrupted")
+  ) {
+    return {
+      kind: "waiting",
+      tone: "warning",
+      text: strings.coordinatorTrouble.waitingHeld(heldCount),
+    };
+  }
+
   if (
     !disconnected &&
     sentTarget?.kind === "coordinator" &&

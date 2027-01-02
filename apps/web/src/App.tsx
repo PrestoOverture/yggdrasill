@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
@@ -75,11 +76,9 @@ import {
   resolveTaskRowClockIntervalMs,
 } from "./state/m8-legibility.js";
 import {
-  advanceScopedDemoClock,
-  DEMO_CLOCK_TICK_MS,
-  demoClockAnchorEquals,
-  type ScopedDemoClockAnchor,
-} from "./state/demo-clock.js";
+  createLiveClockStore,
+  type LiveClockStore,
+} from "./state/live-clock.js";
 import {
   executePairingExchange,
   resolveStartupAuth,
@@ -116,7 +115,7 @@ import {
   type WaitingNotice,
 } from "./state/notifications.js";
 import { tabTitle, totalWaiting } from "./state/waiting.js";
-import { WaitingClockContext } from "./views/WaitingTime.js";
+import { LiveClockContext, WaitingClockContext } from "./views/WaitingTime.js";
 import {
   BOARD_FOCUS_FALLBACKS,
   computeShellLayout,
@@ -997,86 +996,69 @@ export function App({
   const activeConvLoaded = (activeM8State?.conversationSnapshotRev ?? -1) >= 0;
   const activeEntries = activeM8State?.entries ?? [];
 
-  // One shared live clock for Sidebar, ConversationTaskRow, and ConversationLiveBar so
-  // every surface reads the exact same start time and ticks together.
+  // One shared live/demo clock store for Sidebar running rows, Conversation Task rows,
+  // and the live bar. Held outside React state so App and BoardView never re-render on ticks.
   const isDisconnected = isConnectionDisconnected(connectionStatus, demoEnabled);
-  const [sharedRealClockMs, setSharedRealClockMs] = useState(() => Date.now());
-  const sharedClockIntervalMs = useMemo(
-    () =>
-      demoEnabled
-        ? DEMO_CLOCK_TICK_MS
-        : isDisconnected
-          ? null
-          : resolveTaskRowClockIntervalMs({
-              workItems: activeM8State?.workItems ?? [],
-              pendingDecisions: activePendingDecisions,
-              acceptanceChecks: activeM8State?.conversation?.acceptanceChecks,
-              coordinator: activeM8State?.conversation?.coordinator ?? null,
-              taskActivities: activeTaskActivities,
-              nowMs: sharedRealClockMs,
-            }),
-    [
-      demoEnabled,
-      isDisconnected,
-      activeM8State?.workItems,
-      activePendingDecisions,
-      activeM8State?.conversation?.acceptanceChecks,
-      activeM8State?.conversation?.coordinator,
-      activeTaskActivities,
-      sharedRealClockMs,
-    ],
-  );
-  useEffect(() => {
-    if (sharedClockIntervalMs === null) return;
-    setSharedRealClockMs(Date.now());
-    const id = window.setInterval(() => setSharedRealClockMs(Date.now()), sharedClockIntervalMs);
-    return () => window.clearInterval(id);
-  }, [sharedClockIntervalMs, selectedProjectId]);
+  const liveClockRef = useRef<LiveClockStore | null>(null);
+  if (liveClockRef.current === null) {
+    liveClockRef.current = createLiveClockStore();
+  }
+  const liveClock = liveClockRef.current;
 
-  const [sharedDemoClockAnchor, setSharedDemoClockAnchor] =
-    useState<ScopedDemoClockAnchor | null>(null);
+  useEffect(() => () => liveClock.dispose(), [liveClock]);
+
   const stableDemoClockMs = useMemo(
     () =>
       demoEnabled
         ? resolveDemoClockMs(
             activeM8State?.workItems ?? [],
             activeEntries,
-            stubRuntime?.now() ?? sharedRealClockMs,
+            stubRuntime?.now() ?? Date.now(),
             activeM8State?.conversation?.acceptanceChecks,
           )
-        : sharedRealClockMs,
+        : null,
     [
       demoEnabled,
       activeM8State?.workItems,
       activeEntries,
       stubRuntime,
-      sharedRealClockMs,
       activeM8State?.conversation?.acceptanceChecks,
     ],
   );
-  const sharedDemoClockStep = useMemo(
-    () =>
-      advanceScopedDemoClock(sharedDemoClockAnchor, {
-        enabled: demoEnabled,
-        scopeKey: activeConvLoaded ? selectedProjectId : null,
-        stableDemoMs: stableDemoClockMs,
-        realNowMs: sharedRealClockMs,
-      }),
-    [
-      sharedDemoClockAnchor,
+
+  const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+  useIsomorphicLayoutEffect(() => {
+    const workItems = activeM8State?.workItems ?? [];
+    const acceptanceChecks = activeM8State?.conversation?.acceptanceChecks;
+    const coordinator = activeM8State?.conversation?.coordinator ?? null;
+    liveClock.configure({
+      enabled: demoEnabled || !isDisconnected,
       demoEnabled,
-      activeConvLoaded,
-      selectedProjectId,
-      stableDemoClockMs,
-      sharedRealClockMs,
-    ],
-  );
-  useEffect(() => {
-    if (!demoClockAnchorEquals(sharedDemoClockAnchor, sharedDemoClockStep.anchor)) {
-      setSharedDemoClockAnchor(sharedDemoClockStep.anchor);
-    }
-  }, [sharedDemoClockAnchor, sharedDemoClockStep.anchor]);
-  const sharedNowMs = sharedDemoClockStep.nowMs;
+      scopeKey: activeConvLoaded ? selectedProjectId : null,
+      stableDemoMs: stableDemoClockMs,
+      resolveIntervalMs: realNowMs =>
+        resolveTaskRowClockIntervalMs({
+          workItems,
+          pendingDecisions: activePendingDecisions,
+          acceptanceChecks,
+          coordinator,
+          taskActivities: activeTaskActivities,
+          nowMs: realNowMs,
+        }),
+    });
+  }, [
+    liveClock,
+    demoEnabled,
+    isDisconnected,
+    activeConvLoaded,
+    selectedProjectId,
+    stableDemoClockMs,
+    activeM8State?.workItems,
+    activePendingDecisions,
+    activeM8State?.conversation?.acceptanceChecks,
+    activeM8State?.conversation?.coordinator,
+    activeTaskActivities,
+  ]);
 
   // A later run of the same Task is not a recheck of the edited message.
   useEffect(() => {
@@ -2270,6 +2252,7 @@ export function App({
   const addProjectBusyLabel = getAddProjectBusyLabel(addProjectState);
 
   return (
+    <LiveClockContext.Provider value={liveClock}>
     <WaitingClockContext.Provider value={stubRuntime?.now ?? Date.now}>
     <CoordinatorConfirmContext.Provider value={coordinatorConfirm}>
     <div
@@ -2289,7 +2272,6 @@ export function App({
         taskActivities={activeTaskActivities}
         conversationEntries={activeM8State?.entries ?? []}
         reviewLimit={reviewLimitText(activeM8State?.conversation?.coordinator, { brief: true })}
-        nowMs={sharedNowMs}
         selectedTaskId={rightPanel?.kind === "task" ? rightPanel.taskId : null}
         sidebarMode={shellLayout.sidebarMode}
         canToggleExpandInPlace={mode === "chat" && viewportWidth >= 1100}
@@ -2550,7 +2532,6 @@ export function App({
                   selectedProjectId ? (activeLineMergeByProject[selectedProjectId] ?? null) : null
                 }
                 cardCallbacks={cardCallbacks}
-                nowMs={sharedNowMs}
               />
             )}
           </main>
@@ -2664,5 +2645,6 @@ export function App({
     </div>
     </CoordinatorConfirmContext.Provider>
     </WaitingClockContext.Provider>
+    </LiveClockContext.Provider>
   );
 }

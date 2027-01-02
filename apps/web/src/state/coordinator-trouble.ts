@@ -2,6 +2,7 @@
 
 import {
   COORDINATOR_CONFIGURATION_CHANGED,
+  type ConversationEntry,
   type CoordinatorConfigurationChange,
   type ProjectConversation,
   type ProjectCoordinator,
@@ -15,6 +16,7 @@ type Conversation = Pick<ProjectConversation, "coordinator" | "waitingMessageIds
 const STOPPED = new Set(["error", "closed", "interrupted"]);
 /** A start delivers nothing until it has finished. */
 const HOLDING = new Set([...STOPPED, "starting"]);
+const RUNNING_TURN = new Set(["running", "awaiting_approval"]);
 
 /**
  * The person's messages a coordinator that isn't running, or is only starting, still owes an answer.
@@ -23,6 +25,38 @@ const HOLDING = new Set([...STOPPED, "starting"]);
 export function heldMessageIds(conversation: Conversation | null | undefined): ReadonlySet<string> {
   const status = conversation?.coordinator?.status;
   return new Set(status && HOLDING.has(status) ? conversation?.waitingMessageIds : []);
+}
+
+/**
+ * The person's messages that are reliably queued behind a running coordinator turn.
+ * Only populated while the coordinator is actively running or awaiting approval.
+ */
+export function queuedCoordinatorMessageIds(
+  conversation: Conversation | null | undefined,
+): ReadonlySet<string> {
+  const status = conversation?.coordinator?.status;
+  return new Set(status && RUNNING_TURN.has(status) ? conversation?.waitingMessageIds : []);
+}
+
+/**
+ * Counts the person's messages marked `held` after Stop (and not `stopped`).
+ */
+export function countHeldUserMessages(
+  entries: readonly ConversationEntry[] | null | undefined,
+): number {
+  if (!entries?.length) return 0;
+  let count = 0;
+  for (const entry of entries) {
+    if (
+      entry.kind === "message" &&
+      entry.message.role === "user" &&
+      entry.message.held &&
+      !entry.message.stopped
+    ) {
+      count += 1;
+    }
+  }
+  return count;
 }
 
 export type CoordinatorTrouble = {

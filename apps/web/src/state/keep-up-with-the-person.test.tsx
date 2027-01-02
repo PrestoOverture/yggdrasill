@@ -16,12 +16,22 @@ import {
 import {
   buildDemoCjkEmphasisReply,
   buildDemoLongQuestionProposal,
+  buildDemoStopPairTexts,
   createM8StubRuntime,
   DEMO_CJK_EMPHASIS_MSG_ID,
+  DEMO_HELD_MSG_ID,
   DEMO_LONG_QUESTION_ID,
+  DEMO_STOPPED_MSG_ID,
   parseDemoConfig,
 } from "../api/m8-stub.js";
-import { getStrings, setUiLocale, STRINGS_ZH, type UiLocale } from "../i18n/strings.js";
+import { getStrings, setUiLocale, STRINGS_EN, STRINGS_ZH, type UiLocale } from "../i18n/strings.js";
+import { resolveBoardComposerStatus } from "./board-reply.js";
+import {
+  countHeldUserMessages,
+  createCoordinatorStartStore,
+  queuedCoordinatorMessageIds,
+} from "./coordinator-trouble.js";
+import { createLiveClockStore } from "./live-clock.js";
 import {
   captureTranscriptReadingAnchor,
   createConversationScrollState,
@@ -50,6 +60,7 @@ import {
   updateTaskMessageDraft,
 } from "./m8-layout.js";
 import {
+  buildConversationTimeline,
   buildDecisionsTrayViewModel,
   buildLiveBarViewModel,
   deriveTaskRowViewModel,
@@ -85,11 +96,13 @@ import { ReviewVerdictLine } from "../views/CheckEvidence.js";
 import { ConversationCardView, type CardActionCallbacks } from "../views/ConversationCardView.js";
 import { ConversationTaskRow } from "../views/ConversationTaskRow.js";
 import { ConversationView } from "../views/ConversationView.js";
+import { CoordinatorNotice } from "../views/CoordinatorNotice.js";
 import { MiddleHeader } from "../views/MiddleHeader.js";
 import { ConversationLiveBar, PendingDecisionsTray } from "../views/PendingDecisionsTray.js";
 import { ReadyTaskLines } from "../views/ReadyTaskLines.js";
 import { SidebarContent } from "../views/Sidebar.js";
 import { TaskPanel } from "../views/TaskPanel.js";
+import { LiveClockContext } from "../views/WaitingTime.js";
 
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
@@ -1782,4 +1795,537 @@ describe("keep-up-with-the-person 2.9: no jump after Merge, normal-width panel o
       expect(renderedConv).toContain('<code class="md-codespan">**「导出全部 CSV」**按钮</code>');
     },
   );
+});
+
+describe("keep-up-with-the-person 2.9 clock rework: shared store keeps App and BoardView off ticks", () => {
+  it("ticks one shared snapshot across subscribers, pauses with zero subscribers, and resets on scope change", () => {
+    let fakeNow = Date.parse("2026-12-03T09:05:00.000Z");
+    let nextTimerId = 1;
+    const intervals = new Map<number, { ms: number; fn: () => void }>();
+    const visibility: { fn: (() => void) | null } = { fn: null };
+
+    const store = createLiveClockStore({
+      now: () => fakeNow,
+      setInterval: (fn, ms) => {
+        const id = nextTimerId++;
+        intervals.set(id, { ms, fn });
+        return id as unknown as ReturnType<typeof setInterval>;
+      },
+      clearInterval: id => {
+        intervals.delete(id as unknown as number);
+      },
+      onVisibilityVisible: fn => {
+        visibility.fn = fn;
+        return () => {
+          visibility.fn = null;
+        };
+      },
+    });
+
+    const stableDemoMs = Date.parse("2026-12-03T09:02:41.000Z");
+    store.configure({
+      enabled: true,
+      demoEnabled: true,
+      scopeKey: "records",
+      stableDemoMs,
+      resolveIntervalMs: () => 1_000,
+    });
+
+    // No subscribers (e.g. Board view with collapsed rail) -> zero timers scheduled
+    expect(store.subscriberCount()).toBe(0);
+    expect(intervals.size).toBe(0);
+
+    const sidebarTicks: number[] = [];
+    const rowTicks: number[] = [];
+    const barTicks: number[] = [];
+    const unsubSidebar = store.subscribe(() => sidebarTicks.push(store.getSnapshot()));
+    const unsubRow = store.subscribe(() => rowTicks.push(store.getSnapshot()));
+    const unsubBar = store.subscribe(() => barTicks.push(store.getSnapshot()));
+
+    expect(store.subscriberCount()).toBe(3);
+    expect(intervals.size).toBe(1);
+    expect(store.getSnapshot()).toBe(stableDemoMs);
+
+    // Three 1s ticks advance all three subscribers with the exact same timestamp.
+    for (let s = 1; s <= 3; s += 1) {
+      fakeNow += 1_000;
+      for (const entry of [...intervals.values()]) entry.fn();
+      expect(store.getSnapshot()).toBe(stableDemoMs + s * 1_000);
+    }
+    expect(sidebarTicks).toEqual([
+      stableDemoMs + 1_000,
+      stableDemoMs + 2_000,
+      stableDemoMs + 3_000,
+    ]);
+    expect(rowTicks).toEqual(sidebarTicks);
+    expect(barTicks).toEqual(sidebarTicks);
+
+    // Visibility wakeup catches up immediately after background sleep.
+    fakeNow += 5_000;
+    visibility.fn?.();
+    expect(store.getSnapshot()).toBe(stableDemoMs + 8_000);
+
+    // Switching projects resets the demo anchor cleanly.
+    const otherProjectDemoMs = Date.parse("2026-12-04T12:00:00.000Z");
+    store.configure({
+      enabled: true,
+      demoEnabled: true,
+      scopeKey: "other-project",
+      stableDemoMs: otherProjectDemoMs,
+      resolveIntervalMs: () => 1_000,
+    });
+    expect(store.getSnapshot()).toBe(otherProjectDemoMs);
+
+    // Disabling (disconnected) stops the interval.
+    store.configure({
+      enabled: false,
+      demoEnabled: false,
+      scopeKey: "other-project",
+      stableDemoMs: null,
+      resolveIntervalMs: () => 1_000,
+    });
+    expect(intervals.size).toBe(0);
+
+    // Re-enabling in live mode respects dynamic interval transitions (1s -> 15s -> null).
+    let dynamicInterval: number | null = 1_000;
+    store.configure({
+      enabled: true,
+      demoEnabled: false,
+      scopeKey: "other-project",
+      stableDemoMs: null,
+      resolveIntervalMs: () => dynamicInterval,
+    });
+    expect([...intervals.values()][0]?.ms).toBe(1_000);
+    dynamicInterval = 15_000;
+    fakeNow += 1_000;
+    for (const entry of [...intervals.values()]) entry.fn();
+    expect([...intervals.values()][0]?.ms).toBe(15_000);
+    dynamicInterval = null;
+    fakeNow += 15_000;
+    for (const entry of [...intervals.values()]) entry.fn();
+    expect(intervals.size).toBe(0);
+
+    // Unsubscribing cleans up listeners and visibility handler.
+    unsubSidebar();
+    unsubRow();
+    unsubBar();
+    expect(store.subscriberCount()).toBe(0);
+    expect(visibility.fn).toBeNull();
+    store.dispose();
+  });
+
+  it.each(["en", "zh"] as UiLocale[])(
+    "drives Sidebar, Task row, and Live bar from one LiveClockContext store without nowMs props (%s)",
+    async locale => {
+      setUiLocale(locale);
+      const runtime = createM8StubRuntime({ tasks: "review-clock" });
+      const [{ conversation, entries }, { workItems }] = await Promise.all([
+        runtime.m8.getConversation("records"),
+        runtime.m8.listWorkItems("records"),
+      ]);
+      const reviewing = workItems.find(item => item.id === "task-24")!;
+      const startMs = Date.parse(reviewing.workStartedAt!);
+      let fakeNow = startMs + 161_000;
+
+      const store = createLiveClockStore({
+        now: () => fakeNow,
+        setInterval: () => 0 as unknown as ReturnType<typeof setInterval>,
+        clearInterval: () => {},
+        onVisibilityVisible: () => () => {},
+      });
+      store.configure({
+        enabled: true,
+        demoEnabled: true,
+        scopeKey: "records",
+        stableDemoMs: startMs + 161_000,
+        resolveIntervalMs: () => 1_000,
+      });
+
+      const renderBoth = () => ({
+        sidebarHtml: renderToStaticMarkup(
+          <LiveClockContext.Provider value={store}>
+            <SidebarContent
+              projects={[{ id: "records", name: "records", path: "/tmp/records", addedAt: "2026-12-03T09:00:00.000Z" }]}
+              selectedProjectId="records"
+              taskGroups={groupWorkItemsForSidebar(workItems, [])}
+              conversationEntries={entries}
+              selectedTaskId={null}
+              onSelectProject={() => {}}
+              onOpenAddProject={() => {}}
+              onSelectTask={() => {}}
+              onOpenSettings={() => {}}
+              onCollapse={() => {}}
+              connectionStatus="Connected"
+              isDemoMode={true}
+            />
+          </LiveClockContext.Provider>,
+        ),
+        convHtml: renderToStaticMarkup(
+          <LiveClockContext.Provider value={store}>
+            <ConversationView
+              conversation={conversation}
+              entries={entries}
+              nextBeforeSeq={null}
+              loadingHistory={false}
+              workItems={workItems}
+              boardScene={null}
+              composerAnchors={[]}
+              onLoadEarlier={async () => {}}
+              onSendMessage={async () => {}}
+              onRemoveAnchor={() => {}}
+              onOpenBoardAnchor={() => {}}
+              cardCallbacks={noopCardCallbacks}
+              isDemoMode={true}
+            />
+          </LiveClockContext.Provider>,
+        ),
+      });
+
+      const initialExpected = locale === "zh" ? "2 分 41 秒" : "2m 41s";
+      const first = renderBoth();
+      expect(first.sidebarHtml).toContain(initialExpected);
+      expect(first.convHtml).toContain(initialExpected);
+
+      // Advance the store by 2 seconds: every surface advances identically.
+      fakeNow += 2_000;
+      store.tick();
+      const nextExpected = locale === "zh" ? "2 分 43 秒" : "2m 43s";
+      const second = renderBoth();
+      expect(second.sidebarHtml).toContain(nextExpected);
+      expect(second.convHtml).toContain(nextExpected);
+      store.dispose();
+    },
+  );
+
+  it("keeps clock ticking state out of App.tsx so App and BoardView never render on a tick", () => {
+    const appSource = readFileSync(resolve(import.meta.dir, "../App.tsx"), "utf8");
+    expect(appSource).toContain("createLiveClockStore");
+    expect(appSource).toContain("<LiveClockContext.Provider value={liveClock}>");
+    expect(appSource).not.toContain("sharedRealClockMs");
+    expect(appSource).not.toContain("setSharedRealClockMs");
+    expect(appSource).not.toContain("nowMs={sharedNowMs}");
+  });
+});
+
+describe("keep-up-with-the-person 2.8 & 2.11: held and queued messages after Stop", () => {
+  it.each(["en", "zh"] as UiLocale[])(
+    "marks a held message beside a stopped one, clears the note once held is gone, and shows queued behind a running turn (%s)",
+    locale => {
+      setUiLocale(locale);
+      const strings = getStrings(locale);
+      const { stoppedText, heldText } = buildDemoStopPairTexts(locale);
+      const base = { projectId: "records", createdAt: "2026-12-03T09:00:00.000Z" };
+
+      const stoppedEntry = conversationEntrySchema.parse({
+        ...base,
+        id: "m-stopped",
+        seq: 1,
+        kind: "message",
+        message: { role: "user", text: stoppedText, anchors: [], stopped: true },
+      });
+      const heldEntry = conversationEntrySchema.parse({
+        ...base,
+        id: "m-held",
+        seq: 2,
+        kind: "message",
+        message: { role: "user", text: heldText, anchors: [], held: true },
+      });
+      const closedWithHeldConv = {
+        projectId: "records",
+        waitingMessageIds: ["m-held"],
+        coordinator: {
+          profileId: "default:claude",
+          sessionId: null,
+          status: "closed" as const,
+        },
+      };
+
+      expect(countHeldUserMessages([stoppedEntry, heldEntry])).toBe(1);
+      expect(queuedCoordinatorMessageIds(closedWithHeldConv).size).toBe(0);
+
+      // 1. After Stop: stopped note on first, held note on second, and post-Stop line above composer
+      const afterStopHtml = renderToStaticMarkup(
+        <ConversationView
+          conversation={closedWithHeldConv}
+          entries={[stoppedEntry, heldEntry]}
+          nextBeforeSeq={null}
+          loadingHistory={false}
+          workItems={[]}
+          boardScene={null}
+          composerAnchors={[]}
+          coordinatorStarts={createCoordinatorStartStore(async () => {})}
+          onLoadEarlier={async () => {}}
+          onSendMessage={async () => {}}
+          onRemoveAnchor={() => {}}
+          onOpenBoardAnchor={() => {}}
+          cardCallbacks={noopCardCallbacks}
+        />,
+      ).replaceAll("&#x27;", "'");
+
+      expect(afterStopHtml).toContain('data-message-stopped="true"');
+      expect(afterStopHtml).toContain(strings.conversation.stoppedMessage);
+      expect(afterStopHtml).toContain('data-message-held="true"');
+      expect(afterStopHtml).toContain(strings.conversation.heldMessage);
+      expect(afterStopHtml).not.toContain('data-message-queued="true"');
+      // Line above composer fits after Stop: nothing running, waiting message goes along with next
+      expect(afterStopHtml).toContain('data-coordinator-held="true"');
+      expect(afterStopHtml).toContain(strings.coordinatorTrouble.waitingHeld(1));
+      expect(afterStopHtml).toContain(strings.coordinatorTrouble.startNow);
+
+      // Also fits when waitingMessageIds is empty while held entries remain on a closed coordinator
+      const withoutWaitingIdsHtml = renderToStaticMarkup(
+        <CoordinatorNotice
+          conversation={{ ...closedWithHeldConv, waitingMessageIds: [] }}
+          entries={[stoppedEntry, heldEntry]}
+          placement="note"
+          store={createCoordinatorStartStore(async () => {})}
+          onOpenAgentSettings={() => {}}
+          focusTarget="textarea"
+          locale={locale}
+        />,
+      ).replaceAll("&#x27;", "'");
+      expect(withoutWaitingIdsHtml).toContain('data-coordinator-held="true"');
+      expect(withoutWaitingIdsHtml).toContain(strings.coordinatorTrouble.waitingHeld(1));
+
+      // Board rail and Board composer status also reflect held messages after Stop
+      const railHtml = renderToStaticMarkup(
+        <CoordinatorNotice
+          conversation={closedWithHeldConv}
+          entries={[stoppedEntry, heldEntry]}
+          placement="rail"
+          store={createCoordinatorStartStore(async () => {})}
+          onOpenAgentSettings={() => {}}
+          focusTarget=".board-rail-title"
+          locale={locale}
+        />,
+      ).replaceAll("&#x27;", "'");
+      expect(railHtml).toContain(strings.coordinatorTrouble.waitingHeld(1));
+      expect(
+        resolveBoardComposerStatus({
+          conversation: closedWithHeldConv,
+          sentTarget: null,
+          coordinatorActivity: null,
+          disconnected: false,
+          heldCount: 1,
+          locale,
+        }),
+      ).toMatchObject({
+        kind: "waiting",
+        tone: "warning",
+        text: strings.coordinatorTrouble.waitingHeld(1),
+      });
+
+      // 2. Once `held` is gone (delivered), the held note and held composer line disappear
+      const deliveredEntry = conversationEntrySchema.parse({
+        ...base,
+        id: "m-held",
+        seq: 2,
+        kind: "message",
+        message: { role: "user", text: heldText, anchors: [] },
+      });
+      const deliveredHtml = renderToStaticMarkup(
+        <ConversationView
+          conversation={{
+            projectId: "records",
+            waitingMessageIds: [],
+            coordinator: {
+              profileId: "default:claude",
+              sessionId: "coord-2",
+              status: "idle",
+            },
+          }}
+          entries={[stoppedEntry, deliveredEntry]}
+          nextBeforeSeq={null}
+          loadingHistory={false}
+          workItems={[]}
+          boardScene={null}
+          composerAnchors={[]}
+          onLoadEarlier={async () => {}}
+          onSendMessage={async () => {}}
+          onRemoveAnchor={() => {}}
+          onOpenBoardAnchor={() => {}}
+          cardCallbacks={noopCardCallbacks}
+        />,
+      ).replaceAll("&#x27;", "'");
+
+      expect(deliveredHtml).toContain(strings.conversation.stoppedMessage);
+      expect(deliveredHtml).not.toContain('data-message-held="true"');
+      expect(deliveredHtml).not.toContain(strings.conversation.heldMessage);
+      expect(deliveredHtml).not.toContain('data-coordinator-held="true"');
+
+
+      // 4. Queued message behind a running turn shows the queued note only when reliably running
+      const runningConv = {
+        projectId: "records",
+        waitingMessageIds: ["m-queued"],
+        coordinator: {
+          profileId: "default:claude",
+          sessionId: "coord-1",
+          status: "running" as const,
+          activeTurnId: "turn-1",
+        },
+      };
+      expect([...queuedCoordinatorMessageIds(runningConv)]).toEqual(["m-queued"]);
+      expect(
+        queuedCoordinatorMessageIds({
+          ...runningConv,
+          coordinator: { ...runningConv.coordinator, status: "starting" },
+        }).size,
+      ).toBe(0);
+
+      const firstActive = conversationEntrySchema.parse({
+        ...base,
+        id: "m-active",
+        seq: 1,
+        kind: "message",
+        message: { role: "user", text: stoppedText, anchors: [] },
+      });
+      const secondQueued = conversationEntrySchema.parse({
+        ...base,
+        id: "m-queued",
+        seq: 2,
+        kind: "message",
+        message: { role: "user", text: heldText, anchors: [] },
+      });
+      const runningHtml = renderToStaticMarkup(
+        <ConversationView
+          conversation={runningConv}
+          entries={[firstActive, secondQueued]}
+          nextBeforeSeq={null}
+          loadingHistory={false}
+          workItems={[]}
+          boardScene={null}
+          composerAnchors={[]}
+          onLoadEarlier={async () => {}}
+          onSendMessage={async () => {}}
+          onRemoveAnchor={() => {}}
+          onOpenBoardAnchor={() => {}}
+          cardCallbacks={noopCardCallbacks}
+        />,
+      ).replaceAll("&#x27;", "'");
+      expect(runningHtml.split('data-message-queued="true"')).toHaveLength(2);
+      expect(runningHtml).toContain(strings.conversation.queuedMessage);
+      expect(runningHtml).not.toContain('data-message-held="true"');
+      expect(runningHtml).not.toContain('data-message-stopped="true"');
+
+      // Disconnected hides the queued note so stale queue data isn't invented
+      const disconnectedHtml = renderToStaticMarkup(
+        <ConversationView
+          conversation={runningConv}
+          entries={[firstActive, secondQueued]}
+          nextBeforeSeq={null}
+          loadingHistory={false}
+          connectionStatus="Reconnecting"
+          workItems={[]}
+          boardScene={null}
+          composerAnchors={[]}
+          onLoadEarlier={async () => {}}
+          onSendMessage={async () => {}}
+          onRemoveAnchor={() => {}}
+          onOpenBoardAnchor={() => {}}
+          cardCallbacks={noopCardCallbacks}
+        />,
+      );
+      expect(disconnectedHtml).not.toContain('data-message-queued="true"');
+
+      // 5. Held answer on a collapsed qa_line propagates held cleanly
+      const qaItems = buildConversationTimeline({
+        workItems: [],
+        entries: [
+          conversationEntrySchema.parse({
+            ...base,
+            id: "q-1",
+            seq: 1,
+            kind: "card",
+            card: {
+              kind: "question",
+              sessionId: "coord-1",
+              text: "Which format?",
+              resolution: { status: "answered", messageId: "a-1", resolvedAt: base.createdAt },
+            },
+          }),
+          conversationEntrySchema.parse({
+            ...base,
+            id: "a-1",
+            seq: 2,
+            kind: "message",
+            message: { role: "user", text: "CSV", anchors: [], questionCardId: "q-1", held: true },
+          }),
+        ],
+      });
+      expect(qaItems).toMatchObject([{ kind: "qa_line", answerText: "CSV", held: true }]);
+    },
+  );
+
+  it.each(["en", "zh"] as UiLocale[])(
+    "supports coordinator=stopped-held and interactive coordinator=running-queued demo states (%s)",
+    async locale => {
+      setUiLocale(locale);
+      expect(parseDemoConfig("?demo=m8&coordinator=stopped-held")?.board).toEqual({
+        coordinator: "stopped-held",
+      });
+      expect(parseDemoConfig("?demo=m8&coordinator=running-queued")?.board).toEqual({
+        coordinator: "running-queued",
+      });
+
+      // Pre-seeded stopped-held state
+      const heldStub = createM8StubRuntime({ coordinator: "stopped-held" });
+      const heldInit = await heldStub.m8.getConversation("records");
+      expect(heldInit.conversation.coordinator?.status).toBe("closed");
+      expect(heldInit.conversation.waitingMessageIds).toEqual([DEMO_HELD_MSG_ID]);
+      const stoppedMsg = heldInit.entries.find(e => e.id === DEMO_STOPPED_MSG_ID);
+      const heldMsg = heldInit.entries.find(e => e.id === DEMO_HELD_MSG_ID);
+      expect(stoppedMsg).toMatchObject({ message: { role: "user", stopped: true } });
+      expect(heldMsg).toMatchObject({ message: { role: "user", held: true } });
+
+      // Interactive running-queued -> Stop -> send next message flow
+      const stub = createM8StubRuntime({ coordinator: "running-queued" });
+      const before = await stub.m8.getConversation("records");
+      expect(before.conversation.coordinator?.status).toBe("running");
+      expect(before.conversation.waitingMessageIds).toEqual([DEMO_HELD_MSG_ID]);
+      const activeTurnId = before.conversation.coordinator!.activeTurnId!;
+
+      await stub.m8.stopCoordinatorTurn("records", { turnId: activeTurnId });
+      const afterStop = await stub.m8.getConversation("records");
+      expect(afterStop.conversation.coordinator?.status).toBe("closed");
+      expect(afterStop.conversation.waitingMessageIds).toEqual([DEMO_HELD_MSG_ID]);
+      expect(afterStop.entries.find(e => e.id === DEMO_STOPPED_MSG_ID)).toMatchObject({
+        message: { role: "user", stopped: true },
+      });
+      expect(afterStop.entries.find(e => e.id === DEMO_HELD_MSG_ID)).toMatchObject({
+        message: { role: "user", held: true },
+      });
+
+      // Sending a new message clears `held` on the waiting message and delivers without answering the stopped one
+      await stub.m8.sendConversationMessage("records", {
+        text: locale === "zh" ? "顺便检查一下筛选按钮。" : "Also check the filter button.",
+        anchors: [],
+      });
+      const afterNext = await stub.m8.getConversation("records");
+      expect(afterNext.conversation.coordinator?.status).toBe("idle");
+      expect(afterNext.conversation.waitingMessageIds ?? []).toEqual([]);
+      const heldCleared = afterNext.entries.find(e => e.id === DEMO_HELD_MSG_ID);
+      expect(heldCleared?.kind === "message" && heldCleared.message.role === "user" && heldCleared.message.held).toBeFalsy();
+      const stoppedStill = afterNext.entries.find(e => e.id === DEMO_STOPPED_MSG_ID);
+      expect(stoppedStill).toMatchObject({ message: { role: "user", stopped: true } });
+    },
+  );
+
+  it("keeps new 2.8 Chinese strings concise and free of forbidden wording", () => {
+    const zhNew = [
+      STRINGS_ZH.conversation.heldMessage,
+      STRINGS_ZH.conversation.queuedMessage,
+      STRINGS_ZH.coordinatorTrouble.waitingHeld(1),
+      STRINGS_ZH.coordinatorTrouble.waitingHeld(2),
+      buildDemoStopPairTexts("zh").stoppedText,
+      buildDemoStopPairTexts("zh").heldText,
+    ];
+    for (const s of zhNew) {
+      expect(s.includes("说"), `ZH string contains 说: ${s}`).toBe(false);
+      expect(s.includes("协调器"), `ZH string contains 协调器: ${s}`).toBe(false);
+      expect(s.includes("落地"), `ZH string contains 落地: ${s}`).toBe(false);
+    }
+    expect(STRINGS_EN.conversation.heldMessage.length).toBeGreaterThan(0);
+    expect(STRINGS_ZH.coordinatorTrouble.waitingHeld(1)).toContain("主 Agent");
+  });
 });
