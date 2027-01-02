@@ -114,12 +114,12 @@ import {
   buildBoardShareAction,
   branchSubtitleLines,
   buildCheckHealthView,
+  buildProjectUnlinkedTestsView,
   buildUnboundTestsView,
   createBoardSyncController,
   focusIfLost,
   featureUnboundTests,
   IDLE_BOARD_SYNC,
-  projectUnboundTests,
   resolveBoardDraftButtonState,
   type BoardDraftButtonState,
   type BoardFact,
@@ -857,7 +857,12 @@ export function BranchRail({
 
         <div className="board-detail-title-row">
           <h2 className="board-detail-title">{rail.name}</h2>
-          <StatusTokenBadge token={rail.status.token} visual={rail.status.visual} locale={uiLocale} />
+          <StatusTokenBadge
+            token={rail.status.token}
+            label={rail.status.label}
+            visual={rail.status.visual}
+            locale={uiLocale}
+          />
         </div>
 
         {rail.summary && <p className="board-rail-summary">{rail.summary}</p>}
@@ -869,7 +874,7 @@ export function BranchRail({
                   key={item.code}
                   className="board-sample-count"
                   data-board-status={item.code}
-                  title={`${sampleCountLabel(item.code, strings)}: ${item.count}`}
+                  title={`${item.label ?? sampleCountLabel(item.code, strings)}: ${item.count}`}
                 >
                   <StatusIcon visual={item.visual} />
                   {item.count}
@@ -902,6 +907,7 @@ export function BranchRail({
                   <div className="board-branch-leaf-status-row" data-feature-line="true">
                     <StatusTokenBadge
                       token={leaf.status.token}
+                      label={leaf.status.label}
                       visual={leaf.status.visual}
                       locale={uiLocale}
                       compact
@@ -1066,6 +1072,7 @@ export function L1FeatureRail({
         <div className="board-detail-status-row" data-feature-line="true">
           <StatusTokenBadge
             token={rail.header.status.token}
+            label={rail.header.status.label}
             visual={rail.header.status.visual}
             locale={rail.boardLocale}
           />
@@ -1093,7 +1100,7 @@ export function L1FeatureRail({
                     key={item.code}
                     className="board-sample-count"
                     data-board-status={item.code}
-                    title={`${sampleCountLabel(item.code, boardStrings)}: ${item.count}`}
+                    title={`${item.label ?? sampleCountLabel(item.code, boardStrings)}: ${item.count}`}
                   >
                     <StatusIcon visual={item.visual} />
                     {item.count}
@@ -1692,6 +1699,7 @@ export function L1FeatureRail({
                           <LayerTag layer={sample.layer} />
                           <StatusTokenBadge
                             token={sample.status.token}
+                            label={sample.status.label}
                             visual={sample.status.visual}
                             locale={rail.boardLocale}
                             compact
@@ -1801,7 +1809,8 @@ export function L2SampleRail({
       </button>
     ) : <span className="board-verification-task-label">{taskLabel}</span>
   );
-  const acceptanceOnly = verification?.acceptance && !rail.boundBy && rail.source.code === "not_found";
+  const acceptanceOnly =
+    rail.acceptanceOnly ?? Boolean(verification?.acceptance && !rail.boundBy && rail.source.code === "not_found");
 
   return (
     <div className="board-rail-content" data-rail-level="L2">
@@ -1842,6 +1851,7 @@ export function L2SampleRail({
         <div className="board-card-badges">
           <StatusTokenBadge
             token={rail.status.token}
+            label={rail.status.label}
             visual={rail.status.visual}
             locale={rail.boardLocale}
           />
@@ -1961,7 +1971,18 @@ export function L2SampleRail({
                               ? boardStrings.board.sampleGroup.failedLabel
                               : boardStrings.board.sampleGroup.skippedLabel}
                           </span>
-                          <span className="board-sample-group-test-name">{item.name}</span>
+                          <span className="board-sample-group-test-main">
+                            <span className="board-sample-group-test-name">{item.name}</span>
+                            {item.status === "skipped" && item.message && (
+                              <span
+                                className="board-sample-group-test-reason"
+                                title={item.message}
+                                data-group-test-reason="true"
+                              >
+                                {item.message}
+                              </span>
+                            )}
+                          </span>
                         </li>
                       ))}
                     </ul>
@@ -1988,7 +2009,18 @@ export function L2SampleRail({
                             className="board-sample-group-test-item is-passed"
                             data-group-test-status="passed"
                           >
+                            <span className="board-sample-group-test-main">
                             <span className="board-sample-group-test-name">{item.name}</span>
+                            {item.status === "skipped" && item.message && (
+                              <span
+                                className="board-sample-group-test-reason"
+                                title={item.message}
+                                data-group-test-reason="true"
+                              >
+                                {item.message}
+                              </span>
+                            )}
+                          </span>
                           </li>
                         ))}
                       </ul>
@@ -3383,7 +3415,9 @@ export function BoardView({
           if (projectIdRef.current === projectId) setConflictNotice(message);
         },
         onError: message => {
-          if (projectIdRef.current === projectId) setActionError(message);
+          if (projectIdRef.current === projectId) {
+            setActionError(localizeServerMessage(message, uiLocale));
+          }
         },
       };
 
@@ -3859,7 +3893,7 @@ export function BoardView({
       />
     ),
     health: checkHealth,
-    unbound: buildUnboundTestsView(projectUnboundTests(scene), undefined, uiLocale),
+    unbound: buildProjectUnlinkedTestsView(scene, uiLocale),
     activeFact: activeFilter === "problems" ? "failed"
       : activeFilter === "planned" ? "planned"
       : activeFilter === "untested_fact" ? "untested" : null,

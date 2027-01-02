@@ -2199,6 +2199,17 @@
   word-break: break-word;
 }
 
+.m8-skips-reason-inline {
+  flex: 1 1 100%;
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .m8-skips-known-details summary {
   cursor: pointer;
   font-size: 11.5px;

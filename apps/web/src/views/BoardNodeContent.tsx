@@ -218,6 +218,7 @@ export function TreeStatusGlyph({ visual }: { visual: SampleDotVisual }) {
 
 export function StatusTokenBadge({
   token,
+  label: labelOverride,
   visual,
   compact,
   symbolOnly,
@@ -225,6 +226,7 @@ export function StatusTokenBadge({
   locale,
 }: {
   token: { code: string; text: string };
+  label?: string;
   visual: StatusVisual;
   compact?: boolean;
   symbolOnly?: boolean;
@@ -233,7 +235,8 @@ export function StatusTokenBadge({
 }) {
   const strings = getStrings(locale);
   const displayText =
-    token.code === "passed_unfalsified"
+    labelOverride ??
+    (token.code === "passed_unfalsified"
       ? strings.boardStatus.passedUnfalsified
       : token.code === "passed_verified"
         ? strings.boardStatus.passedVerified
@@ -243,7 +246,7 @@ export function StatusTokenBadge({
             ? strings.boardStatus.failed
             : token.code === "untested"
               ? strings.boardStatus.untested
-              : token.text;
+              : token.text);
   const label = accessibleLabel ?? displayText;
   return (
     <span
@@ -281,6 +284,7 @@ export function SampleTooltipContent({
         <span className="board-sample-tooltip-text">{meta.text}</span>
         <StatusTokenBadge
           token={meta.status.token}
+          label={meta.status.label}
           visual={meta.status.visual}
           locale={locale}
           compact

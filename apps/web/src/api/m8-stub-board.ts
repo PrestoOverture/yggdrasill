@@ -268,6 +268,9 @@ export function applyDemoBoard(view: BoardView, options: DemoBoardOptions): void
     if (feature.id === "csv") feature.unboundTests = csv;
   }
   view.unboundTests = [...lookup, ...csv, ...loose];
+  if (view.lastRun) {
+    view.lastRun.unlinkedCount = view.unboundTests.length;
+  }
 
   if (options.sync === "pending" || options.sync === "blocked") view.boardSync = pending(view.boardRev, true);
   if (options.sync === "local" || options.sync === "local-blocked") view.boardSync = pending(view.boardRev, false);
@@ -698,6 +701,8 @@ export function applyDemoGroupsBoard(view: BoardView, branchLimit = 4): void {
     startedAt: "2027-01-02T08:59:00.000Z",
     exitCode: allTests.failed > 0 ? 1 : 0,
     resultCount: allTests.passed + allTests.failed + allTests.skipped,
+    counts: allTests,
+    unlinkedCount: 0,
   };
 }
 

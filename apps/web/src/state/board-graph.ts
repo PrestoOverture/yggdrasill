@@ -11,6 +11,9 @@ import {
   buildFeatureMarkersViewModel,
   getBoardConcern,
   getSampleDotVisual,
+  hasRecordedBoardRun,
+  isFeatureNoTest,
+  isFeatureNotRunYet,
   localizeBoardSignal,
   localizeBoardStatusText,
   localizeBranchName,
@@ -98,11 +101,14 @@ export function buildGraphViewModel(
   }
 
   const uiLocale = getUiLocale();
+  const hasRun = hasRecordedBoardRun(scene);
   const features = new Map(scene.map.features.map(feature => [feature.featureId, feature]));
+  const railFeatures = new Map(scene.rail.features.map(feature => [feature.featureId, feature]));
   const titles = new Map(scene.rail.features.map(feature => [feature.featureId, feature.title]));
   const boardStrings = getStrings(uiLocale);
   const nodes = scene.graph.nodes.map(node => {
     const feature = features.get(node.featureId)!;
+    const railFeature = railFeatures.get(node.featureId);
     const title = titles.get(node.featureId) ?? feature.name;
     const related = neighbours.has(node.featureId);
     const concern = getBoardConcern(scene.rail.attention, node.featureId, node.concern);
@@ -119,7 +125,11 @@ export function buildGraphViewModel(
         ? null
         : rawLocalizedSignal;
     const dotVisual = getSampleDotVisual(feature.status.code);
-    const localizedStatusText = localizeBoardStatusText(feature.status.code, uiLocale);
+    const localizedStatusText = isFeatureNotRunYet(railFeature, hasRun)
+      ? boardStrings.boardStatus.notRunYet
+      : isFeatureNoTest(railFeature, hasRun)
+        ? boardStrings.boardStatus.noTest
+        : localizeBoardStatusText(feature.status.code, uiLocale);
     const nodeMarks = deriveBoardNodeMarks({
       status: {
         code: feature.status.code,
@@ -275,7 +285,10 @@ export function placeGraphEdgeSentence(
   return best ? { x: best.x, y: best.y } : null;
 }
 
-export function buildRelationGroups(rail: Pick<BoardScene["rail"], "titles">, relations: BoardScene["rail"]["features"][number]["relations"]) {
+export function buildRelationGroups<T>(
+  rail: Pick<BoardScene["rail"], "titles">,
+  relations: Record<"checkNext" | "dependsOn", { count: number; visibleCount: number; items: readonly T[] }>,
+) {
   return (["checkNext", "dependsOn"] as const).flatMap(key => {
     const { items, count, visibleCount } = relations[key];
     return count ? [{

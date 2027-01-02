@@ -16,6 +16,20 @@ export function localizeServerMessage(
       ? trimmed.slice(PROMPT_ERROR_PREFIX.length + 2).trim()
       : trimmed;
 
+  const boardStrings = getStrings(locale).board.disabledReasons;
+  switch (cleaned) {
+    case "Board tests are already running":
+    case "Board tests are already running.":
+    case "Board tests or verification are already running":
+    case "Board tests or verification are already running.":
+      return boardStrings.testsRunning;
+    case "Board verification is already running":
+    case "Board verification is already running.":
+      return boardStrings.verifyRunning;
+    default:
+      break;
+  }
+
   if (locale === "en") {
     return cleaned === PROMPT_ERROR_PREFIX ? getStrings("en").serverMessages.promptFailed : cleaned;
   }

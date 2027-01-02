@@ -12,6 +12,7 @@ import type {
   WorkItem,
 } from "@ygg/protocol";
 import { getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
+import { boardHasNotRunYet } from "./board-tree.js";
 import { isCoordinatorChanged } from "./coordinator-confirm.js";
 import type { ComposerAnchorChip } from "./m8-anchors.js";
 import { formatMergeRefusalPaths, isCoordinatorHandledWorkItem } from "./m8-tasks.js";
@@ -42,10 +43,15 @@ export function buildDecisionSummary(
     }
     failedTasks = Math.max(0, failedTasks - handledFailedIds.size);
   }
+  const notRunYet = boardHasNotRunYet(scene);
   const facts: BoardFact[] = [
     { key: "failed", count: failedTasks, text: text.failedTasks(failedTasks) },
     { key: "planned", count: summary.planned, text: text.planned(summary.planned) },
-    { key: "untested", count: summary.untested, text: text.untested(summary.untested) },
+    {
+      key: "untested",
+      count: summary.untested,
+      text: notRunYet ? text.notRunYet(summary.untested) : text.untested(summary.untested),
+    },
   ];
   return { title: text.noDecisions, facts: facts.filter(fact => fact.count > 0) };
 }
@@ -55,6 +61,24 @@ export type ProjectProblem = {
   text: string;
   task?: NonNullable<NonNullable<BoardScene["m8"]>["problems"]>[number]["task"];
 };
+
+/** True when an `unlocated` report problem names only Go package failures (not unlocated test results). */
+function isPackageFailureReport(health: Extract<CheckHealth, { state: "report_problem" }>): boolean {
+  if (health.kind !== "unlocated") return false;
+  const startsWithPackageFailure =
+    /^(?:This package|These packages) failed outside the tests\b|^这些包在测试之外失败了/u.test(health.text);
+  const mentionsUnlocatedTests = /\bwhich file\b|哪个文件/u.test(health.text);
+  return startsWithPackageFailure && !mentionsUnlocatedTests;
+}
+
+function reportProblemTitle(
+  health: Extract<CheckHealth, { state: "report_problem" }>,
+  text: ReturnType<typeof getStrings>["boardTruth"],
+): string {
+  return isPackageFailureReport(health)
+    ? text.reportProblems.packageFailure
+    : text.reportProblems[health.kind];
+}
 
 /** Problems no feature can show, so the Problems filter has to list them. */
 export function buildProjectProblems(
@@ -79,7 +103,7 @@ export function buildProjectProblems(
     seen.add(key);
     // The Board's own report problem has a title that says more than its kind.
     const title = problem.kind === "report_problem" && !problem.task && health?.state === "report_problem"
-      ? text.reportProblems[health.kind] : text.problemKinds[problem.kind];
+      ? reportProblemTitle(health, text) : text.problemKinds[problem.kind];
     return [{ key, text: title, ...(problem.task && { task: problem.task }) }];
   });
 }
@@ -106,8 +130,7 @@ export function buildCheckHealthView(scene: BoardScene, locale: UiLocale = getUi
       message: text.configureMessage, requestKey: "checks:not_set_up",
     };
   }
-  const report = health.state === "report_problem";
-  const title = report ? text.reportProblems[health.kind] : text.runnerError;
+  const title = health.state === "report_problem" ? reportProblemTitle(health, text) : text.runnerError;
   return {
     ...base, title, detail: health.text, action: text.askFix,
     message: text.fixMessage(title, health.text),
@@ -134,19 +157,22 @@ export function buildUnboundTestsView(
   featureTitle: string | undefined,
   locale: UiLocale = getUiLocale(),
   featureAnchor?: ComposerAnchorChip,
+  countOverride?: number,
 ): UnboundTestsView | null {
-  if (!tests?.length) return null;
+  const list = tests ?? [];
+  const count = countOverride ?? list.length;
+  if (count <= 0) return null;
   const text = getStrings(locale).boardTruth;
   return {
-    tests,
+    tests: list,
     summary:
       featureTitle === undefined
-        ? text.unlinkedCount(tests.length)
-        : text.unboundCount(tests.length),
+        ? text.unlinkedCount(count)
+        : text.unboundCount(count),
     message: featureTitle === undefined ? text.bindProjectMessage : text.bindMessage(featureTitle),
     intent: "bind_tests",
     ...(featureAnchor ? { anchors: [featureAnchor] } : {}),
-    requestKey: `bind:${featureTitle ?? ""}:${tests.map(testKey).join("|")}`,
+    requestKey: `bind:${featureTitle ?? ""}:${count}:${list.map(testKey).join("|")}`,
   };
 }
 
@@ -154,9 +180,17 @@ export function featureUnboundTests(scene: BoardScene, featureId: string): reado
   return scene.rail.features.find(feature => feature.featureId === featureId)?.unboundTests;
 }
 
-/** All tests of the run not linked to any feature sample, shown once at L0 where the person can bind them. */
-export function projectUnboundTests(scene: BoardScene): readonly TestIdentity[] {
-  return scene.hud.unboundTests ?? [];
+/**
+ * Project-level tests not linked to any feature sample, driven by the server's `lastRun.unlinkedCount`.
+ * Without `lastRun.unlinkedCount` (or when 0), leaves the "not linked" block out.
+ */
+export function buildProjectUnlinkedTestsView(
+  scene: BoardScene,
+  locale: UiLocale = getUiLocale(),
+): UnboundTestsView | null {
+  const count = scene.hud.lastRun?.unlinkedCount;
+  if (!count || count <= 0) return null;
+  return buildUnboundTestsView(scene.hud.unboundTests ?? [], undefined, locale, undefined, count);
 }
 
 // ---- Older binding ----

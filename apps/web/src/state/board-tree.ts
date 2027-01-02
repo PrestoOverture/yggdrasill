@@ -460,15 +460,73 @@ export function getTreeNodeActivationIntent(
   }
 }
 
+export function hasRecordedBoardRun(scene: Pick<BoardScene, "hud">): boolean {
+  return scene.hud.lastRun !== null;
+}
+
+export function isSampleNotRunYet(
+  sample: { status: { code: SampleStatus }; reasons: readonly { code: string }[] } | undefined,
+  hasRun: boolean,
+): boolean {
+  if (hasRun || !sample || sample.status.code !== "untested") return false;
+  return sample.reasons.some(reason => reason.code === "no_run_yet");
+}
+
+export function isSampleNoTest(
+  sample: { status: { code: SampleStatus }; reasons: readonly { code: string }[] } | undefined,
+  hasRun: boolean,
+): boolean {
+  if (hasRun || !sample || sample.status.code !== "untested") return false;
+  return !isSampleNotRunYet(sample, hasRun) && sample.reasons.some(reason => reason.code === "no_test_bound");
+}
+
+export function isFeatureNotRunYet(
+  feature:
+    | Pick<BoardScene["rail"]["features"][number], "status" | "scope" | "primaryReason" | "samples">
+    | undefined,
+  hasRun: boolean,
+): boolean {
+  if (hasRun || !feature || feature.scope?.state === "deferred" || feature.status.code !== "untested") {
+    return false;
+  }
+  return (
+    feature.primaryReason?.code === "no_run_yet" ||
+    feature.samples.items.some(sample => sample.reasons.some(reason => reason.code === "no_run_yet"))
+  );
+}
+
+export function isFeatureNoTest(
+  feature:
+    | Pick<BoardScene["rail"]["features"][number], "status" | "scope" | "primaryReason" | "samples">
+    | undefined,
+  hasRun: boolean,
+): boolean {
+  if (hasRun || !feature || feature.scope?.state === "deferred" || feature.status.code !== "untested") {
+    return false;
+  }
+  if (isFeatureNotRunYet(feature, hasRun)) return false;
+  return (
+    feature.primaryReason?.code === "no_test_bound" ||
+    feature.primaryReason?.code === "no_samples" ||
+    feature.samples.items.some(sample => sample.reasons.some(reason => reason.code === "no_test_bound"))
+  );
+}
+
+export function boardHasNotRunYet(scene: Pick<BoardScene, "hud" | "rail">): boolean {
+  if (hasRecordedBoardRun(scene)) return false;
+  return scene.rail.features.some(feature => isFeatureNotRunYet(feature, false));
+}
+
 export function formatBoardTally(
-  input: { tests?: TestCounts; withoutTest?: number; tally?: string } | null | undefined,
+  input: { tests?: TestCounts; withoutTest?: number; unlinked?: number; tally?: string } | null | undefined,
   locale: UiLocale = getUiLocale(),
 ): string | null {
   if (!input) return null;
-  if (input.tests || input.withoutTest) {
+  if (input.tests || input.withoutTest || input.unlinked) {
     const formatted = getStrings(locale).board.tally({
       ...input.tests,
       withoutTest: input.withoutTest,
+      unlinked: input.unlinked,
     });
     return formatted || null;
   }
@@ -541,6 +599,7 @@ export type SampleTooltipViewModel = {
   testsLine: string | null;
   status: {
     token: { code: SceneStatusCode; text: string };
+    label?: string;
     visual: StatusVisual;
     dotVisual: SampleDotVisual;
   };
@@ -565,6 +624,8 @@ export function resolveSampleMetadata(
 
   const railFeature = scene.rail.features.find(feature => feature.featureId === featureId);
   const railSample = railFeature?.samples.items.find(sample => sample.id === sampleId);
+  const strings = getStrings(locale);
+  const hasRun = hasRecordedBoardRun(scene);
 
   const text = railSample?.text ?? sampleId;
   const covers = railSample?.covers;
@@ -583,7 +644,12 @@ export function resolveSampleMetadata(
           tests.failed === 0
         ? null
         : (primaryReason ?? summaryText);
-  const statusWord = localizedStatusWord(mapSample.status.code, locale);
+  const statusLabel = isSampleNotRunYet(railSample, hasRun)
+    ? strings.boardStatus.notRunYet
+    : isSampleNoTest(railSample, hasRun)
+      ? strings.boardStatus.noTest
+      : undefined;
+  const statusWord = statusLabel ?? localizedStatusWord(mapSample.status.code, locale);
 
   return {
     featureId,
@@ -595,6 +661,7 @@ export function resolveSampleMetadata(
     testsLine,
     status: {
       token: mapSample.status,
+      ...(statusLabel ? { label: statusLabel } : {}),
       visual: getStatusVisual(mapSample.status.code),
       dotVisual: getSampleDotVisual(mapSample.status.code),
     },

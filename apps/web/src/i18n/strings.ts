@@ -246,6 +246,8 @@ export const STRINGS_EN = {
       failed: "Failed",
       stale: "Stale",
       untested: "Untested",
+      notRunYet: "Not run yet",
+      noTest: "No test",
       passed_verified: "Verified",
       passed_unfalsified: "Passed",
       changed: "Changed",
@@ -315,13 +317,12 @@ export const STRINGS_EN = {
       failureMessage: "Failure message",
       testSource: "Test source",
       sourceNotFound: "Source not found.",
-      bindingAuthorUnknown: "Binding author unknown.",
       historyHeading: (count: number) => `History (${count})`,
       verify: "Verify",
       verifying: "Verifying…",
       startingVerification: "Starting verification…",
       verifyRunningNote: (head: string, base: string) => `Verifying @${head} against @${base}…`,
-      verifyAlreadyRunning: "Board verification is already running.",
+      verifyAlreadyRunning: "Verification is already running.",
       loadErrorTitle: "Could not load sample",
       loading: "Loading sample…",
       retry: "Retry",
@@ -347,6 +348,8 @@ export const STRINGS_EN = {
     branchPassedSamples: (count: number) =>
       `${count} ${count === 1 ? "sample" : "samples"} passed`,
     branchVerifiedSamples: (count: number) => `${count} with independent proof`,
+    branchNotRunYet: (count: number) => `${count} not run yet`,
+    branchNoTest: (count: number) => `${count} without a test`,
     branchStatusCount: (
       count: number,
       status: "failed" | "stale" | "untested" | "passed_verified" | "passed_unfalsified",
@@ -361,17 +364,20 @@ export const STRINGS_EN = {
       failed,
       passed,
       skipped,
+      unlinked,
     }: {
       withoutTest?: number;
       failed?: number;
       passed?: number;
       skipped?: number;
+      unlinked?: number;
     }) =>
       [
         withoutTest && `${withoutTest} without a test`,
         failed && `${failed} failed`,
         passed && `${passed} passed`,
         skipped && `${skipped} skipped`,
+        unlinked && `${unlinked} not linked`,
       ]
         .filter(Boolean)
         .join(" · "),
@@ -396,8 +402,12 @@ export const STRINGS_EN = {
       passedTestsToggle: (count: number) =>
         count === 1 ? "Show 1 passed test" : `Show ${count} passed tests`,
       moreTests: (count: number) => `and ${count} more`,
-      unverifiedHint: "Tests pass; a group of tests has no independent acceptance proof.",
+      unverifiedHint: "Tests pass, without independent acceptance proof.",
     },
+    statusSentenceNotRunYet: (count: number, total: number) =>
+      `${count} of ${total} ${total === 1 ? "sample" : "samples"} ${count === 1 ? "has" : "have"} not run yet.`,
+    statusSentenceNoTest: (count: number, total: number) =>
+      `${count} of ${total} ${total === 1 ? "sample" : "samples"} ${count === 1 ? "has" : "have"} no test.`,
     statusSentence: (
       count: number,
       total: number,
@@ -452,7 +462,7 @@ export const STRINGS_EN = {
     disabledReasons: {
       testsRunning: "Tests are already running.",
       noBaseCommit: "No first-parent base for this feature. Provide a base commit",
-      verifyRunning: "Board verification is already running.",
+      verifyRunning: "Verification is already running.",
       noTestCommand: "No test command is configured.",
       noCommit: "There is no project commit to mark.",
       hostCheckRunning: "A host check is running.",
@@ -1794,6 +1804,8 @@ export const STRINGS_EN = {
     awaitingApproval: "Awaiting approval",
     usingTool: (toolLabel: string) => `Using ${toolLabel}…`,
     usingToolShort: (toolLabel: string) => `Using ${toolLabel}`,
+    runningTests: "Running the tests…",
+    runningTestsShort: "Running the tests",
     responding: "Responding…",
     stepsJust: {
       looked: "just looked at the project",
@@ -1924,6 +1936,7 @@ export const STRINGS_EN = {
     failedTasks: (n: number) => `${n} failed ${n === 1 ? "Task" : "Tasks"}`,
     planned: (n: number) => `${n} planned`,
     untested: (n: number) => `${n} untested`,
+    notRunYet: (n: number) => `${n} not run yet`,
     tasksMerged: (n: number) => `${n} ${n === 1 ? "Task" : "Tasks"} merged`,
     problemKinds: {
       failure: "A test failed",
@@ -1976,6 +1989,7 @@ export const STRINGS_EN = {
       invalid: "The test report can't be read",
       unmatched: "The test report matches no sample",
       unlocated: "Some test results can't be tied to a file",
+      packageFailure: "Package failed outside its tests",
     },
     runnerError: "The check run failed",
     askConfigure: "Ask coordinator to configure",
@@ -2013,6 +2027,7 @@ export const STRINGS_EN = {
     failed: "Failed",
     stale: "Stale",
     untested: "Untested",
+    notRunYet: "Not run yet",
     changed: "Changed",
     unmapped: "Unmapped files",
     unmappedTitle: (count: number) =>
@@ -2028,6 +2043,8 @@ export const STRINGS_EN = {
     merged: "Merged",
     failed: "Failed",
     untested: "Untested",
+    notRunYet: "Not run yet",
+    noTest: "No test",
     passedUnfalsified: "Passed",
     passedVerified: "Verified",
     recheck: "Re-check",
@@ -2305,6 +2322,8 @@ export const STRINGS_ZH: StringsCatalog = {
       failed: "失败",
       stale: "已过期",
       untested: "未测",
+      notRunYet: "还没运行",
+      noTest: "没有测试",
       passed_verified: "已验证",
       passed_unfalsified: "通过",
       changed: "有改动",
@@ -2374,7 +2393,6 @@ export const STRINGS_ZH: StringsCatalog = {
       failureMessage: "失败信息",
       testSource: "测试源码",
       sourceNotFound: "未找到测试源码。",
-      bindingAuthorUnknown: "绑定者未知。",
       historyHeading: (count: number) => `运行历史 (${count})`,
       verify: "验证",
       verifying: "正在验证…",
@@ -2405,6 +2423,8 @@ export const STRINGS_ZH: StringsCatalog = {
     featureCount: (count: number) => `${count} 个功能`,
     branchPassedSamples: (count: number) => `${count} 个样例通过`,
     branchVerifiedSamples: (count: number) => `其中 ${count} 个有独立验收证明`,
+    branchNotRunYet: (count: number) => `${count} 个还没运行`,
+    branchNoTest: (count: number) => `${count} 个没有测试`,
     branchStatusCount: (
       count: number,
       status: "failed" | "stale" | "untested" | "passed_verified" | "passed_unfalsified",
@@ -2421,17 +2441,20 @@ export const STRINGS_ZH: StringsCatalog = {
       failed,
       passed,
       skipped,
+      unlinked,
     }: {
       withoutTest?: number;
       failed?: number;
       passed?: number;
       skipped?: number;
+      unlinked?: number;
     }) =>
       [
         withoutTest && `${withoutTest} 项没有测试`,
         failed && `${failed} 项失败`,
         passed && `${passed} 项通过`,
         skipped && `${skipped} 项跳过`,
+        unlinked && `${unlinked} 项未绑定`,
       ]
         .filter(Boolean)
         .join(" · "),
@@ -2455,8 +2478,12 @@ export const STRINGS_ZH: StringsCatalog = {
       skippedLabel: "跳过",
       passedTestsToggle: (count: number) => `查看 ${count} 项通过的测试`,
       moreTests: (count: number) => `另有 ${count} 项`,
-      unverifiedHint: "测试通过了；按组绑定的测试没有独立验收证明。",
+      unverifiedHint: "测试通过了，还没有独立的验收来证明。",
     },
+    statusSentenceNotRunYet: (count: number, total: number) =>
+      `${total} 个样例中有 ${count} 个还没运行。`,
+    statusSentenceNoTest: (count: number, total: number) =>
+      `${total} 个样例中有 ${count} 个没有测试。`,
     statusSentence: (
       count: number,
       total: number,
@@ -3779,6 +3806,8 @@ export const STRINGS_ZH: StringsCatalog = {
     awaitingApproval: "等待审批",
     usingTool: (toolLabel: string) => `正在使用${toolLabel}…`,
     usingToolShort: (toolLabel: string) => `正在使用${toolLabel}`,
+    runningTests: "正在运行测试…",
+    runningTestsShort: "正在运行测试",
     responding: "正在回复…",
     stepsJust: {
       looked: "刚看了项目",
@@ -3909,6 +3938,7 @@ export const STRINGS_ZH: StringsCatalog = {
     failedTasks: (n: number) => `${n} 个任务失败`,
     planned: (n: number) => `${n} 项计划中`,
     untested: (n: number) => `${n} 项没测`,
+    notRunYet: (n: number) => `${n} 项还没运行`,
     tasksMerged: (n: number) => `${n} 个任务已合并`,
     problemKinds: {
       failure: "有测试失败",
@@ -3961,6 +3991,7 @@ export const STRINGS_ZH: StringsCatalog = {
       invalid: "测试报告读不出来",
       unmatched: "测试报告对不上任何样例",
       unlocated: "有些测试结果对不上文件",
+      packageFailure: "有包在测试之外失败",
     },
     runnerError: "检查运行出错",
     askConfigure: "请主 Agent 配置",
@@ -3997,6 +4028,7 @@ export const STRINGS_ZH: StringsCatalog = {
     failed: "失败",
     stale: "待重检",
     untested: "未测试",
+    notRunYet: "还没运行",
     changed: "已变更",
     unmapped: "未归属的文件",
     unmappedTitle: (count: number) => count === 0 ? "每个文件都属于某个功能" : `${count} 个文件不属于任何功能`,
@@ -4011,6 +4043,8 @@ export const STRINGS_ZH: StringsCatalog = {
     merged: "已合并",
     failed: "失败",
     untested: "未测试",
+    notRunYet: "还没运行",
+    noTest: "没有测试",
     passedUnfalsified: "通过",
     passedVerified: "已验证",
     recheck: "待重检",

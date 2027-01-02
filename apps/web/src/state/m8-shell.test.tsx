@@ -2932,7 +2932,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       />,
     );
     expect(lookupL1Html).toContain(`data-board-status="passed_unfalsified"`);
-    expect(lookupL1Html).toContain(`title="Board verification is already running."`);
+    expect(lookupL1Html).toContain(`title="Verification is already running."`);
     expect(lookupL1Html).toContain("Run tests");
 
     const summaryL1Html = renderToStaticMarkup(
@@ -2996,10 +2996,10 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
     expect(verifiedL2Html).toContain("via Task #8");
     expect(verifiedL2Html).toContain('data-action="verify-sample"');
     expect(verifiedL2Html).toContain('data-verify-state="disabled"');
-    expect(verifiedL2Html).toContain('title="Board verification is already running"');
+    expect(verifiedL2Html).toContain('title="Verification is already running."');
     expect(verifiedL2Html).toContain("disabled");
     expect(verifiedL2Html).toContain("board-verify-error");
-    expect(verifiedL2Html).toContain("Board verification is already running.");
+    expect(verifiedL2Html).toContain("Verification is already running.");
 
     const legacySample = boardSampleSceneSchema.parse({
       ...verifiedSampleRes.sample,
@@ -4495,7 +4495,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
       <L2SampleRail rail={l2ConflictVm} onDispatchIntent={() => {}} />,
     );
     expect(l2ConflictHtml).toContain('class="inline-error board-verify-error"');
-    expect(l2ConflictHtml).toContain("Board tests are already running.");
+    expect(l2ConflictHtml).toContain("Tests are already running.");
     expect(l2ConflictHtml).not.toContain('class="board-verify-note"');
 
     // 3. No self "Open Task" button on task_created card inside the already-open TaskPanel

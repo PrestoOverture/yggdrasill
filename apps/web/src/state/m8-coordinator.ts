@@ -72,6 +72,15 @@ export function formatCoordinatorLiveBarText(
     const hasDetails = Boolean(elapsed || step);
 
     if (activity?.kind === "tool") {
+      if (activity.testing) {
+        if (!hasDetails) {
+          return { text: strings.coordinatorActivity.runningTests, animated: true };
+        }
+        const parts = [strings.coordinatorActivity.runningTestsShort, elapsed, step].filter(
+          (part): part is string => Boolean(part),
+        );
+        return { text: parts.join(" · "), animated: true };
+      }
       const toolLabel = formatToolKindLabel(activity.toolKind, strings) ?? strings.toolKinds.other;
       if (!hasDetails) {
         return { text: strings.coordinatorActivity.usingTool(toolLabel), animated: true };
@@ -143,6 +152,14 @@ export function describeCoordinatorActivity(
   }
   if (coordinator.status === "running") {
     if (coordinator.activity?.kind === "tool") {
+      if (coordinator.activity.testing) {
+        return {
+          status: "running",
+          tone: "active",
+          label: strings.coordinatorActivity.runningTests,
+          animated: true,
+        };
+      }
       const toolLabel =
         formatToolKindLabel(coordinator.activity.toolKind, strings) ?? strings.toolKinds.other;
       return {
