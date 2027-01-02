@@ -527,3 +527,10 @@ Stop SHALL keep its place in the live bar for the whole turn, whatever the text 
 #### Scenario: Longer text
 - **WHEN** the bar changes from "Thinking · 5 s" to a longer line
 - **THEN** Stop is where it was
+
+### Requirement: Declining a question
+A question card SHALL have a quiet button that answers that the person doesn't want it now.
+
+#### Scenario: Too large
+- **WHEN** the person clicks it on a plan
+- **THEN** the coordinator gets "Never mind, leave it." as the answer, and the card closes

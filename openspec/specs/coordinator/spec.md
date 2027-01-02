@@ -596,3 +596,10 @@ When the person cancelled, discarded or retried a Task, the coordinator's next t
 #### Scenario: Restart in between
 - **WHEN** the server restarts between the click and the next message
 - **THEN** the next turn still says it, and the one after it doesn't
+
+### Requirement: Limits of a default
+When the coordinator chooses a default without asking, it SHALL name a common input that the default gets wrong, if there is one.
+
+#### Scenario: Two labels of a domain
+- **WHEN** it decides that the last two labels are the domain
+- **THEN** its message says what happens to `a.b.example.co.uk`
