@@ -863,11 +863,6 @@ export function QuestionAnswerForm({
     void send(null, normalizedShortAnswer, "short");
   }
 
-  function handleDeclineClick() {
-    if (!declineEnabled || !declineAnswer) return;
-    void send(null, declineAnswer, "decline");
-  }
-
   function choose(answer: TaskAnswer) {
     if (confirming || inFlightRef.current || isBusy) return;
     setChoice(answer);
@@ -952,11 +947,9 @@ export function QuestionAnswerForm({
             data-decline-answer={declineAnswer}
             disabled={!declineEnabled}
             title={!canAnswer ? disabledReason : declineAnswer}
-            onClick={handleDeclineClick}
+            onClick={() => declineEnabled && void send(null, declineAnswer, "decline")}
           >
-            {isBusy && activeKind === "decline"
-              ? resolvedSubmittingLabel
-              : strings.cards.questionDeclineLabel}
+            {isBusy && activeKind === "decline" ? resolvedSubmittingLabel : strings.cards.questionDeclineLabel}
           </button>
         )}
       </form>

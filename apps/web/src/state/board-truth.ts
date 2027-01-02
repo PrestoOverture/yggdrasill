@@ -28,7 +28,6 @@ export function buildDecisionSummary(
   scene: BoardScene,
   locale: UiLocale = getUiLocale(),
   workItemsById?: ReadonlyMap<string, WorkItem>,
-  options?: { drafting?: boolean },
 ): { title: string; facts: BoardFact[] } | null {
   const summary = scene.m8?.decisionSummary;
   if (!summary) return null;
@@ -46,14 +45,13 @@ export function buildDecisionSummary(
     failedTasks = Math.max(0, failedTasks - handledFailedIds.size);
   }
   const notRunYet = boardHasNotRunYet(scene);
-  const untested = options?.drafting ? 0 : summary.untested;
   const facts: BoardFact[] = [
     { key: "failed", count: failedTasks, text: text.failedTasks(failedTasks) },
     { key: "planned", count: summary.planned, text: text.planned(summary.planned) },
     {
       key: "untested",
-      count: untested,
-      text: notRunYet ? text.notRunYet(untested) : text.untested(untested),
+      count: summary.untested,
+      text: notRunYet ? text.notRunYet(summary.untested) : text.untested(summary.untested),
     },
   ];
   return { title: text.noDecisions, facts: facts.filter(fact => fact.count > 0) };
@@ -127,10 +125,9 @@ const GENERIC_RUNNER_ERROR = /^(?:The check (?:runner|run) failed\.?|检查运�
 export function buildCheckHealthView(
   scene: BoardScene,
   locale: UiLocale = getUiLocale(),
-  options?: { drafting?: boolean },
 ): CheckHealthView | null {
   const health = scene.hud.checkHealth;
-  if (!health || (options?.drafting && health.state === "not_set_up")) return null;
+  if (!health) return null;
   const text = getStrings(locale).boardTruth;
   const base = { state: health.state };
   if (health.state === "not_set_up") {
@@ -209,9 +206,7 @@ export function featureUnboundTests(scene: BoardScene, featureId: string): reado
 export function buildProjectUnlinkedTestsView(
   scene: BoardScene,
   locale: UiLocale = getUiLocale(),
-  options?: { drafting?: boolean },
 ): UnboundTestsView | null {
-  if (options?.drafting) return null;
   const count = scene.hud.lastRun?.unlinkedCount;
   if (!count || count <= 0) return null;
   return buildUnboundTestsView(scene.hud.unboundTests ?? [], undefined, locale, undefined, count);

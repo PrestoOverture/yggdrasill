@@ -781,9 +781,19 @@ export function Sidebar(props: SidebarProps) {
   const activeProjectRef = useRef<HTMLButtonElement | null>(null);
   const { sidebarMode, modalOpen = false, onDrawerOpenChange } = props;
 
+  const hasTasks =
+    props.taskGroups.needsYou.length +
+      props.taskGroups.working.length +
+      props.taskGroups.upNext.length +
+      props.taskGroups.ready.length +
+      props.taskGroups.done.length +
+      props.taskGroups.closed.length +
+      (props.taskGroups.needsYouDecisions?.length ?? 0) >
+    0;
+
   useEffect(() => {
     activeProjectRef.current?.scrollIntoView?.({ block: "nearest" });
-  }, [props.selectedProjectId, props.projects.length, sidebarMode, drawerOpen]);
+  }, [props.selectedProjectId, props.projects.length, hasTasks, sidebarMode, drawerOpen]);
 
   useEffect(() => {
     if (sidebarMode === "expanded" && drawerOpen) {

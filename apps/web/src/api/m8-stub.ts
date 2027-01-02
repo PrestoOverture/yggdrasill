@@ -5493,15 +5493,10 @@ function buildRichDemoDiff(): string {
   }
 
   if (boardOptions.projects === "many") {
-    const extra: Project[] = Array.from({ length: 23 }, (_, idx) => {
-      const n = idx + 1;
-      return {
-        id: `demo-proj-${n}`,
-        name: `project-${String(n).padStart(2, "0")}`,
-        path: `/workspace/project-${n}`,
-        addedAt: "2026-12-03T09:00:00.000Z",
-      };
-    });
+    const extra: Project[] = Array.from({ length: 23 }, (_, i) => ({
+      id: `demo-proj-${i + 1}`, name: `project-${String(i + 1).padStart(2, "0")}`,
+      path: `/workspace/project-${i + 1}`, addedAt: "2026-12-03T09:00:00.000Z",
+    }));
     for (const proj of extra) {
       projectRevisions.set(proj.id, 1);
       settingsByProject.set(proj.id, projectSettingsSchema.parse({ ...settingsByProject.get("records"), projectId: proj.id }));
@@ -5509,7 +5504,6 @@ function buildRichDemoDiff(): string {
       workItemsByProject.set(proj.id, []);
       entriesByProject.set(proj.id, []);
     }
-    // Put the 23 extra projects before `records` so the open project with Tasks is #25 at the bottom.
     projects.unshift(...extra);
   }
 

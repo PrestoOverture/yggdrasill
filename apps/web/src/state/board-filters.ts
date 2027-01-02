@@ -2,7 +2,7 @@ import type { AcceptanceConcern, BoardM8Merged, BoardM8Working, BoardScene, Work
 import type { StringsCatalog } from "../i18n/strings.js";
 import { STRINGS } from "../i18n/strings.js";
 import { isCoordinatorHandledWorkItem } from "./m8-tasks.js";
-import { boardHasNotRunYet, type SampleDotVisual, type SceneStatusCode } from "./board-tree.js";
+import { boardHasNotRunYet, isDraftingScene, type SampleDotVisual, type SceneStatusCode } from "./board-tree.js";
 
 export type BoardPrimaryFilterKey =
   | "working"
@@ -299,7 +299,6 @@ export function doesFeatureMatchBoardFilter(
   scene: BoardScene,
   featureId: string,
   filter: BoardFeatureFilterKey,
-  drafting: boolean = false,
 ): boolean {
   const mapFeature = scene.map.features.find(feature => feature.featureId === featureId);
   if (!mapFeature) return false;
@@ -310,7 +309,7 @@ export function doesFeatureMatchBoardFilter(
     return mapFeature.scope?.state === "deferred";
   }
   if (filter === "untested_fact") {
-    return !drafting && (scene.m8?.decisionSummary?.untestedFeatureIds.includes(featureId) ?? false);
+    return scene.m8?.decisionSummary?.untestedFeatureIds.includes(featureId) ?? false;
   }
   // The server's own lists, so each count and its highlighted features always agree.
   const listed = scene.m8?.filterFeatureIds;
@@ -341,7 +340,7 @@ export function doesFeatureMatchBoardFilter(
       );
     case "untested":
       return (
-        !drafting &&
+        !isDraftingScene(scene) &&
         mapFeature.scope?.state !== "deferred" &&
         mapFeature.status.code === "untested"
       );
@@ -357,11 +356,10 @@ export function doesFeatureMatchBoardFilter(
 function countMatchingFeatures(
   scene: BoardScene,
   filter: BoardFeatureFilterKey,
-  drafting: boolean = false,
 ): number {
   let count = 0;
   for (const feature of scene.map.features) {
-    if (doesFeatureMatchBoardFilter(scene, feature.featureId, filter, drafting)) {
+    if (doesFeatureMatchBoardFilter(scene, feature.featureId, filter)) {
       count += 1;
     }
   }
@@ -377,8 +375,8 @@ export function buildBoardFilterHud(
   scene: BoardScene,
   activeFilter: BoardFilterKey | null,
   strings: StringsCatalog = STRINGS,
-  drafting: boolean = false,
 ): BoardFilterHudModel {
+  const drafting = isDraftingScene(scene);
   const serverCounts = scene.m8?.filterCounts;
 
   const primaryFilters: BoardFilterPillItem[] = [
@@ -448,17 +446,13 @@ export function buildBoardFilterHud(
       active: activeFilter === "stale",
       tone: "more",
     },
-    ...(!drafting
-      ? [
-          {
-            key: "untested" as const,
-            label: untestedLabel,
-            count: countMatchingFeatures(scene, "untested", false),
-            active: activeFilter === "untested",
-            tone: "more" as const,
-          },
-        ]
-      : []),
+    {
+      key: "untested",
+      label: untestedLabel,
+      count: countMatchingFeatures(scene, "untested"),
+      active: activeFilter === "untested",
+      tone: "more",
+    },
     {
       key: "changed",
       label: strings.boardFilters.changed,
@@ -475,6 +469,10 @@ export function buildBoardFilterHud(
     },
   ];
 
+  const visibleMoreFilters = drafting
+    ? moreFilters.filter(item => item.key !== "untested")
+    : moreFilters;
+
   const activeMoreFilter: BoardFilterPillItem | null =
     activeFilter === "untested_fact" && !drafting
       ? {
@@ -484,14 +482,14 @@ export function buildBoardFilterHud(
           active: true,
           tone: "more",
         }
-      : moreFilters.find(item => item.active) ?? null;
+      : visibleMoreFilters.find(item => item.active) ?? null;
 
   return {
     // Without independent proof or a hidden acceptance package, "Verified 0" would only mislead.
     primaryFilters: scene.m8?.verifiedAvailable === false
       ? primaryFilters.filter(pill => pill.key !== "verified")
       : primaryFilters,
-    moreFilters,
+    moreFilters: visibleMoreFilters,
     activeFilter,
     activeMoreFilter,
   };

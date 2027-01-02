@@ -31,6 +31,7 @@ import {
   buildL0RailViewModel,
   buildL1RailViewModel,
   buildTrunkNodeViewModel,
+  sceneForDraft,
 } from "./board-scene.js";
 import {
   buildCheckHealthView,
@@ -285,27 +286,29 @@ describe("fresh-clone web (SC 5)", () => {
       },
     };
 
+    const draftScene = sceneForDraft(sceneWithUnlinked);
+
     // Header & More menu: no Run tests button, no Untested/Not-run-yet filter during draft.
-    const hudDrafting = buildHudViewModel(sceneWithUnlinked, "all", undefined, null, true);
+    const hudDrafting = buildHudViewModel(draftScene, "all");
     expect(hudDrafting.actionControls.some(c => c.intent.code === "run_tests")).toBe(false);
     expect(hudDrafting.moreFilters.some(f => f.key === "untested")).toBe(false);
-    expect(buildBoardFilterHud(sceneWithUnlinked, null, strings, true).moreFilters.some(f => f.key === "untested")).toBe(false);
+    expect(buildBoardFilterHud(draftScene, null, strings).moreFilters.some(f => f.key === "untested")).toBe(false);
 
     // L0 summary and unlinked tests: nothing to do during draft.
-    expect(buildDecisionSummary(sceneWithUnlinked, locale, undefined, { drafting: true })!.facts).toEqual([]);
-    expect(buildCheckHealthView(sceneWithUnlinked, locale, { drafting: true })).toBeNull();
-    expect(buildProjectUnlinkedTestsView(sceneWithUnlinked, locale, { drafting: true })).toBeNull();
+    expect(buildDecisionSummary(draftScene, locale)!.facts).toEqual([]);
+    expect(buildCheckHealthView(draftScene, locale)).toBeNull();
+    expect(buildProjectUnlinkedTestsView(draftScene, locale)).toBeNull();
 
-    const l0Drafting = buildL0RailViewModel(sceneWithUnlinked, undefined, undefined, true);
+    const l0Drafting = buildL0RailViewModel(draftScene);
     expect(l0Drafting.lastRunLine).toBe(strings.board.empty.draftBranchesProgress);
     expect(l0Drafting.lastRunLine).not.toContain(strings.board.noRunsYet);
 
     // Trunk, branches, and feature nodes (including the 3 features that ALREADY have samples):
-    const trunk = buildTrunkNodeViewModel(sceneWithUnlinked, "all", PROJECT.name, true);
+    const trunk = buildTrunkNodeViewModel(draftScene, "all", PROJECT.name);
     expect(trunk.ariaLabel).toContain(strings.boardStatus.drafting);
     expect(trunk.ariaLabel).not.toContain(strings.boardStatus.notRunYet);
 
-    const branches = buildBranchNodeViewModels(sceneWithUnlinked, "all", true);
+    const branches = buildBranchNodeViewModels(draftScene, "all");
     for (const branch of branches) {
       expect(branch.statusLine).not.toContain(strings.boardStatus.notRunYet);
       expect(branch.statusLine).not.toContain(strings.boardStatus.untested);
@@ -315,7 +318,7 @@ describe("fresh-clone web (SC 5)", () => {
       expect(branch.ariaLabel).toContain(strings.boardStatus.drafting);
     }
 
-    const nodes = buildFeatureNodeViewModels(sceneWithUnlinked, "all", null, false, undefined, undefined, true);
+    const nodes = buildFeatureNodeViewModels(draftScene, "all");
     for (const node of nodes) {
       expect(node.ariaLabel).toContain(strings.boardStatus.drafting);
       expect(node.ariaLabel).not.toContain(strings.boardStatus.notRunYet);
@@ -323,7 +326,7 @@ describe("fresh-clone web (SC 5)", () => {
       expect(node.ariaLabel).not.toContain(strings.boardStatus.noTest);
     }
 
-    const parseBranchRail = buildBranchRailViewModel(sceneWithUnlinked, "parse", undefined, true)!;
+    const parseBranchRail = buildBranchRailViewModel(draftScene, "parse")!;
     expect(parseBranchRail.status.label).toBe(strings.boardStatus.drafting);
     expect(parseBranchRail.statusLine).not.toContain("还没运行");
     expect(parseBranchRail.statusLine).not.toContain("not run yet");
@@ -332,7 +335,7 @@ describe("fresh-clone web (SC 5)", () => {
     }
 
     // L1 feature that ALREADY has a sample and an unbound test: no Run tests, no not-run-yet, no bind.
-    const l1Drafting = buildL1RailViewModel(sceneWithUnlinked, "f-1", undefined, true)!;
+    const l1Drafting = buildL1RailViewModel(draftScene, "f-1")!;
     expect(l1Drafting.header.actionControls.some(c => c.intent.code === "run_tests")).toBe(false);
     expect(l1Drafting.header.status.label).toBe(strings.boardStatus.drafting);
     expect(l1Drafting.header.statusSentence).toBeNull();
@@ -383,10 +386,10 @@ describe("fresh-clone web (SC 5)", () => {
     expect(boardHtml).not.toContain(strings.board.noRunsYet);
 
     // Once drafting finishes, Run tests and not-run-yet return.
-    const l1After = buildL1RailViewModel(sceneWithUnlinked, "f-1", undefined, false)!;
+    const l1After = buildL1RailViewModel(sceneWithUnlinked, "f-1")!;
     expect(l1After.header.actionControls.some(c => c.intent.code === "run_tests")).toBe(true);
     expect(l1After.header.status.label).toBe(strings.boardStatus.notRunYet);
-    expect(buildDecisionSummary(sceneWithUnlinked, locale, undefined, { drafting: false })!.facts.some(f => f.key === "untested")).toBe(true);
+    expect(buildDecisionSummary(sceneWithUnlinked, locale)!.facts.some(f => f.key === "untested")).toBe(true);
   });
 
   test.each(LOCALES)("5.3 sidebar with 25 projects splits projects and tasks into separate scroll areas (%s)", async locale => {
@@ -430,6 +433,9 @@ describe("fresh-clone web (SC 5)", () => {
     expect(shellCss).toMatch(/\.m8-sidebar-projects\s*\{[^}]*max-height:/su);
     expect(shellCss).toMatch(/\.m8-sidebar-tasks\s*\{[^}]*flex:\s*1\s+1\s+0;/su);
     expect(shellCss).toMatch(/\.m8-sidebar-section-scroll\s*\{[^}]*overflow-y:\s*auto;/su);
+    expect(shellCss).toMatch(
+      /\.m8-sidebar-scroll:has\(\.m8-sidebar-tasks\s+\.m8-sidebar-muted\)\s+\.m8-sidebar-projects\s*\{[^}]*max-height:\s*none;/su,
+    );
   });
 
   test.each(LOCALES)("5.4 coordinator question card offers a quiet decline button sending the person's words (%s)", async locale => {
@@ -608,9 +614,8 @@ describe("fresh-clone web (SC 5)", () => {
     setUiLocale(locale);
     const localized = localizeServerMessage("Building the integration candidate", locale);
     if (locale === "zh") {
-      expect(localized).toBe(STRINGS_ZH.serverMessages.buildingIntegrationCandidate);
+      expect(localized).toBe("正在准备要合并的版本");
       expect(localized).not.toContain("Building the integration candidate");
-      expect(/[\u4e00-\u9fff]/.test(localized)).toBe(true);
     } else {
       expect(localized).toBe("Building the integration candidate");
     }

@@ -66,6 +66,7 @@ import {
   getTreeNodeActivationIntent,
   initialBoardNav,
   isBoardHeaderCompact,
+  isDraftingScene,
   isTreeList,
   layoutBoardScene,
   mergeBoardViewportMeasurement,
@@ -80,6 +81,7 @@ import {
   resolveTooltipSampleTarget,
   sameTreeNode,
   sampleNodeKey,
+  sceneForDraft,
   treeNodeKey,
   type BoardAnchorSelection,
   type BoardIntentContext,
@@ -494,7 +496,7 @@ export function L0AttentionRail({
 
       <div className="board-rail-scroll">
         {truth?.coordinatorNotice}
-        {truth?.drafting && truth.scene.hud.lastRun && (
+        {truth && isDraftingScene(truth.scene) && truth.scene.hud.lastRun && (
           <p className="board-draft-progress" role="status" data-draft-progress="true">
             {boardStrings.board.empty.draftBranchesProgress}
           </p>
@@ -510,7 +512,6 @@ export function L0AttentionRail({
             onSelectFact={truth.onSelectFact}
             locale={rail.boardLocale}
             workItemsById={workItemsById}
-            drafting={truth.drafting}
           />
         )}
         {truth?.showProjectProblems && (
@@ -3198,6 +3199,10 @@ export function BoardView({
     [conversation, conversationEntries, disconnected, draftRequestState, uiLocale],
   );
   const isDraftBusy = draftButtonState.busy;
+  const displayScene = useMemo(
+    () => (scene && isDraftBusy ? sceneForDraft(scene) : scene),
+    [scene, isDraftBusy],
+  );
 
   const layout = useMemo(() => {
     if (!scene) return null;
@@ -3210,10 +3215,10 @@ export function BoardView({
   const treeAsList = Boolean(layout && isTreeList(layout.areas));
   const headerVm = useMemo(
     () =>
-      scene
-        ? buildBoardHeaderViewModel(scene, nav, lens, activeSampleScene, undefined, activeFilter, isDraftBusy)
+      displayScene
+        ? buildBoardHeaderViewModel(displayScene, nav, lens, activeSampleScene, undefined, activeFilter)
         : null,
-    [scene, nav, lens, activeSampleScene, activeFilter, isDraftBusy, uiLocale],
+    [displayScene, nav, lens, activeSampleScene, activeFilter, uiLocale],
   );
   const hudVm = headerVm?.hud ?? null;
   // The Verified filter can go away while it is on.
@@ -3226,14 +3231,14 @@ export function BoardView({
       setActiveFilter(prev => (prev === "untested" || prev === "untested_fact" ? null : prev));
     }
   }, [isDraftBusy]);
-  const trunkSentence = useMemo(() => (scene ? buildTrunkSentence(scene) : null), [scene, uiLocale]);
+  const trunkSentence = useMemo(() => (displayScene ? buildTrunkSentence(displayScene) : null), [displayScene, uiLocale]);
   const trunkNodeVm = useMemo(
-    () => (scene ? buildTrunkNodeViewModel(scene, lens, project?.name, isDraftBusy) : null),
-    [scene, lens, project?.name, isDraftBusy, uiLocale],
+    () => (displayScene ? buildTrunkNodeViewModel(displayScene, lens, project?.name) : null),
+    [displayScene, lens, project?.name, uiLocale],
   );
   const branchNodeVms = useMemo(
-    () => (scene ? buildBranchNodeViewModels(scene, lens, isDraftBusy) : []),
-    [scene, lens, isDraftBusy, uiLocale],
+    () => (displayScene ? buildBranchNodeViewModels(displayScene, lens) : []),
+    [displayScene, lens, uiLocale],
   );
   const effectiveRovingNode = useMemo(
     () => (treeAsList ? reconcileTreeListFocus : reconcileTreeFocus)(rovingNode, scene),
@@ -3260,30 +3265,29 @@ export function BoardView({
   );
   const featureNodeVms = useMemo(
     () =>
-      scene
+      displayScene
         ? buildFeatureNodeViewModels(
-            scene,
+            displayScene,
             lens,
             activeFilter,
             disconnected,
             revealedSampleFeatureIds,
             workItemsById,
-            isDraftBusy,
           )
         : [],
-    [scene, lens, activeFilter, disconnected, revealedSampleFeatureIds, workItemsById, isDraftBusy, uiLocale],
+    [displayScene, lens, activeFilter, disconnected, revealedSampleFeatureIds, workItemsById, uiLocale],
   );
-  const edgeVms = useMemo(() => (scene ? buildEdgeViewModels(scene, lens) : []), [scene, lens]);
+  const edgeVms = useMemo(() => (displayScene ? buildEdgeViewModels(displayScene, lens) : []), [displayScene, lens]);
   const l0RailVm = useMemo(
-    () => (scene ? buildL0RailViewModel(scene, undefined, workItemsById, isDraftBusy) : null),
-    [scene, workItemsById, isDraftBusy, uiLocale],
+    () => (displayScene ? buildL0RailViewModel(displayScene, undefined, workItemsById) : null),
+    [displayScene, workItemsById, uiLocale],
   );
   const branchRailVm = useMemo(
     () =>
-      scene && nav.level === "branch"
-        ? buildBranchRailViewModel(scene, nav.branchId, workItemsById, isDraftBusy)
+      displayScene && nav.level === "branch"
+        ? buildBranchRailViewModel(displayScene, nav.branchId, workItemsById)
         : null,
-    [scene, nav, workItemsById, isDraftBusy, uiLocale],
+    [displayScene, nav, workItemsById, uiLocale],
   );
   const taskNumberById = useMemo(
     () => new Map((workItems ?? []).map(item => [item.id, item.number])),
@@ -3295,10 +3299,10 @@ export function BoardView({
   );
   const l1RailVm = useMemo(
     () =>
-      scene && (nav.level === "L1" || nav.level === "L2")
-        ? buildL1RailViewModel(scene, nav.featureId, workItemsById, isDraftBusy)
+      displayScene && (nav.level === "L1" || nav.level === "L2")
+        ? buildL1RailViewModel(displayScene, nav.featureId, workItemsById)
         : null,
-    [scene, nav, workItemsById, isDraftBusy, uiLocale],
+    [displayScene, nav, workItemsById, uiLocale],
   );
   const l2RailVm = useMemo(() => {
     if (
@@ -3339,10 +3343,10 @@ export function BoardView({
   );
 
   const activeSampleTooltip = useMemo(() => {
-    if (!scene || !layout) return null;
+    if (!displayScene || !layout) return null;
     const target = resolveTooltipSampleTarget(activeTreeNode, nav);
     if (!target) return null;
-    const meta = resolveSampleMetadata(scene, target.featureId, target.sampleId, uiLocale);
+    const meta = resolveSampleMetadata(displayScene, target.featureId, target.sampleId, uiLocale);
     if (!meta) return null;
     const posFeature = layout.features.find(f => f.featureId === target.featureId);
     const posSample = posFeature?.samples.find(s => s.sampleId === target.sampleId);
@@ -3352,7 +3356,7 @@ export function BoardView({
       meta,
       position: computeSampleTooltipPosition(posSample.pxPoint, layout.canvas, rowBand),
     };
-  }, [activeTreeNode, layout, nav, scene]);
+  }, [activeTreeNode, displayScene, layout, nav, uiLocale]);
 
   function navigateTo(next: BoardNavState) {
     if (rightPanelOverride) onDismissRightPanel?.();
@@ -3922,7 +3926,7 @@ export function BoardView({
     );
   }
 
-  if (sceneState.kind === "error" || !scene || !headerVm || !hudVm || !l0RailVm || !trunkNodeVm) {
+  if (sceneState.kind === "error" || !scene || !displayScene || !headerVm || !hudVm || !l0RailVm || !trunkNodeVm) {
     return (
       <section className="board-view is-no-board" aria-label={STRINGS.shell.modes.board}>
         <div className="board-empty">
@@ -3963,15 +3967,14 @@ export function BoardView({
     connectionStatus,
   };
   const reviewLimit = reviewLimitText(conversation?.coordinator, { locale: uiLocale });
-  const publication = buildBoardPublication(scene, uiLocale);
-  const boardShare = buildBoardShareAction(scene);
-  const checkHealth = buildCheckHealthView(scene, uiLocale, { drafting: isDraftBusy });
+  const publication = buildBoardPublication(displayScene, uiLocale);
+  const boardShare = buildBoardShareAction(displayScene);
+  const checkHealth = buildCheckHealthView(displayScene, uiLocale);
   const toggleFilter = (key: BoardFilterKey) => setActiveFilter(prev => toggleBoardFilter(prev, key));
   const l0Truth: L0Truth = {
     onOpenMergedTask: () => { openedFromMergedRef.current = true; },
-    scene,
+    scene: displayScene,
     ask,
-    drafting: isDraftBusy,
     coordinatorNotice: (
       <CoordinatorNotice
         conversation={conversation}
@@ -3985,7 +3988,7 @@ export function BoardView({
       />
     ),
     health: checkHealth,
-    unbound: buildProjectUnlinkedTestsView(scene, uiLocale, { drafting: isDraftBusy }),
+    unbound: buildProjectUnlinkedTestsView(displayScene, uiLocale),
     activeFact: activeFilter === "problems" ? "failed"
       : activeFilter === "planned" ? "planned"
       : activeFilter === "untested_fact" ? "untested" : null,
@@ -3993,12 +3996,12 @@ export function BoardView({
     onSelectFact: (fact: BoardFact["key"]) =>
       toggleFilter(fact === "failed" ? "problems" : fact === "planned" ? "planned" : "untested_fact"),
   };
-  const l1Unbound = !isDraftBusy && nav.level === "L1" && l1RailVm
+  const l1Unbound = nav.level === "L1" && l1RailVm
     ? buildUnboundTestsView(
-        featureUnboundTests(scene, nav.featureId),
+        featureUnboundTests(displayScene, nav.featureId),
         l1RailVm.header.title,
         uiLocale,
-        createAnchorChipFromBoard({ featureId: nav.featureId }, scene),
+        createAnchorChipFromBoard({ featureId: nav.featureId }, displayScene),
       )
     : null;
 
@@ -4362,7 +4365,7 @@ export function BoardView({
           {view === "graph" ? (
             <BoardGraph
               key={projectId}
-              scene={scene}
+              scene={displayScene}
               nav={nav}
               lens={lens}
               viewport={viewport}

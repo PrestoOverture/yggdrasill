@@ -3749,7 +3749,7 @@ export const STRINGS_ZH: StringsCatalog = {
     antigravityUnknownModel: "未知的 Antigravity 模型，请检查配置并选择可用模型。",
     antigravityStartFailed: "无法启动 Antigravity，请检查配置和 agy 安装。",
     antigravityPromptFailed: "Antigravity 未能完成此次执行。",
-    buildingIntegrationCandidate: "正在生成集成候选提交",
+    buildingIntegrationCandidate: "正在准备要合并的版本",
   },
   toolKinds: {
     read: "读取",
