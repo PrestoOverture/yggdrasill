@@ -494,6 +494,7 @@ export const STRINGS_EN = {
     noRunsYet: "No test runs yet",
     runningTestsMeta: "Running tests…",
     verifyingSampleMeta: "Verifying sample…",
+    updatingAfterMerge: "Updating board…",
     graphHelpSummary: (shown: number, total: number) =>
       `Arrows point to what to check. ${shown} of ${total} relations shown.`,
     graphHelpShortcutSuffix: "reads a focused feature’s relations.",
@@ -2562,6 +2563,7 @@ export const STRINGS_ZH: StringsCatalog = {
     noRunsYet: "尚无测试运行记录",
     runningTestsMeta: "正在运行测试…",
     verifyingSampleMeta: "正在验证样例…",
+    updatingAfterMerge: "正在更新看板…",
     graphHelpSummary: (shown: number, total: number) =>
       `箭头指向改动后需要顺带检查的功能。当前显示 ${shown} / ${total} 条关系。`,
     graphHelpShortcutSuffix: "查看当前聚焦功能的关系。",

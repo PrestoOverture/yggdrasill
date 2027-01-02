@@ -1133,14 +1133,65 @@ export function resolveActivePendingApprovalPointerId(
   return null;
 }
 
+function isWideMonospaceCodePoint(cp: number): boolean {
+  return (
+    (cp >= 0x1100 && cp <= 0x115f) ||
+    (cp >= 0x2e80 && cp <= 0x9fff) ||
+    (cp >= 0xac00 && cp <= 0xd7a3) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xfe10 && cp <= 0xfe6f) ||
+    (cp >= 0xff01 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6)
+  );
+}
+
+/** Estimates monospace display columns for a single line, counting CJK/fullwidth chars as 2. */
+export function estimateCommandDisplayColumns(line: string): number {
+  let cols = 0;
+  for (const ch of line) {
+    if (ch === "\t") {
+      cols += 2;
+    } else {
+      const cp = ch.codePointAt(0) ?? 0;
+      cols += isWideMonospaceCodePoint(cp) ? 2 : 1;
+    }
+  }
+  return cols;
+}
+
+/** Computes how many monospace columns fit inside a command preview `<pre>`. */
+export function computeCommandCharsPerLine(metrics: {
+  clientWidth: number;
+  paddingLeft: number;
+  paddingRight: number;
+  charWidthPx: number;
+}): number | null {
+  const innerWidth = metrics.clientWidth - metrics.paddingLeft - metrics.paddingRight;
+  if (!Number.isFinite(innerWidth) || innerWidth <= 0) return null;
+  if (!Number.isFinite(metrics.charWidthPx) || metrics.charWidthPx <= 0) return null;
+  return Math.max(1, Math.floor(innerWidth / metrics.charWidthPx));
+}
+
+/** Computes how many visual rows the first line occupies from DOM Range height and line-height. */
+export function measureFirstLineVisualRows(metrics: {
+  firstLineHeightPx: number;
+  lineHeightPx: number;
+}): number | null {
+  if (!Number.isFinite(metrics.firstLineHeightPx) || metrics.firstLineHeightPx <= 0) return null;
+  if (!Number.isFinite(metrics.lineHeightPx) || metrics.lineHeightPx <= 0) return null;
+  return Math.max(1, Math.round(metrics.firstLineHeightPx / metrics.lineHeightPx));
+}
+
 /**
  * Analyzes an approval command string to decide whether it fits inline (<= 2 lines)
  * or should start collapsed behind a short preview with an optional "+N lines" hint.
+ * Accounts for wrapped lines so a first line spanning 2 visual rows hides line 2 as well.
  */
 export function analyzeApprovalCommand(
   commandText: string,
   maxInlineLines: number = APPROVAL_INLINE_MAX_LINES,
   maxCharsPerLine: number = APPROVAL_INLINE_MAX_CHARS_PER_LINE,
+  options?: { firstLineVisualRows?: number | null },
 ): {
   lines: readonly string[];
   visualLineCount: number;
@@ -1152,16 +1203,33 @@ export function analyzeApprovalCommand(
   const rawLines = normalized.split("\n");
   const safeMaxLines = Math.max(1, maxInlineLines);
   const safeMaxChars = Math.max(1, maxCharsPerLine);
+  const measuredFirst =
+    options?.firstLineVisualRows != null &&
+    Number.isFinite(options.firstLineVisualRows) &&
+    options.firstLineVisualRows >= 1
+      ? Math.floor(options.firstLineVisualRows)
+      : null;
+
   let visualLineCount = 0;
-  for (const line of rawLines) {
-    visualLineCount += Math.max(1, Math.ceil(line.length / safeMaxChars));
+  let shownRawLines = 0;
+  let usedVisualRows = 0;
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = rawLines[i]!;
+    const estimatedRows = Math.max(1, Math.ceil(estimateCommandDisplayColumns(line) / safeMaxChars));
+    const lineRows = i === 0 && measuredFirst !== null ? measuredFirst : estimatedRows;
+    visualLineCount += lineRows;
+    if (i === 0 || usedVisualRows < safeMaxLines) {
+      shownRawLines += 1;
+      usedVisualRows += lineRows;
+    }
   }
+
   const isLong = rawLines.length > safeMaxLines || visualLineCount > safeMaxLines;
   let previewText = commandText;
   let hiddenLineCount = 0;
 
   if (isLong) {
-    const headLines = rawLines.slice(0, safeMaxLines);
+    const headLines = rawLines.slice(0, shownRawLines);
     const maxPreviewChars = safeMaxLines * safeMaxChars;
     const joined = headLines.join("\n");
     const clipped =

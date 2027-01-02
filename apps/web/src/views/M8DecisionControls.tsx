@@ -14,9 +14,13 @@ import { getStrings, type UiLocale } from "../i18n/strings.js";
 import { ConfirmChangedCoordinator, focusAfterConfirm, useCoordinatorConfirm } from "./ConfirmChangedCoordinator.js";
 import { MarkdownText } from "./MarkdownText.js";
 import {
+  APPROVAL_INLINE_MAX_CHARS_PER_LINE,
+  APPROVAL_INLINE_MAX_LINES,
   analyzeApprovalCommand,
+  computeCommandCharsPerLine,
   formatToolKindLabel,
   handleApprovalOptionClick,
+  measureFirstLineVisualRows,
   prepareApprovalOptions,
   resolveVisibleAlwaysConfirm,
   type PendingAlwaysApprovalConfirm,
@@ -315,6 +319,111 @@ function CommandExpandRow({
   );
 }
 
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+function measureCommandElement(
+  preEl: HTMLPreElement,
+  commandText: string,
+): { maxCharsPerLine: number | null; firstLineVisualRows: number | null } {
+  if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
+    return { maxCharsPerLine: null, firstLineVisualRows: null };
+  }
+  const style = window.getComputedStyle(preEl);
+  const fontSize = Number.parseFloat(style.fontSize) || 12;
+  const lineHeightPx = Number.parseFloat(style.lineHeight) || fontSize * 1.4;
+  const paddingLeft = Number.parseFloat(style.paddingLeft) || 0;
+  const paddingRight = Number.parseFloat(style.paddingRight) || 0;
+
+  let charWidthPx = fontSize * 0.6;
+  if (typeof document !== "undefined") {
+    try {
+      const ctx = document.createElement("canvas").getContext?.("2d");
+      if (ctx) {
+        ctx.font = `${style.fontWeight || "400"} ${fontSize}px ${style.fontFamily || "monospace"}`;
+        const measured = ctx.measureText("0").width;
+        if (Number.isFinite(measured) && measured > 0) charWidthPx = measured;
+      }
+    } catch {
+      // Fallback to 0.6 * fontSize.
+    }
+  }
+
+  const maxCharsPerLine = computeCommandCharsPerLine({
+    clientWidth: preEl.clientWidth,
+    paddingLeft,
+    paddingRight,
+    charWidthPx,
+  });
+
+  let firstLineVisualRows: number | null = null;
+  const firstLineLength = commandText.replace(/\r\n?/g, "\n").split("\n")[0]?.length ?? 0;
+  const codeEl = preEl.firstElementChild;
+  const textNode = codeEl?.firstChild;
+  if (
+    firstLineLength > 0 &&
+    textNode &&
+    textNode.nodeType === 3 &&
+    typeof document !== "undefined" &&
+    typeof document.createRange === "function"
+  ) {
+    const endOffset = Math.min(firstLineLength, (textNode.textContent ?? "").length);
+    if (endOffset > 0) {
+      const range = document.createRange();
+      range.setStart(textNode, 0);
+      range.setEnd(textNode, endOffset);
+      const rect = range.getBoundingClientRect();
+      firstLineVisualRows = measureFirstLineVisualRows({
+        firstLineHeightPx: rect.height,
+        lineHeightPx,
+      });
+    }
+  }
+
+  return { maxCharsPerLine, firstLineVisualRows };
+}
+
+/**
+ * Measures a collapsed command `<pre>` in the live browser (and on resize) so wrapped
+ * lines in narrow windows report the true hidden-line count.
+ */
+function useMeasuredApprovalCommand(commandText: string, expanded: boolean) {
+  const preRef = useRef<HTMLPreElement | null>(null);
+  const [measured, setMeasured] = useState<{
+    maxCharsPerLine: number | null;
+    firstLineVisualRows: number | null;
+  }>({ maxCharsPerLine: null, firstLineVisualRows: null });
+
+  const updateMeasurement = useCallback(() => {
+    const el = preRef.current;
+    if (!el || expanded) return;
+    const next = measureCommandElement(el, commandText);
+    setMeasured(prev =>
+      prev.maxCharsPerLine === next.maxCharsPerLine &&
+      prev.firstLineVisualRows === next.firstLineVisualRows
+        ? prev
+        : next,
+    );
+  }, [commandText, expanded]);
+
+  useIsomorphicLayoutEffect(() => {
+    updateMeasurement();
+    const el = preRef.current;
+    if (!el || expanded || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => updateMeasurement());
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [expanded, updateMeasurement]);
+
+  const analysis = analyzeApprovalCommand(
+    commandText,
+    APPROVAL_INLINE_MAX_LINES,
+    measured.maxCharsPerLine ?? APPROVAL_INLINE_MAX_CHARS_PER_LINE,
+    { firstLineVisualRows: measured.firstLineVisualRows },
+  );
+
+  return { preRef, analysis };
+}
+
 /** A command outside an approval card, with the same preview. */
 export function CollapsibleCommand({
   commandText: rawCommandText,
@@ -327,14 +436,14 @@ export function CollapsibleCommand({
 }) {
   const [expanded, setExpanded] = useState(initialExpanded);
   const commandText = stripControlCodes(rawCommandText);
-  const analysis = analyzeApprovalCommand(commandText);
+  const { preRef, analysis } = useMeasuredApprovalCommand(commandText, expanded);
   return (
     <div
       className="m8-approval-decision m8-thread-command"
       data-command-long={analysis.isLong ? "true" : "false"}
       data-command-expanded={!analysis.isLong || expanded ? "true" : "false"}
     >
-      <pre className={commandPreClass(analysis.isLong, expanded)}>
+      <pre ref={preRef} className={commandPreClass(analysis.isLong, expanded)}>
         <code>{analysis.isLong && !expanded ? analysis.previewText : commandText}</code>
       </pre>
       {analysis.isLong && (
@@ -387,7 +496,6 @@ export function ApprovalDecisionPanel({
   const strings = getStrings(locale);
   const focusPreviewId = useId();
   const commandText = stripControlCodes(rawCommandText);
-  const analysis = analyzeApprovalCommand(commandText);
   const effectiveApprovalKey = approvalKey ?? deriveFallbackApprovalKey(options);
   const preparedOptions = prepareApprovalOptions(options, strings);
 
@@ -415,6 +523,7 @@ export function ApprovalDecisionPanel({
 
   const isControlled = expandedProp !== undefined;
   const expanded = isControlled ? expandedProp : localExpanded;
+  const { preRef, analysis } = useMeasuredApprovalCommand(commandText, expanded);
   const isExpanded = !analysis.isLong || expanded;
   const toolLabel = formatToolKindLabel(toolKind, strings);
   const previewText = analysis.isLong && !expanded ? analysis.previewText : commandText;
@@ -484,6 +593,7 @@ export function ApprovalDecisionPanel({
         )}
         <div className={headlineClassName}>
           <pre
+            ref={preRef}
             id={headlineId}
             className={commandPreClass(analysis.isLong, expanded)}
           >
@@ -594,10 +704,10 @@ export function ApprovalResolvedPanel({
 }) {
   const strings = getStrings(locale);
   const commandText = stripControlCodes(rawCommandText);
-  const analysis = analyzeApprovalCommand(commandText);
   const [localExpanded, setLocalExpanded] = useState(initialExpanded);
   const isControlled = expandedProp !== undefined;
   const expanded = isControlled ? expandedProp : localExpanded;
+  const { preRef, analysis } = useMeasuredApprovalCommand(commandText, expanded);
   const isExpanded = !analysis.isLong || expanded;
   const toolLabel = formatToolKindLabel(toolKind, strings);
   const previewText = analysis.isLong && !expanded ? analysis.previewText : commandText;
@@ -627,6 +737,7 @@ export function ApprovalResolvedPanel({
         )}
         <div>
           <pre
+            ref={preRef}
             className={commandPreClass(analysis.isLong, expanded)}
           >
             <code>{previewText}</code>
@@ -655,8 +766,6 @@ export function ApprovalResolvedPanel({
 
 /** `false` keeps what was typed; `coordinator_changed` also offers to confirm and send it. */
 export type AnswerOutcome = boolean | void | "coordinator_changed";
-
-const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 /**
  * Renders a question proposal inside a bounded scrollable region so long plans never push

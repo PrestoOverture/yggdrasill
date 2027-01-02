@@ -10,6 +10,8 @@ import {
   type PendingGitInitOffer,
 } from "../state/add-project.js";
 import { useUiLocale } from "./LanguageSwitcher.js";
+import { AFTER_ADD_PROJECT } from "../state/focus.js";
+import { useDialogFocus } from "./useDialogFocus.js";
 
 export type AddProjectDialogViewProps = {
   state: FallbackAddProjectDialogState;
@@ -31,15 +33,26 @@ export function AddProjectDialogView({
   const uiLocale = useUiLocale();
   const strings = getStrings(uiLocale);
   const offerCopy = state.offer ? getGitInitOfferCopy(state.offer.code, strings) : null;
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocus(dialogRef, { fallbacks: AFTER_ADD_PROJECT });
 
   return (
     <div
       className="modal-backdrop"
       onMouseDown={event => {
-        if (event.target === event.currentTarget && !state.submitting) onClose();
+        if (event.target !== event.currentTarget) return;
+        event.preventDefault();
+        if (!state.submitting) onClose();
       }}
     >
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="add-project-title">
+      <div
+        ref={dialogRef}
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="add-project-title"
+        tabIndex={-1}
+      >
         <div className="modal-header">
           <div>
             <h2 id="add-project-title">{strings.addProject.title}</h2>
@@ -228,6 +241,8 @@ export function GitInitOfferDialog({
   const uiLocale = useUiLocale();
   const strings = getStrings(uiLocale);
   const copy = getGitInitOfferCopy(offer.code, strings);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocus(dialogRef, { fallbacks: AFTER_ADD_PROJECT });
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -241,15 +256,19 @@ export function GitInitOfferDialog({
     <div
       className="modal-backdrop"
       onMouseDown={event => {
-        if (event.target === event.currentTarget && !submitting) onDecline();
+        if (event.target !== event.currentTarget) return;
+        event.preventDefault();
+        if (!submitting) onDecline();
       }}
     >
       <div
+        ref={dialogRef}
         className="modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="git-init-offer-title"
         data-git-init-offer={offer.code}
+        tabIndex={-1}
       >
         <div className="modal-header">
           <div>

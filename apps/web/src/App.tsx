@@ -143,6 +143,7 @@ import {
   executeM8ProjectSync,
   executeTaskDetailLoad,
   executeTaskOutcomesRefresh,
+  isProjectCoordinatorPending,
   makeTaskDetailKey,
   selectTaskDetail,
   shouldRefetchTaskOutcomes,
@@ -189,7 +190,7 @@ import { jumpToApprovalCard } from "./views/approval-jump.js";
 import { BoardView } from "./views/BoardView.js";
 import { createCoordinatorRequestStore, type CoordinatorRequestOptions } from "./state/board-truth.js";
 import { createCoordinatorStartStore } from "./state/coordinator-trouble.js";
-import { AFTER_SETTINGS, restoreFocus } from "./state/focus.js";
+import { restoreFocus } from "./state/focus.js";
 import { createRepeatClickHandlers } from "./state/repeat-click.js";
 import { confirmSameCoordinator, createCoordinatorConfirmStore, watchChangedCoordinator } from "./state/coordinator-confirm.js";
 import { CoordinatorConfirmContext } from "./views/ConfirmChangedCoordinator.js";
@@ -399,12 +400,6 @@ export function App({
   // Read again after each check, whose names the settings keep.
   const cachedModelNames = useMemo(() => readCachedModelDisplayNames(), [profileChecksByProfileId]);
   const [repeatClickHandlers] = useState(createRepeatClickHandlers);
-  useEffect(() => {
-    if (!settingsOpen) return;
-    const active = document.activeElement;
-    const opener = active instanceof HTMLElement && active !== document.body ? active : null;
-    return () => restoreFocus(opener, AFTER_SETTINGS);
-  }, [settingsOpen]);
 
   const socketControllerRef = useRef<SocketController | null>(null);
   const handleUnauthorized = useCallback(() => {
@@ -2306,12 +2301,13 @@ export function App({
         onDrawerOpenChange={setSidebarDrawerOpen}
       />
 
-      <div className="m8-middle-column">
+      <div className="m8-middle-column" inert={modalOpen}>
         <MiddleHeader
           project={selectedProject}
           projects={workspace.projects}
           coordinator={activeM8State?.conversation?.coordinator ?? null}
           coordinatorChoice={effectiveCoordinator}
+          coordinatorPending={isProjectCoordinatorPending(activeM8State)}
           coordinatorLabel={coordinatorHeaderLabel}
           coordinatorModelId={coordinatorHeaderModelId}
           coordinatorProfileName={coordinatorProfileName}

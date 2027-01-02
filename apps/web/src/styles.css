@@ -1863,6 +1863,17 @@ pre {
   font-weight: 500;
 }
 
+.board-meta-item.is-updating {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.board-view[data-board-updating="true"] .board-counts,
+.board-view[data-board-updating="true"] .board-body,
+.board-view[data-board-updating="true"] .board-meta-item:not(.is-updating) {
+  opacity: 0.55;
+}
+
 .board-meta-item code,
 .board-sha {
   font-family: var(--font-mono);

@@ -984,6 +984,86 @@ export function formatStopCoordinatorResult(
   );
 }
 
+export type ActiveStopNotice = {
+  turnId: string;
+  notice: string;
+  /** Highest conversation entry seq observed when Stop was requested. */
+  atSeq: number;
+  /** True when the turn had already ended before Stop reached the server. */
+  alreadyStopped?: boolean;
+};
+
+export function getMaxEntrySeq(entries: readonly ConversationEntry[]): number {
+  let max = 0;
+  for (const entry of entries) {
+    if (entry.seq > max) max = entry.seq;
+  }
+  return max;
+}
+
+/**
+ * True when a user message after `afterSeq` (that was not itself stopped) has received
+ * a non-failure coordinator reply after it.
+ */
+export function hasAnsweredLaterUserMessage(
+  entries: readonly ConversationEntry[],
+  afterSeq: number,
+): boolean {
+  let earliestLaterUserSeq: number | null = null;
+  for (const entry of entries) {
+    if (entry.kind !== "message") continue;
+    if (
+      entry.message.role === "user" &&
+      entry.seq > afterSeq &&
+      !entry.message.stopped
+    ) {
+      if (earliestLaterUserSeq === null || entry.seq < earliestLaterUserSeq) {
+        earliestLaterUserSeq = entry.seq;
+      }
+    }
+  }
+  if (earliestLaterUserSeq === null) return false;
+  return entries.some(
+    entry =>
+      entry.kind === "message" &&
+      entry.message.role === "coordinator" &&
+      entry.seq > earliestLaterUserSeq &&
+      !entry.message.failure &&
+      (entry.message.status === "complete" || entry.message.status === "streaming"),
+  );
+}
+
+/**
+ * Resolves whether the post-Stop notice should still be shown. Clears automatically when
+ * a newer coordinator turn is running, when a later message of the person has been answered,
+ * or (for a stopped turn) when a new complete coordinator reply arrives after the stop.
+ */
+export function resolveVisibleStopNotice(
+  state: ActiveStopNotice | null,
+  params: {
+    activeTurnId: string | null;
+    entries: readonly ConversationEntry[];
+  },
+): string | null {
+  if (!state) return null;
+  if (params.activeTurnId && params.activeTurnId !== state.turnId) return null;
+  if (hasAnsweredLaterUserMessage(params.entries, state.atSeq)) return null;
+  if (
+    !state.alreadyStopped &&
+    params.entries.some(
+      entry =>
+        entry.kind === "message" &&
+        entry.message.role === "coordinator" &&
+        entry.seq > state.atSeq &&
+        !entry.message.failure &&
+        entry.message.status === "complete",
+    )
+  ) {
+    return null;
+  }
+  return state.notice;
+}
+
 export async function executeStopCoordinatorTurn(params: {
   turnId: string;
   onStopTurn: (turnId: string) => Promise<StopCoordinatorTurnResponse>;

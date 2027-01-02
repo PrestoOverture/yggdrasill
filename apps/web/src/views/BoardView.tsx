@@ -194,7 +194,7 @@ import {
   type BoardM8DispatchFn,
   type BoardM8ReadyLineEntry,
 } from "./BoardM8Cards.js";
-import { buildBoardInterruptedTasks } from "../state/board-m8.js";
+import { buildBoardInterruptedTasks, detectNewlyLandedWorkItemIds } from "../state/board-m8.js";
 import {
   questionShortAnswersByCardId,
   taskConfirmationsByCardId,
@@ -209,7 +209,13 @@ import { useUiLocale } from "./LanguageSwitcher.js";
 import { MoveFeatureDialog } from "./MoveFeatureDialog.js";
 import type { DraftStore } from "../state/draft-store.js";
 import { createAnchorChipFromBoard, type ComposerAnchorChip } from "../state/m8-anchors.js";
-import { executeStopCoordinatorTurn, type SendConversationMessageFn } from "../state/m8-cards.js";
+import {
+  executeStopCoordinatorTurn,
+  getMaxEntrySeq,
+  resolveVisibleStopNotice,
+  type ActiveStopNotice,
+  type SendConversationMessageFn,
+} from "../state/m8-cards.js";
 import type { ConnectionStatus } from "../state/reconnect.js";
 
 export { FeatureNode };
@@ -273,6 +279,8 @@ type BoardViewProps = {
   onMessageTask?: (taskId: string, text: string) => Promise<void>;
   onRemoveAnchor?: (anchor: { featureId: string; sampleId?: string }) => void;
   onOpenConversation?: () => void;
+  /** Explicit override for post-Merge updating state (used by tests/SSR). */
+  postMergeUpdating?: boolean;
 };
 
 type SceneLoadState =
@@ -2640,6 +2648,7 @@ export function BoardView({
   onMessageTask,
   onRemoveAnchor,
   onOpenConversation,
+  postMergeUpdating = false,
 }: BoardViewProps) {
   const [sceneState, setSceneState] = useState<SceneLoadState>(() => {
     if (project?.id && cachedBoardState?.kind === "ready") {
@@ -2699,9 +2708,9 @@ export function BoardView({
     expectedRev: number;
   } | null>(null);
   const [stoppingCoordinator, setStoppingCoordinator] = useState(false);
-  const [stopNotice, setStopNotice] = useState<string | null>(null);
+  const [stopNoticeState, setStopNoticeState] = useState<ActiveStopNotice | null>(null);
   const [stopError, setStopError] = useState<string | null>(null);
-  const stoppedTurnIdRef = useRef<string | null>(null);
+  const stopRequestTokenRef = useRef(0);
   const [draggingFeatureId, setDraggingFeatureId] = useState<string | null>(null);
   const [dragOverTargetKey, setDragOverTargetKey] = useState<string | null>(null);
   const [viewport, setViewport] = useState<BoardViewportMeasurement | null>(null);
@@ -2721,18 +2730,26 @@ export function BoardView({
 
   useEffect(() => {
     setBoardReplyAfterSeq(null);
-    setStopNotice(null);
+    stopRequestTokenRef.current += 1;
+    setStopNoticeState(null);
     setStopError(null);
-    stoppedTurnIdRef.current = null;
   }, [projectId]);
 
   const activeCoordinatorTurnId = !disconnected ? (conversation?.coordinator?.activeTurnId ?? null) : null;
+  const stopNotice = useMemo(
+    () =>
+      resolveVisibleStopNotice(stopNoticeState, {
+        activeTurnId: activeCoordinatorTurnId,
+        entries: conversationEntries ?? [],
+      }),
+    [stopNoticeState, activeCoordinatorTurnId, conversationEntries],
+  );
   useEffect(() => {
-    if (activeCoordinatorTurnId && activeCoordinatorTurnId !== stoppedTurnIdRef.current) {
-      setStopNotice(null);
+    if (stopNoticeState && stopNotice === null) {
+      setStopNoticeState(null);
       setStopError(null);
     }
-  }, [activeCoordinatorTurnId]);
+  }, [stopNoticeState, stopNotice]);
 
   const scene = sceneState.kind === "ready" ? sceneState.scene : null;
   const activeSampleScene = sampleState.kind === "ready" ? sampleState.sample : null;
@@ -2829,6 +2846,12 @@ export function BoardView({
   const onBoardCacheChangeRef = useRef(onBoardCacheChange);
   onBoardCacheChangeRef.current = onBoardCacheChange;
 
+  const [boardUpdatingAfterMerge, setBoardUpdatingAfterMerge] = useState(false);
+  const prevWorkItemsRef = useRef<{ projectId: string | null; items: readonly WorkItem[] | null }>({
+    projectId: null,
+    items: null,
+  });
+
   const syncController = useMemo(
     () =>
       createBoardSceneSyncController(api, {
@@ -2856,6 +2879,9 @@ export function BoardView({
         },
         onError: (_id, message) => {
           setSceneState({ kind: "error", message });
+        },
+        onUpdatingChange: (_id, updating) => {
+          setBoardUpdatingAfterMerge(updating);
         },
       }),
     [api],
@@ -2928,6 +2954,8 @@ export function BoardView({
     setSampleState({ kind: "idle" });
     setVerifySubmittingKey(null);
     setVerifyErrorBySample({});
+    setBoardUpdatingAfterMerge(false);
+    prevWorkItemsRef.current = { projectId, items: null };
     refetcherRef.current.cancel();
     dispatchNav({ type: "go_to_board" });
 
@@ -3044,6 +3072,26 @@ export function BoardView({
     [uiLocale, onOpenTask],
   );
 
+  const prevItemsForProject =
+    prevWorkItemsRef.current.projectId === projectId ? prevWorkItemsRef.current.items : null;
+  const newlyLandedWorkItemIds = useMemo(
+    () => detectNewlyLandedWorkItemIds(prevItemsForProject, workItems, scene),
+    [prevItemsForProject, workItems, scene],
+  );
+  const isBoardUpdating =
+    postMergeUpdating || boardUpdatingAfterMerge || newlyLandedWorkItemIds.length > 0;
+
+  useEffect(() => {
+    const prevItems =
+      prevWorkItemsRef.current.projectId === projectId ? prevWorkItemsRef.current.items : null;
+    const landed = detectNewlyLandedWorkItemIds(prevItems, workItems, scene);
+    prevWorkItemsRef.current = { projectId, items: workItems ?? [] };
+    if (projectId && scene && landed.length > 0) {
+      syncController.markPostMergeUpdating(projectId, scene.hud.head);
+      void fetchScene(projectId, false);
+    }
+  }, [fetchScene, projectId, scene, syncController, workItems]);
+
   const handleDispatchM8Intent: BoardM8DispatchFn = useCallback(
     async opts => {
       if (!projectId) {
@@ -3060,9 +3108,13 @@ export function BoardView({
         extraConfirm: opts.extraConfirm,
         locale: uiLocale,
         onRefreshM8: refreshSceneM8,
+        onMergeCompleted: id => {
+          syncController.markPostMergeUpdating(id);
+          void fetchScene(id, false);
+        },
       });
     },
-    [uiLocale, fallbackM8Handlers, m8Handlers, projectId, refreshSceneM8],
+    [uiLocale, fallbackM8Handlers, m8Handlers, projectId, refreshSceneM8, syncController, fetchScene],
   );
 
   const revisionTick = sceneState.kind === "ready" ? sceneState.revisionTick : 0;
@@ -3290,7 +3342,8 @@ export function BoardView({
     const targetProjectId = projectId;
     setActionError(null);
     setConflictNotice(null);
-    setStopNotice(null);
+    stopRequestTokenRef.current += 1;
+    setStopNoticeState(null);
     setStopError(null);
     const text = getStrings(uiLocale).board.empty.draftMessage;
     if (coordinatorRequests) {
@@ -3341,6 +3394,8 @@ export function BoardView({
   const handleStopCoordinator = useCallback(
     async (turnId: string) => {
       if (!onStopCoordinatorTurn || stoppingCoordinator) return;
+      const atSeq = getMaxEntrySeq(conversationEntries ?? []);
+      const requestToken = ++stopRequestTokenRef.current;
       setStoppingCoordinator(true);
       setStopError(null);
       try {
@@ -3349,9 +3404,14 @@ export function BoardView({
           onStopTurn: onStopCoordinatorTurn,
           strings: getStrings(uiLocale),
         });
+        if (stopRequestTokenRef.current !== requestToken) return;
         if (result.status === "stopped" || result.status === "already_stopped") {
-          stoppedTurnIdRef.current = turnId;
-          setStopNotice(result.notice);
+          setStopNoticeState({
+            turnId,
+            notice: result.notice,
+            atSeq,
+            alreadyStopped: result.status === "already_stopped",
+          });
           setStopError(null);
         } else {
           setStopError(result.message);
@@ -3360,7 +3420,7 @@ export function BoardView({
         setStoppingCoordinator(false);
       }
     },
-    [onStopCoordinatorTurn, stoppingCoordinator, uiLocale],
+    [conversationEntries, onStopCoordinatorTurn, stoppingCoordinator, uiLocale],
   );
 
   const dispatchIntent = useCallback(
@@ -3548,18 +3608,6 @@ export function BoardView({
     });
   }
 
-  // After the Move dialog the focus returns to the feature, wherever it is now.
-  const movedFeatureIdRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (moveDialogTarget) {
-      movedFeatureIdRef.current = moveDialogTarget.featureId;
-      return;
-    }
-    const featureId = movedFeatureIdRef.current;
-    movedFeatureIdRef.current = null;
-    if (featureId) treeNodeRefs.current.get(treeNodeKey({ kind: "feature", featureId }))?.focus();
-  }, [moveDialogTarget]);
-
   const registerTreeRef = useCallback(
     (key: string) => (el: HTMLElement | SVGGElement | null) => {
       if (el) treeNodeRefs.current.set(key, el);
@@ -3667,7 +3715,8 @@ export function BoardView({
       stopError={stopError}
       onStop={onStopCoordinatorTurn ? turnId => void handleStopCoordinator(turnId) : undefined}
       onDismissStopNotice={() => {
-        setStopNotice(null);
+        stopRequestTokenRef.current += 1;
+        setStopNoticeState(null);
         setStopError(null);
       }}
     />
@@ -3694,7 +3743,8 @@ export function BoardView({
       draftProjectId={project.id}
       focusNonce={composerFocusNonce}
       onBeforeSend={() => {
-        setStopNotice(null);
+        stopRequestTokenRef.current += 1;
+        setStopNoticeState(null);
         setStopError(null);
       }}
       beforeComposer={boardLiveBar}
@@ -3935,9 +3985,11 @@ export function BoardView({
       ref={boardViewRef}
       className="board-view"
       aria-label={`Board for ${project.name}`}
+      aria-busy={isBoardUpdating || undefined}
       data-stacked={isStacked ? "true" : undefined}
       data-compact-header={isCompactHeader ? "true" : undefined}
       data-disconnected={disconnected ? "true" : undefined}
+      data-board-updating={isBoardUpdating ? "true" : undefined}
     >
       <header className="board-header">
         <div className="board-header-row board-header-nav-row">
@@ -4161,6 +4213,15 @@ export function BoardView({
           )}
 
           <div className="board-run-meta">
+            {isBoardUpdating && (
+              <span
+                className="board-meta-item is-updating"
+                role="status"
+                data-board-updating-label="true"
+              >
+                {STRINGS.board.updatingAfterMerge}
+              </span>
+            )}
             <span className="board-meta-item" title={`HEAD ${hudVm.head}`}>
               HEAD <code>{formatShortSha(hudVm.head)}</code>
             </span>
@@ -4897,6 +4958,9 @@ export function BoardView({
             setMoveDialogTarget(null);
           }}
           onClose={() => setMoveDialogTarget(null)}
+          onRestoreFallback={() => {
+            treeNodeRefs.current.get(treeNodeKey({ kind: "feature", featureId: moveDialogTarget.featureId }))?.focus();
+          }}
         />
       )}
     </section>

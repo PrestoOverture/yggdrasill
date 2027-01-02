@@ -77,6 +77,27 @@ export function createInitialM8ProjectState(projectId: string): M8ProjectState {
   };
 }
 
+/**
+ * True before a project's settings have arrived and no coordinator is known yet,
+ * so the header never claims "No coordinator" after a reload or project switch.
+ */
+export function isProjectCoordinatorPending(
+  state: Pick<
+    M8ProjectState,
+    "conversation" | "settings" | "conversationSnapshotRev" | "settingsSnapshotRev"
+  > | null | undefined,
+): boolean {
+  if (!state) return true;
+  if (
+    state.settings?.agents?.orchestration?.coordinator ||
+    state.conversation?.coordinator ||
+    state.settings?.coordinatorProfileId
+  ) {
+    return false;
+  }
+  return state.settings === null && state.settingsSnapshotRev < 0;
+}
+
 function maxRevisionInMap(revisions: ReadonlyMap<string, number>): number {
   let max = -1;
   for (const rev of revisions.values()) {

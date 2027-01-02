@@ -61,6 +61,8 @@ import { HistoryView } from "./HistoryView.js";
 import { LanguageSwitcher, useUiLocale } from "./LanguageSwitcher.js";
 import { NotificationSettings } from "./NotificationSettings.js";
 import { ProfilesManager } from "./ProfilesManager.js";
+import { AFTER_SETTINGS } from "../state/focus.js";
+import { useDialogFocus } from "./useDialogFocus.js";
 
 export type SettingsTab = "agents" | "project" | "profiles" | "browsers" | "history";
 
@@ -286,23 +288,7 @@ export function ProjectSettingsDialog({
   }, [hasUnsavedChanges, initialConfirmDiscard]);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
-
-  // Move focus into the dialog on open without preempting App's opener capture,
-  // while still allowing Escape to close Settings even when nothing inside has focus.
-  useEffect(() => {
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (cancelled) return;
-      const dialog = dialogRef.current;
-      if (!dialog || typeof document === "undefined") return;
-      if (!dialog.contains(document.activeElement)) {
-        dialog.focus({ preventScroll: true });
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  useDialogFocus(dialogRef, { fallbacks: AFTER_SETTINGS });
 
   const requestClose = useCallback(
     (trigger: SettingsCloseTrigger, eventDefaultPrevented = false) => {
