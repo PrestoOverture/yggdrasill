@@ -13,7 +13,7 @@ import { assertBoardTestIdle, BoardRunConflictError, getRunningBoardRun, getRunn
 import { readBoardScene, type BoardM8Source } from "../board/scene-cache.js";
 import { createBoardSampleScene } from "../board/scene-sample.js";
 import { boardStatePath, readBoardState, updateBoardState } from "../board/state.js";
-import { createBoardView } from "../board/view.js";
+import { applyPlanned, createBoardView } from "../board/view.js";
 import type { BoardVerifier } from "../board/verify.js";
 import { requireBoardBranch, updateBoard } from "../board/write.js";
 import type { Store } from "../store/index.js";
@@ -40,8 +40,8 @@ export async function handleBoard(
     async function view(board: Board, state?: BoardState) {
       state ??= readBoardState(await boardStatePath(repo));
       const { active } = await readBoardActivity(repo, board.features, store, projectId);
-      const result = await createBoardView(repo.root, board, state, active, getRunningBoardRun(repo), verifications(),
-        getRunningBoardVerify(repo), undefined, openTasksByFeature(store, projectId));
+      const result = await createBoardView(repo.root, board, state, active, getRunningBoardRun(repo), verifications(), getRunningBoardVerify(repo));
+      result.features = applyPlanned(result.features, openTasksByFeature(store, projectId));
       result.boardSync = await boardSync(repo.root, result.head, board.rev);
       return result;
     }
