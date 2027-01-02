@@ -423,7 +423,8 @@ describe("Conversation legibility (27.3)", () => {
     expect(html).toContain("Add user search filter");
     expect(html).toContain("Attempt 2");
     expect(html).toContain('data-qa-line="q-1"');
-    expect(html).toContain("Q: Case sensitive search? — A: Case insensitive");
+    expect(html).toContain('<span class="m8-qa-question">Q: Case sensitive search?</span>');
+    expect(html).toContain('<span class="m8-qa-answer"> — A: Case insensitive</span>');
     expect(html).not.toContain('data-card-kind="task_created"');
     expect(html).not.toContain('data-card-kind="task_ready"');
     expect(html).not.toContain('data-card-kind="task_landed"');

@@ -21,7 +21,6 @@ import {
   type MarkdownCopyState,
   type MarkdownInlineNode,
 } from "../state/markdown.js";
-import { QA_PREVIEW_MAX_WEIGHT, summarizeCollapsedQuestion } from "../state/qa-summary.js";
 import { stripControlCodes } from "../state/terminal-text.js";
 
 function renderInlineNodes(
@@ -453,27 +452,6 @@ export const InlineMarkdownText = memo(function InlineMarkdownText({
     return null;
   }
   return <>{renderInlineFlattenedBlocks(doc.blocks, inertLinks)}</>;
-});
-
-/**
- * Renders the first line of a resolved/cancelled question for the collapsed Q/A summary,
- * cut cleanly with "…" when long and keeping links inert so it is safe inside a button.
- */
-export const CollapsedQuestionPreview = memo(function CollapsedQuestionPreview({
-  text: rawText,
-  maxWeight = QA_PREVIEW_MAX_WEIGHT,
-}: {
-  text: string;
-  maxWeight?: number;
-}) {
-  const summary = useMemo(
-    () => summarizeCollapsedQuestion(rawText, maxWeight),
-    [rawText, maxWeight],
-  );
-  if (summary.nodes.length === 0) {
-    return null;
-  }
-  return <>{renderInlineNodes(summary.nodes, false, true)}</>;
 });
 
 function renderUserPlainText(text: string): ReactNode {

@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   conversationEntrySchema,
@@ -35,13 +37,15 @@ import {
   reduceTranscriptResize,
   resolveAnchoredScrollTop,
 } from "./conversation-scroll.js";
-import { buildConversationTimeline } from "./m8-legibility.js";
+import {
+  buildConversationTimeline,
+  firstQuestionSummaryLine,
+} from "./m8-legibility.js";
 import { groupWorkItemsForSidebar } from "./m8-tasks.js";
 import {
   formatProjectDisplayName,
   resolveProjectParentLabels,
 } from "./project-labels.js";
-import { summarizeCollapsedQuestion } from "./qa-summary.js";
 
 afterEach(() => setUiLocale("en"));
 
@@ -133,52 +137,42 @@ describe("heard-at-once 2.1: queuedMessage copy", () => {
 });
 
 describe("heard-at-once 2.2: collapsed answered Q/A entry", () => {
-  test("summarizes multi-line questions to their first line and cuts long first lines with …", () => {
-    const short = summarizeCollapsedQuestion("Case sensitive search?");
-    expect(short.previewText).toBe("Case sensitive search?");
-    expect(short.lineCut).toBe(false);
-    expect(short.hasMoreLines).toBe(false);
-    expect(short.truncated).toBe(false);
+  test("picks the first non-empty question line that isn't a fence or horizontal rule", () => {
+    expect(firstQuestionSummaryLine("Case sensitive search?")).toBe("Case sensitive search?");
+    expect(
+      firstQuestionSummaryLine(
+        [
+          "",
+          "   ",
+          "### Plan for **annual view**",
+          "",
+          "1. First step of the twenty-line plan",
+          "2. Second step with `code`",
+        ].join("\n"),
+      ),
+    ).toBe("### Plan for **annual view**");
 
-    const multi = summarizeCollapsedQuestion(
-      [
-        "### Plan for **annual view**",
-        "",
-        "1. First step of the twenty-line plan",
-        "2. Second step with `code`",
-      ].join("\n"),
-    );
-    expect(multi.previewText).toBe("Plan for annual view");
-    expect(multi.lineCut).toBe(false);
-    expect(multi.hasMoreLines).toBe(true);
-    expect(multi.truncated).toBe(true);
+    expect(
+      firstQuestionSummaryLine(["---", "***", "- - -", "```ts", "Confirm rollout?"].join("\r\n")),
+    ).toBe("Confirm rollout?");
 
-    const longEn = summarizeCollapsedQuestion(
-      "For the monthly spending bar chart on the annual overview page, should we highlight the highest-spending month and also show its top three categories plus month-over-month delta in the tooltip?",
-    );
-    expect(longEn.lineCut).toBe(true);
-    expect(longEn.previewText.endsWith("…")).toBe(true);
-    expect(longEn.previewText.length).toBeLessThan(110);
+    expect(firstQuestionSummaryLine("~~~\n___\nPick option A or B?")).toBe("Pick option A or B?");
+    expect(firstQuestionSummaryLine("\u001b[31mRed heading\u001b[0m\nLine two")).toBe("Red heading");
+    expect(firstQuestionSummaryLine("   \n\n")).toBe("");
+    expect(firstQuestionSummaryLine("---")).toBe("---");
+  });
 
-    const longZh = summarizeCollapsedQuestion(
-      "关于年度总览页里的月度支出柱状图，除了按月汇总金额之外，是否还需要把花费最高的那一个月高亮标出，并在悬停时展示该月前三大分类占比以及环比变化？",
+  test("styles the collapsed question for single-line CSS ellipsis and lets the answer follow", () => {
+    const css = readFileSync(resolve(import.meta.dir, "../views/M8Shell.css"), "utf8");
+    expect(css).toMatch(/\.m8-qa-text\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;/su);
+    expect(css).toMatch(
+      /\.m8-qa-question\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/su,
     );
-    expect(longZh.lineCut).toBe(true);
-    expect(longZh.previewText.endsWith("…")).toBe(true);
-    expect(longZh.previewText.length).toBeLessThan(60);
-
-    // Markdown emphasis cut mid-phrase stays valid AST (no stray **).
-    const longBold = summarizeCollapsedQuestion(
-      "Confirm **very long bold proposal heading that goes well past the preview cutoff boundary so the emphasis closes cleanly before the ellipsis** now?",
-      40,
-    );
-    expect(longBold.lineCut).toBe(true);
-    expect(longBold.previewText.endsWith("…")).toBe(true);
-    expect(longBold.previewText).not.toContain("**");
+    expect(css).toMatch(/\.m8-qa-answer\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/su);
   });
 
   test.each(["en", "zh"] as UiLocale[])(
-    "shows first line + answer while closed, keeps stopped/held marks visible, and renders full Markdown when open (%s)",
+    "shows first line + answer structure while closed, keeps stopped/held marks visible, and renders full Markdown when open (%s)",
     locale => {
       setUiLocale(locale);
       const strings = getStrings(locale);
@@ -218,7 +212,7 @@ describe("heard-at-once 2.2: collapsed answered Q/A entry", () => {
           card: {
             kind: "question",
             sessionId: "coord-1",
-            text: copy.heldQuestion,
+            text: `---\n${copy.heldQuestion.replace("\n", " [spec](https://example.com/spec)\n")}`,
             resolution: {
               status: "answered",
               messageId: "a-held",
@@ -305,11 +299,16 @@ describe("heard-at-once 2.2: collapsed answered Q/A entry", () => {
       expect(closedHtml).toContain('data-qa-expanded="false"');
       expect(closedHtml).toContain('aria-expanded="false"');
       expect(closedHtml).not.toContain('data-qa-expanded-body="true"');
+      // Question and answer render as sibling spans inside .m8-qa-text, with inline Markdown and inert links.
+      expect(closedHtml).toContain('<span class="m8-qa-question">');
+      expect(closedHtml).toContain('<span class="m8-qa-answer">');
+      expect(closedHtml).toContain("<strong>");
+      expect(closedHtml).toContain('<span class="md-link-inert">spec</span>');
+      expect(closedHtml).not.toContain("<a ");
       // First line + answer appear, while step 12 of the plan does NOT appear while closed.
       expect(plainText(closedHtml)).toContain(copy.longAnswer);
+      expect(plainText(closedHtml)).toContain(copy.heldAnswer);
       expect(plainText(closedHtml)).not.toContain(locale === "zh" ? "检查步骤 12" : "Step 12");
-      // Long first line on q-held is cut with "…".
-      expect(plainText(closedHtml)).toContain("…");
       // Held and stopped marks stay visible while closed.
       expect(closedHtml).toContain('data-message-held="true"');
       expect(plainText(closedHtml)).toContain(strings.conversation.heldMessage);
