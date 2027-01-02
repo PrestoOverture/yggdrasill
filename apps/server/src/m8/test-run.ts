@@ -12,6 +12,7 @@ import { ApiError } from "../http/errors.js";
 import { createIntegrationWorktree } from "../orchestration/worktrees.js";
 import type { openM8Store } from "../store/m8.js";
 import { boardCheck, checkConfinedCommit, removeIntegration } from "./integration.js";
+import { pythonLacks } from "./python-packages.js";
 
 const maxFailures = 20;
 const maxNameLength = 300;
@@ -100,6 +101,8 @@ export function createTestRuns({ db, dataDir, date, redact, publishBoard }: {
       error = failureReason(said, redact) ??
         (timedOut ? undefined : error ?? (result.detail && redact(result.detail.split("\n\n")[0]).slice(0, 300)));
     }
+    // What this computer or the project lacks says more than the failed imports that follow from it.
+    error = Object.values(pythonLacks).find(sentence => result.detail?.startsWith(sentence)) ?? error;
     const run: BoardRun = {
       id, commit: result.candidateSha, dirty: false, dirtyFiles: [], startedAt, exitCode,
       ...(timedOut && { timedOut, timeoutSec: check.timeoutSec }),

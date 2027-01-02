@@ -1,5 +1,6 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import type { Board, BoardView, TestIdentity } from "@ygg/protocol";
+import { pytestPrefix } from "../m8/python-packages.js";
 import { inspectTestBinding, testTemplates } from "./body-hash.js";
 import { boardPath, loadBoard } from "./files.js";
 import { declaresGoTest } from "./go-test.js";
@@ -49,6 +50,10 @@ export async function runnerRecipes(root: string, tracked?: ReadonlySet<string>)
     } catch { /* Missing or unsafe manifest. */ }
     return "";
   }
+  async function manifestExists(name: string) {
+    if (tracked && !tracked.has(name)) return false;
+    return boardPath(root, name).then(path => stat(path)).then(info => info.isFile(), () => false);
+  }
   /** Folders that commonly hold a package of their own. */
   async function folders(parent: string) {
     const entries = await boardPath(root, parent).then(path => readdir(path, { withFileTypes: true })).catch(() => []);
@@ -57,7 +62,9 @@ export async function runnerRecipes(root: string, tracked?: ReadonlySet<string>)
   }
   const [pkg, python, go] = await Promise.all(["package.json", "pyproject.toml", "go.mod"].map(manifest));
   const suggestions = packageRunners(pkg);
-  if (/\bpytest\b/.test(python)) suggestions.push(recipes.pytest);
+  if (/\bpytest\b/.test(python)) {
+    suggestions.push((await manifestExists("uv.lock") ? pytestPrefix(python) : "") + recipes.pytest);
+  }
   if (/^module\s+/m.test(go)) suggestions.push(recipes.go);
   const nested = (await Promise.all([".", "apps", "packages"].map(folders))).flat().slice(0, 50);
   const packaged = (await Promise.all(nested.map(async folder => packageRunners(await manifest(`${folder}/package.json`)))))

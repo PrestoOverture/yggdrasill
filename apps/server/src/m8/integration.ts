@@ -20,6 +20,7 @@ import { commitText, pathSubject } from "./commit-messages.js";
 import { confine, scratchEnvironment } from "./confinement.js";
 import { candidateDiffEvidence, isTestPath } from "./diff-flags.js";
 import { goModules } from "./go-modules.js";
+import { missingPythonPackage, pythonLack, pythonLacks, sourceOnlyReason, uvPackages, type Probe } from "./python-packages.js";
 import { setupCache, type SetupCacheOptions } from "./setup-cache.js";
 import { checkoutLayout, dependencyKey } from "./setup-inputs.js";
 
@@ -421,7 +422,10 @@ export async function checkHostCandidate(project: Project, candidate: WorkItemCa
     }
 
     let detail: string;
-    if (result.failureKind === "setup") {
+    const lack = Object.values(pythonLacks).find(sentence => result.detail?.startsWith(sentence));
+    if (lack) {
+      detail = hostCheckDetail(lack, "Install what is missing or commit a uv.lock, then try again.");
+    } else if (result.failureKind === "setup") {
       detail = hostCheckDetail(`${result.detail ?? "Dependency setup failed"}. The host check stopped before running the tests.`,
         "Check that the package manager and dependencies are available, then try again. Use Rebase & retest after fixing the lockfile.");
     } else if (result.outcome === "timed_out") {
@@ -487,8 +491,11 @@ async function runCandidateCheck(path: string, candidateSha: string, check: Retu
   let phase: "setup" | "runner" = "runner";
   let setupEvidence: WorkItemCheckSetup | undefined;
   let tail: Buffer = Buffer.alloc(0);
+  /** The latest output of the current phase, to recognise why it failed. It isn't kept. */
+  let recent = "";
   const output = (chunk: Buffer) => {
     onOutput?.(chunk);
+    recent = (recent + chunk.toString("utf8")).slice(-16384);
     if (redact) tail = Buffer.concat([tail, chunk]).subarray(-16384);
   };
   function diagnostic(reason: string) {
@@ -503,15 +510,39 @@ async function runCandidateCheck(path: string, candidateSha: string, check: Retu
     phase = "setup";
     const packages = await dependencySetup(path, directory, candidateSha);
     // A host check uses the person's Go as they have it.
-    const modules = !packages && runtime.setupLauncher
+    const go = !packages && runtime.setupLauncher
       ? await goModules(path, directory, candidateSha, runtime.env.TMPDIR, stableEnv) : undefined;
-    const setup = packages ?? modules;
+    // Asks uv and Python for facts before anything is installed. The network is closed to it.
+    const probe: Probe = async (args, probeEnv, workingDirectory) => {
+      let said = "";
+      const result = await runCommand(args, workingDirectory, undefined, timeoutSec * 1000, {
+        env: { ...env, ...probeEnv }, launcher: runtime!.launcher, signal,
+        output: chunk => { if (said.length < 4096) said += chunk.toString("utf8"); },
+      });
+      return { exitCode: result.exitCode, output: said.trim() };
+    };
+    // With Go and Python in one folder, the command says which one is tested.
+    const python = !packages && (!go || /\b(?:uv|pytest|python3?)\b/.test(command))
+      ? await uvPackages({ root: path, directory, sha: candidateSha, scratch: runtime.env.TMPDIR, stableEnv, command, probe })
+      : undefined;
+    const modules = python ? undefined : go;
+    const setup = packages ?? python ?? modules;
     if (setup) {
-      const [executable, ...args] = setup.command;
-      const installEnv = { ...env, ...modules?.setupEnv };
+      const executable = packages ? packages.command[0] : python ? "uv" : "go";
+      const installEnv = { ...env, ...modules?.setupEnv, ...python?.env };
       const cacheArgs = packages?.cacheArgs(runtime.env.XDG_CACHE_HOME) ?? [];
+      const own = modules ?? python;
+      // What needs the network.
+      const fetch = python?.fetch ??
+        [{ cwd: directory, command: [...(packages ?? modules!).command, ...cacheArgs] as [string, ...string[]] }];
       signal.throwIfAborted();
       const started = performance.now();
+      const run = (step: (typeof fetch)[number], launcher: Launcher | undefined) => {
+        signal.throwIfAborted();
+        // The steps share the time of the phase.
+        return runCommand(step.command, step.cwd, undefined, Math.max(1, started + timeoutSec * 1000 - performance.now()),
+          { env: installEnv, launcher, signal, output });
+      };
       let result: Awaited<ReturnType<typeof runCommand>> | undefined;
       let cacheEvidence: Extract<WorkItemCheckSetup, { command: string }>["cache"];
       try {
@@ -521,8 +552,8 @@ async function runCandidateCheck(path: string, candidateSha: string, check: Retu
           let fallbackReason = "Could not determine the package manager version";
           try {
             layout = checkoutLayout(path);
-            if (modules) {
-              key = modules.key();
+            if (own) {
+              key = own.key();
               fallbackReason = "Install inputs are outside the supported layout";
             } else if (packages) {
               const manager = await packageManagerVersion(executable, path, directory, timeoutSec * 1000,
@@ -537,33 +568,46 @@ async function runCandidateCheck(path: string, candidateSha: string, check: Retu
             fallbackReason = "Could not verify the dependency inputs";
           }
           signal.throwIfAborted();
-          cacheEvidence = await runtime.cache.restore(key, fallbackReason, modules?.store);
+          cacheEvidence = await runtime.cache.restore(key, fallbackReason, own?.store);
         }
         signal.throwIfAborted();
         if (cacheEvidence?.mode === "warm") {
           result = { exitCode: 0, timedOut: false };
         } else {
-          result = await runCommand([executable, ...args, ...cacheArgs], directory,
-            undefined, timeoutSec * 1000, { env: installEnv, launcher: runtime.setupLauncher, signal, output });
-          if (result.exitCode === 0 && !signal.aborted && runtime.cache && key && layout) {
-            const reason = await runtime.cache.save(key, layout, modules?.store);
+          for (const step of fetch) {
+            result = await run(step, runtime.setupLauncher);
+            if (result.exitCode !== 0) break;
+          }
+          if (result!.exitCode === 0 && !signal.aborted && runtime.cache && key && layout) {
+            // Kept now: no code of the project has run yet.
+            python?.seal();
+            const reason = await runtime.cache.save(key, layout, own?.store);
             if (reason && cacheEvidence?.mode === "cold") cacheEvidence = { mode: "fallback", reason };
           }
+        }
+        // The project's own code builds with the network closed, as in the tests.
+        for (const step of python?.finish ?? []) {
+          if (result!.exitCode !== 0) break;
+          result = await run(step, runtime.launcher);
         }
       } finally {
         const exitCode = result?.exitCode ?? null;
         setupEvidence = {
-          command: setup.command.join(" "), durationMs: Math.round(performance.now() - started), exitCode,
+          command: python?.command ?? (packages ?? modules!).command.join(" "),
+          durationMs: Math.round(performance.now() - started), exitCode,
           outcome: result?.timedOut ? "timed_out" : exitCode === null ? "error" : exitCode === 0 ? "passed" : "failed",
           ...(cacheEvidence && { cache: cacheEvidence }),
         };
       }
+      result = result!;
       if (result.exitCode !== 0) {
         const reason = result.timedOut ? `timed out after ${timeoutSec}s` :
           result.error ? `could not complete${redact ? `. ${redact(result.error)}` : ""}` : `exited with code ${result.exitCode}`;
+        const unbuilt = python && sourceOnlyReason(recent);
         return {
           ...fields, outcome: result.exitCode === null ? "error" : "failed", exitCode: result.exitCode,
-          finishedAt: date(), setup: setupEvidence, failureKind: "setup", detail: diagnostic(`Dependency setup with ${executable} ${reason}`),
+          finishedAt: date(), setup: setupEvidence, failureKind: "setup",
+          detail: diagnostic(`Dependency setup with ${executable} ${reason}${unbuilt ? `. ${redact ? redact(unbuilt) : unbuilt}` : ""}`),
         };
       }
       tail = Buffer.alloc(0);
@@ -571,6 +615,7 @@ async function runCandidateCheck(path: string, candidateSha: string, check: Retu
       setupEvidence = { outcome: "skipped" };
     }
     phase = "runner";
+    recent = "";
     onTests?.();
     // An install can create a report. Only a report written during the test phase counts.
     const reportRoot = junitPath === undefined ? runtime.env.TMPDIR : path;
@@ -580,7 +625,7 @@ async function runCandidateCheck(path: string, candidateSha: string, check: Retu
     const reportDir = await createReportFolder(join(runtime.env.TMPDIR, "reports"));
     signal.throwIfAborted();
     const result = await runCommand(command, directory, report, timeoutSec * 1000, {
-      env: { ...env, ...modules?.testEnv }, launcher: runtime.launcher, signal, output, reportDir: reportDir.path,
+      env: { ...env, ...modules?.testEnv, ...python?.testEnv }, launcher: runtime.launcher, signal, output, reportDir: reportDir.path,
     });
     const testCwd = relative(path, directory);
     const { report: junit, problem } = await validateReport(() => readReports(path, testCwd, reportDir, before,
@@ -608,7 +653,10 @@ async function runCandidateCheck(path: string, candidateSha: string, check: Retu
     const said = redact ? (junit?.cases ?? []).filter(test => test.status === "failed" &&
       (test.packageFailure || (test.file?.endsWith(".go") && !tail.toString("utf8").trim())))
       .slice(0, 5).map(test => `\n\n${redact(test.name ?? "").slice(0, 160)}:\n${redact(test.message ?? "").slice(0, 600)}`).join("") : "";
-    const detail = diagnostic(`Test phase failed. ${reason}.${reportDetail}${failing}${said}`);
+    const lacking = !python && (missingPythonPackage.test(recent) ||
+      junit?.cases.some(test => test.status === "failed" && missingPythonPackage.test(test.message ?? "")));
+    const lack = lacking ? await pythonLack(path, directory, candidateSha, stableEnv).catch(() => undefined) : undefined;
+    const detail = diagnostic(`${lack ? `${lack} ` : ""}Test phase failed. ${reason}.${reportDetail}${failing}${said}`);
     return { ...finished, outcome, exitCode: result.exitCode, failureKind, detail };
   } catch (error) {
     const reason = phase === "setup" ? "Could not complete dependency setup" : "Could not run the pinned Board check";

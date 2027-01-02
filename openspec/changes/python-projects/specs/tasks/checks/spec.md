@@ -1,11 +1,15 @@
 ## ADDED Requirements
 
 ### Requirement: Python packages from a lockfile
-For a check directory with a committed `uv.lock` and no lockfile of a JavaScript package manager, the server SHALL install the locked packages before the tests: first with network the wheels alone and the project's build requirements, then without network the project itself. Project code and source distributions never run while the network is open.
+For a check directory with a committed `uv.lock` and no lockfile of a JavaScript package manager, the server SHALL install the locked packages before the tests: first with network the wheels alone and the project's build requirements, then without network the project itself. Project code and source distributions never run while the network is open. A host check installs the same way in its own scratch, without a sandbox: there only uv's offline mode holds.
 
 #### Scenario: Library with dependencies
 - **WHEN** a candidate of a project with `uv.lock` is checked and its tests import the project and a dependency
 - **THEN** both are there and the tests run without network
+
+#### Scenario: uv too old or no matching Python
+- **WHEN** uv is older than 0.8.15, or no installed Python matches what the project asks for
+- **THEN** the setup fails and says so, and no Python is downloaded
 
 #### Scenario: Only a source distribution
 - **WHEN** a locked package has no wheel for this computer
