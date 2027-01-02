@@ -28,7 +28,6 @@ const cancelRun = new URLPattern({ pathname: "/api/runs/:id/cancel" });
 const sessionAction = new URLPattern({ pathname: "/api/sessions/:id/:action(prompt|resume|mode)" });
 const accountAction = new URLPattern({ pathname: "/api/profiles/:id/:action(sign-in|sign-in/code|sign-out)" });
 const profilePath = new URLPattern({ pathname: "/api/profiles/:id" });
-const boardDraft = new URLPattern({ pathname: "/api/projects/:id/board/draft" });
 
 export function startServer(options: {
   store: Store; dataDir: string; port: number; dev?: boolean; m8Timings?: Partial<M8Timings>; agentEnvironment?: NodeJS.ProcessEnv;
@@ -83,7 +82,7 @@ export function startServer(options: {
       if (request.method === "POST" && (new URL(request.url).pathname.endsWith("/check") ||
           // It answers once every Task of the line has merged.
           new URL(request.url).pathname.endsWith("/land-line") || boardTestRun.test(request.url) || cancelRun.test(request.url) ||
-          sessionAction.test(request.url) || boardDraft.test(request.url) || pickDirectoryRoute.test(request.url) ||
+          sessionAction.test(request.url) || pickDirectoryRoute.test(request.url) ||
           accountAction.test(request.url) ||
           new URL(request.url).pathname === "/api/sessions" || new URL(request.url).pathname.startsWith("/mcp/")) ||
           request.method === "PUT" && new URL(request.url).pathname.endsWith("/conversation/coordinator") ||

@@ -1,7 +1,8 @@
 import { expect } from "bun:test";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { ConversationCardEntry, ConversationMessageEntry } from "@ygg/protocol";
+import { conversationMessageEntrySchema, type ConversationCardEntry, type ConversationMessageEntry } from "@ygg/protocol";
+import { bindTestsPrompt, draftBoardPrompt } from "../src/board/draft-prompt.js";
 import { carrying, harness, sandboxTest, until, type Harness } from "./fixtures/coordinator-harness.js";
 import { isolateServerTemp } from "./fixtures/temp-root.js";
 
@@ -87,6 +88,31 @@ sandboxTest("what the person writes during their turn comes with the next tool r
     expect(h.store.m8.tasks.list(h.project.id)[0].relatedChainIds).toEqual(expect.arrayContaining([notes.id, search.id]));
     await Bun.sleep(100);
     expect(prompted(h, "Also add notes.")).toBe(0);
+  } finally { await h.close(); }
+});
+
+sandboxTest("a tool result hands over Board requests with their instructions once, in order", async () => {
+  const h = await ready();
+  try {
+    await h.send(calls(gate("first"), board, board));
+    const go = await reached(h, "first");
+    const send = async (intent: string, text: string) => conversationMessageEntrySchema.parse(
+      await h.api("POST", `${h.path}/messages`, 202, { intent, text }));
+    const draft = await send("draft_board", "Draft the Board.");
+    const bind = await send("bind_tests", "请绑定测试。");
+    expect(await waiting(h)).toEqual([draft.id, bind.id]);
+    await go();
+    const handed = blocks(await outputs(h));
+    await idle(h);
+    expect(handed).toHaveLength(1);
+    const { text } = handed[0];
+    expect(text).toContain(`Person message ${draft.seq}\nDraft the Board.`);
+    expect(text).toContain(`Person message ${bind.seq}\n请绑定测试。`);
+    expect(text.split(draftBoardPrompt)).toHaveLength(2);
+    expect(text.split(bindTestsPrompt)).toHaveLength(2);
+    expect(text.indexOf(draftBoardPrompt)).toBeLessThan(text.indexOf(bindTestsPrompt));
+    expect(await waiting(h)).toEqual([]);
+    expect(prompted(h, "请绑定测试。")).toBe(0);
   } finally { await h.close(); }
 });
 

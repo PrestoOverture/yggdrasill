@@ -1,7 +1,7 @@
 import { stat } from "node:fs/promises";
 import { relative } from "node:path";
 import {
-  boardSampleSceneFields, boardSampleSceneSchema, boardSampleSceneText,
+  boardSampleSceneFields, boardSampleSceneSchema, boardSampleSceneText, MAX_SAMPLE_GROUP_TESTS,
   type BoardRun, type BoardSampleScene, type TestIdentity, type TestResult,
 } from "@ygg/protocol";
 import { acceptanceAnchorMatches, acceptanceLandHistory, changedBindingRev, withAcceptanceSamples } from "../acceptance/board-evidence.js";
@@ -9,6 +9,7 @@ import type { FrozenBindings } from "../acceptance/packages.js";
 import { testSourceBlock } from "./body-hash.js";
 import { boardPath, isMissing, loadBoard, readTestSource, reportFile } from "./files.js";
 import { BoardError, git, gitLine, type Repository } from "./git.js";
+import { testParts } from "./groups.js";
 import { boundTestMatcher, boundTestResult } from "./junit.js";
 import { getRunningBoardVerify } from "./run.js";
 import { boardStatePath, readBoardState } from "./state.js";
@@ -32,6 +33,23 @@ async function resolveTestFile(root: string, file: string) {
     if (error instanceof BoardError || code === "ENOTDIR" || code === "ELOOP") return;
     throw error;
   }
+}
+
+type GroupTests = NonNullable<BoardSampleScene["groupTests"]>;
+
+/** Keep report order within each status without sorting or copying the full run. */
+function groupTests(rows: readonly TestResult[]): GroupTests {
+  const items: GroupTests["items"] = [];
+  for (const status of ["failed", "skipped", "passed"] as const) {
+    for (const row of rows) {
+      if (items.length === MAX_SAMPLE_GROUP_TESTS) break;
+      if (row.status !== status) continue;
+      // pytest reports classes separately, including for methods with the same name.
+      const name = row.suite ? `${row.suite} > ${testParts(row).title}` : row.name;
+      items.push({ name, status });
+    }
+  }
+  return { items, remaining: rows.length - items.length };
 }
 
 async function sampleHistory(
@@ -72,8 +90,14 @@ export async function createBoardSampleScene(repo: Repository, featureId: string
   const safeFeature = { ...feature, samples: committedSample ? [viewSample] : [] };
   // A group stands for what no other sample of the Board holds, so all of them take part.
   const covers = !test ? sample.covers : undefined;
+  const claimsFor = (results: TestResult[]) =>
+    boardTestClaims(repo.root, board.features, results, file => readTestSource(repo.root, file));
+  const latest = runs.at(-1)?.results;
+  const latestClaims = covers && latest ? await claimsFor(latest) : undefined;
+  const key = sampleKey(featureId, sampleId);
+  const rows = latestClaims?.get(key);
   const view = await createBoardView(repo.root, { ...board, features: [safeFeature] },
-    { runs }, new Map(), undefined, verifications, undefined, covers ? board.features : undefined);
+    { runs }, new Map(), undefined, verifications, undefined, latestClaims);
   const sampleView = view.features[0].samples.find(sample => sample.id === sampleId);
   if (!sampleView) throw new BoardError(404, "Sample not found");
   const text = boardSampleSceneText(board.language);
@@ -98,10 +122,9 @@ export async function createBoardSampleScene(repo: Repository, featureId: string
     history = await sampleHistory(runs, results => boundTestResult(results, identity, matches), text.result);
   } else if (covers) {
     const group = reportFile(repo.root, covers.file);
-    const read = (path: string) => readTestSource(repo.root, path);
     history = await sampleHistory(runs, async results => {
-      const claims = await boardTestClaims(repo.root, board.features, results, read);
-      return group ? groupResult(group, claims.get(sampleKey(featureId, sampleId)) ?? []) : undefined;
+      const matches = results === latest ? rows : (await claimsFor(results)).get(key);
+      return group && matches ? groupResult(group, matches) : undefined;
     }, text.result);
   }
   const params = { featureId, sampleId };
@@ -116,6 +139,7 @@ export async function createBoardSampleScene(repo: Repository, featureId: string
   return boardSampleSceneSchema.parse({
     ...boardSampleSceneFields(sampleView, board.language),
     version: 1, featureId, language: board.language,
+    ...(rows?.length && { groupTests: groupTests(rows) }),
     ...(frozenBindingRev !== undefined && { frozenBindingRev }),
     boundBy: test || covers ? text.bindingAuthor : null,
     failureMessage: sampleView.status === "failed" ? sampleView.result?.message ?? null : null,

@@ -226,16 +226,17 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     return updated;
   }
 
-  function send(current: Project, { text, anchors = [], route }: SendConversationMessageRequest) {
+  function send(current: Project, { text, anchors = [], route, intent }: SendConversationMessageRequest) {
     const id = current.id;
-    const forceCoordinator = route === "coordinator";
+    const forceCoordinator = route === "coordinator" || intent !== undefined;
     const number = forceCoordinator ? null : parseTaskAddress(text);
     const target = number === null ? undefined : tasks.records(id).find(({ item }) => item.number === number);
     if (number !== null && !target) throw new ApiError(404, `Task #${number} not found`);
     const pending = !forceCoordinator && !target && approvalReply.test(text.trim()) ? projectState.cards(id).filter(({ card }) =>
       card.kind === "approval" && !card.resolution).map(entry => entry.id) : [];
     const message = projectState.write(id, tx => {
-      const entry = tx.message({ role: "user", text, anchors, ...(pending.length && { pendingApprovalCardIds: pending }) });
+      const entry = tx.message({ role: "user", text, anchors, ...(intent && { intent }),
+        ...(pending.length && { pendingApprovalCardIds: pending }) });
       if (target) tasks.queue(tx, target, text, "user", { conversationMessageId: entry.id, route: true });
       else if (!pending.length) enqueueCoordinatorMessage(tx, current, entry);
       return entry;

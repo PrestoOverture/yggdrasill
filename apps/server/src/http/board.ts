@@ -1,14 +1,12 @@
 import {
   commitBoardRequestSchema, resolveBoardRequestSchema,
-  BOARD_SCENE_BASE_SEQ_HEADER, boardVerifyRequestSchema, draftBoardRequestSchema, markBoardSeenRequestSchema,
+  BOARD_SCENE_BASE_SEQ_HEADER, boardVerifyRequestSchema, markBoardSeenRequestSchema,
   moveBoardFeatureRequestSchema, rearrangeBoardGraphRequestSchema, type Board, type BoardPosition, type BoardState,
-  type AgentChoice, type DraftBoardError, type DraftBoardResponse, type SessionInfo,
 } from "@ygg/protocol";
 import { boardSync } from "../board/ref.js";
 import { syncBoard } from "../board/sync.js";
 import { LandRefusal } from "../m8/land.js";
 import { readBoardActivity } from "../board/activity.js";
-import { draftBoardPrompt } from "../board/draft-prompt.js";
 import { loadBoard } from "../board/files.js";
 import { BoardError, gitLine, isCommitId, openRepository } from "../board/git.js";
 import { assertBoardTestIdle, BoardRunConflictError, getRunningBoardRun, getRunningBoardVerify, startBoardTestRun } from "../board/run.js";
@@ -18,46 +16,16 @@ import { boardStatePath, readBoardState, updateBoardState } from "../board/state
 import { createBoardView } from "../board/view.js";
 import type { BoardVerifier } from "../board/verify.js";
 import { requireBoardBranch, updateBoard } from "../board/write.js";
-import type { SessionManager } from "../sessions/manager.js";
 import type { Store } from "../store/index.js";
 import { ApiError, readRequestBody } from "./errors.js";
 
-type BoardAction = "commitBoard" | "resolveBoard" | "view" | "scene" | "sceneM8" | "sampleScene" | "run" | "verify" | "seen" | "draft" | "move" | "rearrangeGraph";
+type BoardAction = "commitBoard" | "resolveBoard" | "view" | "scene" | "sceneM8" | "sampleScene" | "run" | "verify" | "seen" | "move" | "rearrangeGraph";
 type PublishBoard = (projectId: string, rev: number) => void;
-
-async function draftBoard(request: Request, store: Store, projectId: string, sessions: SessionManager) {
-  const { profileId } = request.body ? await readRequestBody(request, draftBoardRequestSchema) : {};
-  const state = store.m8.project(projectId);
-  const choice: AgentChoice | undefined = profileId ? { profileId }
-    : store.m8.effectiveSettings(state.settings).agents.orchestration.coordinator;
-  if (!choice) throw new ApiError(409, "Select a coordinator in agent settings first", undefined, "coordinator_required");
-
-  // Drafts stay separate from the conversation, even when using its coordinator.
-  let launched: SessionInfo | undefined;
-  try {
-    const session = await sessions.createWithMcp({ projectId, profileId: choice.profileId, title: "Draft board" }, {
-      model: choice.model,
-      confirmedProvider: !profileId && state.provider ? { key: store.m8.providerKey, fingerprint: state.provider } : undefined,
-      onLaunch: info => { launched = info; },
-    });
-    await sessions.prompt(session.id, draftBoardPrompt);
-    return Response.json({
-      sessionId: session.id, profileId: session.profileId, agentId: session.agentId, model: session.model,
-    } satisfies DraftBoardResponse, { status: 201 });
-  } catch (error) {
-    if (!(error instanceof ApiError)) throw error;
-    return Response.json({
-      error: sessions.failureReason(choice.profileId, error.message), code: error.code,
-      profileId: choice.profileId, agentId: launched?.agentId, model: launched?.model ?? choice.model,
-      sessionId: launched && store.getSession(launched.id)?.id,
-    } satisfies DraftBoardError, { status: error.status });
-  }
-}
 
 export async function handleBoard(
   request: Request, store: Store, id: string | undefined, action: BoardAction,
-  { sessions, publishBoard, featureId, sampleId, verifier, m8 }: {
-    sessions?: SessionManager; publishBoard?: PublishBoard; featureId?: string; sampleId?: string; verifier?: BoardVerifier;
+  { publishBoard, featureId, sampleId, verifier, m8 }: {
+    publishBoard?: PublishBoard; featureId?: string; sampleId?: string; verifier?: BoardVerifier;
     m8?: BoardM8Source;
   } = {},
 ): Promise<Response> {
@@ -66,11 +34,6 @@ export async function handleBoard(
   const projectId = project.id;
 
   try {
-    if (action === "draft") {
-      if (!sessions) throw new ApiError(503, "Session service is unavailable");
-      return await draftBoard(request, store, projectId, sessions);
-    }
-
     const repo = await openRepository(project.path);
     const publish = (rev: number) => publishBoard?.(projectId, rev);
     const verifications = () => store.m8.verifications.listAll(projectId);

@@ -72,11 +72,6 @@ export function createRoutes(
     },
     {
       method: "POST",
-      pattern: new URLPattern({ pathname: "/api/projects/:id/board/draft" }),
-      handle: (request, { id }) => handleBoard(request, store, id, "draft", { sessions: services?.sessions }),
-    },
-    {
-      method: "POST",
       pattern: new URLPattern({ pathname: "/api/projects/:id/board/features/:featureId/move" }),
       handle: (request, { id, featureId }) => handleBoard(request, store, id, "move", { featureId, publishBoard }),
     },

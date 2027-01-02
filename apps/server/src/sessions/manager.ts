@@ -45,9 +45,6 @@ type ManagedSession = {
   onCreated?: (session: SessionInfo) => void;
   confirmedProvider?: { key: string; fingerprint: string };
 };
-type DraftOptions = Pick<ManagedSession, "model" | "confirmedProvider"> & {
-  onLaunch?: (session: SessionInfo) => void;
-};
 /** The provider configuration of a profile. The fingerprint decides whether it changed, the parts say what did. */
 export type ProviderConfiguration = { agentId: string; fingerprint: string; parts: ProviderParts };
 type TurnResult = { stopReason: TurnEnd["stopReason"]; finalMessage: string; error?: string; failedReply?: true };
@@ -75,7 +72,6 @@ export interface SessionManager {
   flush(sessionId: string): void;
   redactTaskPatch(text: string, truncated: boolean): string;
   failureReason(profileId: string, text: string): string;
-  createWithMcp(request: CreateSessionRequest, options?: DraftOptions): Promise<SessionInfo>;
   prompt(sessionId: string, text: string): Promise<void>;
   promptAndWait(sessionId: string, text: string, accept?: () => (() => void) | void, transcriptText?: string): Promise<TurnResult>;
   cancel(sessionId: string): Promise<void>;
@@ -119,7 +115,6 @@ type LiveSession = {
   coordinatorShellChanged?: boolean;
   launchAutonomy?: WorkerAutonomy;
   applyAutonomy?: (autonomy: WorkerAutonomy) => void;
-  draft?: boolean;
   dispose?: () => Promise<void>;
 };
 type TurnEnd = Extract<AgentEvent, { kind: "turn_end" }>;
@@ -200,19 +195,12 @@ export function createSessionManager({
   }
 
   // An Antigravity session keeps its conversation in a folder of its own, as long as the session.
-  async function forgetState(id: string, folder: string | undefined, draft = false) {
+  async function forgetState(id: string, folder: string | undefined) {
     if (!dataDir) return;
-    const over = draft || (store.getSession(id)?.status ?? "closed") === "closed";
+    const over = (store.getSession(id)?.status ?? "closed") === "closed";
     await (over ? removeAntigravityFolder(dataDir, "sessions", id) : folder ? dropAntigravitySignIn(folder) : Promise.resolve())
       .catch(() => console.warn("Could not clean up the state folder of an Antigravity session"));
   }
-  const swept = ownsDataDir && dataDir ? Promise.all([
-    sweepAntigravitySessions(dataDir, id => (store.getSession(id)?.status ?? "closed") === "closed"),
-    // An unconfirmed account folder can be a login interrupted after agy saved its result.
-    ...store.listProfiles().filter(profile => profile.ownSignIn && !profile.signedIn).map(profile =>
-      removeAntigravityFolder(dataDir, "accounts", profile.id)
-        .catch(() => console.warn("Could not remove an unconfirmed Antigravity sign-in"))),
-  ]) : undefined;
 
   function get(id: string): SessionInfo {
     const session = store.getSession(id);
@@ -257,18 +245,38 @@ export function createSessionManager({
     return [...pending.values()];
   }
 
-  const interrupted = store.listSessions().filter(session =>
-    ["starting", "running", "awaiting_approval"].includes(session.status),
-  );
-  const interruptedIds = new Set(interrupted.map(session => session.id));
-  if (interruptedIds.size) {
+  // Older standalone Board drafts had a fixed title but no stored role. Close them even if they finished idle.
+  // A free session can have the same title, so check the old server prompt when one was recorded.
+  function legacyDraft(session: SessionInfo) {
+    if (session.role || session.runId || session.title !== "Draft board") return false;
+    const first = store.replayEvents(0, session.id).find(({ event }) => event.kind === "user_message")?.event;
+    return !first || (first.kind === "user_message" &&
+      /^(The live board can have local edits|If a board already exists|First read this repository thoroughly|Read this repository and draft a board)/.test(first.text));
+  }
+  const recovery = new Map<string, SessionInfo>();
+  for (const session of store.listSessions()) {
+    if (session.status === "closed") continue;
+    if (legacyDraft(session)) recovery.set(session.id, { ...session, status: "closed" });
+    else if (["starting", "running", "awaiting_approval"].includes(session.status)) {
+      recovery.set(session.id, { ...session, status: "interrupted" });
+    }
+  }
+  if (recovery.size) {
     for (const { sessionId, requestId, subagentId } of listPendingApprovals()) {
-      if (interruptedIds.has(sessionId)) {
+      if (recovery.has(sessionId)) {
         emit(sessionId, { kind: "approval_resolved", requestId, optionId: null, subagentId });
       }
     }
   }
-  for (const session of interrupted) transition(session, "interrupted");
+  for (const session of recovery.values()) transition(session, session.status);
+
+  const swept = ownsDataDir && dataDir ? Promise.all([
+    sweepAntigravitySessions(dataDir, id => (store.getSession(id)?.status ?? "closed") === "closed"),
+    // An unconfirmed account folder can be a login interrupted after agy saved its result.
+    ...store.listProfiles().filter(profile => profile.ownSignIn && !profile.signedIn).map(profile =>
+      removeAntigravityFolder(dataDir, "accounts", profile.id)
+        .catch(() => console.warn("Could not remove an unconfirmed Antigravity sign-in"))),
+  ]) : undefined;
 
   function recordApproval(id: string, request: PermissionRequest, optionId: string | null, automatic = false) {
     emit(id, {
@@ -311,7 +319,7 @@ export function createSessionManager({
   ): void {
     const turn = runtime.turn;
     for (const pending of runtime.approvals.values()) {
-      if (runtime.draft || !pending.request.subagentId || stopReason === "cancelled" || stopReason === "error") {
+      if (!pending.request.subagentId || stopReason === "cancelled" || stopReason === "error") {
         settleApproval(id, runtime, pending, null);
       }
     }
@@ -434,7 +442,7 @@ export function createSessionManager({
     return (await findTaskWorktree(project.path, worktreeId, `ygg/${worktreeId}`)).path;
   }
 
-  async function start(session: SessionInfo, config: ReturnType<typeof launch>, restoring: boolean, requireMcp = false, startupSignal?: AbortSignal) {
+  async function start(session: SessionInfo, config: ReturnType<typeof launch>, restoring: boolean, startupSignal?: AbortSignal) {
     const { id } = session;
     const role = managedRole(session);
     let workerAutonomy = workerAutonomyFor(session);
@@ -446,7 +454,7 @@ export function createSessionManager({
     const personMark = role === "coordinator" ? randomBytes(16).toString("hex") : undefined;
     const secretValues = [...config.secretValues, ...(mcpAccess ? [mcpAccess.token] : []), ...(personMark ? [personMark] : [])];
     let runtime: LiveSession | undefined;
-    let published = !requireMcp;
+    let published = role !== "coordinator";
     let exitDetail: string | undefined;
     let boundary: Awaited<ReturnType<typeof confine>> | undefined;
     const antigravity = session.agentId === "antigravity";
@@ -455,7 +463,7 @@ export function createSessionManager({
     let loadingConversation = false;
     let forget: LiveSession["forget"];
     startingProfiles.set(session.profileId, (startingProfiles.get(session.profileId) ?? 0) + 1);
-    // MCP sessions are unpublished until initialization succeeds, so close(id)
+    // Coordinators are unpublished until initialization succeeds, so close(id)
     // alone cannot interrupt a stalled handshake.
     function abortStartup() {
       if (!runtime || live.get(id) !== runtime) return;
@@ -484,7 +492,7 @@ export function createSessionManager({
         const folder = await openAntigravityFolder(dataDir, "sessions", id);
         state = { folder: folder.path, account: config.ownSignIn };
         kept = folder.existed;
-        forget = () => forgetState(id, folder.path, requireMcp && !role);
+        forget = () => forgetState(id, folder.path);
       }
       if (restoring && antigravity && agentSessionId && !kept) {
         // Its folder is gone. Forget the ID before another operation can fail and leave it for the new folder.
@@ -534,7 +542,7 @@ export function createSessionManager({
       const owned: LiveSession = {
         connection, profileId: session.profileId, ownSignIn: config.ownSignIn, forget,
         model: connection.redact(config.selectedModel ?? "agent default"), managedRole: role, secretValues, mcpAccess, approvals: new Map(),
-        draft: requireMcp && !role, dispose, launchAutonomy: workerAutonomy, personMark,
+        dispose, launchAutonomy: workerAutonomy, personMark,
       };
       runtime = owned;
       live.set(id, owned);
@@ -614,8 +622,8 @@ export function createSessionManager({
       await connection.initialize();
       if (live.get(id) !== owned) throw new Error("Agent disconnected during startup");
       const mcpServers = mcpAccess?.serversFor(connection.capabilities) ?? [];
-      if (requireMcp) {
-        if (!mcpServers.length) throw new ApiError(409, `${role === "coordinator" ? "Coordinator" : "Draft agent"} requires HTTP or stdio MCP support`);
+      if (role === "coordinator") {
+        if (!mcpServers.length) throw new ApiError(409, "Coordinator requires HTTP or stdio MCP support");
         transition(session, "starting");
         published = true;
       }
@@ -851,23 +859,16 @@ export function createSessionManager({
     } else {
       transition(get(id), isError ? "error" : "idle", detail);
     }
-    // Draft board is a single turn. Keep its final status and diagnostics in History.
-    if (runtime.draft) {
-      live.delete(id);
-      runtime.mcpAccess?.revoke();
-      await closeRuntime(id, runtime).catch(() => console.warn("Could not stop the Board draft agent"));
-    }
   }
 
-  async function create(request: CreateSessionRequest, run?: RunSession, requireMcp = false, options?: ManagedSession | DraftOptions) {
-    const managed = options && "role" in options ? options : undefined;
+  async function create(request: CreateSessionRequest, run?: RunSession, managed?: ManagedSession) {
     const project = store.getProject(request.projectId);
     if (!project) throw new ApiError(404, "Project not found");
     const cwd = await checkedCwd(request.cwd ?? project.path);
     if (stopping) throw new ApiError(409, "Server is stopping");
     run?.signal.throwIfAborted();
-    const config = launch(request.profileId, options?.model);
-    const confirmed = options?.confirmedProvider;
+    const config = launch(request.profileId, managed?.model);
+    const confirmed = managed?.confirmedProvider;
     if (confirmed && fingerprint(launch(request.profileId), confirmed.key) !== confirmed.fingerprint) {
       throw new ApiError(409, "Coordinator profile changed before startup", undefined, COORDINATOR_CONFIGURATION_CHANGED);
     }
@@ -883,8 +884,7 @@ export function createSessionManager({
       ...(managed && { role: managed.role, worktreeId: managed.worktreeId }),
       ...(run && { runId: run.runId, role: run.role, worktreeId: run.worktreeId, access: run.access }),
     };
-    if (options && "onLaunch" in options) options.onLaunch?.(session);
-    if (!requireMcp) {
+    if (managed?.role !== "coordinator") {
       transition(session, "starting");
       run?.onCreated(session);
       try {
@@ -894,7 +894,7 @@ export function createSessionManager({
         throw error;
       }
     }
-    return start(session, config, false, requireMcp, managed?.startupSignal);
+    return start(session, config, false, managed?.startupSignal);
   }
 
   async function resume(id: string, workerCheckout?: string): Promise<SessionInfo> {
@@ -969,7 +969,7 @@ export function createSessionManager({
 
   return {
     create, agents, accounts,
-    createManaged: (request, options) => create(request, undefined, options.role === "coordinator", options),
+    createManaged: (request, options) => create(request, undefined, options),
     providerFingerprint: (profileId, key) => fingerprint(launch(profileId), key),
     providerConfiguration(profileId, key) {
       const config = launch(profileId);
@@ -1008,7 +1008,6 @@ export function createSessionManager({
       const head = reason.slice(0, 200).trimEnd();
       return `${head} … ${reason.slice(head.length + 3 - MAX_FAILURE_REASON_CHARS).trimStart()}`;
     },
-    createWithMcp: (request, options) => create(request, undefined, true, options),
     async prompt(id, text) {
       await beginPrompt(id, text);
     },
