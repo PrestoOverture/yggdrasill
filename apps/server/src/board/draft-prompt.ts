@@ -23,9 +23,9 @@ Add a few relations, about one per feature where the dependency matters, priorit
 
 ${groupBindings}
 
-Start from the project's own test command (for example the test script in package.json). Preserve its flags, working directory, file patterns and exclusions. Add only JUnit reporting. If it selects src/*.test.ts, do not add src/adapters/*.test.ts or use recursive discovery. Leave tests outside that selection unbound.
+Start from the project's own test command (for example the test script in package.json). Preserve its flags, working directory, file patterns and exclusions. Add only a report of each test. If it selects src/*.test.ts, do not add src/adapters/*.test.ts or use recursive discovery. Leave tests outside that selection unbound.
 
-Where the runner supports JUnit XML, configure it in a branch's batch with { op: "set_test_command", testCommand, testCwd?, junitPath?, testTimeoutSec? }. Write to the absolute "$YGG_JUNIT_PATH" (e.g. pytest --junitxml="$YGG_JUNIT_PATH" -o junit_family=xunit1 or bun test --reporter=junit --reporter-outfile="$YGG_JUNIT_PATH") or a repository-relative junitPath. Set testCwd to a repository-relative directory instead of putting \`cd ...\` in testCommand. ${severalReportsGuidance} Saving the command does not run it. It gates every open Task. If there is no test runner or JUnit reporter, leave testCommand unset and explain why.`;
+Where the runner can write a report of each test, configure it in a branch's batch with { op: "set_test_command", testCommand, testCwd?, junitPath?, testTimeoutSec? }. Write to the absolute "$YGG_JUNIT_PATH" (e.g. pytest --junitxml="$YGG_JUNIT_PATH" -o junit_family=xunit1, bun test --reporter=junit --reporter-outfile="$YGG_JUNIT_PATH" or go test -json ./... > "$YGG_JUNIT_PATH") or a repository-relative junitPath. Set testCwd to a repository-relative directory instead of putting \`cd ...\` in testCommand. ${severalReportsGuidance} Where the runner writes no report without another tool, set its plain command: the exit code counts. Never ask the person to install a report tool, and don't propose a converter or script for one. Saving the command does not run it. It gates every open Task. If there is no test runner, leave testCommand unset and explain why.`;
 
 export const bindTestsPrompt = `Bind the unbound tests to the Board. ${boardRequest}
 

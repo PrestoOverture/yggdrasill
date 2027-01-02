@@ -2,9 +2,9 @@
 
 ## 1. Codex: a run for an answer
 
-- [ ] 1.1 The tool: confined run on a disposable checkout, bounded result, Stop and cleanup; Success Conditions 1 and 2
-- [ ] 1.2 A complete run of the configured command counts on the Board; Success Condition 3
-- [ ] 1.3 Guidance: asked about the tests, run them and answer with the numbers; never ask the person to install a reporter; a command without a report is better than none
+- [x] 1.1 The tool: confined run on a disposable checkout, bounded result, Stop and cleanup; Success Conditions 1 and 2
+- [x] 1.2 A complete run of the configured command counts on the Board; Success Condition 3
+- [x] 1.3 Guidance: asked about the tests, run them and answer with the numbers; never ask the person to install a reporter; a command without a report is better than none
 - [ ] 1.4 Affected server and protocol suites and the typecheck; all green
 
 ## 2. Codex: Go

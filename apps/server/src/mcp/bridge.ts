@@ -14,7 +14,8 @@ async function bridge(url: URL) {
       client.listTools(params, { signal }).catch(() => { throw new Error("Could not list Yggdrasill tools"); }));
     server.setRequestHandler(CallToolRequestSchema, ({ params }, { signal }) =>
       client.callTool(params, CallToolResultSchema, {
-        signal, ...(params.name === "wait_worker" && { timeout: 2_147_483_647 }),
+        // Both take as long as the work does. The server bounds them and ends them on Stop.
+        signal, ...((params.name === "wait_worker" || params.name === "run_tests") && { timeout: 2_147_483_647 }),
       }).catch(() => {
         throw new Error("Could not call Yggdrasill tool");
       }));

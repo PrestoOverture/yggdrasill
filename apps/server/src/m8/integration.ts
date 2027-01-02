@@ -353,12 +353,12 @@ export function checkCandidate(project: Project, candidate: Awaited<ReturnType<t
 export function checkConfinedCommit(project: Project, path: string, sha: string, check: ReturnType<typeof boardCheck>,
   dataDir: string, attempt: string, signal: AbortSignal, date: () => string,
   onReport: (cases: JUnitCase[]) => void = () => {}, redact?: (text: string) => string,
-  cacheOptions?: SetupCacheOptions): Promise<WorkItemCheck> {
+  cacheOptions?: SetupCacheOptions, onOutput?: (chunk: Buffer) => void): Promise<WorkItemCheck> {
   return runCandidateCheck(path, sha, check, signal, date, async () => {
     const boundary = await confine("integration-check", path, project.path, dataDir, attempt);
     if (!boundary?.setupLauncher) throw new Error("Missing integration filesystem sandbox");
     return { ...boundary, launcher: boundary, cache: setupCache(boundary.serverData, project, path, cacheOptions) };
-  }, redact, onReport);
+  }, redact, onReport, onOutput);
 }
 
 async function hostCheckScratch(attempt: string) {
@@ -475,7 +475,8 @@ async function packageManagerVersion(executable: string, path: string, cwd: stri
 
 async function runCandidateCheck(path: string, candidateSha: string, check: ReturnType<typeof boardCheck>,
   signal: AbortSignal, date: () => string, prepare: () => Promise<CheckRuntime>,
-  redact?: (text: string) => string, onReport?: (cases: JUnitCase[]) => void): Promise<WorkItemCheck> {
+  redact?: (text: string) => string, onReport?: (cases: JUnitCase[]) => void,
+  onOutput?: (chunk: Buffer) => void): Promise<WorkItemCheck> {
   if (!check) return { outcome: "unavailable", candidateSha };
   const { command, cwd, timeoutSec, junitPath } = check;
   const fields = { candidateSha, command, cwd, timeoutSec };
@@ -484,6 +485,7 @@ async function runCandidateCheck(path: string, candidateSha: string, check: Retu
   let setupEvidence: WorkItemCheckSetup | undefined;
   let tail: Buffer = Buffer.alloc(0);
   const output = (chunk: Buffer) => {
+    onOutput?.(chunk);
     if (redact) tail = Buffer.concat([tail, chunk]).subarray(-16384);
   };
   function diagnostic(reason: string) {

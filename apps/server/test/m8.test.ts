@@ -590,7 +590,7 @@ sandboxTest("a briefing carrying the first message replies in the conversation a
     expect(briefing?.text).toContain("A line holds at most five unmerged Tasks and a project six");
     expect(briefing?.text).toContain("move_task_to_branch moves a Task's own work to the target branch, cancel_task gives it up");
     expect(briefing?.text).toContain("Widen set_test_command only after the added tests pass on the target branch");
-    expect(briefing?.text).toContain("Include missing reporter support in the first Task only with the person's agreement");
+    expect(briefing?.text).toContain("Never ask them to install a report tool, or to let you add a converter or script to the project.");
     expect(briefing?.text).toContain("Write every person-visible text in the language the person writes in");
     expect(briefing?.text).toContain("Board text you author, review messages, approve_candidate summaries and request_rework findings");
     expect(briefing?.text).toContain("put a short plan with options and a recommendation on an ask_question card");

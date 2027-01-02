@@ -35,10 +35,9 @@ export function updateBoardState(path: string, update: (state: BoardState) => vo
 export function appendBoardRun(path: string, run: BoardRun): void {
   updateBoardState(path, state => {
     if (state.runs.some(existing => existing.id === run.id)) return;
-    // A manual run may finish after a concurrent Land. Keep that Land's newer
-    // checkout snapshot last if the manual check started first.
-    const newer = state.runs.findIndex(existing => existing.startedAt > run.startedAt &&
-      (existing.source !== undefined || run.source !== undefined));
+    // Runs can finish in another order than they started, such as a manual run, a Land or the coordinator's run.
+    // Keep the newer snapshot last.
+    const newer = state.runs.findIndex(existing => existing.startedAt > run.startedAt);
     if (newer === -1) state.runs.push(run);
     else state.runs.splice(newer, 0, run);
   });

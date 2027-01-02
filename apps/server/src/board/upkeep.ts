@@ -14,7 +14,7 @@ const recipes = {
   jest: 'JEST_JUNIT_OUTPUT_FILE="$YGG_JUNIT_PATH" jest --reporters=default --reporters=jest-junit (requires jest-junit)',
   node: 'node --test --test-reporter=junit --test-reporter-destination="$YGG_JUNIT_PATH"',
   pytest: 'pytest --junitxml="$YGG_JUNIT_PATH" -o junit_family=xunit1',
-  go: 'gotestsum --junitfile "$YGG_JUNIT_PATH" -- ./... (requires gotestsum)',
+  go: 'go test -json ./... > "$YGG_JUNIT_PATH"',
 };
 
 /** The same reporters, each writing one package's report into the folder for several. */

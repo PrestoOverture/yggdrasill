@@ -1655,7 +1655,7 @@ test("manifest recipes are suggestions only and unchanged or Board-only merges s
     await write(root, "go.mod", "module example.test/example");
     const recipes = await runnerRecipes(root);
     expect(recipes.map(recipe => recipe.includes("$YGG_JUNIT_PATH"))).toEqual(Array(6).fill(true));
-    for (const runner of ["bun test", "vitest", "jest", "node --test", "pytest", "gotestsum"])
+    for (const runner of ["bun test", "vitest", "jest", "node --test", "pytest", "go test -json"])
       expect(recipes.some(recipe => recipe.includes(runner))).toBeTrue();
     const head = await commit(root, "Manifests");
     expect(await boardUpkeep(root, 1, head, head, [])).toBeUndefined();
