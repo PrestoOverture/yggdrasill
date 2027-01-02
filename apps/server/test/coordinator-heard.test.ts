@@ -199,6 +199,24 @@ sandboxTest("the request to end an update fits ahead of a large result, and no f
   } finally { await h.close(); }
 });
 
+sandboxTest("an update about a Task that needs help runs to its end, and its words appear", async () => {
+  const h = await ready();
+  try {
+    await h.send(calls(gate("first"), say("I sent #1 back."), board));
+    const go = await reached(h, "first");
+    const restore = h.treatTurnsAsWakes({ signals: [{ taskNumber: 1, detail: "Worker failed. See the Task failure card for details" }] });
+    const wish = await h.send("Add a search box.");
+    await go();
+    const all = await outputs(h);
+    expect(JSON.stringify(all)).not.toContain("End this update");
+    expect(blocks(all)).toHaveLength(0);
+    await until("next turn", async () => (await replies(h)).find(text => text === "Coordinator received Add a search box."));
+    restore();
+    expect((await replies(h)).some(text => text.includes("I sent #1 back."))).toBe(true);
+    expect(prompted(h, wish.message.text)).toBe(1);
+  } finally { await h.close(); }
+});
+
 /** A turn that has taken a second message in and waits. */
 async function handedOver(h: Harness) {
   const head = await h.send(calls(gate("first"), board, gate("after")));

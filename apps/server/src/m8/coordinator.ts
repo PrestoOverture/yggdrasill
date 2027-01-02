@@ -42,6 +42,9 @@ const isUpdate = (turn: CoordinatorTurn) => turn.kind === "wake" && !turn.review
 const failureDetail = "Coordinator could not start a turn";
 // Older queued wakes identify a Ready signal by its detail alone.
 const isReadyWakeDetail = (detail: string) => detail.startsWith("Worker finished. Integration is ready to ");
+/** An update that can end when the person writes. A Task that needs help is told once, so that turn runs to its end. */
+const makesWay = (turn: CoordinatorTurn) => isUpdate(turn) && !turn.acceptanceSignals?.length &&
+  (turn.signals ?? []).every(signal => signal.readyCandidateSha || isReadyWakeDetail(signal.detail));
 type Confirmation = { key: string; token: string; until: number };
 
 export function personTurnText(message: Extract<ConversationMessageEntry["message"], { role: "user" }>) {
@@ -142,7 +145,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     // Move the upkeep once, in the same transaction as the waiting message. The current edit can still finish,
     // even if the agent ignores the request to end its turn. Signals and acceptance results have been delivered.
     const { turn, settings: { projectId } } = state;
-    if (turn?.upkeep && isUpdate(turn)) {
+    if (turn?.upkeep && makesWay(turn)) {
       const next = coalesce(projectId, turn.chainId, turn.relatedChainIds);
       db.turns.set(projectId, next.id, { ...next, resumeUpkeep: turn.upkeep });
       state.turn = { ...db.turns.get(projectId, turn.id)!, upkeep: undefined };
@@ -805,7 +808,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
         const latest = db.turns.get(id, turn.id) ?? turn;
         const completed = result.stopReason === "end_turn" ||
           (turn.review && (result.stopReason === "refusal" || result.stopReason === "max_tokens"));
-        const yielded = isUpdate(turn) && db.waitingMessageIds(id).length > 0;
+        const yielded = makesWay(turn) && db.waitingMessageIds(id).length > 0;
         if (result.stopReason === "end_turn" && turn.kind === "briefing") delete tx.project.stoppedReplyId;
         if (!yielded && result.stopReason === "end_turn" && (turn.kind !== "briefing" || turn.carried) && result.finalMessage.trim()) {
           // The turn may have taken in later messages meanwhile.
@@ -1043,7 +1046,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
       // Session events already retain these chunks for History, including across a restart.
       // A briefing that carries person messages is their reply, so it reaches the conversation.
       if (active?.kind === "briefing" && !active.carried) return;
-      if (active && isUpdate(active) && db.waitingMessageIds(id).length) return;
+      if (active && makesWay(active) && db.waitingMessageIds(id).length) return;
       let chunk = event.text;
       if (!saysMore.has(event.messageId) && (closing.has(event.messageId) || (active && carded.has(active.id)))) {
         chunk = (closing.get(event.messageId) ?? "") + chunk;
@@ -1099,7 +1102,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     // After Stop, an error or a lost connection the result doesn't reach the agent.
     if (conversation.coordinator?.sessionId !== sessionId || turn?.id !== turnId || !job || job.controller.signal.aborted ||
         !sessions.connected(sessionId)) return;
-    if (isUpdate(turn) && db.waitingMessageIds(id).length) {
+    if (makesWay(turn) && db.waitingMessageIds(id).length) {
       return `End this update ${mark}\nThe person wrote while you worked. Finish the current edit and end this turn now without another tool call or message. Their request comes in the next turn.`;
     }
     if (!ofPerson(turn) || resultSize > carrierLimit) return;
