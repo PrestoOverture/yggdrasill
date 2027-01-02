@@ -70,6 +70,15 @@ function SkippedTestsList({
             {test.count > 1 && <span className="m8-skips-count"> ×{test.count}</span>}
           </span>
           {test.file && <code className="m8-skips-file">{test.file}</code>}
+          {test.message && (
+            <span
+              className="m8-skips-reason-inline"
+              title={test.message}
+              data-skip-reason="true"
+            >
+              {test.message}
+            </span>
+          )}
         </li>
       ))}
       {omittedLabel && <li className="m8-skips-more muted-note">{omittedLabel}</li>}

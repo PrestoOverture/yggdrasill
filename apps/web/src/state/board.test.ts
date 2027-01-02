@@ -63,6 +63,9 @@ import {
   formatShortSha,
   getEdgeStrokeWidthPx,
   getLayerVisual,
+  hasRecordedBoardRun,
+  isFeatureNoTest,
+  isFeatureNotRunYet,
   getSampleDotVisual,
   getSelectedTreeNode,
   getStatusVisual,
@@ -1889,14 +1892,14 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
       makeSampleScene({
         status: { code: "stale", text: "stale" },
         layer: { code: "intent", text: null },
-        boundBy: "Binding author unknown.",
+        boundBy: "test/records.test.ts :: matches exact record ID",
         reasons: [{ code: "test_changed_since_run", text: "The test changed after it ran." }],
         failureMessage: null,
       }),
     );
 
     expect(l2Vm.status.token.text).toBe("stale");
-    expect(l2Vm.boundBy).toBe("Binding author unknown.");
+    expect(l2Vm.boundBy).toBe("test/records.test.ts :: matches exact record ID");
   });
 
   test("buildBoardHeaderViewModel keeps a fixed single-line breadcrumb with branch level, ellipsized middle segments, full title tooltips, and level-invariant HUD controls", () => {
@@ -2101,6 +2104,8 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
 
     for (const [name, scene] of GOLDEN_SCENES) {
       const features = buildFeatureNodeViewModels(scene, "all");
+      const hasRun = hasRecordedBoardRun(scene);
+      const railById = new Map(scene.rail.features.map(entry => [entry.featureId, entry] as const));
       for (let i = 0; i < scene.map.features.length; i += 1) {
         const raw = scene.map.features[i]!;
         const vm = features[i]!;
@@ -2108,12 +2113,16 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
         expect(line1.kind).toBe("title_status");
         if (line1.kind !== "title_status") continue;
 
+        const railFeature = railById.get(raw.featureId);
+        const expectedLabel = isFeatureNotRunYet(railFeature, hasRun)
+          ? "Not run yet"
+          : isFeatureNoTest(railFeature, hasRun)
+            ? "No test"
+            : localizeBoardStatusText(raw.status.code, "en");
         expect(line1.title).toBe(raw.name);
         expect(line1.status.display, `${name}:${raw.featureId}`).toBe("symbol_only");
         expect(line1.status.visibleText, `${name}:${raw.featureId}`).toBeNull();
-        expect(line1.status.accessibleLabel, `${name}:${raw.featureId}`).toBe(
-          localizeBoardStatusText(raw.status.code, "en"),
-        );
+        expect(line1.status.accessibleLabel, `${name}:${raw.featureId}`).toBe(expectedLabel);
         expect(line1.status.visual.symbol, `${name}:${raw.featureId}`).toBe(
           expectedSymbols[raw.status.code],
         );
@@ -3053,7 +3062,7 @@ describe("M9.2 solid green, counts split, L2 verification provenance, Verify, an
       state: "running",
       enabled: false,
       label: "Verifying…",
-      disabledReason: "Board verification is already running",
+      disabledReason: "Verification is already running.",
       statusNote: "Verifying @eeeeeee against @ccccccc…",
       error: null,
       intent: busyIntent,
@@ -3079,7 +3088,7 @@ describe("M9.2 solid green, counts split, L2 verification provenance, Verify, an
       state: "running",
       enabled: false,
       label: "Verifying…",
-      disabledReason: "Board verification is already running",
+      disabledReason: "Verification is already running.",
       statusNote: "Verifying @eeeeeee against @ccccccc…",
       error: null,
       intent: busyIntent,
@@ -3102,8 +3111,8 @@ describe("M9.2 solid green, counts split, L2 verification provenance, Verify, an
       state: "disabled",
       enabled: false,
       label: "Verify",
-      disabledReason: "Board verification is already running",
-      statusNote: "Board verification is already running",
+      disabledReason: "Verification is already running.",
+      statusNote: "Verification is already running.",
       error: null,
       intent: otherBusyIntent,
     });
@@ -3387,6 +3396,6 @@ describe("M9.2 solid green, counts split, L2 verification provenance, Verify, an
     });
     expect(controlWith409?.state).toBe("disabled");
     expect(controlWith409?.statusNote).toBeNull();
-    expect(controlWith409?.error).toBe("Board tests are already running.");
+    expect(controlWith409?.error).toBe("Tests are already running.");
   });
 });

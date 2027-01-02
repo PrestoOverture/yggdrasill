@@ -3163,11 +3163,29 @@ pre {
   color: var(--danger);
 }
 
+.board-sample-group-test-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
 .board-sample-group-test-name {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--text);
   overflow-wrap: anywhere;
+}
+
+.board-sample-group-test-reason {
+  display: block;
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .board-sample-group-test-item.is-passed .board-sample-group-test-name {

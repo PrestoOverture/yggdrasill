@@ -16,13 +16,13 @@ import {
   buildCheckHealthView,
   buildDecisionSummary,
   buildProjectProblems,
+  buildProjectUnlinkedTestsView,
   buildUnboundTestsView,
   candidateFrozenBindingRev,
   formatBoardSyncRefusal,
   createBoardSyncController,
   createCoordinatorRequestStore,
   featureUnboundTests,
-  projectUnboundTests,
   type BoardSyncActionResult,
   type BoardSyncActionState,
 } from "./board-truth.js";
@@ -375,7 +375,7 @@ describe("unbound tests", () => {
     const several = buildUnboundTestsView(featureUnboundTests(scene, "csv"), "CSV export", "zh")!;
     expect(several.summary).toBe("3 个测试未绑定");
     expect(renderToStaticMarkup(<UnboundTests view={several} locale="zh" />)).not.toContain("<li");
-    expect(projectUnboundTests(scene).map(entry => entry.name)).toEqual([
+    expect(buildProjectUnlinkedTestsView(scene, "en")?.tests.map(entry => entry.name)).toEqual([
       "ignores surrounding spaces in an ID",
       "quotes values that contain commas",
       "writes one row per record",

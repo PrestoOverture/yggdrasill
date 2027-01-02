@@ -5,7 +5,7 @@ import { isCheckedAgain } from "./pending-merge.js";
 // What waits for the person. The server counts; this only adds up and words it.
 
 export function waitingCount(waiting: ProjectWaiting): number {
-  return waiting.approvals + waiting.questions + waiting.ready;
+  return waiting.approvals + waiting.questions + waiting.ready + (waiting.tasks ?? 0);
 }
 
 /** The sum over all projects, or null while any project's number is unknown (older server). */

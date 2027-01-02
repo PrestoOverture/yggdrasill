@@ -21,6 +21,7 @@ import {
 import type { LandConfirmationRequired } from "../api/m8-client.js";
 import { STRINGS, getStrings, type StringsCatalog, type UiLocale } from "../i18n/strings.js";
 import { decodeBasicHtmlEntities } from "./markdown.js";
+import { stripCheckOutput } from "./terminal-text.js";
 
 import { acceptanceFailingCount, acceptanceResult } from "./m8-acceptance.js";
 
@@ -105,6 +106,7 @@ export type SkippedTestViewModel = {
   count: number;
   change?: SkippedTest["change"];
   changeLabel?: string;
+  message?: string;
 };
 
 export type CheckSkipsViewModel =
@@ -158,17 +160,22 @@ export function formatCleanPartialCheckSummary(
 }
 
 function toSkippedTestVm(
-  test: SkippedTest,
+  test: SkippedTest & { message?: string },
   index: number,
   strings: StringsCatalog,
 ): SkippedTestViewModel {
   const displayName = test.suite ? `${test.suite} :: ${test.name}` : test.name;
+  const message =
+    typeof test.message === "string"
+      ? stripCheckOutput(test.message).replace(/\s+/gu, " ").trim()
+      : "";
   return {
     key: `${index}:${test.file ?? ""}:${test.suite ?? ""}:${test.name}:${test.change ?? ""}`,
     ...(test.file ? { file: test.file } : {}),
     displayName,
     count: test.count,
     ...(test.change ? { change: test.change, changeLabel: strings.checks.skips.changes[test.change] } : {}),
+    ...(message ? { message } : {}),
   };
 }
 

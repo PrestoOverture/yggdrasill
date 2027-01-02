@@ -2,7 +2,7 @@ import type { AcceptanceConcern, BoardM8Merged, BoardM8Working, BoardScene, Work
 import type { StringsCatalog } from "../i18n/strings.js";
 import { STRINGS } from "../i18n/strings.js";
 import { isCoordinatorHandledWorkItem } from "./m8-tasks.js";
-import type { SampleDotVisual, SceneStatusCode } from "./board-tree.js";
+import { boardHasNotRunYet, type SampleDotVisual, type SceneStatusCode } from "./board-tree.js";
 
 export type BoardPrimaryFilterKey =
   | "working"
@@ -429,6 +429,9 @@ export function buildBoardFilterHud(
     });
   }
 
+  const notRunYet = boardHasNotRunYet(scene);
+  const untestedLabel = notRunYet ? strings.boardFilters.notRunYet : strings.boardFilters.untested;
+
   const moreFilters: BoardFilterPillItem[] = [
     {
       key: "failed",
@@ -446,7 +449,7 @@ export function buildBoardFilterHud(
     },
     {
       key: "untested",
-      label: strings.boardFilters.untested,
+      label: untestedLabel,
       count: countMatchingFeatures(scene, "untested"),
       active: activeFilter === "untested",
       tone: "more",
@@ -470,7 +473,7 @@ export function buildBoardFilterHud(
   const activeMoreFilter: BoardFilterPillItem | null = activeFilter === "untested_fact"
     ? {
         key: activeFilter,
-        label: strings.boardFilters.untested,
+        label: untestedLabel,
         count: countMatchingFeatures(scene, activeFilter),
         active: true,
         tone: "more",

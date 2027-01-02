@@ -24,7 +24,13 @@ function RelationList({ items, locale, onDispatchIntent }: {
             onClick={() => onDispatchIntent(item.intent)}
           >
             <span>{item.name}</span>
-            <StatusTokenBadge token={item.status} visual={getStatusVisual(item.status.code)} locale={locale} compact />
+            <StatusTokenBadge
+              token={item.status}
+              label={item.statusLabel}
+              visual={getStatusVisual(item.status.code)}
+              locale={locale}
+              compact
+            />
           </button>
           <p>{item.text}</p>
           {item.recheck && <p className="board-graph-rail-recheck">{item.recheck}</p>}

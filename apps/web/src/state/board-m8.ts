@@ -342,13 +342,22 @@ export function localizeBoardDisabledReason(
   const strings = getStrings(locale);
   switch (reason) {
     case "Tests are already running.":
+    case "Tests are already running":
+    case "Board tests are already running":
+    case "Board tests are already running.":
+    case "Board tests or verification are already running":
+    case "Board tests or verification are already running.":
     case "测试正在运行。":
+    case "测试正在运行":
       return strings.board.disabledReasons.testsRunning;
     case "Board verification is already running":
-      return locale === "en" ? reason : strings.board.disabledReasons.verifyRunning;
     case "Board verification is already running.":
+    case "Verification is already running.":
+    case "Verification is already running":
     case "看板验证正在运行。":
     case "看板验证正在运行":
+    case "验证正在运行。":
+    case "验证正在运行":
       return strings.board.disabledReasons.verifyRunning;
     case "No test command is configured.":
     case "未配置测试命令。":
