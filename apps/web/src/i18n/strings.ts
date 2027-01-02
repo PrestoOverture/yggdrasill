@@ -704,10 +704,6 @@ export const STRINGS_EN = {
     stoppedMessage: "Stopped, won't be answered",
     heldMessage: "Held, goes along with your next message",
     queuedMessage: "Queued, handled after this turn",
-    stoppedHeldSuffix: (count: number) =>
-      count === 1
-        ? "1 waiting message goes along with your next message."
-        : `${count} waiting messages go along with your next message.`,
     replyToQuestionTag: "Answer to question",
     pendingApprovalMessageTag: "Pending permission reminder",
     pendingApprovalJumpHint: "Use the option buttons on the pending approval card below.",
@@ -2678,7 +2674,6 @@ export const STRINGS_ZH: StringsCatalog = {
     stoppedMessage: "已停止，不会再回答",
     heldMessage: "已留着，随你下一条消息一起处理",
     queuedMessage: "已排队，等当前轮次结束后一起处理",
-    stoppedHeldSuffix: (count: number) => `${count} 条留着的消息会随你下一条消息一起处理。`,
     replyToQuestionTag: "回答问题",
     pendingApprovalMessageTag: "待审批提醒",
     pendingApprovalJumpHint: "请点击下方待审批卡片上的按钮。",

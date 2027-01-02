@@ -29,7 +29,6 @@ import { resolveBoardComposerStatus } from "./board-reply.js";
 import {
   countHeldUserMessages,
   createCoordinatorStartStore,
-  formatStopNoticeWithHeld,
   queuedCoordinatorMessageIds,
 } from "./coordinator-trouble.js";
 import { createLiveClockStore } from "./live-clock.js";
@@ -2154,35 +2153,6 @@ describe("keep-up-with-the-person 2.8 & 2.11: held and queued messages after Sto
       expect(deliveredHtml).not.toContain(strings.conversation.heldMessage);
       expect(deliveredHtml).not.toContain('data-coordinator-held="true"');
 
-      // 3. Post-Stop "Stopped." / "已停止。" notice appends held waiting info when heldCount > 0
-      const baseStopped = strings.conversation.stoppedSummary([], 0);
-      const stoppedWithHeld = formatStopNoticeWithHeld(baseStopped, 1, strings);
-      expect(stoppedWithHeld).toContain(baseStopped);
-      expect(stoppedWithHeld).toContain(strings.conversation.stoppedHeldSuffix(1));
-      const stoppedTasksAndHeld = formatStopNoticeWithHeld(
-        strings.conversation.stoppedSummary([2], 0),
-        2,
-        strings,
-      );
-      expect(stoppedTasksAndHeld).toContain("#2");
-      expect(stoppedTasksAndHeld).toContain(strings.conversation.stoppedHeldSuffix(2));
-      expect(
-        formatStopNoticeWithHeld(strings.conversation.alreadyStoppedNotice, 1, strings),
-      ).toBe(strings.conversation.alreadyStoppedNotice);
-
-      const postStopBarHtml = renderToStaticMarkup(
-        <ConversationLiveBar
-          liveBar={buildLiveBarViewModel({
-            coordinator: closedWithHeldConv.coordinator,
-            workItems: [],
-            pendingDecisions: [],
-            strings,
-          })}
-          stopNotice={stoppedWithHeld}
-        />,
-      ).replaceAll("&#x27;", "'");
-      expect(postStopBarHtml).toContain('data-stop-notice="true"');
-      expect(postStopBarHtml).toContain(stoppedWithHeld!);
 
       // 4. Queued message behind a running turn shows the queued note only when reliably running
       const runningConv = {
@@ -2345,8 +2315,6 @@ describe("keep-up-with-the-person 2.8 & 2.11: held and queued messages after Sto
     const zhNew = [
       STRINGS_ZH.conversation.heldMessage,
       STRINGS_ZH.conversation.queuedMessage,
-      STRINGS_ZH.conversation.stoppedHeldSuffix(1),
-      STRINGS_ZH.conversation.stoppedHeldSuffix(2),
       STRINGS_ZH.coordinatorTrouble.waitingHeld(1),
       STRINGS_ZH.coordinatorTrouble.waitingHeld(2),
       buildDemoStopPairTexts("zh").stoppedText,

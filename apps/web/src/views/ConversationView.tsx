@@ -13,7 +13,7 @@ import type {
   WorkItem,
   WorkItemDetailResponse,
 } from "@ygg/protocol";
-import { getStrings, STRINGS } from "../i18n/strings.js";
+import { STRINGS } from "../i18n/strings.js";
 import {
   readCachedModelDisplayNames,
   resolveEffectiveCoordinatorChoice,
@@ -68,8 +68,6 @@ import { CopyMarkdownButton, InlineMarkdownText, MarkdownText, UserMessageText }
 import { localizeDraftServerMessage } from "../state/board-draft.js";
 import { CoordinatorNotice } from "./CoordinatorNotice.js";
 import {
-  countHeldUserMessages,
-  formatStopNoticeWithHeld,
   queuedCoordinatorMessageIds,
   type CoordinatorStartStore,
 } from "../state/coordinator-trouble.js";
@@ -750,14 +748,9 @@ export function ConversationView({
   );
 
   const uiLocale = useUiLocale();
-  const heldCount = useMemo(() => countHeldUserMessages(entries), [entries]);
   const queuedIds = useMemo(
     () => (disconnected ? new Set<string>() : queuedCoordinatorMessageIds(conversation)),
     [disconnected, conversation],
-  );
-  const effectiveStopNotice = useMemo(
-    () => formatStopNoticeWithHeld(stopNotice, heldCount, getStrings(uiLocale)),
-    [stopNotice, heldCount, uiLocale],
   );
   const cachedModelNames = useMemo(
     () => readCachedModelDisplayNames(),
@@ -1600,7 +1593,7 @@ export function ConversationView({
               propNowMs={propNowMs}
               fallbackNowMs={fallbackNowMs}
               stopping={stopping}
-              stopNotice={effectiveStopNotice}
+              stopNotice={stopNotice}
               stopError={stopError}
               onStop={onStopCoordinatorTurn ? turnId => void handleStopCoordinator(turnId) : undefined}
               onOpenTask={cardCallbacks.onOpenTask}

@@ -8,7 +8,7 @@ import {
   type ProjectCoordinator,
   type StartCoordinatorRefused,
 } from "@ygg/protocol";
-import { getStrings, getUiLocale, type StringsCatalog, type UiLocale } from "../i18n/strings.js";
+import { getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
 import { localizeDraftServerMessage } from "./board-draft.js";
 
 type Conversation = Pick<ProjectConversation, "coordinator" | "waitingMessageIds">;
@@ -57,25 +57,6 @@ export function countHeldUserMessages(
     }
   }
   return count;
-}
-
-/**
- * Appends the held-messages note to a post-Stop summary when waiting messages were held by Stop.
- * Leaves `alreadyStoppedNotice` and `null` unchanged.
- */
-export function formatStopNoticeWithHeld(
-  baseNotice: string | null,
-  heldCount: number,
-  localeOrStrings?: UiLocale | StringsCatalog,
-): string | null {
-  if (!baseNotice || heldCount <= 0) return baseNotice;
-  const strings =
-    typeof localeOrStrings === "string"
-      ? getStrings(localeOrStrings)
-      : (localeOrStrings ?? getStrings());
-  if (baseNotice === strings.conversation.alreadyStoppedNotice) return baseNotice;
-  const suffix = strings.conversation.stoppedHeldSuffix(heldCount);
-  return baseNotice.endsWith("。") ? `${baseNotice}${suffix}` : `${baseNotice} ${suffix}`;
 }
 
 export type CoordinatorTrouble = {
