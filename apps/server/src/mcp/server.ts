@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { McpServer as McpServerSpec } from "@agentclientprotocol/sdk";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import type { CallToolResult, RequestId } from "@modelcontextprotocol/sdk/types.js";
 import type { AgentCapabilities, SessionInfo } from "@ygg/protocol";
 import type { McpToolIdentity } from "../agents/connection.js";
 import { BoardError } from "../board/git.js";
@@ -15,21 +16,33 @@ type McpToolContext = {
 };
 type ToolProvider = (server: McpServer, context: McpToolContext) => void;
 type McpSession = Pick<SessionInfo, "id" | "projectId" | "access" | "role">;
+/**
+ * Has the last word on what a tool returns to a coordinator. `turnId` is the turn the call came in, and `wanted` says
+ * whether the agent still waits for the result.
+ */
+type ResultCarrier = (projectId: string, sessionId: string, turnId: string | undefined, result: CallToolResult, wanted: boolean) => CallToolResult;
 
 class ScopedMcpServer extends McpServer {
   readonly toolNames = new Set<string>();
   /** Told the name of each tool that finished without an error. */
   onToolFinished?: (name: string) => void;
+  onResult?: (result: CallToolResult, requestId: RequestId) => CallToolResult;
   override registerTool: McpServer["registerTool"] = (name, config, handler) => {
     const run = handler as (...args: unknown[]) => unknown;
     const tool = super.registerTool(name, config, (async (...args: unknown[]) => {
-      const value = await run(...args) as { isError?: boolean };
+      const value = await run(...args) as CallToolResult;
       try {
         if (!value.isError) this.onToolFinished?.(name);
       } catch {
         // The tool has done its work. Failing to note it must not tell the agent to do it again.
       }
-      return value;
+      try {
+        // The request's own facts are the last argument, also of a tool without input.
+        const { requestId } = args.at(-1) as { requestId: RequestId };
+        return this.onResult?.(value, requestId) ?? value;
+      } catch {
+        return value;
+      }
     }) as typeof handler);
     this.toolNames.add(name);
     return tool;
@@ -44,8 +57,28 @@ export function createMcpService(options: {
   const sessions = new Map<string, McpSession>();
   const providers: ToolProvider[] = [];
   let observer: ((projectId: string, sessionId: string, tool: string) => void) | undefined;
+  let carrier: ResultCarrier | undefined;
+  // Coordinator tool calls under way, and whether the agent gave up on them. It says so in a request of its own.
+  const calls = new Map<string, boolean>();
+  const callKey = (token: string, requestId: unknown) => JSON.stringify([token, requestId]);
 
-  function registerSessionTools(server: ScopedMcpServer, session: McpSession, project: { id: string; path: string }) {
+  function noteCalls(token: string, body: unknown) {
+    const started: string[] = [];
+    for (const message of [body].flat() as { id?: unknown; method?: unknown; params?: { requestId?: unknown } }[]) {
+      if (message?.method === "tools/call") {
+        const key = callKey(token, message.id);
+        calls.set(key, false);
+        started.push(key);
+      } else if (message?.method === "notifications/cancelled") {
+        const key = callKey(token, message.params?.requestId);
+        if (calls.has(key)) calls.set(key, true);
+      }
+    }
+    return started;
+  }
+
+  function registerSessionTools(server: ScopedMcpServer, session: McpSession, project: { id: string; path: string },
+    wanted: (requestId: RequestId) => boolean = () => true) {
     const { id: projectId, path: projectPath } = project;
     const { id: sessionId, role } = session;
     function authorize() {
@@ -58,11 +91,14 @@ export function createMcpService(options: {
     server.onToolFinished = tool => {
       if (role === "coordinator") observer?.(projectId, sessionId, tool);
     };
+    // Each MCP request has its own registration, so this is the turn the call came in.
+    const turnId = role === "coordinator" ? options.store.m8.project(projectId).turn?.id : undefined;
+    if (role === "coordinator") {
+      server.onResult = (result, requestId) => carrier?.(projectId, sessionId, turnId, result, wanted(requestId)) ?? result;
+    }
     registerBoardReadTool(server, projectPath, authorize, () => options.store.m8.verifications.listAll(projectId));
     if (role === "coordinator" || (role !== "task-worker" && session.access !== "ro")) {
-      // Each MCP request has its own registration. Recheck that same turn before Git
-      // advances the ref, even if the write waited on another Board mutation.
-      const turnId = role === "coordinator" ? options.store.m8.project(projectId).turn?.id : undefined;
+      // Recheck that same turn before Git advances the ref, even if the write waited on another Board mutation.
       registerBoardTools(server, {
         ...context, guidance: role === "coordinator" ? alignFirst : undefined,
         authorize() {
@@ -81,6 +117,9 @@ export function createMcpService(options: {
   return {
     observeTools(listener: (projectId: string, sessionId: string, tool: string) => void): void {
       observer = listener;
+    },
+    carryResults(listener: ResultCarrier): void {
+      carrier = listener;
     },
     registerTools(provider: ToolProvider): void {
       providers.push(provider);
@@ -125,13 +164,17 @@ export function createMcpService(options: {
         // Each HTTP request is independent. The URL credential supplies the agent session context.
         const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
         const server = new ScopedMcpServer({ name: "yggdrasill", version: "1.0.0" });
+        let started: string[] = [];
         try {
-          registerSessionTools(server, session, project);
+          if (session.role === "coordinator") started = noteCalls(token, await req.clone().json().catch(() => undefined));
+          registerSessionTools(server, session, project,
+            requestId => !request.signal.aborted && !calls.get(callKey(token, requestId)));
           await server.connect(transport);
           return await transport.handleRequest(req);
         } catch {
           return Response.json({ error: "MCP request failed" }, { status: 500 });
         } finally {
+          for (const key of started) calls.delete(key);
           await server.close();
         }
       });

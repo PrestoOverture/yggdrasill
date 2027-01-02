@@ -604,8 +604,11 @@ export function compileBoardSceneM8(
   }
   const mergedIds = visible([...merged.map(ref => ref.featureId),
     ...(snapshot.finishedFeatureIds ?? []).filter(id => active.get(id)?.scope?.state !== "partial")]);
+  const workingIds = new Set(working.map(ref => ref.featureId));
+  // Agreed scope that is being worked on is no longer only planned. Partial scope says that more is to come.
   const planned = visible([...upcoming.flatMap(item => item.featureIds),
-    ...features.filter(feature => feature.scope && !mergedIds.includes(feature.featureId)).map(f => f.featureId)]);
+    ...features.filter(({ featureId, scope }) => scope && !mergedIds.includes(featureId) &&
+      (scope.state === "partial" || !workingIds.has(featureId))).map(f => f.featureId)]);
   const filterFeatureIds = {
     working: visible(working.map(ref => ref.featureId)), planned, merged: mergedIds,
     problems: visible(problems.flatMap(problem => problem.featureIds)),

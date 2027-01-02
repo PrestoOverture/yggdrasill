@@ -533,6 +533,25 @@ test("no decisions pending retains planned scope, failed and parked Tasks and un
   expect(boardSceneSchema.parse(scene)).toEqual(scene);
 });
 
+test("what is being worked on leaves Planned, unless the scope is partial or a further Task waits", async () => {
+  const facts = await view();
+  const worker = (await snapshot()).workItems.find(item => item.state === "working")!;
+  const [move, save, draft] = facts.features;
+  move.scope = save.scope = draft.scope = { state: "planned" };
+  const running = (featureIds: string[]) => workItemSchema.parse({ ...worker, id: "running", number: 1, featureIds });
+  const scene = (...workItems: ReturnType<typeof running>[]) =>
+    compileBoardScene(facts, { m8: { revision: 1, cards: [], includeWorkStatus: true, workItems } }).m8!;
+
+  const both = scene(running([move.id, save.id]));
+  expect(both.filterFeatureIds).toMatchObject({ working: [move.id, save.id], planned: [draft.id] });
+  expect(both.filterCounts).toMatchObject({ working: 2, planned: 1 });
+
+  save.scope = { state: "partial" };
+  const waiting = workItemSchema.parse({ ...worker, id: "waiting", number: 2, featureIds: [move.id], state: "queued" });
+  expect(scene(running([move.id, save.id]), waiting).filterFeatureIds)
+    .toMatchObject({ working: [move.id, save.id], planned: [move.id, save.id, draft.id] });
+});
+
 test("the Board shows a Merge that waits for its rebuild, and why an earlier one did not happen", async () => {
   const facts = await view();
   const snap = await snapshot();

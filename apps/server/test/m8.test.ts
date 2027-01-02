@@ -8385,6 +8385,8 @@ sandboxTest("M12 Ready, queued and dependency-waiting Tasks feed the Board with 
     const holding = await h.item(2, item => item.state === "working");
     projectSettingsResponseSchema.parse(await h.api("PATCH", `${h.base}/settings`, 200, { maxConcurrentTasks: 1 }));
     await h.create({ title: "Queued work", brief: "hold", featureIds: ["two"] });
+    // A message that arrives before this turn's tool ends goes with its result instead of getting a turn.
+    await h.item(3);
     await h.call({ name: "create_task", args: {
       title: "Dependent work", brief: "hold", featureIds: ["one"], dependsOn: [holding.id], profileId: h.workerProfileId,
     } });
@@ -8582,10 +8584,13 @@ sandboxTest("coordinator question answers follow older person turns and precede 
     const release = ({ id }: ConversationCardEntry) =>
       h.api("POST", `${h.conversation}/cards/${id}/approval`, 200, { optionId: "allow-current" });
     const before = await gate("Before coordinator tools");
+    // A turn of the person would take the message in and hold the question back, so this one counts as a wake.
+    const restore = h.treatTurnsAsWakes();
     await h.send("An older person message");
     await release(before);
     const card = await h.card("question");
     const after = await gate("After coordinator tools");
+    restore();
     const tools = h.engine.tools(h.project, sessionId, "coordinator");
     if (tools?.kind !== "coordinator") throw new Error("Expected coordinator tools");
     await expect(tools.ask({ text: "Invalid scope", featureIds: ["missing"] })).rejects.toMatchObject({ status: 400 });

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chineseButtons, dispatchGuidance, personWords } from "../src/m8/alignment.js";
+import { alignFirst, chineseButtons, dispatchGuidance, firstWords, personWords } from "../src/m8/alignment.js";
 import { harness, sandboxTest, until } from "./fixtures/coordinator-harness.js";
 import { isolateServerTemp } from "./fixtures/temp-root.js";
 
@@ -15,6 +15,29 @@ test("the button names the coordinator is given are the ones the web shows", asy
     expect(strings).toContain(`${key}: "${english}",`);
     expect(strings).toContain(`${key}: "${chineseButtons[english]}",`);
   }
+});
+
+test("the guidance asks for a first sentence, short briefs and no hidden acceptance where it can't run", () => {
+  expect(firstWords).toContain("needs more than a quick answer, start it with one short sentence");
+  expect(firstWords).toContain("before you read the project");
+  expect(dispatchGuidance).toContain("A brief holds what the person gets, the limits they set and how the result is checked");
+  expect(dispatchGuidance).toContain("Leave the design to the worker, who reads the code: no function names, routes, styles or file layout");
+  expect(alignFirst).toContain("Where hidden acceptance can't run, go on without it: don't offer or mention hidden tests, Docker or any other setup");
+  expect(alignFirst).toContain("unless the person asks for hidden or independent acceptance");
+  expect(alignFirst).toContain("start Docker (or supply the missing image) or skip hidden tests");
+  expect(alignFirst).toContain("Honor a decision to skip and dispatch without a package");
+});
+
+sandboxTest("the briefing carries that guidance", async () => {
+  const h = await harness();
+  try {
+    await h.select("small");
+    await h.send("Hello");
+    await h.status("idle");
+    const briefing = h.prompts()[0].text;
+    for (const guidance of [firstWords, alignFirst, dispatchGuidance]) expect(briefing).toContain(guidance);
+    expect(briefing).toContain("Hidden acceptance readiness: not ready.");
+  } finally { await h.close(); }
 });
 
 sandboxTest("every kind of coordinator prompt carries the person's button names and keeps tool notes from them", async () => {

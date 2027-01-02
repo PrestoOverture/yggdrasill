@@ -2,11 +2,11 @@
 
 ## 1. Server (Codex's seat; Sonnet 5.6 while Codex is out)
 
-- [ ] 1.1 Messages of the person during their own turn come with the next tool result; Success Conditions 1 and 3
-- [ ] 1.2 No question past a waiting message; no closing text after a card; Success Conditions 2 and 4
-- [ ] 1.3 Guidance: first words, short briefs, hidden acceptance only where it can run; Success Condition 5
-- [ ] 1.4 Planned without what is being worked on; Success Condition 6
-- [ ] 1.5 Affected server suites and the typecheck; all green
+- [x] 1.1 Messages of the person during their own turn come with the next tool result; Success Conditions 1 and 3
+- [x] 1.2 No question past a waiting message; no closing text after a card; Success Conditions 2 and 4
+- [x] 1.3 Guidance: first words, short briefs, hidden acceptance only where it can run; Success Condition 5
+- [x] 1.4 Planned without what is being worked on; Success Condition 6
+- [x] 1.5 Affected server suites and the typecheck; all green
 
 ## 2. Gemini: web
 
