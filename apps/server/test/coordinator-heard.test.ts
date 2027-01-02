@@ -356,3 +356,83 @@ sandboxTest("a briefing with the person's message takes further ones in, but not
     expect(await marks(h, first, notes)).toEqual([{ stopped: true }, { stopped: true }]);
   } finally { await h.close(); }
 });
+
+/** The conversation from this message on: who said what, in order. */
+async function said(h: Harness, { seq }: ConversationMessageEntry) {
+  return (await messages(h)).filter(entry => entry.seq >= seq)
+    .map(({ message }) => [message.role, message.role === "user" ? message.text : message.text.trim()]);
+}
+
+sandboxTest("what the coordinator writes after it took a message in stands below that message, also after a restart", async () => {
+  const h = await ready();
+  try {
+    // Redaction holds these letters back, as they could be the start of the mark. They were said before the message.
+    const start = (await readFile(`${h.briefingGate}.mark`, "utf8")).slice(0, 8);
+    const head = await h.send(calls(say(`Reading ${start}`), gate("first"), board, say("Notes come first."), quiet));
+    const go = await reached(h, "first");
+    const notes = await h.send("Also add notes.");
+    await go();
+    await idle(h);
+    const order = [
+      ["user", head.message.text], ["coordinator", `Reading ${start}`], ["user", "Also add notes."], ["coordinator", "Notes come first."],
+    ];
+    expect(await said(h, head)).toEqual(order);
+    expect((await messages(h)).filter(({ message }) => message.role === "coordinator" && message.status !== "complete")).toEqual([]);
+    expect(h.store.m8.project(h.project.id).lastCoordinatorReplySeq).toBeGreaterThanOrEqual(notes.seq);
+    await h.restart();
+    expect(await said(h, head)).toEqual(order);
+  } finally { await h.close(); }
+});
+
+sandboxTest("without a message in between, or with nothing to see before it, a reply stays one message", async () => {
+  const h = await ready();
+  try {
+    const plain = await h.send(calls(say("One, "), board, say("two."), quiet));
+    await until("turn", async () => (await replies(h)).find(text => text === "One, two."));
+    await idle(h);
+    expect(await said(h, plain)).toEqual([["user", plain.message.text], ["coordinator", "One, two."]]);
+
+    const head = await h.send(calls(say("\n\n"), gate("first"), board, say("Both are planned."), quiet));
+    const go = await reached(h, "first");
+    await h.send("Also add notes.");
+    await go();
+    await idle(h);
+    expect(await said(h, head)).toEqual([
+      ["user", head.message.text], ["user", "Also add notes."], ["coordinator", "Both are planned."],
+    ]);
+  } finally { await h.close(); }
+});
+
+sandboxTest("a short reply to a message taken in after a question card is no closing text", async () => {
+  const h = await ready();
+  try {
+    const head = await h.send(calls(ask("Plan A?"), say("Waiting for you."), gate("first"), board, say("Notes too."), quiet));
+    const go = await reached(h, "first");
+    await h.send("Also add notes.");
+    await go();
+    await idle(h);
+    expect(await said(h, head)).toEqual([["user", head.message.text], ["user", "Also add notes."], ["coordinator", "Notes too."]]);
+  } finally { await h.close(); }
+});
+
+sandboxTest("a question keeps its short answer, and answering with it is the same as typing it", async () => {
+  const h = await ready();
+  try {
+    const mark = await readFile(`${h.briefingGate}.mark`, "utf8");
+    const short = (shortAnswer: string) => ({ name: "ask_question", args: { text: "Plan A or B? I recommend A.", shortAnswer } });
+    await h.send(calls(short("x".repeat(41)), short("two\nlines"), short(`Use ${mark}`)));
+    const [long, lines] = await outputs(h) as (Output & { isError?: boolean })[];
+    await idle(h);
+    expect([long.isError, lines.isError]).toEqual([true, true]);
+    await h.restart();
+    const [card, ...others] = await questions(h);
+    expect(others).toEqual([]);
+    expect(card.card).toMatchObject({ shortAnswer: "Use ••••", resolution: null });
+
+    const answer = await h.api("POST", `${h.path}/cards/${card.id}/answer`, 202, { text: "Use ••••" });
+    await until("delivered", () => prompted(h, "Coordinator question answered:\nPlan A or B?") || undefined);
+    await idle(h);
+    expect(answer.message).toMatchObject({ role: "user", text: "Use ••••", questionCardId: card.id });
+    expect((await questions(h))[0].card).toMatchObject({ resolution: { status: "answered", messageId: answer.id } });
+  } finally { await h.close(); }
+});

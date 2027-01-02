@@ -68,6 +68,11 @@ export interface SessionManager {
    * is redacted of it, so it can't reach a worker or the conversation.
    */
   personMark(sessionId: string): string | undefined;
+  /**
+   * Ends the message a connected agent is writing, with the text held back for redaction, so that what it writes next
+   * is a message of its own, also if the agent goes on under the same ID.
+   */
+  flush(sessionId: string): void;
   redactTaskPatch(text: string, truncated: boolean): string;
   failureReason(profileId: string, text: string): string;
   createWithMcp(request: CreateSessionRequest, options?: DraftOptions): Promise<SessionInfo>;
@@ -987,6 +992,7 @@ export function createSessionManager({
     subscribe: listener => { listeners.push(listener); },
     redact: (id, text) => live.get(id)?.connection.redact(text) ?? text,
     personMark: id => live.get(id)?.personMark,
+    flush: id => live.get(id)?.connection.flush(),
     redactTaskPatch(text, truncated) {
       const redactor = createRedactor(knownSecretValues());
       return truncated ? redactor.chunk(text).text : redactor.redact(text);

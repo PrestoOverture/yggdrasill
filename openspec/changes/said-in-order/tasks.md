@@ -2,10 +2,10 @@
 
 ## 1. Server (Codex's seat; Sonnet 5.6 while Codex is out)
 
-- [ ] 1.1 A reply after a handover is a message of its own, below the person's; Success Condition 1
-- [ ] 1.2 Ready Tasks in Working, own features on their entry; Success Condition 2
-- [ ] 1.3 A short answer on a question; Success Condition 3
-- [ ] 1.4 Affected server and protocol suites and the typecheck; all green
+- [x] 1.1 A reply after a handover is a message of its own, below the person's; Success Condition 1
+- [x] 1.2 Ready Tasks in Working, own features on their entry; Success Condition 2
+- [x] 1.3 A short answer on a question; Success Condition 3
+- [x] 1.4 Affected server and protocol suites and the typecheck; all green
 
 ## 2. Gemini: web
 

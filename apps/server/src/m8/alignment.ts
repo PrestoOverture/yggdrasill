@@ -6,7 +6,7 @@ export const aligned = 'Aligned means the person explicitly confirms or adjusts 
 
 export const inspectFirst = "To look at files, Git history or a Task's candidate, use the inspect tool. It runs a shell command, with pipes, variables, loops and several Git commands at once, and never asks the person. It cannot change anything or use the network. Commands in your own shell ask the person each time, so keep that shell for what inspect cannot do.";
 
-export const blockingDecision = "For every decision you wait for, including the first alignment, you must post a visible card with ask_question. The card holds the whole proposal, briefly: the options, your recommendation and exactly what a short “yes” starts. Write no message that repeats or extends it, before or after. Follow decisions already made without asking again.";
+export const blockingDecision = "For every decision you wait for, including the first alignment, you must post a visible card with ask_question. The card holds the whole proposal, briefly: the options, your recommendation and exactly what a short “yes” starts. Where one “yes” starts it, put that reply, in their language, in shortAnswer, but not where they must choose or fill in something. Write no message that repeats or extends it, before or after. Follow decisions already made without asking again.";
 
 export const mergeNoteGuidance = "Use the optional mergeNote on approve_candidate only for consequences the person cannot see in the diff summary. In their language, give up to 300 characters on what to do or know before Merge, such as backing up a database before an automatic upgrade.";
 

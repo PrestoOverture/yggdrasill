@@ -3,7 +3,7 @@ import type {
   AgentEvent, AskCoordinatorQuestionRequest, ConversationHistoryQuery, ConversationMessageEntry, CreateWorkItemRequest, EventEnvelope,
   Project, ReassignWorkItemRequest, SendConversationMessageRequest, UpdateProjectSettingsRequest, WorkItemCommitMessage,
 } from "@ygg/protocol";
-import { DEFAULT_CONVERSATION_PAGE_SIZE, parseTaskAddress, toolKindSchema } from "@ygg/protocol";
+import { DEFAULT_CONVERSATION_PAGE_SIZE, parseTaskAddress, shortAnswerSchema, toolKindSchema } from "@ygg/protocol";
 import { DockerContainerEngine } from "../acceptance/docker.js";
 import { createAcceptancePackages } from "../acceptance/packages.js";
 import type { AcceptanceRunOptions, ContainerEngine } from "../acceptance/runner.js";
@@ -273,8 +273,12 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     // The person's words come first. The coordinator gets them with this result and asks what is still open.
     if (coordinator.personWrote(current.id, turn)) return;
     const text = sessions.redact(sessionId, input.text);
+    // Redaction can make it too long for a card. It then has no button, and the person types.
+    const shortAnswer = input.shortAnswer &&
+      shortAnswerSchema.safeParse(sessions.redact(sessionId, input.shortAnswer)).data;
     const posted = projectState.write(current.id, tx => {
-      const entry = tx.card({ kind: "question", sessionId, text, resolution: null, ...(featureIds.length && { featureIds }) });
+      const entry = tx.card({ kind: "question", sessionId, text, resolution: null, ...(shortAnswer && { shortAnswer }),
+        ...(featureIds.length && { featureIds }) });
       db.coordinatorQuestions.set(current.id, entry.id, {
         cardId: entry.id, text, chainId: turn.chainId, relatedChainIds: turn.relatedChainIds,
       });

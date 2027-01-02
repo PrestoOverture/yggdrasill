@@ -1057,6 +1057,10 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
       taken.push({ queued, messageId: entry.id, seq: entry.seq });
     }
     if (!taken.length) return;
+    // What the coordinator wrote until now stays where it is. What it writes next stands below these messages and
+    // answers them, so it isn't held back as the closing words of an earlier question card.
+    sessions.flush(sessionId);
+    carded.delete(turnId);
     projectState.write(id, tx => {
       const current = db.turns.get(id, turnId)!;
       const carried = current.carried ?? {
