@@ -6,7 +6,7 @@ import { approvalContext, approvalOptionSchema, toolKindSchema } from "./events.
 import { landWorkItemRequestSchema } from "./m8-api.js";
 import type { ConversationCardEntry } from "./project-conversation.js";
 import {
-  dependencyWaitSchema, mergeLineResultSchema, mergeLineSchema, taskCandidateRefSchema,
+  checkSkipsSchema, dependencyWaitSchema, isCleanCheck, mergeLineResultSchema, mergeLineSchema, taskCandidateRefSchema,
   gitShaSchema, mergeFallbackSchema, pendingMergeSchema, reviewBlockerSchema, workItemCandidateDiffFlagsSchema, workItemCheckCountsSchema, workItemReviewVerdictSchema,
   workItemWaitBlockerSchema, type WorkItem,
 } from "./work-items.js";
@@ -97,6 +97,9 @@ export const boardM8ReadySchema = taskRefSchema.extend({
     reportProblem: reportProblemSchema.optional(),
     counts: workItemCheckCountsSchema.optional(),
     hostCheckPassed: z.literal(true).optional(),
+    /** A check that asks nothing of the person, see `isCleanCheck`. */
+    clean: z.literal(true).optional(),
+    skips: checkSkipsSchema.optional(),
   }),
   /** The candidate's acceptance run: outcome and counts only. */
   acceptance: acceptanceRunSummarySchema.extend({ text: z.string() }).optional(),
@@ -284,6 +287,9 @@ const TEXT = {
       passed: "Checks passed", unavailable: "Checks unavailable",
       partial: (skipped: number) => `Checks passed · ${skipped} skipped`,
       hostPassed: "host check passed",
+      newSkips: (count: number) => `${count} newly skipped or missing`,
+      notCompared: "not compared with the target",
+      nothingPassed: "no test passed",
     },
     acceptance: (outcome: "pass" | "fail" | "error" | "infra_error", counts: { pass: number; fail: number; error: number }) => {
       const total = counts.pass + counts.fail + counts.error;
@@ -296,7 +302,9 @@ const TEXT = {
     confirm: {
       confirmAcceptanceFailed: () => "Merge even though acceptance failed",
       confirmChecksUnavailable: () => "Merge without checks",
-      confirmPartialChecks: (skipped: number) => `Merge with ${skipped} skipped ${skipped === 1 ? "check" : "checks"}`,
+      confirmPartialChecks: (skipped: number, newSkips?: number) => newSkips
+        ? `Merge with ${newSkips} ${newSkips === 1 ? "test" : "tests"} newly skipped or missing`
+        : `Merge with ${skipped} skipped ${skipped === 1 ? "check" : "checks"}`,
     },
     hostCheckRunning: "A host check is running.",
     mergeBlocked: "Open the Task to see what blocks Merge.",
@@ -318,6 +326,9 @@ const TEXT = {
       passed: "检查通过", unavailable: "检查不可用",
       partial: (skipped: number) => `检查通过 · 跳过 ${skipped} 项`,
       hostPassed: "主机检查通过",
+      newSkips: (count: number) => `新跳过或缺失 ${count} 项`,
+      notCompared: "未能与目标分支对比",
+      nothingPassed: "没有测试通过",
     },
     acceptance: (outcome: "pass" | "fail" | "error" | "infra_error", counts: { pass: number; fail: number; error: number }) => {
       const total = counts.pass + counts.fail + counts.error;
@@ -330,7 +341,9 @@ const TEXT = {
     confirm: {
       confirmAcceptanceFailed: () => "验收失败，仍要合并",
       confirmChecksUnavailable: () => "没有检查结果，仍要合并",
-      confirmPartialChecks: (skipped: number) => `跳过了 ${skipped} 项检查，仍要合并`,
+      confirmPartialChecks: (skipped: number, newSkips?: number) => newSkips
+        ? `新跳过或缺失了 ${newSkips} 项测试，仍要合并`
+        : `跳过了 ${skipped} 项检查，仍要合并`,
     },
     hostCheckRunning: "主机检查正在运行。",
     mergeBlocked: "打开任务查看阻止合并的原因。",
@@ -377,10 +390,16 @@ function readyEntry(item: ReadyItem, featureIds: string[], context: BoardM8TaskC
     hostCheck.outcome === "passed";
   // The same three checks, in the same order, as the Merge route.
   const skipped = checks.outcome === "partial" ? checks.counts.skipped : 0;
+  const skips = checks.outcome === "partial" ? checks.skips : undefined;
+  const newSkips = skips?.comparison.state === "compared" ? skips.comparison.new : 0;
+  const clean = isCleanCheck(checks);
+  const skipNote = !skips ? undefined : skips.comparison.state === "compared"
+    ? newSkips ? text.checks.newSkips(newSkips) : undefined
+    : skips.comparison.reason === "nothing_passed" ? text.checks.nothingPassed : text.checks.notCompared;
   const required = {
     confirmAcceptanceFailed: Boolean(context?.acceptanceFailed),
     confirmChecksUnavailable: checks.outcome === "unavailable",
-    confirmPartialChecks: checks.outcome === "partial" && !hostCheckPassed,
+    confirmPartialChecks: checks.outcome === "partial" && !clean && !hostCheckPassed,
   };
   const flags = boardMergeConfirmationSchema.options.filter(flag => required[flag]);
   const counts = checks.counts;
@@ -406,10 +425,12 @@ function readyEntry(item: ReadyItem, featureIds: string[], context: BoardM8TaskC
       code: checks.outcome,
       ...(checks.reportProblem && { reportProblem: checks.reportProblem }),
       text: checks.outcome === "partial"
-        ? text.checks.partial(skipped) + (hostCheckPassed ? ` · ${text.checks.hostPassed}` : "")
+        ? [text.checks.partial(skipped), skipNote, hostCheckPassed && text.checks.hostPassed].filter(Boolean).join(" · ")
         : checks.outcome === "unavailable" && checks.reportProblem ? checks.reportProblem.text : text.checks[checks.outcome],
       ...(counts && { counts: workItemCheckCountsSchema.parse(counts) }),
       ...(hostCheckPassed && { hostCheckPassed: true as const }),
+      ...(clean && { clean: true as const }),
+      ...(skips && { skips }),
     },
     ...(run && { acceptance: {
       outcome: run.outcome, counts: { pass: run.counts.pass, fail: run.counts.fail, error: run.counts.error },
@@ -418,7 +439,7 @@ function readyEntry(item: ReadyItem, featureIds: string[], context: BoardM8TaskC
     ...(baseBehindBy && { baseBehind: { commits: baseBehindBy, text: text.baseBehind(baseBehindBy) } }),
     ...(item.mergeFallback && { mergeFallback: item.mergeFallback }),
     ...(context?.readyOverdueSince && { overdue: { since: context.readyOverdueSince, text: text.overdue } }),
-    requiredConfirmations: flags.map(flag => ({ flag, text: text.confirm[flag](skipped) })),
+    requiredConfirmations: flags.map(flag => ({ flag, text: text.confirm[flag](skipped, newSkips) })),
     mergeIntent: {
       code: "merge_task",
       params: { workItemId: item.id, candidateSha, ...Object.fromEntries(flags.map(flag => [flag, true as const])) },
