@@ -91,7 +91,7 @@ sandboxTest("what the person writes during their turn comes with the next tool r
   } finally { await h.close(); }
 });
 
-sandboxTest("a tool result hands over Board requests with their instructions once, in order", async () => {
+sandboxTest("tool results hand over Board requests with their instructions once, in order", async () => {
   const h = await ready();
   try {
     await h.send(calls(gate("first"), board, board));
@@ -104,8 +104,9 @@ sandboxTest("a tool result hands over Board requests with their instructions onc
     await go();
     const handed = blocks(await outputs(h));
     await idle(h);
-    expect(handed).toHaveLength(1);
-    const { text } = handed[0];
+    // Together they are too long for one result.
+    expect(handed).toHaveLength(2);
+    const text = handed.map(block => block.text).join("\n");
     expect(text).toContain(`Person message ${draft.seq}\nDraft the Board.`);
     expect(text).toContain(`Person message ${bind.seq}\n请绑定测试。`);
     expect(text.split(draftBoardPrompt)).toHaveLength(2);
@@ -401,7 +402,8 @@ sandboxTest("a short closing text after a question card leaves no message, and o
 sandboxTest("a long message and a long tool result leave the words for a place where they can't be cut off", async () => {
   const h = await ready();
   try {
-    await h.send(calls(gate("first"), inspect("head -c 50000 /dev/zero | tr '\\0' x"), board, gate("after")));
+    // 9,300 bytes in 3,100 characters: Antigravity puts results from 10 KiB on into a file and shows only its path.
+    await h.send(calls(gate("first"), inspect("for i in $(seq 31); do printf '字%.0s' $(seq 100); done"), board, gate("after")));
     const go = await reached(h, "first");
     const short = await h.send("Also add notes.");
     const long = await h.send(`A long log: ${"line ".repeat(3000)}`);
@@ -414,6 +416,7 @@ sandboxTest("a long message and a long tool result leave the words for a place w
     const [large, next] = await outputs(h);
     expect(large.content).toHaveLength(1);
     expect(next.content[0].text).toContain("Also add notes.");
+    expect(next.content[0].text).toContain("tell them in a few words what you do about it");
     expect(turnOf(h, short).state).toBe("complete");
     expect(prompted(h, "Also add notes.")).toBe(0);
   } finally { await h.close(); }
