@@ -177,7 +177,10 @@ import {
 import { localizeServerMessage } from "../state/server-messages.js";
 import { ConfirmChangedCoordinator } from "./ConfirmChangedCoordinator.js";
 import { LiveConversationLiveBar } from "./PendingDecisionsTray.js";
-import { describeCoordinatorActivity } from "../state/m8-coordinator.js";
+import {
+  describeCoordinatorActivity,
+  isCoordinatorActivityInLiveBar,
+} from "../state/m8-coordinator.js";
 import { derivePendingDecisionsFromEntries } from "../state/m8-store.js";
 import {
   BoardM8ComingUpSection,
@@ -2275,7 +2278,12 @@ export function hasEmptyBoardWaitingContent({
   }
   const trouble = buildCoordinatorTrouble(conversation);
   if (trouble && (!disconnected || trouble.kind === "quota")) return true;
-  if (describeCoordinatorActivity(conversation?.coordinator, disconnected)) return true;
+  if (
+    describeCoordinatorActivity(conversation?.coordinator, disconnected) &&
+    !isCoordinatorActivityInLiveBar(conversation?.coordinator, disconnected)
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -4005,38 +4013,43 @@ export function BoardView({
 
         <div className="board-header-row board-header-hud-row">
           <div className="board-counts" role="group" aria-label={STRINGS.boardFilters.groupLabel}>
-            <span className="board-counts-label" data-board-filter-unit="true">
-              {STRINGS.boardFilters.featuresPrefix}
-            </span>
-            {hudVm.primaryFilters.map(pill => {
-              const reason = pill.key === "verified" && pill.count === 0 ? scene.hud.verifiedReason : undefined;
-              const button = (
-              <button
-                key={pill.key}
-                aria-describedby={reason ? "board-verified-reason" : undefined}
-                type="button"
-                className={`board-filter-pill ${pill.active ? "is-active" : ""}`}
-                data-board-filter={pill.key}
-                data-filter-tone={pill.tone}
-                aria-pressed={pill.active}
-                onClick={() => {
-                  setActiveFilter(prev => toggleBoardFilter(prev, pill.key));
-                  setMoreMenuOpen(false);
-                }}
-              >
-                <span>{pill.label}</span>
-                <strong>{pill.count}</strong>
-              </button>
-              );
-              return reason ? (
-                <span key={pill.key} className="board-pill-reason">
-                  {button}
-                  <span id="board-verified-reason" role="tooltip" className="board-pill-tooltip">
-                    {reason}
+            <div className="board-counts-group" data-board-filter-unit="features">
+              <span className="board-counts-label" data-board-filter-unit="true">
+                {STRINGS.boardFilters.featuresPrefix}
+              </span>
+              {hudVm.primaryFilters.map(pill => {
+                const reason = pill.key === "verified" && pill.count === 0 ? scene.hud.verifiedReason : undefined;
+                const pillTitle = STRINGS.boardFilters.featurePillTitle(pill.label, pill.count);
+                const button = (
+                <button
+                  key={pill.key}
+                  aria-describedby={reason ? "board-verified-reason" : undefined}
+                  aria-label={pillTitle}
+                  title={pillTitle}
+                  type="button"
+                  className={`board-filter-pill ${pill.active ? "is-active" : ""}`}
+                  data-board-filter={pill.key}
+                  data-filter-tone={pill.tone}
+                  aria-pressed={pill.active}
+                  onClick={() => {
+                    setActiveFilter(prev => toggleBoardFilter(prev, pill.key));
+                    setMoreMenuOpen(false);
+                  }}
+                >
+                  <span>{pill.label}</span>
+                  <strong>{pill.count}</strong>
+                </button>
+                );
+                return reason ? (
+                  <span key={pill.key} className="board-pill-reason">
+                    {button}
+                    <span id="board-verified-reason" role="tooltip" className="board-pill-tooltip">
+                      {reason}
+                    </span>
                   </span>
-                </span>
-              ) : button;
-            })}
+                ) : button;
+              })}
+            </div>
 
             <div ref={moreMenuRef} className="board-more-wrap">
               <button

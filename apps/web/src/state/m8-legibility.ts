@@ -43,10 +43,12 @@ import {
   getActiveMergeRebuild,
   getActiveMergeRefusal,
   getReviewApprovalBlockerCardId,
+  getWorkItemStatusMeta,
   isCoordinatorHandledWorkItem,
   summarizeNeedsYou,
   type ActiveMergeRebuild,
   type ActiveMergeRefusal,
+  type WorkItemStatusTone,
 } from "./m8-tasks.js";
 import { formatCoordinatorLiveBarText } from "./m8-coordinator.js";
 import { derivePendingDecisionsFromEntries } from "./m8-store.js";
@@ -327,10 +329,23 @@ export type DecisionTrayItemViewModel = {
   toolKindLabel: string | null;
 };
 
+export type DecisionTrayTaskItemViewModel = {
+  kind: "task";
+  workItem: WorkItem;
+  workItemId: string;
+  taskNumber: number;
+  title: string;
+  statusLabel: string;
+  sublabel?: string;
+  tone: WorkItemStatusTone;
+};
+
 export type DecisionsTrayViewModel = {
   totalCount: number;
   primary: DecisionTrayItemViewModel | null;
   rest: readonly DecisionTrayItemViewModel[];
+  /** Needs-you Tasks without an open decision card (failed, interrupted, or blocked), ordered by priority. */
+  tasks: readonly DecisionTrayTaskItemViewModel[];
   remainingCount: number;
 };
 
@@ -2606,8 +2621,10 @@ export function buildLiveBarViewModel(params: {
 }
 
 /**
- * Builds the view model for the pending-decisions tray anchored directly above the live bar.
- * Preserves ascending `seq` order (oldest first) and exposes the head item plus collapsed overflow count.
+ * Builds the view model for the needs-you tray anchored directly above the live bar.
+ * Uses the shared `summarizeNeedsYou` rule so the tray's count matches the sidebar,
+ * live bar, collapsed rail, and project list: open decision cards first (oldest first),
+ * followed by Needs-you Tasks that have no open card (failed, interrupted, or blocked).
  */
 export function buildDecisionsTrayViewModel(params: {
   pendingDecisions: readonly PendingDecisionEntry[];
@@ -2615,18 +2632,19 @@ export function buildDecisionsTrayViewModel(params: {
   strings?: StringsCatalog;
 }): DecisionsTrayViewModel {
   const { pendingDecisions, workItems, strings = STRINGS } = params;
-  if (pendingDecisions.length === 0) {
+  const summary = summarizeNeedsYou(workItems, pendingDecisions);
+  if (summary.count === 0) {
     return {
       totalCount: 0,
       primary: null,
       rest: [],
+      tasks: [],
       remainingCount: 0,
     };
   }
 
   const workItemsById = new Map(workItems.map(item => [item.id, item] as const));
-  const sorted = [...pendingDecisions].sort((a, b) => a.seq - b.seq);
-  const items: DecisionTrayItemViewModel[] = sorted.map(entry => {
+  const items: DecisionTrayItemViewModel[] = summary.decisions.map(entry => {
     const workItem = entry.card.workItemId ? workItemsById.get(entry.card.workItemId) : undefined;
     const originLabel = workItem ? workItem.title : strings.legibility.coordinatorOrigin;
     const toolKind = entry.card.kind === "approval" ? entry.card.toolKind : undefined;
@@ -2641,11 +2659,27 @@ export function buildDecisionsTrayViewModel(params: {
     };
   });
 
+  const tasks: DecisionTrayTaskItemViewModel[] = summary.tasksWithoutCard.map(item => {
+    const meta = getWorkItemStatusMeta(item, { allWorkItems: workItems });
+    return {
+      kind: "task",
+      workItem: item,
+      workItemId: item.id,
+      taskNumber: item.number,
+      title: item.title,
+      statusLabel: meta.label,
+      ...(meta.sublabel ? { sublabel: meta.sublabel } : {}),
+      tone: meta.tone,
+    };
+  });
+
   const [primary, ...rest] = items;
+  const remainingCount = primary ? rest.length + tasks.length : Math.max(0, tasks.length - 1);
   return {
-    totalCount: items.length,
+    totalCount: summary.count,
     primary: primary ?? null,
     rest,
-    remainingCount: rest.length,
+    tasks,
+    remainingCount,
   };
 }

@@ -139,7 +139,10 @@ export function buildUnboundTestsView(
   const text = getStrings(locale).boardTruth;
   return {
     tests,
-    summary: text.unboundCount(tests.length),
+    summary:
+      featureTitle === undefined
+        ? text.unlinkedCount(tests.length)
+        : text.unboundCount(tests.length),
     message: featureTitle === undefined ? text.bindProjectMessage : text.bindMessage(featureTitle),
     intent: "bind_tests",
     ...(featureAnchor ? { anchors: [featureAnchor] } : {}),
@@ -151,10 +154,9 @@ export function featureUnboundTests(scene: BoardScene, featureId: string): reado
   return scene.rail.features.find(feature => feature.featureId === featureId)?.unboundTests;
 }
 
-/** Board-level unbound tests that no feature lists. */
-export function projectUnboundTests(scene: BoardScene): TestIdentity[] {
-  const claimed = new Set(scene.rail.features.flatMap(feature => (feature.unboundTests ?? []).map(testKey)));
-  return (scene.hud.unboundTests ?? []).filter(test => !claimed.has(testKey(test)));
+/** All tests of the run not linked to any feature sample, shown once at L0 where the person can bind them. */
+export function projectUnboundTests(scene: BoardScene): readonly TestIdentity[] {
+  return scene.hud.unboundTests ?? [];
 }
 
 // ---- Older binding ----

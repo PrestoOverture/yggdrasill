@@ -1211,10 +1211,27 @@ export function formatLocalizedBranchStatusLine(
   return parts.join(" · ");
 }
 
+/**
+ * True when `hud.tests` covers every result in the latest run (or there is no lastRun summary
+ * to contradict it), so its passed/failed/skipped breakdown is the run's single whole-run total.
+ * When `hud.tests` only counts a linked subset smaller than `lastRun.resultCount`, the header
+ * must not show that partial breakdown alongside the whole-run result count.
+ */
+export function hasWholeRunTestCounts(
+  hud: Pick<BoardScene["hud"], "tests" | "lastRun">,
+): boolean {
+  if (!hud.tests) return false;
+  const total = hud.tests.passed + hud.tests.failed + hud.tests.skipped;
+  if (total <= 0) return false;
+  if (!hud.lastRun) return true;
+  return total === hud.lastRun.resultCount;
+}
+
 function localizeBoardLastRunText(
   run: NonNullable<BoardScene["hud"]["lastRun"]>,
   timestampOptions: FormatBoardTimestampOptions,
   locale: UiLocale = getUiLocale(),
+  options?: { omitResultCount?: boolean },
 ): string {
   const strings = getStrings(locale);
   const startedAtLabel = formatBoardTimestamp(run.startedAt, timestampOptions);
@@ -1226,6 +1243,7 @@ function localizeBoardLastRunText(
     timeoutSec: run.timeoutSec,
     error: run.error,
     resultCount: run.resultCount,
+    ...(options?.omitResultCount ? { omitResultCount: true } : {}),
   });
 }
 
@@ -1355,12 +1373,14 @@ export function buildHudViewModel(
       ? timestampOptions
       : { ...timestampOptions, locale: uiLocale };
 
+  const wholeRunCounts = hasWholeRunTestCounts(scene.hud);
   const lastRun = scene.hud.lastRun
     ? {
         text: localizeBoardLastRunText(
           scene.hud.lastRun,
           effectiveTimestampOptions,
           uiLocale,
+          { omitResultCount: wholeRunCounts },
         ),
         startedAt: scene.hud.lastRun.startedAt,
         isFailure: Boolean(
@@ -1372,6 +1392,10 @@ export function buildHudViewModel(
     : null;
 
   const filterHud = buildBoardFilterHud(scene, activeFilter, STRINGS);
+  const tally =
+    wholeRunCounts || !scene.hud.lastRun
+      ? formatBoardTally(scene.hud, uiLocale)
+      : formatBoardTally({ withoutTest: scene.hud.withoutTest }, uiLocale);
 
   return {
     counts,
@@ -1383,7 +1407,7 @@ export function buildHudViewModel(
     running: scene.hud.running,
     runningVerify,
     coverageGap: scene.hud.coverageGap,
-    tally: formatBoardTally(scene.hud, uiLocale),
+    tally,
     lastRun,
     lensControls,
     actionControls,
@@ -1875,7 +1899,9 @@ export function buildL0RailViewModel(
       ? timestampOptions
       : { ...timestampOptions, locale: uiLocale };
   const lastRunLine = scene.hud.lastRun
-    ? localizeBoardLastRunText(scene.hud.lastRun, effectiveTimestampOptions, uiLocale)
+    ? localizeBoardLastRunText(scene.hud.lastRun, effectiveTimestampOptions, uiLocale, {
+        omitResultCount: hasWholeRunTestCounts(scene.hud),
+      })
     : strings.board.noRunsYet;
   return {
     level: "L0",
