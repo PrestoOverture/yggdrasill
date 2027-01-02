@@ -29,10 +29,10 @@ import { checkSummary, isTurnActivity, readyToLandDetail, type TaskSignal } from
 const confirmationTtlMs = 5 * 60_000;
 const unansweredTextLimit = 128 * 1024;
 const maxSignals = 12;
-// Person messages that go to a running turn with one tool result. Longer ones get a turn of their own, and a longer
-// result may be cut by the agent, which would lose what comes with it.
-const handOverLimit = 12_000;
-const carrierLimit = 40_000;
+// The most bytes of a tool result together with the person's messages that come with it. Agents cut longer results or
+// put them into a file (Antigravity from 10 KiB on) and the messages would be lost. Those get a later result or a turn
+// of their own.
+const handOverBytes = 9_000;
 // A closing text after a question card, such as "waiting for your confirmation". East Asian characters take two columns.
 const closingColumns = 100;
 const wideCharacter = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/u;
@@ -1114,13 +1114,13 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     if (makesWay(turn) && db.waitingMessageIds(id).length) {
       return `End this update ${mark}\nThe person wrote while you worked. Finish the current edit and end this turn now without another tool call or message. Their request comes in the next turn.`;
     }
-    if (!ofPerson(turn) || resultSize > carrierLimit) return;
+    if (!ofPerson(turn)) return;
     const taken: { queued: CoordinatorTurn; messageId: string; seq: number }[] = [];
-    let size = 0;
+    let size = resultSize;
     for (const queued of waitingForTurn(id)) {
       const entry = db.entries.get(id, queued.conversationMessageId!)!;
-      size += queued.text.length;
-      if (size > handOverLimit) break;
+      size += Buffer.byteLength(queued.text);
+      if (size > handOverBytes) break;
       taken.push({ queued, messageId: entry.id, seq: entry.seq });
     }
     if (!taken.length) return;
@@ -1153,7 +1153,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     });
     return [
       `Person messages ${mark}`,
-      "The person wrote this while you worked. It belongs to this turn: take it into account now, together with what they asked before. Where two differ, follow the later one.",
+      "The person wrote this while you worked. It belongs to this turn: take it into account now, together with what they asked before. Where two differ, follow the later one. In your next message tell them in a few words what you do about it.",
       ...taken.map(({ queued, seq }) => `Person message ${seq}\n${queued.text}`),
       `End of person messages ${mark}`,
     ].join("\n\n");
@@ -1168,7 +1168,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     if (!mark) return result;
     const json = JSON.stringify(result);
     const clean: CallToolResult = json.includes(mark) ? JSON.parse(json.replaceAll(mark, "••••")) : result;
-    const size = clean.content.reduce((sum, block) => sum + (block.type === "text" ? block.text.length : 0), 0);
+    const size = clean.content.reduce((sum, block) => sum + (block.type === "text" ? Buffer.byteLength(block.text) : 0), 0);
     const words = wanted && turnId ? toolNotice(id, sessionId, turnId, mark, size) : undefined;
     if (!words) return clean;
     // Codex reads structured content in place of the content, which holds the same data.
