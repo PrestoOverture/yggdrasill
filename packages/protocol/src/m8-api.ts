@@ -4,7 +4,7 @@ import { apiErrorSchema, clientMessageSchema, serverMessageSchema } from "./api.
 import {
   approvalCardSchema, boardAnchorSchema, COORDINATOR_CONFIGURATION_CHANGED, coordinatorConfigurationChangeSchema, conversationCardEntrySchema, conversationEntrySchema,
   conversationMessageEntrySchema, pendingDecisionEntrySchema, projectConversationSchema, projectSettingsSchema,
-  taskRoutedCardSchema,
+  shortAnswerSchema, taskRoutedCardSchema,
 } from "./project-conversation.js";
 import { checkSkipsSchema, commitIdentitySchema, gitShaSchema, taskOutcomeSchema, workItemCommitMessageSchema, workItemMessageSchema, workItemReviewVerdictSchema, workItemSchema } from "./work-items.js";
 import { MAX_UNMERGED_LINE, mergeLineResultSchema, taskCandidateRefSchema } from "./work-items.js";
@@ -231,6 +231,7 @@ export const messageWorkItemToolRequestSchema = workItemToolTargetSchema.extend(
 export const askWorkItemQuestionRequestSchema = z.strictObject({ text: messageText });
 export const askCoordinatorQuestionRequestSchema = z.strictObject({
   text: boundedMessageText,
+  shortAnswer: shortAnswerSchema.optional(),
   featureIds: z.array(id).optional(),
 });
 

@@ -138,7 +138,9 @@ test("work status links executing and paused Tasks to scope, and landed Tasks on
   const section = scene.m8!;
   expect(boardSceneSchema.parse(scene)).toEqual(scene);
   expect(compileBoardSceneM8(compileBoardScene(facts), m8)).toEqual(section);
-  expect(section.working).toMatchObject([
+  // Ready Tasks have their own tests. Here they only mustn't count as running.
+  expect(section.working?.filter(ref => ref.ready).every(ref => !ref.executing)).toBeTrue();
+  expect(section.working?.filter(ref => !ref.ready)).toMatchObject([
     { featureId: "move", task: { workItemId: worker.id }, declared: true, observed: true, executing: true },
     { featureId: "draft", task: { workItemId: "review" }, declared: true, observed: false, executing: false },
     { featureId: "draft", task: { workItemId: "landing" }, declared: true, observed: false, executing: true },
@@ -550,6 +552,41 @@ test("what is being worked on leaves Planned, unless the scope is partial or a f
   const waiting = workItemSchema.parse({ ...worker, id: "waiting", number: 2, featureIds: [move.id], state: "queued" });
   expect(scene(running([move.id, save.id]), waiting).filterFeatureIds)
     .toMatchObject({ working: [move.id, save.id], planned: [move.id, save.id, draft.id] });
+});
+
+test("Ready Tasks are in progress, not planned, and each names only its own features", async () => {
+  const facts = await view();
+  const ready = (await snapshot()).workItems.find(item => item.state === "ready")!;
+  const features = facts.features.slice(0, 3);
+  for (const feature of features) feature.scope = { state: "planned" };
+  const [move, save, draft] = features.map(feature => feature.id);
+  const task = (id: string, number: number, featureIds: string[]) => workItemSchema.parse({ ...ready, id, number, featureIds });
+  const compile = (workItems: ReturnType<typeof task>[], tasks: [string, BoardM8TaskContext][] = []) => {
+    const full = compileBoardScene(facts, { m8: { revision: 1, cards: [], includeWorkStatus: true, workItems, tasks: new Map(tasks) } });
+    expect(boardSceneSchema.parse(full)).toEqual(full);
+    return full.m8!;
+  };
+  // All three changed the same script, which belongs to all three features.
+  const shared = { observedFeatureIds: [move, save, draft] };
+  const items = [task("one", 1, [move]), task("two", 2, [save]), task("three", 3, [draft])];
+  const m8 = compile(items, items.map(item => [item.id, shared]));
+
+  expect(m8.ready.map(entry => entry.featureIds)).toEqual([[move], [save], [draft]]);
+  expect(m8.filterFeatureIds).toMatchObject({ working: [move, save, draft], planned: [] });
+  expect(m8.filterCounts).toMatchObject({ working: 3, planned: 0 });
+  expect(m8.working?.map(ref => [ref.featureId, ref.task.number, ref.ready, ref.executing]))
+    .toEqual([[move, 1, true, false], [save, 2, true, false], [draft, 3, true, false]]);
+  expect(m8.alsoTouched).toEqual([
+    { workItemId: "one", featureIds: [save, draft] }, { workItemId: "two", featureIds: [move, draft] },
+    { workItemId: "three", featureIds: [move, save] },
+  ]);
+  const before = compile([]);
+  expect([m8.filterCounts!.merged, m8.filterCounts!.verified]).toEqual([before.filterCounts!.merged, before.filterCounts!.verified]);
+
+  // A Task that names none lists what it touches.
+  const unnamed = compile([task("unnamed", 4, [])], [["unnamed", { observedFeatureIds: [save, move] }]]);
+  expect(unnamed.ready[0].featureIds).toEqual([move, save]);
+  expect(unnamed.filterFeatureIds?.working).toEqual([move, save]);
 });
 
 test("the Board shows a Merge that waits for its rebuild, and why an earlier one did not happen", async () => {

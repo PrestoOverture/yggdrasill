@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { z } from "zod";
 import {
-  agentQuotaErrorSchema, answerQuestionCardRequestSchema, approvalCardSchema, boardSceneSchema, boardViewSchema,
+  agentQuotaErrorSchema, answerQuestionCardRequestSchema, approvalCardSchema, askCoordinatorQuestionRequestSchema, boardSceneSchema,
+  boardViewSchema, questionCardSchema,
   checksUnavailableConfirmationRequiredSchema, clientMessageSchema, conversationCardEntrySchema,
   conversationEntrySchema, conversationHistoryQuerySchema, coordinatorConfigurationChangedSchema, createWorkItemRequestSchema,
   landLineRequestSchema, landLineResponseSchema, mergeLineSchema, mergeFirstRefusedSchema,
@@ -597,4 +598,17 @@ test("a stopped review, the reason for no review and for a later attempt are opt
   const stopped = { ...ready, state: "reviewing", readyAt: undefined, reviewStopped: true };
   expect(workItemSchema.parse(stopped)).toMatchObject({ reviewStopped: true });
   expect(workItemSchema.safeParse({ ...stored, reviewVerdict: { ...stored.reviewVerdict, code: "other" } }).success).toBeFalse();
+});
+
+test("a question can carry one short answer of one line, and cards without one stay valid", () => {
+  const ask = (shortAnswer?: string) => askCoordinatorQuestionRequestSchema.safeParse({ text: "Plan?", shortAnswer });
+  expect(ask("按推荐的做").data?.shortAnswer).toBe("按推荐的做");
+  expect(ask(" Go with A ").data?.shortAnswer).toBe("Go with A");
+  expect(ask().success).toBeTrue();
+  expect(ask("a".repeat(40)).success).toBeTrue();
+  expect(["", "  ", "a".repeat(41), "yes\nand more", "yes\u2028more"].map(text => ask(text).success)).toEqual(Array(5).fill(false));
+
+  const card = { kind: "question", sessionId: "session", text: "Plan?", resolution: null };
+  expect(questionCardSchema.parse(card)).toEqual(card);
+  expect(questionCardSchema.parse({ ...card, shortAnswer: "Yes" }).shortAnswer).toBe("Yes");
 });

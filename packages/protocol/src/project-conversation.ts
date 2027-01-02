@@ -161,9 +161,14 @@ export const approvalCardSchema = cardOrigin.extend({
   return chosen == null || card.options.some(option => option.optionId === chosen);
 }, { path: ["resolution", "optionId"], message: "The selected option must be on this card" });
 
+/** One line that answers a question by accepting its recommendation, in the person's language. */
+export const shortAnswerSchema = z.string().trim().min(1).max(40).regex(/^[^\r\n\u2028\u2029]*$/, "Expected one line");
+
 export const questionCardSchema = cardOrigin.extend({
   kind: z.literal("question"),
   text: z.string().min(1),
+  /** Answering the card with exactly this text is the same as typing it. */
+  shortAnswer: shortAnswerSchema.optional(),
   featureIds: z.array(z.string().min(1)).optional(),
   /**
    * Set when the card asks whether to create another Task, with that Task's title. Answer it with "confirm" or
