@@ -24,5 +24,5 @@
 
 ## 4. Claude: review and acceptance
 
-- [ ] 4.1 Review, rerun the checks, merge, rerun on `main`
-- [ ] 4.2 Live trial (Success Condition 7)
+- [x] 4.1 Review, rerun the checks, merge, rerun on `main`
+- [x] 4.2 Live trial (Success Condition 7)

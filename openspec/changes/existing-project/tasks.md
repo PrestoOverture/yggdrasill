@@ -33,5 +33,5 @@ Two commits, because the web still calls the old route: first everything additiv
 
 ## 5. Claude: review and acceptance
 
-- [ ] 5.1 Review, rerun the checks, merge, rerun on `main`
+- [x] 5.1 Review, rerun the checks, merge, rerun on `main`
 - [ ] 5.2 Live trial (Success Condition 8)
