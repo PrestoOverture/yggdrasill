@@ -10,3 +10,14 @@ Drafting SHALL be a message to the project's coordinator that carries an intent.
 #### Scenario: Stop
 - **WHEN** the person presses Stop while the Board is drafted
 - **THEN** the turn ends like any other, and the button can be used again
+
+### Requirement: Draft guidance
+The draft instructions SHALL request 5–12 user-visible features in 3–6 branches, each with a few samples in plain words that together cover the existing tests, content in the Board language, an outline of all branches and features as the first write, then one write per branch, and a run of the tests at the end. They ask for obsolete entries to be removed and unrelated files to be excluded from coverage.
+
+#### Scenario: Gaps in tooling
+- **WHEN** unmapped files support development only
+- **THEN** the draft instructions direct the agent to exclude them from coverage
+
+#### Scenario: First minute
+- **WHEN** the coordinator has seen the README and the list of tests of a project without a Board
+- **THEN** the instructions ask for the outline now, before the details of any branch

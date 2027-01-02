@@ -13,3 +13,10 @@ While the bar above the Board's composer shows what the coordinator does, the ra
 #### Scenario: Board being drafted
 - **WHEN** the coordinator drafts the Board
 - **THEN** its activity and Stop stand in the bar, and the rail shows only what needs attention
+
+### Requirement: Not run yet
+While the project has no recorded run, a feature or sample that has tests SHALL say that they haven't run yet, and not that it is untested. The same holds for the counts in branches, the overview and the rail.
+
+#### Scenario: Board just drafted
+- **WHEN** a draft has linked tests to nine features and nothing has run
+- **THEN** no feature reads "not tested", and the Board says that the tests haven't run yet
