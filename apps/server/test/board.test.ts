@@ -1927,6 +1927,7 @@ test("a fresh clone counts features as Merged once every agreed sample passes in
       feature("done", [agreed, unbound]), feature("half", [agreed, { ...unbound, layer: "verdict" }]), feature("skipped", [agreed, skipped]),
       feature("changed", [{ ...agreed, test: { ...agreed.test!, bodyHash: "000000000000" } }]),
       feature("inferred", [bound]), feature("partial", [agreed], { state: "partial" }), feature("deferred", [agreed], { state: "deferred" }),
+      { ...feature("described", [agreed]), scope: undefined },
     ];
     await write(root, ".yggdrasill/board.json", JSON.stringify(board));
     await commit(root, "Finished project");

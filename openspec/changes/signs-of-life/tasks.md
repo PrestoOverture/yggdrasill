@@ -8,6 +8,7 @@
 - [x] 1.4 Guidance on agreed examples; Success Condition 4
 - [x] 1.5 Affected server and protocol suites and the typecheck; all green
 - [x] 1.6 Why a skipped test was skipped, in a Task's skip list and a sample's tests; a test for each path
+- [x] 1.7 A drafted Board counts nothing as Merged (trial u: "Merged 6" of nine features before the first Task)
 
 ## 2. Gemini: web
 

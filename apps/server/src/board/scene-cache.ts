@@ -113,7 +113,8 @@ async function compileBase(repo: Repository, store: Store, projectId: string,
       record.source === "acceptance" && record.kind === "land" && record.concern &&
         !board.features.some(feature => Object.hasOwn(record.affectedPaths, feature.id)) ? [record.workItemId] : [])),
     lands: new Map(state.runs.filter(run => run.source === "land").map(run => [run.commit, run])),
-    finished: await passingFeatures(repo.root, headRun, board.features),
+    // Without scope nobody agreed to build it here: a Board drafted for an existing project only describes.
+    finished: await passingFeatures(repo.root, headRun, board.features.filter(feature => feature.scope), board.features),
     passing: new Map(), features: board.features, activity, candidates: new Map(), ancestors: new Map(),
     compile(active) {
       const features = facts.features.map(feature => ({
