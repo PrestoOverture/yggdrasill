@@ -134,8 +134,6 @@ export function isWorkingRefRunning(
   entry: BoardM8Working,
   workItemsById?: ReadonlyMap<string, WorkItem>,
 ): boolean {
-  // Ready Tasks live in their own "Ready to merge" group, so running-work lists leave them out.
-  if (entry.ready) return false;
   if (!workItemsById) return true;
   const live = workItemsById.get(entry.task.workItemId);
   if (!live) return true;
@@ -321,10 +319,7 @@ export function doesFeatureMatchBoardFilter(
 
   switch (filter) {
     case "working":
-      return (
-        workStatus.isWorking ||
-        Boolean(scene.m8?.working?.some(entry => entry.featureId === featureId && entry.ready))
-      );
+      return workStatus.isWorking;
     case "planned":
       return workStatus.isPlanned;
     case "merged":

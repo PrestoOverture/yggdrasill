@@ -42,6 +42,7 @@ import {
   boardHasNotRunYet,
   computeCubicEdgeGeometry,
   formatBoardTally,
+  formatPlannedSampleLabel,
   formatSampleGroupCounts,
   formatSampleGroupDescription,
   getEdgeKey,
@@ -372,10 +373,12 @@ export type SampleNodeViewModel = {
   sampleId: string;
   place: number;
   text: string;
+  planned?: boolean;
   primaryReason: string | null;
   detailLine: string | null;
   status: {
     token: { code: SceneStatusCode; text: string };
+    label?: string;
     visual: StatusVisual;
   };
   dotVisual: SampleDotVisual;
@@ -516,6 +519,7 @@ export type L1BehaviourViewModel = {
 export type L1SampleViewModel = {
   id: string;
   text: string;
+  planned?: boolean;
   input?: string;
   output?: string;
   covers?: TestGroup;
@@ -706,6 +710,7 @@ export type L2RailViewModel = {
   featureTitle: string;
   concern?: BoardConcernViewModel;
   text: string;
+  planned?: boolean;
   input?: string;
   output?: string;
   covers?: TestGroup;
@@ -1846,10 +1851,12 @@ export function buildFeatureNodeViewModels(
         sampleId: sample.sampleId,
         place: sample.place,
         text,
+        ...(sample.planned || meta?.planned ? { planned: true } : {}),
         primaryReason,
         detailLine,
         status: {
           token: sample.status,
+          ...(meta?.status.label ? { label: meta.status.label } : {}),
           visual: getStatusVisual(sample.status.code),
         },
         dotVisual: meta!.status.dotVisual,
@@ -1857,7 +1864,13 @@ export function buildFeatureNodeViewModels(
         effectiveSalience: resolveSalience(sample.salience, lens),
         selectIntent: sampleSelectIntent,
         controls: sampleControls,
-        ariaLabel: meta?.ariaLabel ?? `${text} — ${localizeBoardStatusText(sample.status.code, uiLocale)}`,
+        ariaLabel:
+          meta?.ariaLabel ??
+          `${text} — ${
+            sample.planned
+              ? formatPlannedSampleLabel(sample.planned, uiLocale)
+              : localizeBoardStatusText(sample.status.code, uiLocale)
+          }`,
       };
     });
 
@@ -2245,15 +2258,17 @@ export function buildL1RailViewModel(
     ? localizeBoardReason(feature.primaryReason, uiLocale)
     : null;
   const statusCount = feature.sampleCounts[feature.status.code] ?? 0;
+  const presentSampleCount = feature.samples.items.filter(sample => !sample.planned).length;
+  const statusTotal = presentSampleCount > 0 ? presentSampleCount : feature.samples.count;
   const statusSentence =
     feature.samples.count > 0
       ? featureNotRunYet
-        ? strings.board.statusSentenceNotRunYet(statusCount, feature.samples.count)
+        ? strings.board.statusSentenceNotRunYet(statusCount, statusTotal)
         : featureNoTest
-          ? strings.board.statusSentenceNoTest(statusCount, feature.samples.count)
+          ? strings.board.statusSentenceNoTest(statusCount, statusTotal)
           : strings.board.statusSentence(
               statusCount,
-              feature.samples.count,
+              statusTotal,
               feature.status.code,
               primaryReason?.text,
             )
@@ -2426,14 +2441,24 @@ export function buildL1RailViewModel(
       count: feature.samples.count,
       visibleCount: feature.samples.visibleCount,
       items: feature.samples.items.map(sample => {
-        const localizedReasons = sample.reasons.map(r => localizeBoardReason(r, uiLocale));
+        const visibleReasons = sample.planned
+          ? sample.reasons.filter(r => r.code !== "no_test_bound")
+          : sample.reasons;
+        const localizedReasons = visibleReasons.map(r => localizeBoardReason(r, uiLocale));
         const testTotal = sample.tests
           ? sample.tests.passed + sample.tests.failed + sample.tests.skipped
           : 0;
         const testsLine =
           sample.covers || testTotal > 1 ? formatSampleGroupCounts(sample.tests, uiLocale) : null;
         let summaryText = sample.summary && stripCheckOutput(sample.summary);
-        if (summaryText === "The test failed." || summaryText === "测试失败。") {
+        if (
+          sample.planned &&
+          summaryText &&
+          sample.reasons[0]?.code === "no_test_bound" &&
+          summaryText === sample.reasons[0].text
+        ) {
+          summaryText = null;
+        } else if (summaryText === "The test failed." || summaryText === "测试失败。") {
           summaryText = strings.board.testFailed;
         } else if (
           summaryText &&
@@ -2445,16 +2470,19 @@ export function buildL1RailViewModel(
         const skipOnlyGroup =
           Boolean(testsLine) &&
           sample.status.code !== "failed" &&
-          sample.reasons[0]?.code === "skipped" &&
+          visibleReasons[0]?.code === "skipped" &&
           Boolean(sample.tests && sample.tests.passed === 0 && sample.tests.failed === 0);
-        const sampleStatusLabel = isSampleNotRunYet(sample, hasRun)
-          ? strings.boardStatus.notRunYet
-          : isSampleNoTest(sample, hasRun)
-            ? strings.boardStatus.noTest
-            : undefined;
+        const sampleStatusLabel = sample.planned
+          ? formatPlannedSampleLabel(sample.planned, uiLocale)
+          : isSampleNotRunYet(sample, hasRun)
+            ? strings.boardStatus.notRunYet
+            : isSampleNoTest(sample, hasRun)
+              ? strings.boardStatus.noTest
+              : undefined;
         return {
           id: sample.id,
           text: sample.text,
+          ...(sample.planned ? { planned: true } : {}),
           ...(sample.input !== undefined && { input: sample.input }),
           ...(sample.output !== undefined && { output: sample.output }),
           ...(sample.covers && { covers: sample.covers }),
@@ -2747,11 +2775,16 @@ export function buildL2RailViewModel(
   );
   const hasRun = scene ? hasRecordedBoardRun(scene) : !sample.reasons.some(r => r.code === "no_run_yet");
   const uiStrings = getStrings(uiLocale);
-  const statusLabel = isSampleNotRunYet(sample, hasRun)
-    ? uiStrings.boardStatus.notRunYet
-    : isSampleNoTest(sample, hasRun)
-      ? uiStrings.boardStatus.noTest
-      : undefined;
+  const statusLabel = sample.planned
+    ? formatPlannedSampleLabel(sample.planned, uiLocale)
+    : isSampleNotRunYet(sample, hasRun)
+      ? uiStrings.boardStatus.notRunYet
+      : isSampleNoTest(sample, hasRun)
+        ? uiStrings.boardStatus.noTest
+        : undefined;
+  const visibleReasons = sample.planned
+    ? sample.reasons.filter(r => r.code !== "no_test_bound")
+    : sample.reasons;
 
   const testTotal = sample.tests
     ? sample.tests.passed + sample.tests.failed + sample.tests.skipped
@@ -2770,6 +2803,7 @@ export function buildL2RailViewModel(
     featureTitle,
     concern: scene ? getBoardConcern(scene.rail.attention, sample.featureId, feature?.concern) : undefined,
     text: sample.text,
+    ...(sample.planned ? { planned: true } : {}),
     ...(sample.input !== undefined && { input: sample.input }),
     ...(sample.output !== undefined && { output: sample.output }),
     ...(sample.covers && { covers: sample.covers }),
@@ -2785,7 +2819,7 @@ export function buildL2RailViewModel(
       ...(statusLabel ? { label: statusLabel } : {}),
       visual: getStatusVisual(sample.status.code),
     },
-    reasons: sample.reasons.map(r => localizeBoardReason(r, uiLocale)),
+    reasons: visibleReasons.map(r => localizeBoardReason(r, uiLocale)),
     verification,
     verify,
     failureKind,

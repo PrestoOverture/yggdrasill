@@ -204,18 +204,18 @@ describe("see-the-work: running Task row activity, changed files, and last step"
         locale === "zh" ? "上一步：改文件，10 秒前" : "Last step: edited files, 10s ago",
       );
 
-      // Silent 40s (>= 20s threshold): adds last step with elapsed time.
-      const silentSnapshot: TaskActivitySnapshot = {
+      // Fresh step (25s, under 30s freshness cap): shows last step with elapsed time.
+      const freshStepSnapshot: TaskActivitySnapshot = {
         activity: "thinking",
         changedFiles: 12,
-        lastStep: { kind: "edit", at: "2026-12-03T09:02:00.000Z" },
+        lastStep: { kind: "edit", at: "2026-12-03T09:02:15.000Z" },
       };
       const row = deriveTaskRowViewModel({
         workItemId: running.id,
         taskNumber: running.number,
         item: running,
         lifecycleCards: [],
-        taskActivity: silentSnapshot,
+        taskActivity: freshStepSnapshot,
         nowMs,
         strings,
       });
@@ -223,7 +223,7 @@ describe("see-the-work: running Task row activity, changed files, and last step"
       expect(row.activityLabel).toBe(locale === "zh" ? "思考中" : "Thinking");
       expect(row.changedFilesLabel).toBe(locale === "zh" ? "已改 12 个文件" : "12 files changed");
       expect(row.lastStepLabel).toBe(
-        locale === "zh" ? "上一步：改文件，40 秒前" : "Last step: edited files, 40s ago",
+        locale === "zh" ? "上一步：改文件，25 秒前" : "Last step: edited files, 25s ago",
       );
       expect(row.timeLabel).toBe(locale === "zh" ? "2 分 40 秒" : "2m 40s");
 
@@ -329,15 +329,15 @@ describe("see-the-work: coordinator live bar vs short header pill", () => {
           : "Thinking · 1m 12s · just updated the Board",
       );
 
-      // After >= 20s since lastStep, names how long ago.
+      // Between 20s and 30s since lastStep, names how long ago while still fresh.
       const laterText = formatCoordinatorLiveBarText(coordinator, {
-        nowMs: Date.parse("2026-12-03T09:05:35.000Z"),
+        nowMs: Date.parse("2026-12-03T09:05:20.000Z"),
         strings,
       });
       expect(laterText?.text).toBe(
         locale === "zh"
-          ? "思考中 · 1 分 47 秒 · 40 秒前更新了看板"
-          : "Thinking · 1m 47s · updated the Board 40s ago",
+          ? "思考中 · 1 分 32 秒 · 25 秒前更新了看板"
+          : "Thinking · 1m 32s · updated the Board 25s ago",
       );
 
       const liveBar = buildLiveBarViewModel({

@@ -4597,7 +4597,8 @@
 }
 
 .m8-live-task-activity,
-.m8-live-task-files {
+.m8-live-task-files,
+.m8-live-task-sign {
   display: inline-flex;
   align-items: center;
   min-width: 0;
@@ -5471,7 +5472,8 @@
 }
 
 .m8-live-bar-task-files,
-.m8-live-bar-task-elapsed {
+.m8-live-bar-task-elapsed,
+.m8-live-bar-task-sign {
   display: inline-flex;
   align-items: center;
   min-width: 0;

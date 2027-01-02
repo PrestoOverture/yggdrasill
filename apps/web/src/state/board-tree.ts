@@ -464,19 +464,27 @@ export function hasRecordedBoardRun(scene: Pick<BoardScene, "hud">): boolean {
   return scene.hud.lastRun !== null;
 }
 
+export function formatPlannedSampleLabel(
+  planned: { tasks: readonly { taskNumber: number }[]; text: string },
+  locale: UiLocale = getUiLocale(),
+): string {
+  const numbers = planned.tasks.map(task => task.taskNumber);
+  return numbers.length > 0 ? getStrings(locale).board.plannedSample(numbers) : planned.text;
+}
+
 export function isSampleNotRunYet(
-  sample: { status: { code: SampleStatus }; reasons: readonly { code: string }[] } | undefined,
+  sample: { status: { code: SampleStatus }; reasons: readonly { code: string }[]; planned?: unknown } | undefined,
   hasRun: boolean,
 ): boolean {
-  if (hasRun || !sample || sample.status.code !== "untested") return false;
+  if (hasRun || !sample || sample.planned || sample.status.code !== "untested") return false;
   return sample.reasons.some(reason => reason.code === "no_run_yet");
 }
 
 export function isSampleNoTest(
-  sample: { status: { code: SampleStatus }; reasons: readonly { code: string }[] } | undefined,
+  sample: { status: { code: SampleStatus }; reasons: readonly { code: string }[]; planned?: unknown } | undefined,
   hasRun: boolean,
 ): boolean {
-  if (hasRun || !sample || sample.status.code !== "untested") return false;
+  if (hasRun || !sample || sample.planned || sample.status.code !== "untested") return false;
   return !isSampleNotRunYet(sample, hasRun) && sample.reasons.some(reason => reason.code === "no_test_bound");
 }
 
@@ -491,7 +499,9 @@ export function isFeatureNotRunYet(
   }
   return (
     feature.primaryReason?.code === "no_run_yet" ||
-    feature.samples.items.some(sample => sample.reasons.some(reason => reason.code === "no_run_yet"))
+    feature.samples.items.some(
+      sample => !sample.planned && sample.reasons.some(reason => reason.code === "no_run_yet"),
+    )
   );
 }
 
@@ -508,7 +518,9 @@ export function isFeatureNoTest(
   return (
     feature.primaryReason?.code === "no_test_bound" ||
     feature.primaryReason?.code === "no_samples" ||
-    feature.samples.items.some(sample => sample.reasons.some(reason => reason.code === "no_test_bound"))
+    feature.samples.items.some(
+      sample => !sample.planned && sample.reasons.some(reason => reason.code === "no_test_bound"),
+    )
   );
 }
 
@@ -594,6 +606,7 @@ export type SampleTooltipViewModel = {
   sampleId: string;
   featureName: string;
   text: string;
+  planned?: boolean;
   covers?: TestGroup;
   tests?: TestCounts;
   testsLine: string | null;
@@ -628,27 +641,40 @@ export function resolveSampleMetadata(
   const hasRun = hasRecordedBoardRun(scene);
 
   const text = railSample?.text ?? sampleId;
+  const planned = railSample?.planned ?? mapSample.planned;
   const covers = railSample?.covers;
   const tests = railSample?.tests;
   const testTotal = tests ? tests.passed + tests.failed + tests.skipped : 0;
   const testsLine = covers || testTotal > 1 ? formatSampleGroupCounts(tests, locale) : null;
-  const primaryReason = railSample?.reasons[0]?.text ?? null;
-  const summaryText = railSample?.summary ? stripCheckOutput(railSample.summary) : null;
+  const visibleReasons = planned
+    ? (railSample?.reasons ?? []).filter(reason => reason.code !== "no_test_bound")
+    : (railSample?.reasons ?? []);
+  const primaryReason = visibleReasons[0]?.text ?? null;
+  const rawSummaryText = railSample?.summary ? stripCheckOutput(railSample.summary) : null;
+  const summaryText =
+    planned &&
+    rawSummaryText &&
+    railSample?.reasons[0]?.code === "no_test_bound" &&
+    rawSummaryText === railSample.reasons[0].text
+      ? null
+      : rawSummaryText;
   const detailLine =
     mapSample.status.code === "failed"
       ? (summaryText ?? primaryReason)
       : testsLine &&
-          railSample?.reasons[0]?.code === "skipped" &&
+          visibleReasons[0]?.code === "skipped" &&
           tests &&
           tests.passed === 0 &&
           tests.failed === 0
         ? null
         : (primaryReason ?? summaryText);
-  const statusLabel = isSampleNotRunYet(railSample, hasRun)
-    ? strings.boardStatus.notRunYet
-    : isSampleNoTest(railSample, hasRun)
-      ? strings.boardStatus.noTest
-      : undefined;
+  const statusLabel = planned
+    ? formatPlannedSampleLabel(planned, locale)
+    : isSampleNotRunYet(railSample, hasRun)
+      ? strings.boardStatus.notRunYet
+      : isSampleNoTest(railSample, hasRun)
+        ? strings.boardStatus.noTest
+        : undefined;
   const statusWord = statusLabel ?? localizedStatusWord(mapSample.status.code, locale);
 
   return {
@@ -656,6 +682,7 @@ export function resolveSampleMetadata(
     sampleId,
     featureName: railFeature?.title ?? mapFeature.name,
     text,
+    ...(planned ? { planned: true } : {}),
     ...(covers ? { covers } : {}),
     ...(tests ? { tests } : {}),
     testsLine,

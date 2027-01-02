@@ -842,7 +842,8 @@ export function ConversationView({
       (conversation?.coordinator?.status === "running" &&
         Boolean(
           conversation.coordinator.activity?.turnStartedAt ||
-            conversation.coordinator.activity?.lastStep,
+            conversation.coordinator.activity?.lastStep ||
+            conversation.coordinator.activity?.lastSignAt,
         )));
 
   const stopNotice = useMemo(
@@ -1283,7 +1284,12 @@ export function ConversationView({
                   onLandLine: cardCallbacks.onLandLine,
                   onTakeBack: cardCallbacks.onTakeBackMerge,
                 };
-                if (!disconnected && (item.row.timeKind !== null || item.row.lastStepKind !== null)) {
+                if (
+                  !disconnected &&
+                  (item.row.timeKind !== null ||
+                    item.row.lastStepKind !== null ||
+                    item.row.thinkingSignKind !== null)
+                ) {
                   return (
                     <LiveConversationTaskRow
                       key={item.id}

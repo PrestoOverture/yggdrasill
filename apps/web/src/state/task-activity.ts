@@ -11,13 +11,29 @@ import { isCheckedAgain } from "./pending-merge.js";
 /** Silent threshold (ms) before showing what the worker finished last in a Task row (0 = immediate). */
 export const TASK_LAST_STEP_SILENT_MS = 0;
 
+/** A finished step stays beside a thinking agent only while it is this fresh. */
+export const THINKING_FRESH_STEP_MS = 30_000;
+
+/** A sign within this window reads as making progress (allows for the 5s server throttle). */
+export const THINKING_RECENT_SIGN_MS = 15_000;
+
+/** After this long without any sign, a thinking agent says how long nothing arrived. */
+export const THINKING_SILENT_THRESHOLD_MS = 60_000;
+
 /** Minimum interval (ms) between rapid live task-activity commits so fast steps do not flicker the row. */
 export const TASK_ACTIVITY_COALESCE_MS = 350;
+
+export type ThinkingSign = {
+  kind: "recent" | "silent";
+  label: string;
+};
 
 export type TaskActivitySnapshot = {
   activity: TaskActivity;
   lastStep?: TaskStep;
   changedFiles?: number;
+  turnStartedAt?: string;
+  lastSignAt?: string;
 };
 
 export type TaskActivityValue = TaskActivity | TaskActivitySnapshot;
@@ -54,10 +70,16 @@ export function normalizeTaskActivityValue(
     value.changedFiles >= 0
       ? value.changedFiles
       : undefined;
+  const turnStartedAt =
+    typeof value.turnStartedAt === "string" ? value.turnStartedAt : undefined;
+  const lastSignAt =
+    typeof value.lastSignAt === "string" ? value.lastSignAt : undefined;
   return {
     activity: value.activity,
     ...(lastStep ? { lastStep } : {}),
     ...(changedFiles !== undefined ? { changedFiles } : {}),
+    ...(turnStartedAt ? { turnStartedAt } : {}),
+    ...(lastSignAt ? { lastSignAt } : {}),
   };
 }
 
@@ -71,7 +93,9 @@ function sameTaskActivitySnapshot(
     norm.activity === next.activity &&
     norm.changedFiles === next.changedFiles &&
     norm.lastStep?.kind === next.lastStep?.kind &&
-    norm.lastStep?.at === next.lastStep?.at
+    norm.lastStep?.at === next.lastStep?.at &&
+    norm.turnStartedAt === next.turnStartedAt &&
+    norm.lastSignAt === next.lastSignAt
   );
 }
 
@@ -87,7 +111,10 @@ export function clearAllTaskActivities(): TaskActivityByProject {
  */
 export function applyTaskActivitySignal(
   state: TaskActivityByProject,
-  signal: Pick<TaskActivitySignal, "projectId" | "workItemId" | "lastStep" | "changedFiles"> & {
+  signal: Pick<
+    TaskActivitySignal,
+    "projectId" | "workItemId" | "lastStep" | "changedFiles" | "turnStartedAt" | "lastSignAt"
+  > & {
     activity: TaskActivity | string | null;
   },
 ): TaskActivityByProject {
@@ -112,6 +139,8 @@ export function applyTaskActivitySignal(
     activity: activity as TaskActivity,
     ...(signal.lastStep ? { lastStep: signal.lastStep } : {}),
     ...(signal.changedFiles !== undefined ? { changedFiles: signal.changedFiles } : {}),
+    ...(signal.turnStartedAt ? { turnStartedAt: signal.turnStartedAt } : {}),
+    ...(signal.lastSignAt ? { lastSignAt: signal.lastSignAt } : {}),
   });
   if (!snapshot) {
     return state;
@@ -122,7 +151,10 @@ export function applyTaskActivitySignal(
   }
 
   const storedValue: TaskActivityValue =
-    snapshot.lastStep === undefined && snapshot.changedFiles === undefined
+    snapshot.lastStep === undefined &&
+    snapshot.changedFiles === undefined &&
+    snapshot.turnStartedAt === undefined &&
+    snapshot.lastSignAt === undefined
       ? snapshot.activity
       : snapshot;
   const nextProjectMap = new Map(projectMap);
@@ -290,9 +322,61 @@ export function formatTaskChangedFiles(
   return resolveStrings(localeOrStrings).taskActivity.changedFiles(changedFiles);
 }
 
+/** True while a finished step is recent enough to stand beside a thinking agent. */
+export function isFreshStep(
+  atIso: string | undefined,
+  nowMs: number,
+  maxAgeMs: number = THINKING_FRESH_STEP_MS,
+): boolean {
+  if (!atIso || !Number.isFinite(nowMs)) return false;
+  const atMs = Date.parse(atIso);
+  if (!Number.isFinite(atMs)) return false;
+  return Math.max(0, nowMs - atMs) < maxAgeMs;
+}
+
+/**
+ * Shared helper for both the coordinator's live bar and the Task row while thinking:
+ * tells recent signs ("making progress" / "有新进展") from a minute or more of silence
+ * ("nothing for 1 min" / "1 分钟没有动静"). Before the first sign, silence counts from
+ * `turnStartedAt` (or `lastStepAt` in older payloads without `lastSignAt`).
+ */
+export function formatThinkingSign(
+  times: { lastSignAt?: string; turnStartedAt?: string; lastStepAt?: string },
+  nowMs: number,
+  localeOrStrings?: UiLocale | StringsCatalog,
+): ThinkingSign | null {
+  if (!Number.isFinite(nowMs)) return null;
+  const strings = resolveStrings(localeOrStrings);
+  const formatSilence = (silenceMs: number): ThinkingSign | null => {
+    if (silenceMs < THINKING_SILENT_THRESHOLD_MS) return null;
+    const totalMins = Math.floor(silenceMs / 60_000);
+    const label =
+      totalMins < 60
+        ? strings.taskActivity.silentMinutes(totalMins)
+        : strings.taskActivity.silentHours(Math.floor(totalMins / 60), totalMins % 60);
+    return { kind: "silent", label };
+  };
+
+  const signMs = times.lastSignAt ? Date.parse(times.lastSignAt) : Number.NaN;
+  if (Number.isFinite(signMs)) {
+    const ageMs = Math.max(0, nowMs - signMs);
+    if (ageMs <= THINKING_RECENT_SIGN_MS) {
+      return { kind: "recent", label: strings.taskActivity.makingProgress };
+    }
+    return formatSilence(ageMs);
+  }
+
+  const fallbackIso = times.lastStepAt ?? times.turnStartedAt;
+  const fallbackMs = fallbackIso ? Date.parse(fallbackIso) : Number.NaN;
+  if (Number.isFinite(fallbackMs)) {
+    return formatSilence(Math.max(0, nowMs - fallbackMs));
+  }
+  return null;
+}
+
 /**
  * Formats a worker's last finished step ("上一步：改文件，5 秒前" / "Last step: edited files, 5s ago").
- * Shown immediately from the first finished step on (default `silentThresholdMs = 0`).
+ * Shown while fresh (under 30 s) so its growing age never reads as a hang.
  */
 export function formatTaskLastStep(
   lastStep: TaskStep | undefined,
@@ -304,6 +388,7 @@ export function formatTaskLastStep(
   const atMs = Date.parse(lastStep.at);
   if (!Number.isFinite(atMs) || !Number.isFinite(nowMs)) return null;
   if (silentThresholdMs > 0 && nowMs - atMs < silentThresholdMs) return null;
+  if (!isFreshStep(lastStep.at, nowMs)) return null;
   const stepLabel = formatTaskStepKind(lastStep.kind, localeOrStrings);
   const ago = formatStepAgo(lastStep.at, nowMs, localeOrStrings);
   if (!stepLabel || !ago) return null;
@@ -312,7 +397,7 @@ export function formatTaskLastStep(
 
 export type TaskActivitySignalInput = Pick<
   TaskActivitySignal,
-  "projectId" | "workItemId" | "lastStep" | "changedFiles"
+  "projectId" | "workItemId" | "lastStep" | "changedFiles" | "turnStartedAt" | "lastSignAt"
 > & {
   activity: TaskActivity | string | null;
 };
@@ -418,12 +503,14 @@ export type FormattedTaskActivityParts = {
   changedFilesLabel: string | null;
   lastStepKind: TaskStep["kind"] | null;
   lastStepLabel: string | null;
+  thinkingSignKind: ThinkingSign["kind"] | null;
+  thinkingSignLabel: string | null;
   summary: string;
 };
 
 /**
  * Formats a Task's live activity snapshot into its individual parts and combined summary:
- * e.g. "思考中 · 已改 12 个文件 · 上一步：改文件，40 秒前".
+ * e.g. "思考中 · 已改 12 个文件 · 有新进展".
  */
 export function formatTaskActivityParts(
   snapshot: TaskActivitySnapshot | null | undefined,
@@ -437,13 +524,27 @@ export function formatTaskActivityParts(
   const activityLabel = formatTaskActivity(snapshot.activity, localeOrStrings);
   if (!activityLabel) return null;
   const changedFilesLabel = formatTaskChangedFiles(snapshot.changedFiles, localeOrStrings);
-  const lastStepLabel =
-    snapshot.activity === "thinking"
-      ? formatTaskLastStep(snapshot.lastStep, nowMs, localeOrStrings)
-      : null;
-  const parts = [activityLabel, changedFilesLabel, lastStepLabel].filter(
-    (part): part is string => Boolean(part),
-  );
+  const thinking = snapshot.activity === "thinking";
+  const lastStepLabel = thinking
+    ? formatTaskLastStep(snapshot.lastStep, nowMs, localeOrStrings)
+    : null;
+  const thinkingSign = thinking
+    ? formatThinkingSign(
+        {
+          lastSignAt: snapshot.lastSignAt,
+          turnStartedAt: snapshot.turnStartedAt,
+          lastStepAt: snapshot.lastStep?.at,
+        },
+        nowMs,
+        localeOrStrings,
+      )
+    : null;
+  const parts = [
+    activityLabel,
+    changedFilesLabel,
+    lastStepLabel,
+    thinkingSign?.label,
+  ].filter((part): part is string => Boolean(part));
   return {
     activity: snapshot.activity,
     activityLabel,
@@ -454,6 +555,8 @@ export function formatTaskActivityParts(
     changedFilesLabel,
     lastStepKind: lastStepLabel && snapshot.lastStep ? snapshot.lastStep.kind : null,
     lastStepLabel,
+    thinkingSignKind: thinkingSign?.kind ?? null,
+    thinkingSignLabel: thinkingSign?.label ?? null,
     summary: parts.join(" · "),
   };
 }

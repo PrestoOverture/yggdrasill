@@ -63,6 +63,7 @@ import {
   normalizeTaskActivityValue,
   type TaskActivityByWorkItem,
   type TaskActivityValue,
+  type ThinkingSign,
 } from "./task-activity.js";
 import { stripCheckOutput } from "./terminal-text.js";
 import {
@@ -157,6 +158,8 @@ export type TaskRowViewModel = {
   changedFilesLabel: string | null;
   lastStepKind: TaskStep["kind"] | null;
   lastStepLabel: string | null;
+  thinkingSignKind: ThinkingSign["kind"] | null;
+  thinkingSignLabel: string | null;
   activitySummary: string | null;
   needsYouKind: TaskRowNeedsYouKind;
   needsYouLabel: string | null;
@@ -280,6 +283,8 @@ export type LiveBarRunningTask = {
   changedFilesLabel: string | null;
   lastStepKind: TaskStep["kind"] | null;
   lastStepLabel: string | null;
+  thinkingSignKind: ThinkingSign["kind"] | null;
+  thinkingSignLabel: string | null;
   elapsedLabel: string | null;
   elapsedTitle: string | null;
   animated: boolean;
@@ -635,6 +640,15 @@ export function resolveTaskRowClockIntervalMs(params: {
       }
       hasLiveSlow = true;
     }
+    const lastSignMs = coordinator.activity.lastSignAt
+      ? Date.parse(coordinator.activity.lastSignAt)
+      : Number.NaN;
+    if (Number.isFinite(lastSignMs) && Number.isFinite(nowMs)) {
+      if (nowMs - lastSignMs < 60_000) {
+        return CLOCK_TICK_LIVE_FAST_MS;
+      }
+      hasLiveSlow = true;
+    }
   }
 
   for (const check of acceptanceChecks) {
@@ -661,6 +675,10 @@ export function resolveTaskRowClockIntervalMs(params: {
         }
         const stepMs = act.lastStep?.at ? Date.parse(act.lastStep.at) : Number.NaN;
         if (Number.isFinite(stepMs) && Number.isFinite(nowMs) && nowMs - stepMs < 60_000) {
+          return CLOCK_TICK_LIVE_FAST_MS;
+        }
+        const signMs = act.lastSignAt ? Date.parse(act.lastSignAt) : Number.NaN;
+        if (Number.isFinite(signMs) && Number.isFinite(nowMs) && nowMs - signMs < 60_000) {
           return CLOCK_TICK_LIVE_FAST_MS;
         }
       }
@@ -1755,6 +1773,8 @@ export function deriveTaskRowViewModel(params: {
   const changedFilesLabel = activityParts?.changedFilesLabel ?? null;
   const lastStepKind = activityParts?.lastStepKind ?? null;
   const lastStepLabel = activityParts?.lastStepLabel ?? null;
+  const thinkingSignKind = activityParts?.thinkingSignKind ?? null;
+  const thinkingSignLabel = activityParts?.thinkingSignLabel ?? null;
   const activitySummary = activityParts?.summary ?? null;
 
   let timeKind: TaskRowTimeKind = null;
@@ -1841,6 +1861,8 @@ export function deriveTaskRowViewModel(params: {
     changedFilesLabel,
     lastStepKind,
     lastStepLabel,
+    thinkingSignKind,
+    thinkingSignLabel,
     activitySummary,
     needsYouKind,
     needsYouLabel,
@@ -2361,6 +2383,8 @@ export function buildLiveBarRunningTask(params: {
   const changedFilesLabel = activityParts?.changedFilesLabel ?? null;
   const lastStepKind = activityParts?.lastStepKind ?? null;
   const lastStepLabel = activityParts?.lastStepLabel ?? null;
+  const thinkingSignKind = activityParts?.thinkingSignKind ?? null;
+  const thinkingSignLabel = activityParts?.thinkingSignLabel ?? null;
   const startIso = resolveTaskWorkStartIso(item);
   const elapsedLabel = formatElapsedDuration(startIso, nowMs, strings);
   const elapsedTitle = formatTaskStartTooltip(startIso, { nowMs, strings });
@@ -2370,6 +2394,7 @@ export function buildLiveBarRunningTask(params: {
     changedFilesLabel,
     lastStepLabel,
     elapsedLabel,
+    thinkingSignLabel,
   ].filter((part): part is string => Boolean(part));
   const summary = `${strings.legibility.shortNumber(item.number)} ${detailParts.join(" · ")}`;
 
@@ -2384,6 +2409,8 @@ export function buildLiveBarRunningTask(params: {
     changedFilesLabel,
     lastStepKind,
     lastStepLabel,
+    thinkingSignKind,
+    thinkingSignLabel,
     elapsedLabel,
     elapsedTitle,
     animated: !disconnected && !item.stall,

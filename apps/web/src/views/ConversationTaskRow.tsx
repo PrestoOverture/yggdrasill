@@ -472,6 +472,15 @@ export function ConversationTaskRow({
                   <span>{row.timeLabel}</span>
                 </span>
               )}
+              {row.thinkingSignLabel && (
+                <span
+                  className="m8-live-task-sign"
+                  data-thinking-sign={row.thinkingSignKind ?? undefined}
+                >
+                  <span className="m8-live-task-meta-sep" aria-hidden="true"> · </span>
+                  <span>{row.thinkingSignLabel}</span>
+                </span>
+              )}
             </span>
           ) : (
             row.timeLabel && (

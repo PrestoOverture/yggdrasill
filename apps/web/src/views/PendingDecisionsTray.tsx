@@ -517,6 +517,15 @@ export function ConversationLiveBar({
                               <span>{task.elapsedLabel}</span>
                             </span>
                           )}
+                          {task.thinkingSignLabel && (
+                            <span
+                              className="m8-live-bar-task-sign"
+                              data-thinking-sign={task.thinkingSignKind ?? undefined}
+                            >
+                              <span className="m8-live-bar-task-sep" aria-hidden="true"> · </span>
+                              <span>{task.thinkingSignLabel}</span>
+                            </span>
+                          )}
                         </button>
                       );
                     })}

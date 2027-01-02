@@ -350,6 +350,8 @@ export const STRINGS_EN = {
     branchVerifiedSamples: (count: number) => `${count} with independent proof`,
     branchNotRunYet: (count: number) => `${count} not run yet`,
     branchNoTest: (count: number) => `${count} without a test`,
+    plannedSample: (numbers: readonly number[]) =>
+      `Planned · ${numbers.map(number => `Task #${number}`).join(", ")}`,
     branchStatusCount: (
       count: number,
       status: "failed" | "stale" | "untested" | "passed_verified" | "passed_unfalsified",
@@ -1746,6 +1748,10 @@ export const STRINGS_EN = {
     working: "Working",
     changedFiles: (count: number) => `${count} ${count === 1 ? "file" : "files"} changed`,
     lastStep: (stepLabel: string, ago: string) => `Last step: ${stepLabel}, ${ago}`,
+    makingProgress: "making progress",
+    silentMinutes: (minutes: number) => `nothing for ${minutes} min`,
+    silentHours: (hours: number, minutes: number) =>
+      minutes ? `nothing for ${hours} h ${minutes} min` : `nothing for ${hours} h`,
     stepKinds: {
       read: "read files",
       edit: "edited files",
@@ -2425,6 +2431,8 @@ export const STRINGS_ZH: StringsCatalog = {
     branchVerifiedSamples: (count: number) => `其中 ${count} 个有独立验收证明`,
     branchNotRunYet: (count: number) => `${count} 个还没运行`,
     branchNoTest: (count: number) => `${count} 个没有测试`,
+    plannedSample: (numbers: readonly number[]) =>
+      `计划中 · ${numbers.map(number => `任务 #${number}`).join("、")}`,
     branchStatusCount: (
       count: number,
       status: "failed" | "stale" | "untested" | "passed_verified" | "passed_unfalsified",
@@ -3751,6 +3759,10 @@ export const STRINGS_ZH: StringsCatalog = {
     working: "正在处理",
     changedFiles: (count: number) => `已改 ${count} 个文件`,
     lastStep: (stepLabel: string, ago: string) => `上一步：${stepLabel}，${ago}`,
+    makingProgress: "有新进展",
+    silentMinutes: (minutes: number) => `${minutes} 分钟没有动静`,
+    silentHours: (hours: number, minutes: number) =>
+      minutes ? `${hours} 小时 ${minutes} 分钟没有动静` : `${hours} 小时没有动静`,
     stepKinds: {
       read: "读文件",
       edit: "改文件",

@@ -395,9 +395,9 @@ describe("said-in-order 2.3: header shows muted parent folder only when project 
   }
 });
 
-describe("said-in-order Ready Tasks in Working list: excluded from rail running work, shown by Working filter (EN + ZH)", () => {
+describe("said-in-order Ready Tasks: excluded from Working and Planned, shown in Ready to merge (EN + ZH)", () => {
   for (const locale of LOCALES) {
-    test(`Ready Tasks marked ready: true stay out of L0/L1 running work lists while Working filter matches their features (${locale})`, async () => {
+    test(`Ready Tasks stay out of Working and Planned and show as ready to merge on their features (${locale})`, async () => {
       setUiLocale(locale);
       const stub = createM8StubRuntime({ board: "groups", skips: "all" });
       const sceneRes = await stub.api.getBoardScene("records");
@@ -405,42 +405,49 @@ describe("said-in-order Ready Tasks in Working list: excluded from rail running 
       if (sceneRes.status !== "ok") return;
       const scene = sceneRes.scene;
 
-      // All 3 Ready Tasks are in scene.m8.working with ready: true and in scene.m8.ready.
+      // All 3 Ready Tasks are in scene.m8.ready and not in scene.m8.working.
       expect(scene.m8?.ready).toHaveLength(3);
-      const readyWorking = scene.m8?.working?.filter(entry => entry.ready === true) ?? [];
-      expect(readyWorking).toHaveLength(3);
-      for (const entry of readyWorking) {
-        expect(isWorkingRefRunning(entry)).toBe(false);
-      }
+      expect(scene.m8?.working).toEqual([]);
 
       // L0 rail running-work list leaves Ready Tasks out even without workItemsById.
       expect(buildL0WorkingTasks(scene, locale)).toEqual([]);
 
-      // L1 feature rail leaves Ready Tasks out of Working now (they belong in Waiting for you / Ready).
+      // L1 feature rail leaves Ready Tasks out of Working now and shows them as ready to merge.
       for (const readyItem of scene.m8!.ready) {
         for (const featureId of readyItem.featureIds) {
           const l1 = buildL1RailViewModel(scene, featureId)!;
           expect(l1.workingTasks).toEqual([]);
-          // Feature work status does not show active running/executing mark for a Ready-only Task.
+          expect(l1.waitingForYou?.ready.some(r => r.workItemId === readyItem.workItemId)).toBe(
+            true,
+          );
           const ws = deriveBoardFeatureWorkStatus(scene, featureId, false);
           expect(ws.isWorking).toBe(false);
           expect(ws.isExecuting).toBe(false);
-          // Working filter ("进行中" / "Working") DOES match their features.
-          expect(doesFeatureMatchBoardFilter(scene, featureId, "working")).toBe(true);
+          // Neither Working nor Planned matches a Ready-only feature.
+          expect(doesFeatureMatchBoardFilter(scene, featureId, "working")).toBe(false);
+          expect(doesFeatureMatchBoardFilter(scene, featureId, "planned")).toBe(false);
         }
       }
 
-      // Fallback when filterFeatureIds is absent still matches Ready entries in Working filter.
+      // Fallback when filterFeatureIds is absent also leaves Ready-only features out of Working.
       const withoutFilterIds = structuredClone(scene);
       delete withoutFilterIds.m8!.filterFeatureIds;
-      expect(doesFeatureMatchBoardFilter(withoutFilterIds, "wide-chars", "working")).toBe(true);
+      expect(doesFeatureMatchBoardFilter(withoutFilterIds, "wide-chars", "working")).toBe(false);
 
-      // Genuine running entry without ready: true still counts as running.
+      // Genuine running entry still counts as running.
       const liveEntry: BoardM8Working = {
-        ...readyWorking[0]!,
+        featureId: "wide-chars",
+        task: {
+          workItemId: scene.m8!.ready[0]!.workItemId,
+          number: scene.m8!.ready[0]!.number,
+          label: scene.m8!.ready[0]!.label,
+          title: scene.m8!.ready[0]!.title,
+          openIntent: scene.m8!.ready[0]!.openIntent,
+        },
+        declared: true,
+        observed: false,
         executing: true,
       };
-      delete liveEntry.ready;
       expect(isWorkingRefRunning(liveEntry)).toBe(true);
     });
   }

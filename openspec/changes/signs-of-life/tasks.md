@@ -12,9 +12,9 @@
 
 ## 2. Gemini: web
 
-- [ ] 2.1 Thinking or silent in the coordinator's bar and the Task row; Success Condition 5
-- [ ] 2.2 What 1.2 and 1.3 change on the Board: planned behaviours, Ready features
-- [ ] 2.3 Web tests in both languages; web checks green
+- [x] 2.1 Thinking or silent in the coordinator's bar and the Task row; Success Condition 5
+- [x] 2.2 What 1.2 and 1.3 change on the Board: planned behaviours, Ready features
+- [x] 2.3 Web tests in both languages; web checks green
 
 ## 3. Claude: review and acceptance
 

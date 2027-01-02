@@ -9,7 +9,7 @@ import { STRINGS, getStrings, getUiLocale, type StringsCatalog, type UiLocale } 
 import { changedProfileSentence } from "./coordinator-trouble.js";
 import { formatElapsedDuration, formatTaskTimestamp, formatToolKindLabel } from "./m8-legibility.js";
 import { deriveProfileChoices, type AgentCatalogEntry, type ProfileChoice } from "./catalog.js";
-import { formatStepAgo } from "./task-activity.js";
+import { formatStepAgo, formatThinkingSign, isFreshStep } from "./task-activity.js";
 
 /** Steps finished within this window read as "just ..." ("刚..."). */
 export const COORDINATOR_STEP_JUST_MS = 20_000;
@@ -32,8 +32,8 @@ export function formatCoordinatorStep(
   localeOrStrings?: UiLocale | StringsCatalog,
 ): string | null {
   if (!step) return null;
+  if (!isFreshStep(step.at, nowMs)) return null;
   const atMs = Date.parse(step.at);
-  if (!Number.isFinite(atMs) || !Number.isFinite(nowMs)) return null;
   const strings =
     typeof localeOrStrings === "string"
       ? getStrings(localeOrStrings)
@@ -91,10 +91,19 @@ export function formatCoordinatorLiveBarText(
       return { text: parts.join(" · "), animated: true };
     }
 
-    if (!hasDetails) {
+    const sign = formatThinkingSign(
+      {
+        lastSignAt: activity?.lastSignAt,
+        turnStartedAt: activity?.turnStartedAt,
+        lastStepAt: activity?.lastStep?.at,
+      },
+      nowMs,
+      strings,
+    );
+    if (!hasDetails && !sign) {
       return { text: strings.coordinatorActivity.thinking, animated: true };
     }
-    const parts = [strings.coordinatorActivity.thinkingShort, elapsed, step].filter(
+    const parts = [strings.coordinatorActivity.thinkingShort, elapsed, sign?.label, step].filter(
       (part): part is string => Boolean(part),
     );
     return { text: parts.join(" · "), animated: true };

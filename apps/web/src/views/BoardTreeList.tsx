@@ -98,6 +98,7 @@ export function BoardTreeList({
             data-feature-id={feature.featureId}
             data-sample-id={sample.sampleId}
             data-board-status={sample.status.token.code}
+            data-sample-planned={sample.planned ? "true" : undefined}
             data-sample-shape={sample.dotVisual.shape}
             data-salience={sample.effectiveSalience}
             onClick={() => {

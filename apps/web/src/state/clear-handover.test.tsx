@@ -315,7 +315,7 @@ describe("see-the-work 2.8: live bar running Tasks, sidebar activity, and workSt
           {
             activity: "thinking",
             changedFiles: 3,
-            lastStep: { kind: "edit", at: new Date(nowMs - 40_000).toISOString() },
+            lastStep: { kind: "edit", at: new Date(nowMs - 25_000).toISOString() },
           },
         ],
       ]);
@@ -365,7 +365,7 @@ describe("see-the-work 2.8: live bar running Tasks, sidebar activity, and workSt
       expect(busyBar.runningTasks.map(t => t.taskNumber)).toEqual([4, 5, 6]);
       expect(busyBar.runningTasksOverflow).toBe(2);
       expect(busyBar.runningTasks[1]!.lastStepLabel).toBe(
-        locale === "zh" ? "上一步：改文件，40 秒前" : "Last step: edited files, 40s ago",
+        locale === "zh" ? "上一步：改文件，25 秒前" : "Last step: edited files, 25s ago",
       );
 
       const html = renderToStaticMarkup(<ConversationLiveBar liveBar={busyBar} />);

@@ -3701,7 +3701,8 @@ export function BoardView({
     conversation?.coordinator?.status === "running" &&
     Boolean(
       conversation.coordinator.activity?.turnStartedAt ||
-        conversation.coordinator.activity?.lastStep,
+        conversation.coordinator.activity?.lastStep ||
+        conversation.coordinator.activity?.lastSignAt,
     );
 
   const boardLiveBar = (
@@ -4536,6 +4537,7 @@ export function BoardView({
                                   data-feature-id={posSample.featureId}
                                   data-sample-id={posSample.sampleId}
                                   data-board-status={sampleVm.status.token.code}
+                                  data-sample-planned={sampleVm.planned ? "true" : undefined}
                                   data-sample-shape={sampleVm.dotVisual.shape}
                                   data-salience={sampleVm.effectiveSalience}
                                   transform={`translate(${posSample.alignedPoint.x}, ${posSample.alignedPoint.y})`}
