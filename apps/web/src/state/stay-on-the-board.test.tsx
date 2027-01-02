@@ -297,7 +297,6 @@ describe("2.1 Composer on the Board and Ask an agent in place (SC5)", () => {
       setLens: () => {},
       setView: () => {},
       confirmGraphRearrange: () => false,
-      onDraftStarted: () => {},
       openMoveDialog: () => {},
       onAskAgent: (_promptText, anchor) => {
         if (anchor) {

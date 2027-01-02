@@ -962,7 +962,6 @@ describe("M8 structured Board anchors and 1280x800 / 1440x900 layout stability",
         api: {
           runBoardTests: async () => ({ status: "started", runId: "run-1" }),
           markBoardSeen: async () => {},
-          draftBoard: async () => ({ status: "started", sessionId: "draft-1" }),
           rearrangeBoardGraph: async () => ({ status: "ok", boardRev: 4 }),
           moveBoardFeature: async () => ({ status: "ok", boardRev: 4 }),
         },
@@ -971,7 +970,6 @@ describe("M8 structured Board anchors and 1280x800 / 1440x900 layout stability",
         setLens: () => {},
         setView: () => {},
         confirmGraphRearrange: () => true,
-        onDraftStarted: () => {},
         openMoveDialog: () => {},
         onAskAgent: (promptText, anchor) => {
           capturedPrompt = promptText;

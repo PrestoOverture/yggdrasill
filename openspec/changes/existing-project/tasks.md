@@ -26,10 +26,10 @@ Two commits, because the web still calls the old route: first everything additiv
 
 ## 4. Gemini: web
 
-- [ ] 4.1 (also removes the old draft request and its schemas from the client and `packages/protocol`, and shows the names of 3.4) "Draft the Board" and "Ask the coordinator to bind" send one line; progress and Stop on the Board; no draft banner
+- [x] 4.1 (also removes the old draft request and its schemas from the client and `packages/protocol`, and shows the names of 3.4) "Draft the Board" and "Ask the coordinator to bind" send one line; progress and Stop on the Board; no draft banner
 - [x] 4.2 A sample that stands for many tests; counts beside every state
 - [x] 4.3 Skipped tests by name in the Checks tab and at Merge; automatic falsification that is off isn't shown
-- [ ] 4.4 Demo states and web tests in both languages; web checks green
+- [x] 4.4 Demo states and web tests in both languages; web checks green
 
 ## 5. Claude: review and acceptance
 

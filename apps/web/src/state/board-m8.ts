@@ -22,7 +22,7 @@ import {
   type WorkItemCandidateChanged,
 } from "@ygg/protocol";
 import { isCoordinatorChanged } from "./coordinator-confirm.js";
-import { localizeDraftServerMessage } from "./board-draft.js";
+import { localizeServerMessage } from "./server-messages.js";
 import { getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
 import {
   ApiClientError,
@@ -1042,7 +1042,7 @@ export function buildBoardInterruptedTasks(params: {
       number: entry.number,
       label: strings.boardEvidence.taskRef(entry.number),
       title: entry.title,
-      detail: entry.detail ? localizeDraftServerMessage(entry.detail, locale) : null,
+      detail: entry.detail ? localizeServerMessage(entry.detail, locale) : null,
       features: scene ? resolveBoardFeatureLinks(scene, entry.featureIds, featureId) : [],
       openIntent: entry.openIntent,
     }));

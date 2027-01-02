@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ConversationEntry, WorkItem } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
-import { localizeDraftServerMessage } from "../state/board-draft.js";
+import { localizeServerMessage } from "../state/server-messages.js";
 import type { PendingLandConfirmation } from "../state/m8-checks.js";
 import { formatNotReviewedReason, isReadyUnreviewed } from "../state/m8-checks.js";
 import { getActiveMergeRebuild, getActiveMergeRefusal } from "../state/m8-tasks.js";
@@ -144,7 +144,7 @@ export function ReadyTaskLines(props: ReadyTaskLinesProps) {
         workItemId,
         message:
           err instanceof Error && err.message.trim()
-            ? localizeDraftServerMessage(err.message.trim())
+            ? localizeServerMessage(err.message.trim())
             : STRINGS.conversation.sendFailedGeneric,
       });
     } finally {

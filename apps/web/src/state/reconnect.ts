@@ -1,6 +1,6 @@
 import type { ClientMessage, M8ClientMessage } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
-import { localizeDraftServerMessage } from "./board-draft.js";
+import { localizeServerMessage } from "./server-messages.js";
 
 export type ConnectionStatus =
   | "Connecting"
@@ -212,7 +212,7 @@ export function formatSendError(
 
   if (error instanceof Error && error.message.trim().length > 0) {
     return {
-      message: localizeDraftServerMessage(error.message.trim()),
+      message: localizeServerMessage(error.message.trim()),
       canRetry: true,
     };
   }

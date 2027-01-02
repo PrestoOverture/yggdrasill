@@ -19,7 +19,7 @@ import type {
 import { getStrings, type UiLocale } from "../i18n/strings.js";
 import { ApiClientError } from "../api/client.js";
 import { extractSignInErrorCode, localizeSignInError } from "./antigravity-accounts.js";
-import { localizeDraftServerMessage } from "./board-draft.js";
+import { localizeServerMessage } from "./server-messages.js";
 import {
   deriveUnavailableAgentsWithoutProfile,
   type AgentCatalogEntry,
@@ -1623,7 +1623,7 @@ export async function executeAppAgentSettingsSave(params: {
       ok: false,
       error:
         err instanceof Error
-          ? localizeDraftServerMessage(err.message, params.locale)
+          ? localizeServerMessage(err.message, params.locale)
           : s.agents.saveFailedFallback,
     };
   }
@@ -1703,7 +1703,7 @@ export async function executeProjectAgentSettingsSave(params: {
       status: "error",
       error:
         err instanceof Error
-          ? localizeDraftServerMessage(err.message, params.locale)
+          ? localizeServerMessage(err.message, params.locale)
           : s.agents.saveFailedFallback,
     };
   }
@@ -1762,7 +1762,7 @@ export async function completeConfirmedProjectCoordinatorSwitch(params: {
       status: "error",
       error:
         err instanceof Error
-          ? localizeDraftServerMessage(err.message, params.locale)
+          ? localizeServerMessage(err.message, params.locale)
           : s.agents.saveFailedFallback,
     };
   }

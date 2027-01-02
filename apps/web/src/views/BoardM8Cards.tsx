@@ -25,7 +25,7 @@ import {
   type DispatchBoardM8IntentResult,
   type L1ComingUpViewModel,
 } from "../state/board-m8.js";
-import { localizeDraftServerMessage } from "../state/board-draft.js";
+import { localizeServerMessage } from "../state/server-messages.js";
 import { decodeBasicHtmlEntities } from "../state/markdown.js";
 import { formatDiffStat } from "../state/diff-stat.js";
 import {
@@ -581,7 +581,7 @@ export function BoardM8ReadyCard({
       setOpenedLineSnapshot(null);
     } catch (err) {
       setLineError(
-        localizeDraftServerMessage(
+        localizeServerMessage(
           err instanceof Error ? err.message : strings.board.m8.actionFailedFallback,
           boardLocale,
         ),
@@ -1067,7 +1067,7 @@ export function BoardM8ReadyLineGroup({
       await onLandLine(topEntry.item.workItemId, payload.candidates);
     } catch (err) {
       setLineError(
-        localizeDraftServerMessage(
+        localizeServerMessage(
           err instanceof Error ? err.message : strings.board.m8.actionFailedFallback,
           boardLocale,
         ),

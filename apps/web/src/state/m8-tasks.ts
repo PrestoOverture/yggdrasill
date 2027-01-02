@@ -12,7 +12,7 @@ import {
 } from "@ygg/protocol";
 import { getStrings, STRINGS, type StringsCatalog, type UiLocale } from "../i18n/strings.js";
 import { formatShortSha } from "./board.js";
-import { localizeDraftServerMessage } from "./board-draft.js";
+import { localizeServerMessage } from "./server-messages.js";
 import { formatSendError, type ConnectionStatus } from "./reconnect.js";
 import { classifyEffectiveModeId, type TimelineItem } from "./viewModels.js";
 import {
@@ -642,7 +642,7 @@ export async function executeTaskContinue(params: {
     return { ok: true };
   } catch (err) {
     const formatted = formatSendError(err, params.connectionStatus ?? "Connected");
-    const localized = localizeDraftServerMessage(formatted.message, params.locale);
+    const localized = localizeServerMessage(formatted.message, params.locale);
     return { ok: false, skipped: false, error: localized || formatted.message };
   } finally {
     params.inFlight.current = false;

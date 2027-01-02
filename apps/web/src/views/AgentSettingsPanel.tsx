@@ -15,7 +15,7 @@ import type {
   UpdateProjectSettingsRequest,
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
-import { localizeDraftServerMessage } from "../state/board-draft.js";
+import { localizeServerMessage } from "../state/server-messages.js";
 import { focusIfLost } from "../state/board-truth.js";
 import {
   addWorkerDraftRow,
@@ -488,7 +488,7 @@ export function AgentSettingsPanel({
   );
 
   const rawActiveError = error ?? checksState.listError;
-  const activeError = rawActiveError ? localizeDraftServerMessage(rawActiveError, uiLocale) : null;
+  const activeError = rawActiveError ? localizeServerMessage(rawActiveError, uiLocale) : null;
 
   function buildModelsMapForChecks(): Map<string, string | undefined> {
     const map = new Map<string, string | undefined>();

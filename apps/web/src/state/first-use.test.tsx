@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, mock } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { AgentEvent, Profile, ProfileCheckResult, Project, SessionInfo } from "@ygg/protocol";
+import type { AgentEvent, SessionInfo } from "@ygg/protocol";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ApiClientError, createApiClient } from "../api/client.js";
 import { createM8StubRuntime, parseDemoConfig } from "../api/m8-stub.js";
@@ -16,15 +16,8 @@ import {
   type AddProjectOptions,
   type FallbackAddProjectDialogState,
 } from "./add-project.js";
-import {
-  draftFailureNeedsAgentSettings,
-  failedDraftState,
-  formatDraftAgentAndModel,
-  localizeDraftServerMessage,
-  resolveBoardDraftViewModel,
-  startedDraftState,
-} from "./board-draft.js";
 import { dispatchBoardIntent, type BoardIntentApi, type BoardIntentContext } from "./board-scene.js";
+import { localizeServerMessage } from "./server-messages.js";
 import {
   LOCALE_STORAGE_KEY,
   chooseUiLocale,
@@ -53,7 +46,6 @@ import { getRunStatusBadge } from "./orchestration.js";
 import { initialWorkspace, reduceWorkspace } from "./workspace.js";
 import { AddProjectDialogView, GitInitOfferDialog } from "../views/AddProjectDialog.js";
 import { SignInScreen } from "../views/AuthScreen.js";
-import { BoardNotFoundState, DraftSessionStatusInline } from "../views/BoardView.js";
 import { HistoryView } from "../views/HistoryView.js";
 import { LanguageSwitcher } from "../views/LanguageSwitcher.js";
 import { ProjectSettingsDialog } from "../views/ProjectSettingsDialog.js";
@@ -676,12 +668,12 @@ describe("first-use 3.1: offer to create the repository or first commit", () => 
   });
 
   it("wires demo stub states for empty folder, no commits, and manual path dialog", async () => {
-    expect(parseDemoConfig("?demo=m8&add=empty&draft=quota")).toEqual({
+    expect(parseDemoConfig("?demo=m8&add=empty&draft=running")).toEqual({
       mode: "m8",
       projectId: undefined,
       taskId: undefined,
       view: undefined,
-      board: { add: "empty", draft: "quota" },
+      board: { add: "empty", draft: "running" },
     });
 
     const emptyStub = createM8StubRuntime({ add: "empty" });
@@ -709,31 +701,10 @@ describe("first-use 3.1: offer to create the repository or first commit", () => 
   });
 });
 
-describe("first-use 3.2: dialog-free Board drafting and failure reasons", () => {
-  const agents = [
-    { id: "claude", name: "Claude Code" },
-    { id: "codex", name: "Codex" },
-  ];
-  const profiles: Profile[] = [
-    { id: "default:claude", name: "Claude Code · default", agentId: "claude", env: [] },
-    { id: "default:codex", name: "Codex · default", agentId: "codex", env: [] },
-  ];
-  const checks = new Map<string, ProfileCheckResult>([
-    [
-      "default:codex",
-      {
-        profileId: "default:codex",
-        auth: "authenticated",
-        mcp: true,
-        models: [{ id: "gpt-5.4", name: "GPT-5.4" }],
-        currentModel: "gpt-5.4",
-        checkedAt: "2027-01-01T00:00:00.000Z",
-      },
-    ],
-  ]);
-
-  it("removes DraftBoardDialog and its unused texts, and keeps new Chinese strings free of 说", () => {
+describe("first-use 3.2: dialog-free Board drafting and localized server messages", () => {
+  it("removes DraftBoardDialog, state/board-draft.ts, and old draft strings, and keeps Chinese strings free of 说", () => {
     expect(existsSync(resolve(import.meta.dir, "../views/DraftBoardDialog.tsx"))).toBe(false);
+    expect(existsSync(resolve(import.meta.dir, "./board-draft.ts"))).toBe(false);
     for (const removedKey of [
       "draftDialogSubtitle",
       "draftDialogChooseProfile",
@@ -741,6 +712,10 @@ describe("first-use 3.2: dialog-free Board drafting and failure reasons", () => 
       "draftDialogCheckingProfiles",
       "draftDialogNoProfiles",
       "draftDialogStarting",
+      "draftAgain",
+      "draftFailedTitle",
+      "draftQuotaTitle",
+      "draftStatusOpenInHistory",
     ]) {
       expect(removedKey in STRINGS_EN.board.empty).toBe(false);
       expect(removedKey in STRINGS_ZH.board.empty).toBe(false);
@@ -749,84 +724,23 @@ describe("first-use 3.2: dialog-free Board drafting and failure reasons", () => 
     const zhTexts = [
       ...Object.values(STRINGS_ZH.addProject),
       ...Object.values(STRINGS_ZH.serverMessages),
-      STRINGS_ZH.board.empty.draftAgain,
-      STRINGS_ZH.board.empty.draftFailedTitle,
-      STRINGS_ZH.board.empty.draftQuotaTitle,
-      STRINGS_ZH.board.empty.draftStatusOpenInHistory,
-      STRINGS_ZH.board.empty.draftQuotaReached("Codex · GPT-5.4"),
+      STRINGS_ZH.board.empty.draftBoard,
+      STRINGS_ZH.board.empty.draftMessage,
+      STRINGS_ZH.board.empty.draftSendingButton,
+      STRINGS_ZH.board.empty.draftWaitingButton,
+      STRINGS_ZH.board.empty.draftQueuedButton,
+      STRINGS_ZH.board.empty.draftRunningButton,
     ];
     for (const text of zhTexts) {
       expect(text.includes("说"), `Unexpected 说 in: ${text}`).toBe(false);
     }
   });
 
-  it("POSTs {} to /board/draft, opens Settings → Agents on 409 coordinator_required, and parses 201 and errors", async () => {
-    const originalFetch = globalThis.fetch;
-    const bodies: unknown[] = [];
-    const responses = [
-      Response.json(
-        { error: "Select a coordinator in agent settings first", code: "coordinator_required" },
-        { status: 409 },
-      ),
-      Response.json(
-        { sessionId: "draft-1", profileId: "default:codex", agentId: "codex", model: "gpt-5.4" },
-        { status: 201 },
-      ),
-      Response.json(
-        {
-          error: "Could not apply and verify the requested model. Check the profile and model selection.",
-          profileId: "default:codex",
-          agentId: "codex",
-          model: "bad-model",
-          sessionId: "draft-2",
-        },
-        { status: 409 },
-      ),
-    ];
-
-    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
-      bodies.push(init?.body ? JSON.parse(String(init.body)) : undefined);
-      return responses.shift()!;
-    }) as unknown as typeof fetch;
-
-    try {
-      const api = createApiClient("tok");
-      expect(await api.draftBoard("proj-1")).toEqual({
-        status: "coordinator_required",
-        message: "Select a coordinator in agent settings first",
-      });
-      expect(await api.draftBoard("proj-1")).toEqual({
-        status: "started",
-        sessionId: "draft-1",
-        profileId: "default:codex",
-        agentId: "codex",
-        model: "gpt-5.4",
-      });
-      expect(await api.draftBoard("proj-1")).toEqual({
-        status: "error",
-        message:
-          "Could not apply and verify the requested model. Check the profile and model selection.",
-        profileId: "default:codex",
-        agentId: "codex",
-        model: "bad-model",
-        sessionId: "draft-2",
-        httpStatus: 409,
-      });
-      expect(bodies).toEqual([{}, {}, {}]);
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
-
-    // dispatchBoardIntent opens Settings → Agents on coordinator_required without starting a draft.
-    const onCoordinatorRequired = mock(() => {});
-    const onDraftStarted = mock(() => {});
+  it("dispatches draft_board through onDraftBoard and localizes server errors in Chinese", async () => {
+    const onDraftBoard = mock(() => {});
     const stubApi: BoardIntentApi = {
       runBoardTests: async () => ({ status: "started", runId: "r-1" }),
       markBoardSeen: async () => {},
-      draftBoard: async () => ({
-        status: "coordinator_required",
-        message: "Select a coordinator in agent settings first",
-      }),
       rearrangeBoardGraph: async () => ({ status: "ok", boardRev: 1 }),
       moveBoardFeature: async () => ({ status: "ok", boardRev: 1 }),
     };
@@ -840,8 +754,7 @@ describe("first-use 3.2: dialog-free Board drafting and failure reasons", () => 
       setLens: () => {},
       setView: () => {},
       confirmGraphRearrange: () => false,
-      onDraftStarted,
-      onCoordinatorRequired,
+      onDraftBoard,
       openMoveDialog: () => {},
       onAskAgent: () => {},
       refetchScene: async () => {},
@@ -852,287 +765,18 @@ describe("first-use 3.2: dialog-free Board drafting and failure reasons", () => 
       { code: "draft_board", params: {}, enabled: true, disabledReason: null },
       ctx,
     );
-    expect(onCoordinatorRequired).toHaveBeenCalledTimes(1);
-    expect(onDraftStarted).not.toHaveBeenCalled();
-  });
+    expect(onDraftBoard).toHaveBeenCalledTimes(1);
 
-  it("names agent and model (or Agent default) while drafting, and shows failure reasons, quota resets, Draft again, and Agent settings", () => {
-    const project: Project = {
-      id: "empty-repo",
-      name: "Empty Repo",
-      path: "/tmp/empty-repo",
-      addedAt: "2027-01-01T00:00:00.000Z",
-    };
-
-    // 1. Missing model means Agent default (with currentModel if known, or bare Agent default).
-    expect(
-      formatDraftAgentAndModel({
-        profileId: "default:claude",
-        agentId: "claude",
-        model: undefined,
-        profiles,
-        agents,
-        locale: "en",
-      })?.combined,
-    ).toBe("Claude Code · Agent default");
-    expect(
-      formatDraftAgentAndModel({
-        profileId: "default:claude",
-        agentId: "claude",
-        model: undefined,
-        profiles,
-        agents,
-        locale: "zh",
-      })?.combined,
-    ).toBe("Claude Code · Agent 默认");
-    expect(
-      formatDraftAgentAndModel({
-        profileId: "default:codex",
-        agentId: "codex",
-        model: undefined,
-        profiles,
-        agents,
-        checksByProfileId: checks,
-        locale: "en",
-      })?.combined,
-    ).toBe("Codex · Agent default (GPT-5.4)");
-
-    // 2. Running draft names Codex and GPT-5.4 and links to History.
-    const runningSession = deriveSessionViewModel(
-      {
-        id: "draft-run-1",
-        projectId: project.id,
-        profileId: "default:codex",
-        agentId: "codex",
-        model: "gpt-5.4",
-        title: "Draft board",
-        cwd: project.path,
-        status: "running",
-        createdAt: "2027-01-01T09:00:00.000Z",
-      },
-      [
-        {
-          kind: "tool_call",
-          toolCallId: "tc-1",
-          title: "Inspecting repository structure",
-          status: "in_progress",
-        },
-      ],
-    );
-    const runningVm = resolveBoardDraftViewModel({
-      tracked: startedDraftState({
-        status: "started",
-        sessionId: "draft-run-1",
-        profileId: "default:codex",
-        agentId: "codex",
-        model: "gpt-5.4",
-      }),
-      session: runningSession,
-      profiles,
-      agents,
-      checksByProfileId: checks,
-      locale: "en",
-    });
-    expect(runningVm?.kind).toBe("running");
-    const runningHtml = renderToStaticMarkup(
-      <BoardNotFoundState
-        project={project}
-        draft={runningVm}
-        onDraftBoard={() => {}}
-        onOpenAgentSettings={() => {}}
-        onJumpToSession={() => {}}
-        onRefresh={() => {}}
-      />,
-    );
-    expect(runningHtml).toContain("Codex · GPT-5.4");
-    expect(runningHtml).toContain("Inspecting repository structure");
-    expect(runningHtml).toContain("Open in History →");
-    expect(runningHtml).not.toContain("Open in Chat");
-
-    // 3. Async model error from session events -> shows reason, agent+model, Draft again, Agent settings, Open in History.
-    const failedSession = deriveSessionViewModel(
-      {
-        id: "draft-err-1",
-        projectId: project.id,
-        profileId: "default:codex",
-        agentId: "codex",
-        model: "nonexistent-model",
-        title: "Draft board",
-        cwd: project.path,
-        status: "error",
-        createdAt: "2027-01-01T09:05:00.000Z",
-      },
-      [
-        { kind: "error", message: "Agent prompt failed: Model not found: nonexistent-model" },
-        { kind: "status", status: "error", detail: "Model not found: nonexistent-model" },
-      ],
-    );
-    const failedVm = resolveBoardDraftViewModel({
-      tracked: startedDraftState({
-        status: "started",
-        sessionId: "draft-err-1",
-        profileId: "default:codex",
-        agentId: "codex",
-        model: "nonexistent-model",
-      }),
-      session: failedSession,
-      profiles,
-      agents,
-      checksByProfileId: checks,
-      locale: "en",
-    });
-    expect(failedVm?.kind).toBe("failed");
-    const failedHtml = renderToStaticMarkup(
-      <BoardNotFoundState
-        project={project}
-        draft={failedVm}
-        onDraftBoard={() => {}}
-        onOpenAgentSettings={() => {}}
-        onJumpToSession={() => {}}
-        onRefresh={() => {}}
-      />,
-    );
-    expect(failedHtml).toContain('role="alert"');
-    expect(failedHtml).toContain("Codex · nonexistent-model");
-    expect(failedHtml).toContain("Model not found: nonexistent-model");
-    expect(failedHtml).toContain("Draft again");
-    expect(failedHtml).toContain(STRINGS_EN.agents.openAgentSettings);
-    expect(failedHtml).toContain("Open in History →");
-
-    // 4. Quota / usage limit error -> names agent + model, reset time, Agent settings, Draft again (EN & ZH).
-    const quotaSession = deriveSessionViewModel(
-      {
-        id: "draft-quota-1",
-        projectId: project.id,
-        profileId: "default:codex",
-        agentId: "codex",
-        model: "gpt-5.4",
-        title: "Draft board",
-        cwd: project.path,
-        status: "error",
-        createdAt: "2027-01-01T09:10:00.000Z",
-      },
-      [
-        {
-          kind: "error",
-          message: "Agent prompt failed: Usage limit reached",
-          quota: {
-            model: "gpt-5.4",
-            hint: "Choose another model in the profile",
-            code: "choose_another_model",
-            resetsAt: "2027-01-01T10:30:00.000Z",
-          },
-        },
-        { kind: "status", status: "error", detail: "quota" },
-      ],
-    );
-    const quotaVmEn = resolveBoardDraftViewModel({
-      tracked: startedDraftState({
-        status: "started",
-        sessionId: "draft-quota-1",
-        profileId: "default:codex",
-        agentId: "codex",
-        model: "gpt-5.4",
-      }),
-      session: quotaSession,
-      profiles,
-      agents,
-      checksByProfileId: checks,
-      locale: "en",
-      nowMs: Date.parse("2027-01-01T09:15:00.000Z"),
-    });
-    expect(quotaVmEn?.kind).toBe("failed");
-    if (quotaVmEn?.kind === "failed") {
-      expect(quotaVmEn.quota).not.toBeNull();
-      expect(quotaVmEn.quota?.headline).toBe("Codex · GPT-5.4 reached its usage limit.");
-      expect(quotaVmEn.quota?.resetsLabel).toBeTruthy();
-      expect(quotaVmEn.needsAgentSettings).toBe(true);
-    }
-    const quotaHtmlEn = renderToStaticMarkup(
-      <DraftSessionStatusInline
-        draft={quotaVmEn!}
-        onDraftAgain={() => {}}
-        onOpenAgentSettings={() => {}}
-        onJumpToSession={() => {}}
-      />,
-    );
-    expect(quotaHtmlEn).toContain("Codex · GPT-5.4 reached its usage limit.");
-    expect(quotaHtmlEn).toContain("Limit resets:");
-    expect(quotaHtmlEn).toContain("Draft again");
-    expect(quotaHtmlEn).toContain(STRINGS_EN.agents.openAgentSettings);
-
-    // 5. Known server errors translate to Chinese; 503 service unavailable omits Agent settings.
     setUiLocale("zh");
     expect(
-      localizeDraftServerMessage(
+      localizeServerMessage(
         "Could not apply and verify the requested model. Check the profile and model selection.",
         "zh",
       ),
     ).toBe(STRINGS_ZH.serverMessages.modelRejected);
-    expect(localizeDraftServerMessage("Unknown backend detail", "zh")).toBe(
+    expect(localizeServerMessage("Unknown backend detail", "zh")).toBe(
       "Unknown backend detail",
     );
-    expect(
-      draftFailureNeedsAgentSettings({
-        message: "Session service is unavailable",
-        httpStatus: 503,
-      }),
-    ).toBe(false);
-
-    const unavailableVm = resolveBoardDraftViewModel({
-      tracked: failedDraftState({
-        status: "error",
-        message: "Session service is unavailable",
-        httpStatus: 503,
-      }),
-      session: null,
-      profiles,
-      agents,
-      locale: "zh",
-    });
-    const unavailableHtml = renderToStaticMarkup(
-      <DraftSessionStatusInline
-        draft={unavailableVm!}
-        onDraftAgain={() => {}}
-        onOpenAgentSettings={() => {}}
-        onJumpToSession={() => {}}
-      />,
-    );
-    expect(unavailableHtml).toContain(STRINGS_ZH.serverMessages.sessionServiceUnavailable);
-    expect(unavailableHtml).toContain(STRINGS_ZH.board.empty.draftAgain);
-    expect(unavailableHtml).not.toContain("data-board-draft-agent-settings");
-    expect(unavailableHtml).not.toContain("data-board-draft-history");
-  });
-
-  it("supports demo stub drafting states: coordinator_required, running, bad model, and quota", async () => {
-    const defaultStub = createM8StubRuntime();
-    expect(await defaultStub.api.draftBoard("empty-repo")).toEqual({
-      status: "coordinator_required",
-      message: "Select a coordinator in agent settings first",
-    });
-
-    const runningRes = await defaultStub.api.draftBoard("records");
-    expect(runningRes.status).toBe("started");
-    if (runningRes.status === "started") {
-      expect(runningRes.profileId).toBe("default:claude");
-      expect(runningRes.model).toBe("claude-opus-4-6");
-    }
-
-    const quotaStub = createM8StubRuntime({ draft: "quota" });
-    const quotaRes = await quotaStub.api.draftBoard("empty-repo");
-    expect(quotaRes.status).toBe("started");
-    if (quotaRes.status === "started") {
-      const events = await quotaStub.api.getSessionEvents(quotaRes.sessionId);
-      expect(events.some(e => e.event.kind === "error" && Boolean(e.event.quota?.resetsAt))).toBe(
-        true,
-      );
-    }
-
-    const unavailableStub = createM8StubRuntime({ draft: "unavailable" });
-    expect(await unavailableStub.api.draftBoard("records")).toMatchObject({
-      status: "error",
-      httpStatus: 503,
-    });
   });
 });
 
@@ -1150,23 +794,7 @@ function collectStrings(value: unknown, path = ""): Array<{ path: string; text: 
   return [];
 }
 
-describe("first-use 5.1–5.4: failed draft layout, History status text, no internal labels, Chinese History", () => {
-  it("5.1: stacks the failed draft error copy at full width above wrapping action buttons", () => {
-    const css = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
-    expect(css).toMatch(
-      /\.board-draft-status\.is-error\s*\{[^}]*flex-direction:\s*column;[^}]*align-items:\s*stretch;/su,
-    );
-    expect(css).toMatch(
-      /\.board-draft-error-copy\s*\{[^}]*width:\s*100%;[^}]*flex:\s*none;/su,
-    );
-    expect(css).toMatch(
-      /\.board-draft-status\.is-error\s+\.board-draft-status-actions\s*\{[^}]*width:\s*100%;/su,
-    );
-    expect(css).toMatch(
-      /\.board-draft-agent\s*\{[^}]*max-width:\s*100%;[^}]*overflow-wrap:\s*anywhere;/su,
-    );
-  });
-
+describe("first-use 5.2–5.4: History status text, no internal labels, Chinese History", () => {
   it("5.2: History shows the text of every status event with detail, including after a reload replay", () => {
     const draftSession: SessionInfo = {
       id: "sess-draft-model-err",

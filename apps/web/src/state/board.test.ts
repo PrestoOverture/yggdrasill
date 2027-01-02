@@ -55,7 +55,6 @@ import {
   describeL2Verification,
   dispatchBoardIntent,
   executeBoardSampleVerify,
-  findDraftSession,
   formatBoardTimestamp,
   formatDurationMs,
   localizeBoardStatusText,
@@ -1167,9 +1166,6 @@ describe("Moving features: dialog columns, drag targets, move_feature + expected
         return { status: "started", runId: "run-1" };
       },
       async markBoardSeen() {},
-      async draftBoard() {
-        return { status: "started", sessionId: "sess-1" };
-      },
       async rearrangeBoardGraph() {
         throw new Error("Unexpected Graph rearrange");
       },
@@ -1197,7 +1193,6 @@ describe("Moving features: dialog columns, drag targets, move_feature + expected
       setLens: () => {},
       setView: () => {},
       confirmGraphRearrange: () => false,
-      onDraftStarted: () => {},
       openMoveDialog: () => {},
       onAskAgent: () => {},
       onSceneUpdate: scene => {
@@ -1394,23 +1389,6 @@ describe("still-used helpers: Ask agent, drafting, WS debouncing, formatting", (
     expect(resolveAskAgentSessionId(sessions, "s-closed")).toBe("s-idle");
     expect(resolveAskAgentSessionId(sessions, null)).toBe("s-idle");
     expect(resolveAskAgentSessionId([{ id: "s-closed", status: "closed" }], "s-closed")).toBeNull();
-  });
-
-  test("findDraftSession prefers tracked session and newest active draft", () => {
-    const sessions = [
-      {
-        session: { id: "s-old", createdAt: "2026-11-22T09:00:00.000Z" },
-        title: "Draft board",
-        status: "running" as const,
-      },
-      {
-        session: { id: "s-new", createdAt: "2026-11-22T10:00:00.000Z" },
-        title: "Draft board",
-        status: "running" as const,
-      },
-    ];
-    expect(findDraftSession(sessions, "s-old")?.session.id).toBe("s-old");
-    expect(findDraftSession(sessions, null)?.session.id).toBe("s-new");
   });
 
   test("WS board message parsing and debounced refetch", () => {
@@ -2348,7 +2326,7 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
     let conflictMsg: string | null = null;
     let errorMsg: string | null = null;
     let moveTarget: { featureId: string; expectedRev: number } | null = null;
-    let draftStartedSession: string | null = null;
+    let draftBoardCalls = 0;
     let zoomOutCount = 0;
     let refetchCount = 0;
 
@@ -2361,10 +2339,6 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
       },
       async markBoardSeen(projectId, payload) {
         calls.push(`markBoardSeen:${projectId}:${payload.eventSeq}:${payload.commit}`);
-      },
-      async draftBoard(projectId, profileId) {
-        calls.push(`draftBoard:${projectId}:${profileId ?? ""}`);
-        return { status: "started", sessionId: "sess-draft", profileId: profileId ?? "default:codex" };
       },
       async rearrangeBoardGraph() {
         throw new Error("Unexpected Graph rearrange");
@@ -2398,8 +2372,9 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
       },
       setView: () => {},
       confirmGraphRearrange: () => false,
-      onDraftStarted: draft => {
-        draftStartedSession = draft.sessionId;
+      onDraftBoard: () => {
+        draftBoardCalls += 1;
+        calls.push("onDraftBoard:proj-1");
       },
       openMoveDialog: (featureId, expectedRev) => {
         moveTarget = { featureId, expectedRev };
@@ -2477,12 +2452,12 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
       { code: "draft_board", params: {}, enabled: true, disabledReason: null },
       context,
     );
-    expect(draftStartedSession as string | null).toBe("sess-draft");
+    expect(draftBoardCalls).toBe(1);
     await dispatchBoardIntent(
       { code: "draft_board", params: { profileId: "default:claude" }, enabled: true, disabledReason: null },
       context,
     );
-    expect(draftStartedSession as string | null).toBe("sess-draft");
+    expect(draftBoardCalls).toBe(2);
 
     await dispatchBoardIntent(
       {
@@ -2533,8 +2508,8 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
     expect(calls).toEqual([
       "runBoardTests:proj-1",
       `markBoardSeen:proj-1:42:${scene.hud.head}`,
-      "draftBoard:proj-1:",
-      "draftBoard:proj-1:default:claude",
+      "onDraftBoard:proj-1",
+      "onDraftBoard:proj-1",
       "moveBoardFeature:proj-1:move:failed,2:12",
       "moveBoardFeature:proj-1:move:other-branch,0:13",
     ]);

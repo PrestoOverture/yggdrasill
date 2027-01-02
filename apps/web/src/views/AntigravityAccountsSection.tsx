@@ -24,7 +24,7 @@ import {
   type AntigravitySignInApi,
   type AntigravitySignInController,
 } from "../state/antigravity-accounts.js";
-import { localizeDraftServerMessage } from "../state/board-draft.js";
+import { localizeServerMessage } from "../state/server-messages.js";
 import type { AgentCatalogEntry } from "../state/catalog.js";
 import { useUiLocale } from "./LanguageSwitcher.js";
 
@@ -243,7 +243,7 @@ export function AntigravityAccountsSection({
     } catch (err) {
       setAddError(
         err instanceof Error
-          ? localizeDraftServerMessage(err.message, uiLocale)
+          ? localizeServerMessage(err.message, uiLocale)
           : s.addAccountFailed,
       );
       requestFocus({ kind: "add_input" });

@@ -2123,8 +2123,7 @@ describe("M12 Board rail UI fixes (m1–m3)", () => {
     const emptyBoardEnHtml = renderToStaticMarkup(
       <BoardNotFoundState
         project={demoProject}
-        onJumpToSession={noop}
-        onOpenDraftPicker={noop}
+        onDraftBoard={noop}
         onRefresh={noop}
       />,
     );
@@ -2149,8 +2148,7 @@ describe("M12 Board rail UI fixes (m1–m3)", () => {
       const emptyBoardZhHtml = renderToStaticMarkup(
         <BoardNotFoundState
           project={demoProject}
-          onJumpToSession={noop}
-          onOpenDraftPicker={noop}
+          onDraftBoard={noop}
           onRefresh={noop}
         />,
       );
