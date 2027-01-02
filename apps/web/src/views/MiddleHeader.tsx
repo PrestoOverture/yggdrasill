@@ -22,6 +22,7 @@ type MiddleHeaderProps = {
   projectParentLabel?: string | null;
   coordinator: ProjectCoordinator | null;
   coordinatorChoice?: AgentChoice | null;
+  coordinatorPending?: boolean;
   coordinatorLabel?: string | null;
   coordinatorModelId?: string | null;
   coordinatorProfileName?: string | null;
@@ -54,6 +55,7 @@ export function MiddleHeader({
   projectParentLabel,
   coordinator,
   coordinatorChoice,
+  coordinatorPending = false,
   coordinatorLabel = null,
   coordinatorModelId = null,
   coordinatorProfileName = null,
@@ -143,7 +145,7 @@ export function MiddleHeader({
             STRINGS.shell.brand
           )}
         </h1>
-        {project && (
+        {project && (effectiveChoice !== null || !coordinatorPending) && (
           <button
             type="button"
             className="m8-coordinator-pill"

@@ -553,8 +553,8 @@ describe("Conversation legibility (27.3)", () => {
     expect(longCollapsedHtml).toContain('data-command-long="true"');
     expect(longCollapsedHtml).toContain('data-command-expanded="false"');
     expect(longCollapsedHtml).toContain('aria-expanded="false"');
-    expect(longCollapsedHtml).toContain("Show full command");
-    expect(longCollapsedHtml).toContain("+1 line");
+    expect(longCollapsedHtml).toContain("Show all");
+    expect(longCollapsedHtml).not.toContain("m8-command-lines-hint");
     expect(longCollapsedHtml).not.toContain("Expand command to enable approval");
     expect(longCollapsedHtml).not.toContain("<script>");
     const allowBtnCollapsed = longCollapsedHtml.match(/<button[^>]*approval-allow_once[^>]*>/)?.[0] ?? "";
@@ -577,7 +577,7 @@ describe("Conversation legibility (27.3)", () => {
     );
     expect(longExpandedHtml).toContain('data-command-expanded="true"');
     expect(longExpandedHtml).toContain('aria-expanded="true"');
-    expect(longExpandedHtml).toContain(">Hide<");
+    expect(longExpandedHtml).toContain(">Show less<");
     expect(longExpandedHtml).toContain("is-expanded");
     // Escaped plain text (never dangerous HTML injection)
     expect(longExpandedHtml).not.toContain("<script>");
@@ -1131,8 +1131,8 @@ describe("Conversation legibility (27.3)", () => {
     expect(enHtml).toContain('aria-expanded="false"');
     expect(enHtml).toContain("m8-approval-command-pre is-collapsed");
     expect(enHtml).toContain("Run command");
-    expect(enHtml).toContain("Show full command");
-    expect(enHtml).toContain("+4 lines");
+    expect(enHtml).toContain("Show all");
+    expect(enHtml).not.toContain("m8-command-lines-hint");
     expect(enHtml).not.toContain("dependencies");
     expect(enHtml).not.toContain("Expand command to enable approval");
     expect(enHtml).not.toContain("m8-command-gate-note");
@@ -1156,8 +1156,8 @@ describe("Conversation legibility (27.3)", () => {
       />,
     );
     expect(zhHtml).toContain("执行命令");
-    expect(zhHtml).toContain("展开完整命令");
-    expect(zhHtml).toContain("+4 行");
+    expect(zhHtml).toContain("展开全部");
+    expect(zhHtml).not.toContain("m8-command-lines-hint");
     expect(zhHtml).not.toContain("展开命令后方可选择操作");
     expect(zhHtml).not.toContain("m8-command-gate-note");
     const zhAllow = zhHtml.match(/<button[^>]*approval-allow_once[^>]*>/)?.[0] ?? "";
@@ -1250,11 +1250,11 @@ describe("Conversation legibility (27.3)", () => {
     const cardA0 = extractCardHtml(initialHtml, "ap-a");
     const cardB0 = extractCardHtml(initialHtml, "ap-b");
     expect(cardA0).toContain('aria-expanded="false"');
-    expect(cardA0).toContain("Show full command");
-    expect(cardA0).toContain("+3 lines");
+    expect(cardA0).toContain("Show all");
+    expect(cardA0).not.toContain("m8-command-lines-hint");
     expect(cardB0).toContain('aria-expanded="false"');
-    expect(cardB0).toContain("Show full command");
-    expect(cardB0).toContain("+2 lines");
+    expect(cardB0).toContain("Show all");
+    expect(cardB0).not.toContain("m8-command-lines-hint");
 
     // 2. Toggle approval A -> A expands (aria-expanded="true", "Hide"), B stays collapsed (aria-expanded="false")
     expandedIds = toggleExpandedCommandId(expandedIds, "ap-a");
@@ -1275,12 +1275,12 @@ describe("Conversation legibility (27.3)", () => {
     const cardB1 = extractCardHtml(expandedAHtml, "ap-b");
     expect(cardA1).toContain('aria-expanded="true"');
     expect(cardA1).toContain('data-command-expanded="true"');
-    expect(cardA1).toContain(">Hide<");
+    expect(cardA1).toContain(">Show less<");
     expect(cardA1).toContain("is-expanded");
     expect(cardA1).toContain("bun install");
     expect(cardB1).toContain('aria-expanded="false"');
     expect(cardB1).toContain('data-command-expanded="false"');
-    expect(cardB1).toContain("Show full command");
+    expect(cardB1).toContain("Show all");
     expect(cardB1).toContain("is-collapsed");
     expect(cardB1).not.toContain("--strict");
 
@@ -1303,7 +1303,7 @@ describe("Conversation legibility (27.3)", () => {
     const cardB2 = extractCardHtml(collapsedAgainHtml, "ap-b");
     expect(cardA2).toContain('aria-expanded="false"');
     expect(cardA2).toContain('data-command-expanded="false"');
-    expect(cardA2).toContain("Show full command");
+    expect(cardA2).toContain("Show all");
     expect(cardA2).toContain("is-collapsed");
     expect(cardB2).toContain('aria-expanded="false"');
 
@@ -1320,7 +1320,7 @@ describe("Conversation legibility (27.3)", () => {
       />,
     );
     expect(extractCardHtml(zhExpandedHtml, "ap-a")).toContain(">收起<");
-    expect(extractCardHtml(zhExpandedHtml, "ap-b")).toContain("展开完整命令");
+    expect(extractCardHtml(zhExpandedHtml, "ap-b")).toContain("展开全部");
 
     // CSS bounds expanded command box and tray list so controls cannot be clipped off-screen
     const css = readFileSync(new URL("../views/M8Shell.css", import.meta.url), "utf8");

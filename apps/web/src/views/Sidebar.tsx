@@ -578,7 +578,7 @@ export function SidebarView(props: SidebarViewProps) {
 
   if (props.sidebarMode === "expanded") {
     return (
-      <aside className="m8-sidebar" aria-label={STRINGS.sidebar.sidebarLabel}>
+      <aside className="m8-sidebar" aria-label={STRINGS.sidebar.sidebarLabel} inert={props.modalOpen}>
         <SidebarContent
           {...props}
           onCollapse={() => {
@@ -591,7 +591,7 @@ export function SidebarView(props: SidebarViewProps) {
 
   return (
     <>
-      <aside className="m8-sidebar-rail" aria-label={STRINGS.sidebar.railNavLabel}>
+      <aside className="m8-sidebar-rail" aria-label={STRINGS.sidebar.railNavLabel} inert={props.modalOpen}>
         <button
           type="button"
           className="m8-rail-btn"

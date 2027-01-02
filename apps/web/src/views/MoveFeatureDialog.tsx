@@ -15,6 +15,7 @@ import {
 } from "../state/board.js";
 import { STRINGS } from "../i18n/strings.js";
 import { useUiLocale } from "./LanguageSwitcher.js";
+import { useDialogFocus } from "./useDialogFocus.js";
 
 type MoveFeatureDialogProps = {
   scene: BoardScene;
@@ -24,6 +25,7 @@ type MoveFeatureDialogProps = {
   busy: boolean;
   onConfirmMove: (slot: BoardSlot) => Promise<void>;
   onClose: () => void;
+  onRestoreFallback?: () => void;
 };
 
 function slotKey(slot: BoardSlot): string {
@@ -50,8 +52,11 @@ export function MoveFeatureDialog({
   busy,
   onConfirmMove,
   onClose,
+  onRestoreFallback,
 }: MoveFeatureDialogProps) {
   const uiLocale = useUiLocale();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocus(dialogRef, { onRestoreFallback });
   const grid = useMemo(
     () => buildMoveSlotOptions(scene, featureId, fullNames),
     [scene, featureId, fullNames, uiLocale],
@@ -98,14 +103,18 @@ export function MoveFeatureDialog({
     <div
       className="modal-backdrop"
       onMouseDown={event => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target !== event.currentTarget) return;
+        event.preventDefault();
+        onClose();
       }}
     >
       <div
+        ref={dialogRef}
         className="modal board-move-dialog"
         role="dialog"
         aria-modal="true"
         aria-labelledby="move-feature-title"
+        tabIndex={-1}
       >
         <div className="modal-header">
           <div>

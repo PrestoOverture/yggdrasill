@@ -287,12 +287,10 @@ function commandPreClass(isLong: boolean, expanded: boolean): string {
 
 function CommandExpandRow({
   expanded,
-  hiddenLineCount,
   locale,
   onToggle,
 }: {
   expanded: boolean;
-  hiddenLineCount: number;
   locale?: UiLocale;
   onToggle: () => void;
 }) {
@@ -308,9 +306,6 @@ function CommandExpandRow({
       >
         {expanded ? strings.hideFullCommand : strings.showFullCommand}
       </button>
-      {!expanded && hiddenLineCount > 0 && (
-        <span className="muted-note m8-command-lines-hint">{strings.hiddenLines(hiddenLineCount)}</span>
-      )}
     </div>
   );
 }
@@ -340,7 +335,6 @@ export function CollapsibleCommand({
       {analysis.isLong && (
         <CommandExpandRow
           expanded={expanded}
-          hiddenLineCount={analysis.hiddenLineCount}
           locale={locale}
           onToggle={() => setExpanded(open => !open)}
         />
@@ -527,7 +521,6 @@ export function ApprovalDecisionPanel({
         <div className="m8-approval-long-footer">
           <CommandExpandRow
             expanded={expanded}
-            hiddenLineCount={analysis.hiddenLineCount}
             locale={locale}
             onToggle={handleToggleExpanded}
           />
@@ -638,7 +631,6 @@ export function ApprovalResolvedPanel({
         {analysis.isLong && (
           <CommandExpandRow
             expanded={expanded}
-            hiddenLineCount={analysis.hiddenLineCount}
             locale={locale}
             onToggle={handleToggleExpanded}
           />

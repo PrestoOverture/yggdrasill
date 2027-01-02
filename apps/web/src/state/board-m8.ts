@@ -170,11 +170,96 @@ export type BoardSceneSyncApi = {
   ) => Promise<BoardSceneM8RefreshResult>;
 };
 
+export type BoardPostMergeState = {
+  /** True from a completed Merge until the Board of the new commit is loaded. */
+  updating: boolean;
+  /** The Board HEAD SHA shown when the Merge completed. */
+  preMergeHead: string | null;
+  /** Incremented on each completed Merge so earlier in-flight fetches cannot clear it. */
+  generation: number;
+};
+
+export const IDLE_BOARD_POST_MERGE: BoardPostMergeState = {
+  updating: false,
+  preMergeHead: null,
+  generation: 0,
+};
+
+export function beginPostMergeUpdate(
+  current: BoardPostMergeState,
+  preMergeHead: string | null,
+): BoardPostMergeState {
+  return {
+    updating: true,
+    preMergeHead: current.updating && current.preMergeHead !== null ? current.preMergeHead : preMergeHead,
+    generation: current.generation + 1,
+  };
+}
+
+export function reconcilePostMergeUpdate(
+  current: BoardPostMergeState,
+  result: {
+    kind: "full_scene" | "m8_refresh";
+    head: string;
+    startedAtGeneration: number;
+  },
+): BoardPostMergeState {
+  if (!current.updating) return current;
+  if (current.preMergeHead !== null && result.head !== current.preMergeHead) {
+    return { updating: false, preMergeHead: null, generation: current.generation };
+  }
+  if (result.kind === "full_scene" && result.startedAtGeneration >= current.generation) {
+    return { updating: false, preMergeHead: null, generation: current.generation };
+  }
+  return current;
+}
+
+/**
+ * Returns IDs of landed Tasks that completed after the currently displayed Board scene was built.
+ * - On an update while mounted (`prevWorkItems !== null`): any Task that transitioned into `"landed"`.
+ * - On initial mount with a cached scene (`prevWorkItems === null`): any landed Task still listed as
+ *   Ready, Working, or without-feature in the cached scene.
+ */
+export function detectNewlyLandedWorkItemIds(
+  prevWorkItems: readonly WorkItem[] | null,
+  nextWorkItems: readonly WorkItem[] | undefined,
+  scene: BoardScene | null,
+): string[] {
+  if (!nextWorkItems || nextWorkItems.length === 0) return [];
+  const staleActiveIds = new Set<string>();
+  if (scene?.m8) {
+    for (const r of scene.m8.ready) staleActiveIds.add(r.workItemId);
+    for (const w of scene.m8.working ?? []) staleActiveIds.add(w.task.workItemId);
+    for (const w of scene.m8.withoutFeature ?? []) staleActiveIds.add(w.workItemId);
+  }
+
+  if (prevWorkItems !== null) {
+    const prevStateById = new Map(prevWorkItems.map(item => [item.id, item.state] as const));
+    const landed: string[] = [];
+    for (const item of nextWorkItems) {
+      if (item.state !== "landed") continue;
+      const prevState = prevStateById.get(item.id);
+      if (prevState !== undefined) {
+        if (prevState !== "landed") landed.push(item.id);
+      } else if (staleActiveIds.has(item.id)) {
+        landed.push(item.id);
+      }
+    }
+    return landed;
+  }
+
+  if (staleActiveIds.size === 0) return [];
+  return nextWorkItems
+    .filter(item => item.state === "landed" && staleActiveIds.has(item.id))
+    .map(item => item.id);
+}
+
 export type BoardSceneSyncCallbacks = {
   onLoading?: (projectId: string) => void;
   onState: (projectId: string, state: BoardSceneM8State, meta: { baseChanged: boolean }) => void;
   onNotFound: (projectId: string, message: string) => void;
   onError: (projectId: string, message: string) => void;
+  onUpdatingChange?: (projectId: string, updating: boolean) => void;
 };
 
 export type BoardSceneSyncTimers<Handle = ReturnType<typeof setTimeout>> = {
@@ -259,6 +344,8 @@ export function buildEmptyBoardM8(
 
 export type BoardSceneSyncController = {
   getState: () => BoardSceneM8State | null;
+  isPostMergeUpdating: () => boolean;
+  markPostMergeUpdating: (projectId: string, preMergeHead?: string | null) => void;
   setActiveProject: (projectId: string | null) => void;
   seedState: (projectId: string, state: BoardSceneM8State) => void;
   applyLocalScene: (projectId: string, scene: BoardScene) => void;
@@ -1266,10 +1353,25 @@ export function createBoardSceneSyncController<Handle = ReturnType<typeof setTim
 
   let activeProjectId: string | null = null;
   let heldState: BoardSceneM8State | null = null;
+  let postMerge: BoardPostMergeState = IDLE_BOARD_POST_MERGE;
   let fullFetchToken = 0;
   let m8RefreshToken = 0;
   let retryTimer: Handle | null = null;
   let retryAttempt = 0;
+
+  function setPostMerge(projectId: string | null, next: BoardPostMergeState) {
+    const changed = postMerge.updating !== next.updating;
+    postMerge = next;
+    if (changed && projectId) {
+      callbacks.onUpdatingChange?.(projectId, next.updating);
+    }
+  }
+
+  function markPostMergeUpdating(projectId: string, preMergeHead?: string | null) {
+    if (activeProjectId !== projectId) return;
+    const head = preMergeHead !== undefined ? preMergeHead : (heldState?.scene.hud.head ?? null);
+    setPostMerge(projectId, beginPostMergeUpdate(postMerge, head));
+  }
 
   function clearRetryTimerOnly() {
     if (retryTimer !== null) {
@@ -1302,7 +1404,9 @@ export function createBoardSceneSyncController<Handle = ReturnType<typeof setTim
 
   function setActiveProject(projectId: string | null) {
     if (projectId === activeProjectId) return;
+    const prevProjectId = activeProjectId;
     cancelRetry();
+    setPostMerge(prevProjectId, IDLE_BOARD_POST_MERGE);
     activeProjectId = projectId;
     heldState = null;
     fullFetchToken += 1;
@@ -1311,6 +1415,7 @@ export function createBoardSceneSyncController<Handle = ReturnType<typeof setTim
 
   function seedState(projectId: string, state: BoardSceneM8State) {
     cancelRetry();
+    setPostMerge(activeProjectId, IDLE_BOARD_POST_MERGE);
     activeProjectId = projectId;
     heldState = state;
     fullFetchToken += 1;
@@ -1330,6 +1435,7 @@ export function createBoardSceneSyncController<Handle = ReturnType<typeof setTim
       setActiveProject(projectId);
     }
     const token = ++fullFetchToken;
+    const startedAtGeneration = postMerge.generation;
     if (fetchOptions?.showLoading) {
       callbacks.onLoading?.(projectId);
     }
@@ -1339,6 +1445,14 @@ export function createBoardSceneSyncController<Handle = ReturnType<typeof setTim
     }
     if (result.status === "ok") {
       cancelRetry();
+      setPostMerge(
+        projectId,
+        reconcilePostMergeUpdate(postMerge, {
+          kind: "full_scene",
+          head: result.scene.hud.head,
+          startedAtGeneration,
+        }),
+      );
       const prev = heldState;
       const next = applyBoardSceneM8Refresh(prev, {
         kind: "full_scene",
@@ -1352,9 +1466,11 @@ export function createBoardSceneSyncController<Handle = ReturnType<typeof setTim
       callbacks.onState(projectId, next, { baseChanged: true });
     } else if (result.status === "not_found") {
       cancelRetry();
+      setPostMerge(projectId, IDLE_BOARD_POST_MERGE);
       heldState = null;
       callbacks.onNotFound(projectId, result.message);
     } else {
+      setPostMerge(projectId, IDLE_BOARD_POST_MERGE);
       heldState = null;
       callbacks.onError(projectId, result.message);
     }
@@ -1372,6 +1488,7 @@ export function createBoardSceneSyncController<Handle = ReturnType<typeof setTim
       cancelRetry();
     }
     const token = ++m8RefreshToken;
+    const startedAtGeneration = postMerge.generation;
     let result: BoardSceneM8RefreshResult;
     try {
       result = await api.getBoardSceneM8(projectId, refreshOptions);
@@ -1386,6 +1503,14 @@ export function createBoardSceneSyncController<Handle = ReturnType<typeof setTim
     }
     if (result.status === "ok") {
       cancelRetry();
+      setPostMerge(
+        projectId,
+        reconcilePostMergeUpdate(postMerge, {
+          kind: "m8_refresh",
+          head: result.data.scene.hud.head,
+          startedAtGeneration,
+        }),
+      );
       const prev = heldState;
       const next = applyBoardSceneM8Refresh(prev, {
         kind: "m8_refresh",
@@ -1398,6 +1523,7 @@ export function createBoardSceneSyncController<Handle = ReturnType<typeof setTim
       callbacks.onState(projectId, next, { baseChanged: didBoardSceneBaseChange(prev, next) });
     } else if (result.status === "not_found") {
       cancelRetry();
+      setPostMerge(projectId, IDLE_BOARD_POST_MERGE);
       heldState = null;
       callbacks.onNotFound(projectId, result.message);
     } else {
@@ -1427,6 +1553,8 @@ export function createBoardSceneSyncController<Handle = ReturnType<typeof setTim
 
   return {
     getState: () => heldState,
+    isPostMergeUpdating: () => postMerge.updating,
+    markPostMergeUpdating,
     setActiveProject,
     seedState,
     applyLocalScene,
@@ -1518,6 +1646,7 @@ export async function dispatchBoardM8Intent(opts: {
   extraConfirm?: LandConfirmOptions;
   locale?: UiLocale;
   onRefreshM8?: (projectId: string) => void | Promise<void>;
+  onMergeCompleted?: (projectId: string, workItem: WorkItem) => void;
 }): Promise<DispatchBoardM8IntentResult> {
   const { projectId, intent, handlers, onRefreshM8 } = opts;
   const strings = getStrings(opts.locale);
@@ -1566,7 +1695,11 @@ export async function dispatchBoardM8Intent(opts: {
           confirm,
         );
         if (result.status === "accepted") {
-          void onRefreshM8?.(projectId);
+          if (result.workItem.state === "landed" && opts.onMergeCompleted) {
+            opts.onMergeCompleted(projectId, result.workItem);
+          } else {
+            void onRefreshM8?.(projectId);
+          }
           return { ok: true, kind: "merged" };
         }
         if (result.status === "confirmation_required") {

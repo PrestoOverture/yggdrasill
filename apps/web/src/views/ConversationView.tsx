@@ -26,9 +26,12 @@ import {
 import {
   executeStopCoordinatorTurn,
   getLatestLandedSeqByWorkItem,
+  getMaxEntrySeq,
   getReassignOptions,
   resolveReassignSelection,
+  resolveVisibleStopNotice,
   toReassignRouteTarget,
+  type ActiveStopNotice,
   type ReassignRouteTarget,
   type SendConversationMessageFn,
 } from "../state/m8-cards.js";
@@ -579,9 +582,9 @@ export function ConversationView({
   now = Date.now,
 }: ConversationViewProps) {
   const [stopping, setStopping] = useState(false);
-  const [stopNotice, setStopNotice] = useState<string | null>(null);
+  const [stopNoticeState, setStopNoticeState] = useState<ActiveStopNotice | null>(null);
   const [stopError, setStopError] = useState<string | null>(null);
-  const stoppedTurnIdRef = useRef<string | null>(null);
+  const stopRequestTokenRef = useRef(0);
   const [landBusyTaskId, setLandBusyTaskId] = useState<string | null>(null);
   const [pendingLandConfirm, setPendingLandConfirm] = useState<{
     workItemId: string;
@@ -712,9 +715,9 @@ export function ConversationView({
   useEffect(() => {
     setPendingLandConfirm(null);
     setLandError(null);
-    setStopNotice(null);
+    stopRequestTokenRef.current += 1;
+    setStopNoticeState(null);
     setStopError(null);
-    stoppedTurnIdRef.current = null;
   }, [projectId, coordinatorKey]);
 
   useEffect(() => {
@@ -842,12 +845,21 @@ export function ConversationView({
             conversation.coordinator.activity?.lastStep,
         )));
 
+  const stopNotice = useMemo(
+    () =>
+      resolveVisibleStopNotice(stopNoticeState, {
+        activeTurnId: liveBar.activeTurnId,
+        entries,
+      }),
+    [stopNoticeState, liveBar.activeTurnId, entries],
+  );
+
   useEffect(() => {
-    if (liveBar.activeTurnId && liveBar.activeTurnId !== stoppedTurnIdRef.current) {
-      setStopNotice(null);
+    if (stopNoticeState && stopNotice === null) {
+      setStopNoticeState(null);
       setStopError(null);
     }
-  }, [liveBar.activeTurnId]);
+  }, [stopNoticeState, stopNotice]);
 
   const decisionsTray = useMemo(
     () =>
@@ -1086,6 +1098,8 @@ export function ConversationView({
 
   async function handleStopCoordinator(turnId: string) {
     if (!onStopCoordinatorTurn || stopping) return;
+    const atSeq = getMaxEntrySeq(entries);
+    const requestToken = ++stopRequestTokenRef.current;
     setStopping(true);
     setStopError(null);
     try {
@@ -1094,9 +1108,14 @@ export function ConversationView({
         onStopTurn: onStopCoordinatorTurn,
         focusComposer: () => textareaRef.current?.focus(),
       });
+      if (stopRequestTokenRef.current !== requestToken) return;
       if (result.status === "stopped" || result.status === "already_stopped") {
-        stoppedTurnIdRef.current = turnId;
-        setStopNotice(result.notice);
+        setStopNoticeState({
+          turnId,
+          notice: result.notice,
+          atSeq,
+          alreadyStopped: result.status === "already_stopped",
+        });
         setStopError(null);
       } else {
         setStopError(result.message);
@@ -1541,7 +1560,8 @@ export function ConversationView({
         draftProjectId={draftProjectId}
         textareaRef={textareaRef}
         onBeforeSend={() => {
-          setStopNotice(null);
+          stopRequestTokenRef.current += 1;
+          setStopNoticeState(null);
           setStopError(null);
           readingAnchorRef.current = null;
           scrollStateRef.current = pinScrollOnSend(scrollStateRef.current);
@@ -1596,7 +1616,8 @@ export function ConversationView({
               onStop={onStopCoordinatorTurn ? turnId => void handleStopCoordinator(turnId) : undefined}
               onOpenTask={cardCallbacks.onOpenTask}
               onDismissStopNotice={() => {
-                setStopNotice(null);
+                stopRequestTokenRef.current += 1;
+                setStopNoticeState(null);
                 setStopError(null);
               }}
             />
