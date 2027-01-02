@@ -76,6 +76,8 @@ export type BoardM8DispatchFn = (opts: {
 
 /** Titles of the Tasks the open confirmation cards ask about, by card ID. */
 export const TaskConfirmationsContext = createContext<ReadonlyMap<string, string>>(new Map());
+/** Optional one-click short answers for open question cards, by card ID. */
+export const QuestionShortAnswersContext = createContext<ReadonlyMap<string, string>>(new Map());
 
 /** Its own line, held from the start: a card doesn't grow when the time appears. */
 function BoardWaitingRow({ since, locale }: { since: string | undefined; locale?: UiLocale }) {
@@ -176,6 +178,7 @@ export function BoardM8DecisionCard({
   mutationBusy,
   onDispatchIntent,
   onDispatchM8,
+  shortAnswer,
 }: {
   decision: BoardM8Decision;
   features: readonly BoardFeatureLinkViewModel[];
@@ -188,10 +191,13 @@ export function BoardM8DecisionCard({
   mutationBusy: boolean;
   onDispatchIntent: (intent: BoardIntent) => void;
   onDispatchM8: BoardM8DispatchFn;
+  shortAnswer?: string;
 }) {
   const strings = getStrings(boardLocale);
   const headlineId = useId();
   const confirmationTitle = useContext(TaskConfirmationsContext).get(decision.cardId);
+  const resolvedShortAnswer =
+    shortAnswer ?? useContext(QuestionShortAnswersContext).get(decision.cardId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -331,6 +337,7 @@ export function BoardM8DecisionCard({
           <QuestionAnswerForm
             requestKey={decision.cardId}
             taskConfirmation={confirmationTitle !== undefined}
+            shortAnswer={resolvedShortAnswer}
             ariaLabelledBy={headlineId}
             busy={disabledAll}
             canAnswer={decision.intent.enabled}
@@ -699,6 +706,18 @@ export function BoardM8ReadyCard({
           const checksDisplayText = cleanPartial
             ? formatCleanPartialCheckSummary(checkObj.counts, targetBranch, boardLocale)
             : item.checks.text;
+          if (cleanPartial && item.checks.skips) {
+            return (
+              <CheckSkipsEvidence
+                skips={item.checks.skips}
+                targetBranch={targetBranch}
+                clean
+                compact
+                summaryLabel={checksDisplayText}
+                locale={boardLocale}
+              />
+            );
+          }
           return (
             <>
               <div

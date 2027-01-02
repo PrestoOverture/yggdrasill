@@ -8,12 +8,18 @@ import {
   formatCoordinatorLiveBarText,
   formatLimitTime,
 } from "../state/m8-coordinator.js";
+import {
+  formatProjectDisplayName,
+  resolveProjectParentLabels,
+} from "../state/project-labels.js";
 import type { ViewMode } from "../state/preferences.js";
 import { CoordinatorConfirmContext } from "./ConfirmChangedCoordinator.js";
 import { useUiLocale } from "./LanguageSwitcher.js";
 
 type MiddleHeaderProps = {
   project: Project | null;
+  projects?: readonly Project[];
+  projectParentLabel?: string | null;
   coordinator: ProjectCoordinator | null;
   coordinatorChoice?: AgentChoice | null;
   coordinatorLabel?: string | null;
@@ -44,6 +50,8 @@ function formatFallbackCoordinatorLabel(
 
 export function MiddleHeader({
   project,
+  projects,
+  projectParentLabel,
   coordinator,
   coordinatorChoice,
   coordinatorLabel = null,
@@ -60,6 +68,14 @@ export function MiddleHeader({
   canToggleRightPanel,
 }: MiddleHeaderProps) {
   const uiLocale = useUiLocale();
+  const parentLabel =
+    projectParentLabel !== undefined
+      ? projectParentLabel
+      : project && projects
+        ? (resolveProjectParentLabels(projects).get(project.id) ?? null)
+        : null;
+  const projectAriaLabel =
+    project && parentLabel ? formatProjectDisplayName(project.name, parentLabel) : undefined;
   // The profile's name as the notice in the conversation gives it.
   const profileName = useContext(CoordinatorConfirmContext)?.profileName || coordinatorProfileName;
   const inactiveCoordinator = disconnected ? null : describeCoordinatorInactiveState(coordinator, undefined, profileName);
@@ -113,8 +129,19 @@ export function MiddleHeader({
   return (
     <header className="m8-middle-header">
       <div className="m8-middle-header-left">
-        <h1 className="m8-project-heading" title={project?.path}>
-          {project ? project.name : STRINGS.shell.brand}
+        <h1 className="m8-project-heading" title={project?.path} aria-label={projectAriaLabel}>
+          {project ? (
+            <>
+              <span className="m8-project-heading-name">{project.name}</span>
+              {parentLabel && (
+                <span className="m8-project-parent" data-project-parent={parentLabel}>
+                  {parentLabel}
+                </span>
+              )}
+            </>
+          ) : (
+            STRINGS.shell.brand
+          )}
         </h1>
         {project && (
           <button

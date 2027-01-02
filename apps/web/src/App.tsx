@@ -2294,6 +2294,7 @@ export function App({
       <div className="m8-middle-column">
         <MiddleHeader
           project={selectedProject}
+          projects={workspace.projects}
           coordinator={activeM8State?.conversation?.coordinator ?? null}
           coordinatorChoice={effectiveCoordinator}
           coordinatorLabel={coordinatorHeaderLabel}

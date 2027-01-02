@@ -504,10 +504,19 @@
 
 .m8-project-heading {
   margin: 0;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
   font-size: 14px;
   font-weight: 700;
   min-width: 48px;
   max-width: 100%;
+  overflow: hidden;
+}
+
+.m8-project-heading-name {
+  min-width: 0;
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1309,13 +1318,22 @@
 .m8-question-form {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   flex-shrink: 0;
 }
 
 .m8-question-form .input {
-  flex: 1;
+  flex: 1 1 140px;
   min-width: 0;
+}
+
+.m8-question-short-answer-btn {
+  flex-shrink: 0;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Composer */
@@ -1332,6 +1350,10 @@
   gap: 8px;
 }
 
+.m8-conversation > .m8-composer-dock {
+  max-height: calc(100% - 160px);
+}
+
 .m8-composer-box,
 .m8-composer-anchors,
 .m8-coordinator-inactive-note,
@@ -1341,6 +1363,7 @@
 .m8-composer-error {
   width: min(820px, 100%);
   margin: 0 auto;
+  flex-shrink: 0;
 }
 
 .m8-coordinator-required-banner {
@@ -2181,6 +2204,11 @@
   font-size: 11.5px;
   color: var(--text-muted);
   user-select: none;
+}
+
+.m8-skips-block.has-inline-summary .m8-skips-known-details summary {
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .m8-skips-known-details .m8-skips-list {
@@ -4943,9 +4971,9 @@
   border: 1px solid rgba(217, 119, 6, 0.35);
   border-radius: 10px;
   background: var(--surface);
-  max-height: min(50vh, 450px);
+  flex: 0 1 auto;
+  max-height: 100%;
   min-height: 0;
-  flex-shrink: 0;
   overflow: hidden;
 }
 
@@ -4987,6 +5015,10 @@
 .m8-tray-decision-card:only-child {
   flex: 0 1 auto;
   max-height: 100%;
+}
+
+.m8-tray-decision-card:not(:only-child) {
+  flex: 0 0 auto;
 }
 
 .m8-tray-decision-card:first-child {
@@ -5040,7 +5072,7 @@
   flex-direction: column;
   gap: 6px;
   min-height: 0;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
 }
 
 .m8-tray-question-text {
@@ -5064,10 +5096,23 @@
 
 .m8-question-scroll-body {
   overflow-y: auto;
+  flex: 0 1 auto;
   min-height: 0;
   max-height: min(32vh, 260px);
   padding-right: 4px;
   overscroll-behavior: contain;
+}
+
+.m8-tray-decision-card:only-child .m8-question-scroll-body {
+  max-height: none;
+}
+
+.m8-tray-decision-card:first-child:not(:only-child) .m8-question-scroll-body {
+  max-height: clamp(130px, calc(100vh - 500px), 340px);
+}
+
+.m8-tray-decision-card:not(:first-child) .m8-question-scroll-body {
+  max-height: min(16vh, 130px);
 }
 
 .m8-card-question .m8-question-scroll-body {
@@ -5302,6 +5347,7 @@
   flex-direction: column;
   gap: 5px;
   margin-bottom: 6px;
+  flex-shrink: 0;
 }
 
 .m8-live-bar {
@@ -6114,11 +6160,11 @@
 
 /* Short windows: the decision keeps its buttons in reach, the Ready lines scroll first. */
 .m8-decisions-tray:has(.m8-tray-ready-list) .m8-decisions-tray-list {
-  flex-shrink: 0;
-  max-height: min(30vh, 260px);
+  flex: 1 1 auto;
+  min-height: 120px;
 }
 
-.m8-decisions-tray:has(.m8-tray-ready-list) .m8-question-scroll-body {
+.m8-decisions-tray:has(.m8-tray-ready-list) .m8-tray-decision-card:not(:only-child) .m8-question-scroll-body {
   max-height: min(20vh, 165px);
 }
 
@@ -6468,11 +6514,11 @@
 }
 
 .m8-decisions-tray:has(.m8-merge-note) .m8-decisions-tray-list {
-  flex-shrink: 1;
-  max-height: min(26vh, 220px);
+  flex: 1 1 auto;
+  min-height: 120px;
 }
 
-.m8-decisions-tray:has(.m8-merge-note) .m8-question-scroll-body {
+.m8-decisions-tray:has(.m8-merge-note) .m8-tray-decision-card:not(:only-child) .m8-question-scroll-body {
   max-height: min(17vh, 140px);
 }
 

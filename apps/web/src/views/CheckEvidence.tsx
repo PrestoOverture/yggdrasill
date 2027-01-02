@@ -82,12 +82,17 @@ export function CheckSkipsEvidence({
   targetBranch,
   clean = false,
   compact = false,
+  summaryLabel,
+  summaryClassName,
   locale,
 }: {
   skips: CheckSkips | undefined;
   targetBranch?: string;
   clean?: boolean;
   compact?: boolean;
+  /** When set on a clean check, uses this line itself as the disclosure toggle instead of repeating it. */
+  summaryLabel?: string;
+  summaryClassName?: string;
   locale?: UiLocale;
 }) {
   const vm = buildCheckSkipsViewModel(skips, targetBranch, locale);
@@ -95,6 +100,32 @@ export function CheckSkipsEvidence({
 
   if (vm.state === "compared") {
     if (clean) {
+      if (summaryLabel) {
+        if (vm.knownTests.length > 0) {
+          return (
+            <div
+              className={`m8-skips-block is-clean has-inline-summary ${compact ? "is-compact" : ""}`}
+              data-check-skips="clean"
+              data-checks-code="passed"
+              data-clean-check="true"
+            >
+              <details className="m8-skips-known-details" data-skips-section="known">
+                <summary className={summaryClassName}>{summaryLabel}</summary>
+                <SkippedTestsList tests={vm.knownTests} omittedLabel={vm.knownOmittedLabel} />
+              </details>
+            </div>
+          );
+        }
+        return (
+          <div
+            className={summaryClassName ?? "board-m8-status-line"}
+            data-checks-code="passed"
+            data-clean-check="true"
+          >
+            <span>{summaryLabel}</span>
+          </div>
+        );
+      }
       if (vm.knownCount === 0) return null;
       return (
         <div

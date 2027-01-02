@@ -1592,11 +1592,11 @@ describe("3b.1 One entry per working Task in the rail, and filter pill unit", ()
     expect(sceneRes.status).toBe("ok");
     if (sceneRes.status !== "ok") return;
     const duplicated = structuredClone(sceneRes.scene);
-    const lookupEntry = duplicated.m8!.working!.find(e => e.featureId === "lookup")!;
+    const lookupEntry = duplicated.m8!.working!.find(e => e.featureId === "lookup" && !e.ready)!;
     duplicated.m8!.working!.push({ ...lookupEntry, declared: false, observed: true });
 
     const deduped = dedupeWorkingTasks(
-      duplicated.m8!.working!.filter(e => e.featureId === "lookup"),
+      duplicated.m8!.working!.filter(e => e.featureId === "lookup" && !e.ready),
     );
     expect(deduped).toHaveLength(1);
     expect(deduped[0]!.declared).toBe(true);

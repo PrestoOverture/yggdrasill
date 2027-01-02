@@ -93,9 +93,14 @@ describe("existing-project 4.2: tallies, Passed wording, sample groups, and tree
         expect(b.ariaLabel).not.toContain(locale === "zh" ? "未验证" : "unverified");
         expect(b.statusLine).not.toContain(locale === "zh" ? "未验证" : "unverified");
       }
-      // Branch with skipped tests includes skipped count in statusLine.
+      // Branch with tests counts tests passed and skipped (never mixing samples and tests).
       const parseBranch = branches.find(b => b.branchId === "parse")!;
-      expect(parseBranch.statusLine).toContain(locale === "zh" ? "3 项测试跳过" : "3 tests skipped");
+      expect(parseBranch.statusLine).toBe(
+        locale === "zh"
+          ? "2 个功能 · 1 个没测 · 196 项通过 · 3 项跳过"
+          : "2 features · 1 untested · 196 passed · 3 skipped",
+      );
+      expect(parseBranch.statusLine).not.toContain(locale === "zh" ? "样例通过" : "samples passed");
 
       for (const f of features) {
         const line1 = f.visibleLines[0]!;

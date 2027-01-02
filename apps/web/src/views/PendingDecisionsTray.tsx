@@ -103,6 +103,7 @@ function DecisionTrayCard({
           <QuestionAnswerForm
             requestKey={entry.id}
             taskConfirmation={Boolean(entry.card.taskConfirmation)}
+            shortAnswer={entry.card.shortAnswer}
             ariaLabelledBy={headingId}
             busy={busy}
             canAnswer={canResolve}
