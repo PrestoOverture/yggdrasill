@@ -20,7 +20,7 @@ const draftRequest = boardRequest("run the tests yourself",
 export const draftBoardPrompt = `Draft the Board and bind its tests. ${draftRequest}
 
 Work in this order, reading no more than the step needs:
-1. Write an outline first, from the overview alone (or the README, list of files and list of tests), before you read source or test files or plan any branch in detail. Look up at most what the test command needs. It has: language, a one-sentence trunk, every branch, every feature with its title, short name and branch, and set_test_command.
+1. Write an outline first, from the overview alone (or the README, list of files and list of tests), before you read source or test files or plan any branch in detail. Look up at most the test configuration, and don't try the tests in inspect, which lacks their environment: step 2 shows whether the command works. The outline has: language, a one-sentence trunk, every branch, every feature with its title, short name and branch, and set_test_command.
 2. Then call run_tests once. Skip it if you set no test command or the person pressed Stop.
 3. Then one write per branch with its behaviours, samples, covers and mappings, planning one branch at a time. Take covers from unbound.groups of get_board, which lists that run's files, suites and prefixes. Without a run or a report, take them from the test files.
 4. Relations come last. Don't run the tests again unless the command changed. Mention only failures.
