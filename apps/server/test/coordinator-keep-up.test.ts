@@ -104,6 +104,8 @@ sandboxTest("Stop also holds a review that waits behind the stopped turn", async
     await h.send("Continue");
     expect((await item(h, 1, ({ state }) => state === "ready")).reviewVerdict?.outcome).toBe("approved");
     expect(reviews(h)).toHaveLength(1);
+    const briefing = h.prompts().filter(({ text }) => text.startsWith("You are this project's coordinator.")).at(-1)!.text;
+    expect(briefing).toContain("the server has you review #1,");
   } finally { await h.close(); }
 });
 
@@ -212,5 +214,117 @@ sandboxTest("create_task and message_task say whether the Task runs, is queued o
       ({ name: "message_task", args: { workItemId: item.id, text: "One more thing" } }))));
     expect(busy).toBe("Running. It gets the message when its current turn ends.");
     expect(queued).toStartWith("Queued, not running");
+  } finally { await h.close(); }
+});
+
+const userMarks = async (h: Harness) => (await h.history()).entries.flatMap(entry =>
+  entry.kind === "message" && entry.message.role === "user"
+    ? [{ text: entry.message.text, stopped: entry.message.stopped, held: entry.message.held }] : []);
+
+sandboxTest("Stop during startup leaves the message behind it for the next one, which is told what was stopped", async () => {
+  const h = await harness();
+  try {
+    await h.select("small");
+    await holdStartup(h);
+    const first = await h.send("How many tests are there?");
+    await startupEntered(h);
+    const second = await h.send("Does the export work?");
+    await stop(h);
+    await releaseStartup(h);
+    const marks = [
+      { text: "How many tests are there?", stopped: true, held: undefined },
+      { text: "Does the export work?", stopped: undefined, held: true },
+    ] as const;
+    const expectNothing = async () => {
+      h.advance(60_000);
+      await Bun.sleep(100);
+      expect((await h.conversation()).coordinator?.status).toBe("closed");
+      expect((await h.conversation()).waitingMessageIds).toEqual([second.id]);
+      expect(h.prompts()).toEqual([]);
+      expect(await userMarks(h)).toEqual([...marks]);
+    };
+    await expectNothing();
+    await h.restart();
+    await expectNothing();
+    const third = await h.send("Rename the title");
+    await h.status("idle");
+    const briefing = h.prompts()[0]!.text;
+    expect(carrying(h, second.seq)).toHaveLength(1);
+    expect(carrying(h, third.seq)).toHaveLength(1);
+    expect(carrying(h, first.seq)).toEqual([]);
+    expect(briefing).toContain(`later message asks for it:\n- "How many tests are there?"\n`);
+    expect(briefing).not.toContain('- "Does the export work?"');
+    expect((await userMarks(h)).slice(1)).toEqual(["Does the export work?", "Rename the title"]
+      .map(text => ({ text, stopped: undefined, held: undefined })));
+  } finally { await h.close(); }
+});
+
+sandboxTest("an update that waited at Stop starts nothing until something new happens", async () => {
+  const h = await harness();
+  try {
+    await ready(h);
+    await h.send(calls(task("hold")));
+    await item(h, 1, ({ state, sessionId }) => state === "working" && Boolean(sessionId));
+    await h.status("idle");
+    await h.send("hold coordinator");
+    await until("held turn", async () => (await h.conversation()).coordinator?.status === "running" || undefined);
+    const wake = (detail: string) => h.engine.coordinator.wake(undefined as unknown as ProjectStateWrite, records(h)[0], detail);
+    wake("Happened before the Stop");
+    const before = sessions(h);
+    await stop(h);
+    h.advance(60_000);
+    await Bun.sleep(100);
+    await h.restart();
+    h.advance(60_000);
+    await Bun.sleep(100);
+    expect(sessions(h)).toBe(before);
+    wake("Happened after it");
+    const update = await until("the update", () => {
+      h.advance(3000);
+      return h.prompts().find(({ text }) => text.startsWith("Server Task update."));
+    });
+    expect(update.text).toContain("Happened before the Stop");
+    expect(update.text).toContain("Happened after it");
+    expect(sessions(h)).toBe(before + 1);
+  } finally { await h.close(); }
+});
+
+sandboxTest("a user turn with a review queued behind it names that review", async () => {
+  const h = await harness();
+  try {
+    await ready(h);
+    await h.send(calls(task("gate:worker.txt")));
+    await item(h, 1, ({ state, sessionId }) => state === "working" && Boolean(sessionId));
+    await h.status("idle");
+    await h.send("hold at coordinator approval");
+    const card = await approval(h);
+    await writeFile(`${h.project.path}.release`, "");
+    await item(h, 1, ({ state }) => state === "reviewing");
+    await h.send("And what else?");
+    await allow(h, card.id);
+    await item(h, 1, ({ state }) => state === "ready");
+    const turn = h.prompts().find(({ text }) => text.startsWith("And what else?"))!.text;
+    expect(turn).toContain("the server has you review #1,");
+  } finally { await h.close(); }
+});
+
+const replies = async (h: Harness) => (await h.history()).entries.flatMap(entry =>
+  entry.kind === "message" && entry.message.role === "coordinator" ? [entry.message] : []);
+
+sandboxTest("a reply of only white space leaves no message, also while it streams", async () => {
+  const h = await harness();
+  try {
+    await ready(h);
+    const before = await replies(h);
+    await h.send("reply with white space");
+    const card = await approval(h);
+    expect(await replies(h)).toEqual(before);
+    await allow(h, card.id);
+    await h.status("idle");
+    expect(await replies(h)).toEqual(before);
+    await h.send("reply after white space");
+    await allow(h, (await approval(h)).id);
+    await h.status("idle");
+    expect((await replies(h)).slice(before.length)).toMatchObject([{ text: "\n\nThen text", status: "complete" }]);
   } finally { await h.close(); }
 });

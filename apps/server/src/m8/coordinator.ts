@@ -62,6 +62,8 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
   const blocked = new Set<string>();
   const confirmations = new Map<string, Confirmation>();
   const streams = new Map<string, string>();
+  // Replies that are only white space so far. They get no entry until there is something to see.
+  const unseen = new Map<string, string>();
 
   let stopped = false;
   const { providerConfiguration } = projectState;
@@ -298,11 +300,23 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
       "Before Stop (history only, never replay the stopped turn). Keep the person's decisions. Later instructions take precedence.",
       ...(proposal ? [`Your last proposal or message before their reply:\n${excerpt(proposal)}`] : []),
       ...(question ? [`Your question card:\n${excerpt(question.text)}`] : []),
-      `Person's reply (${reply.id}):\n${excerpt(reply.message.text)}`,
+      `Person's reply (${reply.id}${reply.message.stopped ? ", stopped by them" : ""}):\n${excerpt(reply.message.text)}`,
     ];
   }
 
-  async function briefing(project: Project) {
+  /** Reviews that reach this session by themselves once its turn ends. */
+  function followingReviews(project: Project, sessionId: string) {
+    const numbers = db.turns.list(project.id).flatMap(turn => {
+      if (turn.state !== "queued" || !turn.review) return [];
+      const record = reviewTask(project, turn);
+      return record && (record.review.stopped || !record.review.sessionId || record.review.sessionId === sessionId)
+        ? [`#${record.item.number}`] : [];
+    });
+    if (!numbers.length) return;
+    return `Right after this turn the server has you review ${numbers.join(", ")}, without anybody asking. Don't offer or promise to wait with that.`;
+  }
+
+  async function briefing(project: Project, sessionId: string) {
     const { id } = project;
     const { instructions, decisions } = db.project(id).settings;
     const records = db.tasks.list(id);
@@ -361,9 +375,13 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
       remaining -= block.length;
     }
     // The messages carried in full come below, so they neither repeat here nor push out their neighbours.
-    const turns = db.recentMessages(id, 10 + carried.messageIds.length).filter(entry => !carried.messageIds.includes(entry.id)).slice(-10)
-      .flatMap(entry => entry.kind === "message" && (entry.message.role === "coordinator" || requests.has(entry.id))
-        ? [{ ...entry.message, text: entry.message.text.slice(0, 450) }] : []);
+    const recentEntries = db.recentMessages(id, 10 + carried.messageIds.length)
+      .filter(entry => !carried.messageIds.includes(entry.id)).slice(-10);
+    const turns = recentEntries.flatMap(entry => entry.kind === "message" && (entry.message.role === "coordinator" || requests.has(entry.id))
+      ? [{ ...entry.message, text: entry.message.text.slice(0, 450) }] : []);
+    const stoppedMessages = recentEntries.flatMap(entry => entry.kind === "message" && entry.message.role === "user" && entry.message.stopped
+      ? [`- ${JSON.stringify(entry.message.text.slice(0, 450))}`] : []);
+    const following = followingReviews(project, sessionId);
     const questions = openQuestions(id).map(({ entry: { id, card } }) => ({ id, text: card.text, featureIds: card.featureIds }));
     const text = [
       "You are this project's coordinator. Read repository files and use get_board for Board facts. Only the server's Board tools can change Board data.",
@@ -397,6 +415,10 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
       `Recent conversation turns:\n${JSON.stringify(turns).slice(0, 4800)}`,
       ...stoppedExchange(id, db.project(id).stoppedReplyId),
       ...(questions.length ? [`Open coordinator questions (already posted):\n${JSON.stringify(questions)}`] : []),
+      ...(stoppedMessages.length ? [
+        `The person pressed Stop on these messages. Don't answer them or carry them out unless a later message asks for it:\n${stoppedMessages.join("\n")}`,
+      ] : []),
+      ...(following ? [following] : []),
       ...(unanswered.length ? [`Unanswered person messages:\n${unanswered.reverse().join("")}`] : []),
     ].join("\n\n");
     return { text, carried: carried.messageIds.length ? carried : undefined, chains: [...new Set(chains)] };
@@ -650,7 +672,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
 
   async function run(project: Project, scheduled: CoordinatorTurn, sessionId: string, signal: AbortSignal) {
     const id = project.id;
-    const brief = scheduled.kind === "briefing" ? await briefing(project) : undefined;
+    const brief = scheduled.kind === "briefing" ? await briefing(project, sessionId) : undefined;
     if (stopped || signal.aborted) return;
     requireProvider(project.id);
     let turn = db.turns.get(id, scheduled.id) ?? scheduled;
@@ -673,6 +695,9 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
         return;
       }
       text = wakeText(turn);
+    } else if (turn.kind === "user") {
+      const following = followingReviews(project, sessionId);
+      if (following) text += `\n\n${following}`;
     }
     let replyThrough = 0;
     try {
@@ -701,7 +726,7 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
           const [chainId, ...relatedChainIds] = brief.chains;
           turn = { ...turn, carried: brief.carried, ...(chainId && { chainId, relatedChainIds }) };
         }
-        for (const messageId of turn.carried?.messageIds ?? [turn.conversationMessageId]) markStopped(tx, messageId, false);
+        for (const messageId of turn.carried?.messageIds ?? [turn.conversationMessageId]) markMessage(tx, messageId);
         const active = { ...turn, state: "running" as const, failed: undefined, lastActivityAt: now() };
         db.turns.set(id, turn.id, active);
         tx.project.turn = active;
@@ -815,10 +840,14 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
     })();
   }
 
-  function markStopped(tx: ProjectStateWrite, messageId: string | undefined, stopped: boolean) {
+  /** What Stop left of a person's message. Without a mark it was delivered or is on its way. */
+  function markMessage(tx: ProjectStateWrite, messageId: string | undefined, mark?: "stopped" | "held") {
     const entry = messageId && db.entries.get(tx.project.settings.projectId, messageId);
-    if (!entry || entry.kind !== "message" || entry.message.role !== "user" || Boolean(entry.message.stopped) === stopped) return;
-    tx.entry({ ...entry, message: { ...entry.message, stopped: stopped || undefined } });
+    if (!entry || entry.kind !== "message" || entry.message.role !== "user") return;
+    const stopped = mark === "stopped" || undefined;
+    const held = mark === "held" || undefined;
+    if (entry.message.stopped === stopped && entry.message.held === held) return;
+    tx.entry({ ...entry, message: { ...entry.message, stopped, held } });
   }
 
   /** A review that waits on the person's Stop goes along with the next start but doesn't cause one. */
@@ -854,13 +883,17 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
       for (const turn of turns) {
         if (turn.conversationMessageId && carried.has(turn.conversationMessageId)) {
           db.turns.set(id, turn.id, { ...turn, state: "stopped" });
+        } else if (turn.state === "queued" && turn.id !== turnId) {
+          // What waits now goes along with the next start but doesn't cause one. Work that arrives later does.
+          db.turns.set(id, turn.id, { ...turn, failed: true });
+          if (turn.review) holdReview(tx, project, turn, turn.id);
+          markMessage(tx, turn.conversationMessageId, "held");
         }
-        if (turn.state === "queued" && turn.review && turn.id !== turnId) holdReview(tx, project, turn, turn.id);
       }
       // The stopped review is asked again under a new turn, so a late Stop of this one cannot reach it.
       if (active.review) holdReview(tx, project, active, randomUUID());
       db.turns.set(id, turnId, { ...active, state: "stopped" });
-      for (const messageId of new Set([...carried, active.conversationMessageId])) markStopped(tx, messageId, true);
+      for (const messageId of new Set([...carried, active.conversationMessageId])) markMessage(tx, messageId, "stopped");
       tx.project.turn = undefined;
       tx.project.conversation.coordinator = { ...selected, sessionId: null, activeTurnId: undefined,
         status: "closed", activity: undefined, modeNote: undefined, detail: restartDetail };
@@ -941,13 +974,20 @@ export function createCoordinator(store: Store, projectState: ProjectStateManage
       // A briefing that carries person messages is their reply, so it reaches the conversation.
       if (active?.kind === "briefing" && !active.carried) return;
       const entryId = streams.get(event.messageId);
+      const text = (unseen.get(event.messageId) ?? "") + event.text;
+      if (!entryId && !text.trim()) {
+        if (event.final) unseen.delete(event.messageId);
+        else unseen.set(event.messageId, text);
+        return;
+      }
+      unseen.delete(event.messageId);
       projectState.write(id, tx => {
         const previous = entryId && db.entries.get(id, entryId);
         const status = event.final ? "complete" : "streaming";
         if (previous && previous.kind === "message" && previous.message.role === "coordinator") {
           tx.entry({ ...previous, message: { ...previous.message, status, text: previous.message.text + event.text } });
-        } else if (event.text) {
-          const entry = tx.message({ role: "coordinator", sessionId, text: event.text, status });
+        } else {
+          const entry = tx.message({ role: "coordinator", sessionId, text, status });
           if (!event.final) streams.set(event.messageId, entry.id);
         }
       });

@@ -26,11 +26,8 @@ sandboxTest("Stop marks the message of the stopped turn and not the one queued b
     await h.send("hold at coordinator approval");
     await until("running turn", async () => (await h.history()).pendingDecisions?.[0]);
     await h.send("Queued behind it");
-    await holdStartup(h);
     await stop(h);
     expect(await stoppedTexts(h)).toEqual(["hold at coordinator approval"]);
-    await releaseStartup(h);
-    await h.status("idle");
     await h.restart();
     expect(await stoppedTexts(h)).toEqual(["hold at coordinator approval"]);
   } finally { await h.close(); }

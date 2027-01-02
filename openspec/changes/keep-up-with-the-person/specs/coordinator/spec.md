@@ -41,3 +41,11 @@ A reply without visible text SHALL NOT appear in the conversation.
 #### Scenario: Quiet update
 - **WHEN** a turn after a Merge only updates the Board
 - **THEN** the conversation shows no message of it
+## MODIFIED Requirements
+
+### Requirement: Stopped messages are marked
+When Stop ends a turn, the conversation SHALL mark the person's messages that the turn covered as stopped. Messages queued for a later turn are not marked as stopped; they are marked as waiting for the next one. Either mark stays across a restart, and a message that is delivered loses it.
+
+#### Scenario: Two messages
+- **WHEN** the person stops the turn for one message while a second one is queued
+- **THEN** only the first message is marked as stopped, and the second as waiting until it is delivered

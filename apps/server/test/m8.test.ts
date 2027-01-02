@@ -984,7 +984,8 @@ sandboxTest("Stop interrupts coordinator startup before initialize returns and p
     const prompts = coordinatorPrompts(h, id);
     expect(prompts).toHaveLength(1);
     expect(prompts[0].text).toContain("New startup request");
-    expect(prompts[0].text).not.toContain(initial.message.text);
+    expect(prompts[0].text).toContain(`unless a later message asks for it:\n- ${JSON.stringify(initial.message.text)}`);
+    expect(prompts[0].text.split("Unanswered person messages:")[1]).not.toContain(initial.message.text);
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -1023,7 +1024,9 @@ sandboxTest("Stop during a running briefing suppresses its carried request on re
     await h.send("Only the new request");
     await h.reply("Acknowledged");
     const id = (await h.history()).conversation.coordinator!.sessionId!;
-    expect(coordinatorPrompts(h, id)[0].text).not.toContain("Start coordinator");
+    const { text } = coordinatorPrompts(h, id)[0];
+    expect(text).toContain(`unless a later message asks for it:\n- "Start coordinator`);
+    expect(text.split("Unanswered person messages:")[1]).not.toContain("Start coordinator");
   } finally { await h.close(); }
 }, testTimeout);
 
@@ -8599,9 +8602,11 @@ sandboxTest("coordinator question answers follow older person turns and precede 
     await h.ready(1);
     const prompts = coordinatorPrompts(h, sessionId).slice(2);
     expect(prompts.map(prompt => prompt.coordinatorTurnKind)).toEqual(["user", "user", "review_wake"]);
+    // Both turns had the review queued behind them.
+    const following = "Right after this turn the server has you review #1, without anybody asking. Don't offer or promise to wait with that.";
     expect(prompts.map(prompt => prompt.text)).toEqual([
-      "An older person message",
-      `Choose CSV.\n\nCoordinator question answered:\n${question}`,
+      `An older person message\n\n${following}`,
+      `Choose CSV.\n\nCoordinator question answered:\n${question}\n\n${following}`,
       expect.stringContaining("Server candidate review for Task #1"),
     ]);
   } finally { await h.close(); }

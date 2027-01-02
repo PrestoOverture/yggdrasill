@@ -133,6 +133,8 @@ sandboxTest("Stop discards the waiting message it started with and keeps later o
     await h.api("POST", `${h.path}/stop`, 200, { turnId: coordinator?.activeTurnId });
     expect((await h.conversation()).waitingMessageIds).toEqual([second.id]);
     await releaseStartup(h);
+    // The later message waits for the next start, here the person's.
+    await until("start after Stop settled", () => h.start().catch(() => undefined));
     expect((await h.status("idle")).waitingMessageIds).toEqual([]);
     expect(carrying(h, first.seq)).toEqual([]);
     expect(carrying(h, second.seq)).toHaveLength(1);
