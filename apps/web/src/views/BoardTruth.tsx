@@ -4,7 +4,6 @@ import { getStrings, type UiLocale } from "../i18n/strings.js";
 import { localizeDraftServerMessage } from "../state/board-draft.js";
 import {
   formatMergedTimeDisplay,
-  resolveAlsoTouchedForTask,
   sortMergedTasksNewestFirst,
 } from "../state/board-m8.js";
 import {
@@ -510,10 +509,9 @@ export function DecisionSummary({
 }
 
 export function MergedTasksLine({
-  tasks, scene, onDispatchM8, onChoose, locale, defaultExpanded = false,
+  tasks, onDispatchM8, onChoose, locale, defaultExpanded = false,
 }: {
   tasks: NonNullable<NonNullable<BoardScene["m8"]>["mergedTasks"]>;
-  scene?: BoardScene;
   onDispatchM8: BoardM8DispatchFn;
   onChoose?: () => void;
   locale: UiLocale;
@@ -552,7 +550,6 @@ export function MergedTasksLine({
       <div className="board-working-list board-merged-task-list">
         {visible.map((task, index) => {
           const mergedTime = formatMergedTimeDisplay(task.mergedAt, nowMs, locale);
-          const alsoTouched = resolveAlsoTouchedForTask(scene, task.workItemId, { locale });
           return (
             <button
               key={task.workItemId}
@@ -584,15 +581,6 @@ export function MergedTasksLine({
                   )}
                 </span>
               </span>
-              {alsoTouched && (
-                <span
-                  className="board-also-touched"
-                  data-also-touched="true"
-                  title={alsoTouched.tooltip}
-                >
-                  {alsoTouched.text}
-                </span>
-              )}
             </button>
           );
         })}

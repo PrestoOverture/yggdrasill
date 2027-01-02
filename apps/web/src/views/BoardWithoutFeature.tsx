@@ -1,7 +1,6 @@
 import { useContext } from "react";
-import type { BoardM8WithoutFeature, BoardScene, WorkItem } from "@ygg/protocol";
+import type { BoardM8WithoutFeature, WorkItem } from "@ygg/protocol";
 import { getStrings, type UiLocale } from "../i18n/strings.js";
-import { resolveAlsoTouchedForTask } from "../state/board-m8.js";
 import { isReviewStopped } from "../state/m8-checks.js";
 import { formatDependencyWait } from "../state/merge-line.js";
 import {
@@ -16,7 +15,6 @@ import { WaitingClockContext } from "./WaitingTime.js";
 /** Running and waiting Tasks that name no feature, which the map can't show. */
 export function WithoutFeatureSection({
   tasks,
-  scene,
   disconnected,
   locale,
   onDispatchM8,
@@ -29,7 +27,6 @@ export function WithoutFeatureSection({
 }: {
   /** From `reviewLimitText`: shown for a Task whose review waits for the usage limit. */
   reviewLimit?: string | null;
-  scene?: BoardScene;
   workItemsById?: ReadonlyMap<string, WorkItem>;
   taskActivities?: TaskActivityByWorkItem;
   pendingDecisionWorkItemIds?: ReadonlySet<string>;
@@ -74,7 +71,6 @@ export function WithoutFeatureSection({
           });
           const activity = activityParts?.activity ?? null;
           const activityLabel = activityParts?.summary ?? null;
-          const alsoTouched = resolveAlsoTouchedForTask(scene, task.workItemId, { locale });
           return (
             <li key={task.workItemId} className="board-m8-coming-up-item" data-without-feature={task.workItemId}>
               <div className="board-m8-coming-up-row">
@@ -100,11 +96,6 @@ export function WithoutFeatureSection({
               {activityLabel && (
                 <div className="board-working-task-activity" data-task-activity={activity ?? undefined}>
                   {activityLabel}
-                </div>
-              )}
-              {alsoTouched && (
-                <div className="board-also-touched" data-also-touched="true" title={alsoTouched.tooltip}>
-                  {alsoTouched.text}
                 </div>
               )}
               {pendingMerge && (

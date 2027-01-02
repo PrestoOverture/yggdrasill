@@ -53,6 +53,11 @@
  *   decisions=long-question                     a single pending coordinator question with a 60-line
  *                                               proposal (keep-up-with-the-person 2.1); works with
  *                                               and without `view=board`
+ *   decisions=answered-long                     answered long Markdown proposal + held long-first-line
+ *                                               Q/A above a newest reply (heard-at-once 2.2)
+ *   projects=same-name                          sidebar with colliding project names (o/money, p/money,
+ *                                               work/app/api, personal/app/api) alongside unique ones
+ *                                               (heard-at-once 2.4)
  *   setup=new                                   no worker list was ever saved in the App defaults:
  *                                               saving the first coordinator of "New Project (Empty)"
  *                                               also adds it as a worker
@@ -148,7 +153,8 @@ export type DemoBoardOptions = {
   commit?: "fallback" | "signing" | "both" | "legacy" | "refuse-queued" | "refuse-private" | "refuse-changed";
   checks?: "missing" | "report" | "unlocated" | "runner";
   coordinator?: "none" | "offline" | DemoCoordinatorTrouble;
-  decisions?: "none" | "confirm" | "long-question";
+  decisions?: "none" | "confirm" | "long-question" | "answered-long";
+  projects?: "same-name";
   setup?: "new";
   verified?: "none" | "off";
   merged?: "clone" | "recent";
@@ -169,7 +175,8 @@ const CHOICES = {
   commit: ["fallback", "signing", "both", "legacy", "refuse-queued", "refuse-private", "refuse-changed"],
   checks: ["missing", "report", "unlocated", "runner"],
   coordinator: ["none", "offline", "error", "error-empty", "quota", "quota-empty", "waiting", "waiting-slow", "changed", "changed-wake", "changed-busy", "changed-empty", "quota-reset", "error-reply", "stopped-held", "running-queued"],
-  decisions: ["none", "confirm", "long-question"],
+  decisions: ["none", "confirm", "long-question", "answered-long"],
+  projects: ["same-name"],
   setup: ["new"],
   verified: ["none", "off"],
   merged: ["clone", "recent"],

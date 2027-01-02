@@ -13,7 +13,6 @@ import type { CardActionCallbacks } from "../views/ConversationCardView.js";
 import { doesFeatureMatchBoardFilter } from "./board-filters.js";
 import {
   formatMergedTimeDisplay,
-  resolveAlsoTouchedForTask,
   sortMergedTasksNewestFirst,
 } from "./board-m8.js";
 import {
@@ -122,7 +121,6 @@ describe("what-changed-last: merged Tasks newest first with relative & exact hov
         <WaitingClockContext.Provider value={() => nowMs}>
           <MergedTasksLine
             tasks={mergedTasks}
-            scene={scene}
             onDispatchM8={noopDispatchM8}
             locale={locale}
             defaultExpanded={true}
@@ -152,7 +150,6 @@ describe("what-changed-last: merged Tasks newest first with relative & exact hov
         <WaitingClockContext.Provider value={() => nowMs}>
           <MergedTasksLine
             tasks={withoutTimes}
-            scene={scene}
             onDispatchM8={noopDispatchM8}
             locale={locale}
             defaultExpanded={true}
@@ -167,9 +164,9 @@ describe("what-changed-last: merged Tasks newest first with relative & exact hov
   );
 });
 
-describe("what-changed-last: also touches and touched-vs-merged on feature detail", () => {
+describe("what-changed-last: running/merged Task entries omit also-touched and feature detail separates touched-vs-merged", () => {
   test.each(["en", "zh"] as UiLocale[])(
-    "running Task shows muted 'Also touches: …' with up to 3 names + '+N' and keeps untouched-by-declaration features out of Working (%s)",
+    "running Task keeps untouched-by-declaration features out of Working and omits any 'Also touches' line across Board rail (%s)",
     async locale => {
       setUiLocale(locale);
       const { runtime, scene, workItems } = await loadDemo({ tasks: "also-touches" });
@@ -177,21 +174,14 @@ describe("what-changed-last: also touches and touched-vs-merged on feature detai
       const workItemsById = new Map(workItems.map(item => [item.id, item] as const));
 
       // #1 names lookup + edit, touches links/csv/summary/audit-log; #2 waits on #1 and names csv.
-      // Only lookup & edit are Working; csv stays Planned and not Working.
+      // Protocol still carries alsoTouched, while Working/Planned filters stay based on declared scope.
+      expect(scene.m8?.alsoTouched?.find(item => item.workItemId === "also-1")?.featureIds).toHaveLength(4);
       expect(doesFeatureMatchBoardFilter(scene, "lookup", "working")).toBe(true);
       expect(doesFeatureMatchBoardFilter(scene, "edit", "working")).toBe(true);
       expect(doesFeatureMatchBoardFilter(scene, "csv", "working")).toBe(false);
       expect(doesFeatureMatchBoardFilter(scene, "csv", "planned")).toBe(true);
 
-      const also = resolveAlsoTouchedForTask(scene, "also-1", { locale })!;
-      expect(also.features).toHaveLength(4);
-      expect(also.visibleFeatures).toHaveLength(3);
-      expect(also.moreCount).toBe(1);
-      expect(also.text).toContain("+1");
-      expect(also.text).toContain(locale === "zh" ? "也改动了：" : "Also touches: ");
-      expect(also.tooltip).not.toContain("+1");
-
-      // L0 running Task entry renders muted Also touches line.
+      // L0 running Task entry lists only its own features and renders no also-touched line.
       const l0Html = renderToStaticMarkup(
         <WaitingClockContext.Provider value={() => nowMs}>
           <L0AttentionRail
@@ -209,13 +199,12 @@ describe("what-changed-last: also touches and touched-vs-merged on feature detai
           />
         </WaitingClockContext.Provider>,
       );
-      expect(l0Html).toContain('data-also-touched="true"');
-      expect(plainText(l0Html)).toContain(also.text);
-      expect(l0Html).toContain(`title="${also.tooltip}"`);
+      expect(l0Html).not.toContain("data-also-touched");
+      expect(plainText(l0Html)).not.toContain("Also touches");
+      expect(plainText(l0Html)).not.toContain("也改动了");
 
-      // L1 feature detail for lookup also renders the running Task with Also touches.
+      // L1 feature detail for lookup also renders the running Task without also-touched.
       const l1 = buildL1RailViewModel(scene, "lookup", workItemsById)!;
-      expect(l1.workingTasks[0]?.alsoTouched?.text).toBe(also.text);
       const l1Html = renderToStaticMarkup(
         <WaitingClockContext.Provider value={() => nowMs}>
           <L1FeatureRail
@@ -228,10 +217,11 @@ describe("what-changed-last: also touches and touched-vs-merged on feature detai
           />
         </WaitingClockContext.Provider>,
       );
-      expect(l1Html).toContain('data-also-touched="true"');
-      expect(plainText(l1Html)).toContain(also.text);
+      expect(l1Html).not.toContain("data-also-touched");
+      expect(plainText(l1Html)).not.toContain("Also touches");
+      expect(plainText(l1Html)).not.toContain("也改动了");
 
-      // WithoutFeatureSection also renders Also touches when a task in withoutFeature has alsoTouched.
+      // WithoutFeatureSection also omits also-touched.
       const looseTask = {
         workItemId: "also-1",
         number: 1,
@@ -246,20 +236,20 @@ describe("what-changed-last: also touches and touched-vs-merged on feature detai
         <WaitingClockContext.Provider value={() => nowMs}>
           <WithoutFeatureSection
             tasks={[looseTask]}
-            scene={scene}
             disconnected={false}
             locale={locale}
             onDispatchM8={noopDispatchM8}
           />
         </WaitingClockContext.Provider>,
       );
-      expect(looseHtml).toContain('data-also-touched="true"');
-      expect(plainText(looseHtml)).toContain(also.text);
+      expect(looseHtml).not.toContain("data-also-touched");
+      expect(plainText(looseHtml)).not.toContain("Also touches");
+      expect(plainText(looseHtml)).not.toContain("也改动了");
     },
   );
 
   test.each(["en", "zh"] as UiLocale[])(
-    "feature detail lists merged Tasks newest first with times, shows 'Also touches: …' on merged Task detail, and separates touched Tasks from those that built it (%s)",
+    "feature detail lists merged Tasks newest first with times, separates touched Tasks from those that built it, and omits 'Also touches' on Board and TaskPanel (%s)",
     async locale => {
       setUiLocale(locale);
       const strings = getStrings(locale);
@@ -288,6 +278,7 @@ describe("what-changed-last: also touches and touched-vs-merged on feature detai
       expect(plainText(lookupHtml)).toContain(strings.boardStatus.touchedTasks);
       expect(lookupHtml).toContain("is-merged");
       expect(lookupHtml).toContain("is-touched");
+      expect(lookupHtml).not.toContain("data-also-touched");
       // Relative + exact hover times appear on both merged and touched Tasks in L1.
       const t5Display = formatMergedTimeDisplay(lookupL1.touchedTasks[0]!.task.mergedAt, nowMs, locale)!;
       const t1Display = formatMergedTimeDisplay(lookupL1.mergedTasks[0]!.task.mergedAt, nowMs, locale)!;
@@ -296,10 +287,11 @@ describe("what-changed-last: also touches and touched-vs-merged on feature detai
       expect(plainText(lookupHtml)).toContain(t1Display.relative);
       expect(lookupHtml).toContain(`title="${t1Display.exact}"`);
 
-      // Audit-log: built by #5 which also touched 4 other features -> shows 3 names + "+1".
+      // Audit-log: built by #5 which also touched 4 other features in protocol data,
+      // but neither L1 nor TaskPanel header renders an also-touched line.
+      expect(scene.m8?.alsoTouched?.find(item => item.workItemId === "recent-5")?.featureIds).toHaveLength(4);
       const auditL1 = buildL1RailViewModel(scene, "audit-log")!;
       expect(auditL1.mergedTasks.map(entry => entry.task.number)).toEqual([5]);
-      expect(auditL1.mergedTasks[0]?.alsoTouched?.moreCount).toBe(1);
       const auditHtml = renderToStaticMarkup(
         <WaitingClockContext.Provider value={() => nowMs}>
           <L1FeatureRail
@@ -311,10 +303,11 @@ describe("what-changed-last: also touches and touched-vs-merged on feature detai
           />
         </WaitingClockContext.Provider>,
       );
-      expect(auditHtml).toContain('data-also-touched="true"');
-      expect(plainText(auditHtml)).toContain(auditL1.mergedTasks[0]!.alsoTouched!.text);
+      expect(auditHtml).not.toContain("data-also-touched");
+      expect(plainText(auditHtml)).not.toContain("Also touches");
+      expect(plainText(auditHtml)).not.toContain("也改动了");
 
-      // TaskPanel for merged Task #5 also displays the muted Also touches line.
+      // TaskPanel for merged Task #5 also omits the also-touched line.
       const task5 = workItems.find(item => item.id === "recent-5")!;
       const detail = await runtime.m8.getWorkItemDetail("records", task5.id);
       const panelHtml = renderToStaticMarkup(
@@ -340,8 +333,9 @@ describe("what-changed-last: also touches and touched-vs-merged on feature detai
           isDemoMode={true}
         />,
       );
-      expect(panelHtml).toContain('data-also-touched="true"');
-      expect(plainText(panelHtml)).toContain(auditL1.mergedTasks[0]!.alsoTouched!.text);
+      expect(panelHtml).not.toContain("data-also-touched");
+      expect(plainText(panelHtml)).not.toContain("Also touches");
+      expect(plainText(panelHtml)).not.toContain("也改动了");
     },
   );
 });
@@ -584,14 +578,12 @@ describe("what-changed-last: demo URL parsing and Chinese wording", () => {
   test("Chinese copy uses 改动/合并 and never contains 说", () => {
     const zhNewStrings = [
       STRINGS_ZH.boardStatus.touchedTasks,
-      STRINGS_ZH.boardStatus.alsoTouches("注册登录、发文章 +1"),
       STRINGS_ZH.boardTruth.tasksMerged(5),
     ];
     for (const s of zhNewStrings) {
       expect(s).not.toContain("说");
     }
     expect(STRINGS_ZH.boardStatus.touchedTasks).toContain("改动");
-    expect(STRINGS_ZH.boardStatus.alsoTouches("注册登录")).toContain("改动");
     expect(STRINGS_ZH.boardTruth.tasksMerged(5)).toContain("合并");
   });
 });
