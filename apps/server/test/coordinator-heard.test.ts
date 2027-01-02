@@ -143,20 +143,59 @@ sandboxTest("without a further tool call the message gets the next turn", async 
   } finally { await h.close(); }
 });
 
-sandboxTest("a turn the person didn't start takes no message in", async () => {
+sandboxTest("an update that keeps going takes no message in and can still post a question, but its words stay in History", async () => {
   const h = await ready();
   try {
-    await h.send(calls(gate("first"), board, gate("after")));
+    const start = (await readFile(`${h.briefingGate}.mark`, "utf8")).slice(0, 8);
+    const head = await h.send(calls(say(`Reading ${start}`), gate("first"), say("Old news."), board,
+      ask("Which format?"), gate("after")));
     const go = await reached(h, "first");
     const restore = h.treatTurnsAsWakes();
     const notes = await h.send("Also add notes.");
     await go();
     const done = await reached(h, "after");
-    restore();
     expect(await waiting(h)).toEqual([notes.id]);
+    expect((await questions(h))[0]).toMatchObject({ card: { text: "Which format?", resolution: null } });
+    expect(await said(h, head)).toEqual([
+      ["user", head.message.text], ["coordinator", `Reading ${start}`], ["user", notes.message.text],
+    ]);
     await done();
     await until("next turn", async () => (await replies(h)).find(text => text === "Coordinator received Also add notes."));
-    expect(blocks(await outputs(h))).toHaveLength(0);
+    restore();
+    const session = (await h.conversation()).coordinator!.sessionId!;
+    const history = h.store.replayEvents(0, session).flatMap(({ event }) => event.kind === "agent_message" ? [event.text] : []).join("");
+    const report = JSON.parse(history.slice(history.indexOf('{"names"'), history.indexOf("Coordinator received Also add notes.")));
+    expect(blocks(report.outputs)).toHaveLength(0);
+    expect(report.outputs[0].content[0].text).toStartWith("End this update ••••\n");
+    expect(report.outputs[0].content[0].text).toContain("end this turn");
+    expect(report.outputs[0].structuredContent).toBeUndefined();
+    expect(JSON.stringify(report)).not.toContain(notes.message.text);
+    expect((await replies(h)).slice(-2)).toEqual([`Reading ${start}`, "Coordinator received Also add notes."]);
+    expect(prompted(h, notes.message.text)).toBe(1);
+  } finally { await h.close(); }
+});
+
+sandboxTest("the request to end an update fits ahead of a large result, and no further call is needed to hide its closing words", async () => {
+  const h = await ready();
+  try {
+    const head = await h.send(calls(gate("last"), say("Old news."), quiet));
+    const go = await reached(h, "last");
+    const restore = h.treatTurnsAsWakes();
+    const wish = await h.send("Add a search box.");
+    const session = (await h.conversation()).coordinator!.sessionId!;
+    const result = { content: [{ type: "text" as const, text: "x".repeat(50_000) }] };
+    const carry = (wanted: boolean, turnId = turnOf(h, head).id) =>
+      h.engine.coordinator.carry(h.project.id, session, turnId, result, wanted);
+    expect(carry(false)).toEqual(result);
+    expect(carry(true, "earlier")).toEqual(result);
+    expect(carry(true).content).toEqual([{ type: "text", text: expect.stringMatching(/^End this update [a-f0-9]{32}\n/) }, ...result.content]);
+    expect(await waiting(h)).toEqual([wish.id]);
+    await go();
+    await until("next turn", async () => (await replies(h)).find(text => text === "Coordinator received Add a search box."));
+    restore();
+    expect(await said(h, head)).toEqual([
+      ["user", head.message.text], ["user", wish.message.text], ["coordinator", "Coordinator received Add a search box."],
+    ]);
   } finally { await h.close(); }
 });
 

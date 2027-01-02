@@ -765,9 +765,22 @@ const connection = new AgentApp()
               const feature = board.features.find(feature => feature.samples.some(sample => sample.text === test.name && !sample.test));
               if (!feature) continue;
               const sampleId = feature.samples.find(sample => sample.text === test.name && !sample.test)!.id;
+              const pause = markGate && await Bun.file(`${markGate}.bind`).exists();
+              if (pause) {
+                await message("Updating the Board.");
+                await requestPermission({ toolCallId: "bind", title: "Before binding", kind: "read" });
+              }
               const bound = await mcp.callTool({ name: "bind_sample",
                 arguments: { featureId: feature.id, sampleId, test, expectedRev: board.rev } });
               if (bound.isError) throw new Error(`Could not bind: ${JSON.stringify(bound.content)}`);
+              if (pause) {
+                const mark = await readFile(`${markGate}.mark`, "utf8");
+                const [first] = bound.content as { text: string }[];
+                if (first.text.startsWith(`End this update ${mark}\n`)) {
+                  await message("#2 can be merged.");
+                  return;
+                }
+              }
             }
           }
         });

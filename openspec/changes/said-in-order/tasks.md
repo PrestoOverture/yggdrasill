@@ -9,8 +9,8 @@
 
 ## 1b. Codex: updates make way
 
-- [ ] 1b.1 An update ends after its current tool call when the person writes, and its later words don't appear; Success Condition 4
-- [ ] 1b.2 Affected server suites and the typecheck; all green
+- [x] 1b.1 An update ends after its current tool call when the person writes, and its later words don't appear; Success Condition 4
+- [x] 1b.2 Affected server suites and the typecheck; all green
 
 ## 2. Gemini: web
 

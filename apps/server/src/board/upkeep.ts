@@ -2,7 +2,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import type { Board, BoardView, TestIdentity } from "@ygg/protocol";
 import { inspectTestBinding, testTemplates } from "./body-hash.js";
 import { boardPath, loadBoard } from "./files.js";
-import { createGitReader, gitFields, isBoardMetadataPath, readCommittedSource } from "./git.js";
+import { BoardError, createGitReader, gitFields, isBoardMetadataPath, readCommittedSource } from "./git.js";
 import { inSuiteAndPrefix } from "./groups.js";
 import { boundTestMatcher, testTemplateMatcher, type ReportedTest } from "./junit.js";
 import { coverageGap } from "./view.js";
@@ -84,7 +84,7 @@ function declared(result: ReportedTest, source: string): boolean {
 }
 
 /** The tests that a Merge added and that no sample of the Board uses, in the order of the report. */
-async function addedTests(root: string, targetSha: string, candidateSha: string, changed: ReadonlySet<string>,
+async function addedTests(root: string, targetSha: string | undefined, candidateSha: string, changed: ReadonlySet<string>,
   tests: ReportedTest[], board: Board) {
   const sources = new Map<string, Promise<string | undefined>>();
   function read(sha: string, file: string) {
@@ -102,6 +102,7 @@ async function addedTests(root: string, targetSha: string, candidateSha: string,
   const unused = tests.filter(result => changed.has(result.file) && !used.some(test => test.file === result.file &&
     (test.name === result.name || test.matches?.(result))) &&
     !covers.some(group => group.file === result.file && inSuiteAndPrefix(group, result)));
+  if (!targetSha) return unused; // A saved list of additions needs only the current binding check.
   const added = await Promise.all(unused.map(async test => {
     const text = await read(targetSha, test.file);
     return text === undefined || !declared(test, text);
@@ -120,9 +121,9 @@ export type BoardUpkeep = {
   recipes: string[];
 };
 
-function distinctTests(tests: ReportedTest[]) {
-  return [...new Map(tests.map(test => [JSON.stringify([test.file, test.name]), test])).values()];
-}
+const identity = ({ file, name }: TestIdentity) => JSON.stringify([file, name]);
+const byIdentity = (tests: ReportedTest[]) => new Map(tests.map(test => [identity(test), test]));
+const distinctTests = (tests: ReportedTest[]) => [...byIdentity(tests).values()];
 
 export function combineUpkeep(previous: BoardUpkeep | undefined, next: BoardUpkeep): BoardUpkeep {
   if (!previous) return next;
@@ -131,6 +132,42 @@ export function combineUpkeep(previous: BoardUpkeep | undefined, next: BoardUpke
     changedPaths: [...new Set([...previous.changedPaths, ...next.changedPaths])].slice(0, 200),
     publicTests: distinctTests([...previous.publicTests, ...next.publicTests]).slice(0, 200),
   };
+}
+
+/** Rebuild only unfinished work, after the edit in flight and the person's own turn have both had a chance to bind. */
+export async function remainingUpkeep(root: string, previous: BoardUpkeep,
+  report: (merge: BoardUpkeep["merges"][number]) => { targetSha: string; tests: ReportedTest[] } | undefined,
+  redact: (value: string) => string): Promise<BoardUpkeep | undefined> {
+  const merges: BoardUpkeep["merges"] = [];
+  let board: Board | undefined;
+  for (const merge of previous.merges) {
+    if (!merge.newTests?.length) {
+      merges.push(merge); // Mapping or scope work without new tests.
+      continue;
+    }
+    const saved = report(merge);
+    if (merge.omittedNewTests && saved) {
+      // Bindings may have freed space for tests beyond the old list's limit.
+      const fresh = await boardUpkeep(root, merge.taskNumber, saved.targetSha, merge.candidateSha,
+        saved.tests, redact, merge.featureIds);
+      const remaining = fresh?.merges[0];
+      if (remaining?.newTests?.length) merges.push(remaining);
+    } else {
+      // Restore the suite and case title for matching, but only send identities from the redacted list.
+      board ??= await loadBoard(root).catch((error): Board => {
+        if (error instanceof BoardError && error.status === 404) return { version: 1, rev: 0, features: [] };
+        throw error;
+      });
+      const rows = byIdentity(saved?.tests ?? []);
+      const tests = merge.newTests.map(test => rows.get(identity(test)) ?? test);
+      const files = new Set(tests.map(test => test.file));
+      const unused = await addedTests(root, undefined, merge.candidateSha, files, tests, board);
+      const newTests = unused.map(({ file, name }) => ({ file, name }));
+      if (newTests.length || merge.omittedNewTests) merges.push({ ...merge, newTests });
+    }
+  }
+  if (!merges.length) return;
+  return { ...previous, merges, publicTests: distinctTests(merges.flatMap(merge => merge.newTests ?? [])).slice(0, 200) };
 }
 
 export async function boardUpkeep(root: string, taskNumber: number, targetSha: string, candidateSha: string,

@@ -214,6 +214,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
         message.conversationMessageId !== entry.id) {
       throw new ApiError(409, "Only a queued person message can be redirected to the coordinator");
     }
+    coordinator.flushUpdate(current.id);
     const updated = projectState.write(current.id, tx => {
       enqueueCoordinatorMessage(tx, current, entry);
       const revised = tx.entry({ ...route, card: { ...route.card, delivery: "cancelled" as const, reassignedTo: "coordinator" as const } });
@@ -234,6 +235,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     if (number !== null && !target) throw new ApiError(404, `Task #${number} not found`);
     const pending = !forceCoordinator && !target && approvalReply.test(text.trim()) ? projectState.cards(id).filter(({ card }) =>
       card.kind === "approval" && !card.resolution).map(entry => entry.id) : [];
+    if (!target && !pending.length) coordinator.flushUpdate(id);
     const message = projectState.write(id, tx => {
       const entry = tx.message({ role: "user", text, anchors, ...(intent && { intent }),
         ...(pending.length && { pendingApprovalCardIds: pending }) });
@@ -354,6 +356,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     const create = decision && affirmative.test(text.trim()) && await tasks.prepare(current, decision.request);
     const question = get();
     const card = question.card;
+    if (decision || coordinatorQuestion) coordinator.flushUpdate(id);
     const message = projectState.write(id, tx => {
       if (decision || coordinatorQuestion) coordinator.activate(tx);
       const entry = tx.message({ role: "user", text, anchors: [], questionCardId: cardId });
