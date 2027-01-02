@@ -310,7 +310,7 @@ export function doesFeatureMatchBoardFilter(
     return mapFeature.scope?.state === "deferred";
   }
   if (filter === "untested_fact") {
-    return scene.m8?.decisionSummary?.untestedFeatureIds.includes(featureId) ?? false;
+    return !drafting && (scene.m8?.decisionSummary?.untestedFeatureIds.includes(featureId) ?? false);
   }
   // The server's own lists, so each count and its highlighted features always agree.
   const listed = scene.m8?.filterFeatureIds;
@@ -341,9 +341,9 @@ export function doesFeatureMatchBoardFilter(
       );
     case "untested":
       return (
+        !drafting &&
         mapFeature.scope?.state !== "deferred" &&
-        mapFeature.status.code === "untested" &&
-        (!drafting || (railFeature?.samples.count ?? 0) > 0)
+        mapFeature.status.code === "untested"
       );
     case "changed":
       return Boolean(
@@ -448,13 +448,17 @@ export function buildBoardFilterHud(
       active: activeFilter === "stale",
       tone: "more",
     },
-    {
-      key: "untested",
-      label: untestedLabel,
-      count: countMatchingFeatures(scene, "untested", drafting),
-      active: activeFilter === "untested",
-      tone: "more",
-    },
+    ...(!drafting
+      ? [
+          {
+            key: "untested" as const,
+            label: untestedLabel,
+            count: countMatchingFeatures(scene, "untested", false),
+            active: activeFilter === "untested",
+            tone: "more" as const,
+          },
+        ]
+      : []),
     {
       key: "changed",
       label: strings.boardFilters.changed,
@@ -471,15 +475,16 @@ export function buildBoardFilterHud(
     },
   ];
 
-  const activeMoreFilter: BoardFilterPillItem | null = activeFilter === "untested_fact"
-    ? {
-        key: activeFilter,
-        label: untestedLabel,
-        count: countMatchingFeatures(scene, activeFilter),
-        active: true,
-        tone: "more",
-      }
-    : moreFilters.find(item => item.active) ?? null;
+  const activeMoreFilter: BoardFilterPillItem | null =
+    activeFilter === "untested_fact" && !drafting
+      ? {
+          key: activeFilter,
+          label: untestedLabel,
+          count: countMatchingFeatures(scene, activeFilter),
+          active: true,
+          tone: "more",
+        }
+      : moreFilters.find(item => item.active) ?? null;
 
   return {
     // Without independent proof or a hidden acceptance package, "Verified 0" would only mislead.

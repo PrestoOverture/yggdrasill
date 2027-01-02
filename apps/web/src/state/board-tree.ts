@@ -631,6 +631,7 @@ export function resolveSampleMetadata(
   featureId: string,
   sampleId: string,
   locale: UiLocale = getUiLocale(),
+  drafting: boolean = false,
 ): SampleTooltipViewModel | null {
   const mapFeature = scene.map.features.find(feature => feature.featureId === featureId);
   const mapSample = mapFeature?.samples.find(sample => sample.sampleId === sampleId);
@@ -643,20 +644,24 @@ export function resolveSampleMetadata(
 
   const text = railSample?.text ?? sampleId;
   const planned = railSample?.planned ?? mapSample.planned;
+  const draftingUntested = drafting && !planned && mapSample.status.code === "untested";
   const covers = railSample?.covers;
   const tests = railSample?.tests;
   const testTotal = tests ? tests.passed + tests.failed + tests.skipped : 0;
   const testsLine = covers || testTotal > 1 ? formatSampleGroupCounts(tests, locale) : null;
-  const visibleReasons = planned
-    ? (railSample?.reasons ?? []).filter(reason => reason.code !== "no_test_bound")
-    : (railSample?.reasons ?? []);
+  const visibleReasons = draftingUntested
+    ? []
+    : planned
+      ? (railSample?.reasons ?? []).filter(reason => reason.code !== "no_test_bound")
+      : (railSample?.reasons ?? []);
   const primaryReason = visibleReasons[0]?.text ?? null;
   const rawSummaryText = railSample?.summary ? stripCheckOutput(railSample.summary) : null;
   const summaryText =
-    planned &&
-    rawSummaryText &&
-    railSample?.reasons[0]?.code === "no_test_bound" &&
-    rawSummaryText === railSample.reasons[0].text
+    draftingUntested ||
+    (planned &&
+      rawSummaryText &&
+      railSample?.reasons[0]?.code === "no_test_bound" &&
+      rawSummaryText === railSample.reasons[0].text)
       ? null
       : rawSummaryText;
   const detailLine =
@@ -671,11 +676,13 @@ export function resolveSampleMetadata(
         : (primaryReason ?? summaryText);
   const statusLabel = planned
     ? formatPlannedSampleLabel(planned, locale)
-    : isSampleNotRunYet(railSample, hasRun)
-      ? strings.boardStatus.notRunYet
-      : isSampleNoTest(railSample, hasRun)
-        ? strings.boardStatus.noTest
-        : undefined;
+    : draftingUntested
+      ? strings.boardStatus.drafting
+      : isSampleNotRunYet(railSample, hasRun)
+        ? strings.boardStatus.notRunYet
+        : isSampleNoTest(railSample, hasRun)
+          ? strings.boardStatus.noTest
+          : undefined;
   const statusWord = statusLabel ?? localizedStatusWord(mapSample.status.code, locale);
 
   return {

@@ -10,9 +10,9 @@
 
 ## 2. Gemini: web
 
-- [ ] 2.1 Reason of a failed run; nothing to do during a draft
-- [ ] 2.2 Sidebar with many projects; declining a card; missing translation
-- [ ] 2.3 Web tests in both languages for Success Condition 5; web checks green
+- [x] 2.1 Reason of a failed run; nothing to do during a draft
+- [x] 2.2 Sidebar with many projects; declining a card; missing translation
+- [x] 2.3 Web tests in both languages for Success Condition 5; web checks green
 
 ## 3. Claude: review and acceptance
 

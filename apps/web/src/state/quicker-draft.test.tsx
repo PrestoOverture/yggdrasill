@@ -175,9 +175,9 @@ describe("quicker-draft web (SC5)", () => {
     expect(buildCheckHealthView(midDraftScene, locale, { drafting: true })).toBeNull();
     expect(buildCheckHealthView(midDraftScene, locale, { drafting: false })?.state).toBe("not_set_up");
 
-    // During draft: sampleless feature is not called "untested" / "no test" on branch, node, L1, or L0 summary.
+    // During draft: no feature is called "untested" / "not run yet" / "no test" on branch, node, L1, or L0 summary.
     const summaryDrafting = buildDecisionSummary(midDraftScene, locale, undefined, { drafting: true })!;
-    expect(summaryDrafting.facts.find(f => f.key === "untested")?.count).toBe(1);
+    expect(summaryDrafting.facts.find(f => f.key === "untested")).toBeUndefined();
 
     const nodesDrafting = buildFeatureNodeViewModels(midDraftScene, "all", null, false, undefined, undefined, true);
     const samplelessNode = nodesDrafting.find(f => f.featureId === secondFeatureId)!;

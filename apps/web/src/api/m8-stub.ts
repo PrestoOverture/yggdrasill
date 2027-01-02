@@ -5492,6 +5492,27 @@ function buildRichDemoDiff(): string {
     if (boardOptions.waiting === "projects") askInConduit("approval");
   }
 
+  if (boardOptions.projects === "many") {
+    const extra: Project[] = Array.from({ length: 23 }, (_, idx) => {
+      const n = idx + 1;
+      return {
+        id: `demo-proj-${n}`,
+        name: `project-${String(n).padStart(2, "0")}`,
+        path: `/workspace/project-${n}`,
+        addedAt: "2026-12-03T09:00:00.000Z",
+      };
+    });
+    for (const proj of extra) {
+      projectRevisions.set(proj.id, 1);
+      settingsByProject.set(proj.id, projectSettingsSchema.parse({ ...settingsByProject.get("records"), projectId: proj.id }));
+      conversationsByProject.set(proj.id, projectConversationSchema.parse({ projectId: proj.id, coordinator: { profileId: "default:claude", sessionId: `coordinator-${proj.id}`, status: "idle" } }));
+      workItemsByProject.set(proj.id, []);
+      entriesByProject.set(proj.id, []);
+    }
+    // Put the 23 extra projects before `records` so the open project with Tasks is #25 at the bottom.
+    projects.unshift(...extra);
+  }
+
   if (boardOptions.projects === "same-name") {
     const sameNameProjects: readonly Project[] = [
       { id: "money-o", name: "money", path: "/workspace/o/money", addedAt: "2026-12-03T09:10:00.000Z" },

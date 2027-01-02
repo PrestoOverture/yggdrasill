@@ -899,6 +899,8 @@ export const STRINGS_EN = {
     approvalButtonsOnlyNote: "Choose an option button to resolve (typed replies are ignored).",
     questionPlaceholder: "Type your answer…",
     questionSubmit: "Answer",
+    questionDeclineLabel: "Not now",
+    questionDeclineAnswer: "Never mind, leave it.",
     questionMoreBelow: "Scroll for more",
     taskConfirmationQuestion: (title: string) => `Start another Task, “${title}”?`,
     taskConfirm: "Confirm",
@@ -1729,6 +1731,7 @@ export const STRINGS_EN = {
     antigravityUnknownModel: "Unknown Antigravity model. Check the profile and choose an available model.",
     antigravityStartFailed: "Antigravity could not start. Check the profile and agy installation.",
     antigravityPromptFailed: "Antigravity could not complete the prompt.",
+    buildingIntegrationCandidate: "Building the integration candidate.",
   },
   toolKinds: {
     read: "Read",
@@ -2958,6 +2961,8 @@ export const STRINGS_ZH: StringsCatalog = {
     approvalButtonsOnlyNote: "请点击选项按钮处理（直接输入文字不会生效）。",
     questionPlaceholder: "输入你的回复…",
     questionSubmit: "回复",
+    questionDeclineLabel: "先不做",
+    questionDeclineAnswer: "算了，先不做。",
     questionMoreBelow: "向下滚动查看更多",
     taskConfirmationQuestion: (title: string) => `要再创建一个任务“${title}”吗？`,
     taskConfirm: "确认",
@@ -3744,6 +3749,7 @@ export const STRINGS_ZH: StringsCatalog = {
     antigravityUnknownModel: "未知的 Antigravity 模型，请检查配置并选择可用模型。",
     antigravityStartFailed: "无法启动 Antigravity，请检查配置和 agy 安装。",
     antigravityPromptFailed: "Antigravity 未能完成此次执行。",
+    buildingIntegrationCandidate: "正在生成集成候选提交",
   },
   toolKinds: {
     read: "读取",

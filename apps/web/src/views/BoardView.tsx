@@ -494,6 +494,11 @@ export function L0AttentionRail({
 
       <div className="board-rail-scroll">
         {truth?.coordinatorNotice}
+        {truth?.drafting && truth.scene.hud.lastRun && (
+          <p className="board-draft-progress" role="status" data-draft-progress="true">
+            {boardStrings.board.empty.draftBranchesProgress}
+          </p>
+        )}
         {truth?.health && (
           <CheckHealthNotice health={truth.health} ask={truth.ask} locale={rail.boardLocale} />
         )}
@@ -3216,6 +3221,11 @@ export function BoardView({
   useEffect(() => {
     if (verifiedGone) setActiveFilter(prev => (prev === "verified" ? null : prev));
   }, [verifiedGone]);
+  useEffect(() => {
+    if (isDraftBusy) {
+      setActiveFilter(prev => (prev === "untested" || prev === "untested_fact" ? null : prev));
+    }
+  }, [isDraftBusy]);
   const trunkSentence = useMemo(() => (scene ? buildTrunkSentence(scene) : null), [scene, uiLocale]);
   const trunkNodeVm = useMemo(
     () => (scene ? buildTrunkNodeViewModel(scene, lens, project?.name, isDraftBusy) : null),
@@ -3265,8 +3275,8 @@ export function BoardView({
   );
   const edgeVms = useMemo(() => (scene ? buildEdgeViewModels(scene, lens) : []), [scene, lens]);
   const l0RailVm = useMemo(
-    () => (scene ? buildL0RailViewModel(scene, undefined, workItemsById) : null),
-    [scene, workItemsById, uiLocale],
+    () => (scene ? buildL0RailViewModel(scene, undefined, workItemsById, isDraftBusy) : null),
+    [scene, workItemsById, isDraftBusy, uiLocale],
   );
   const branchRailVm = useMemo(
     () =>
@@ -3975,7 +3985,7 @@ export function BoardView({
       />
     ),
     health: checkHealth,
-    unbound: buildProjectUnlinkedTestsView(scene, uiLocale),
+    unbound: buildProjectUnlinkedTestsView(scene, uiLocale, { drafting: isDraftBusy }),
     activeFact: activeFilter === "problems" ? "failed"
       : activeFilter === "planned" ? "planned"
       : activeFilter === "untested_fact" ? "untested" : null,
@@ -3983,7 +3993,7 @@ export function BoardView({
     onSelectFact: (fact: BoardFact["key"]) =>
       toggleFilter(fact === "failed" ? "problems" : fact === "planned" ? "planned" : "untested_fact"),
   };
-  const l1Unbound = nav.level === "L1" && l1RailVm
+  const l1Unbound = !isDraftBusy && nav.level === "L1" && l1RailVm
     ? buildUnboundTestsView(
         featureUnboundTests(scene, nav.featureId),
         l1RailVm.header.title,

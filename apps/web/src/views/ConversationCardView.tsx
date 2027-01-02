@@ -1123,6 +1123,7 @@ export function ConversationCardView({
               requestKey={entry.id}
               taskConfirmation={Boolean(card.taskConfirmation)}
               shortAnswer={card.shortAnswer}
+              canDecline={!card.workItemId}
               ariaLabelledBy={`card-question-text-${entry.id}`}
               busy={busy}
               canAnswer={actions.canAnswer}

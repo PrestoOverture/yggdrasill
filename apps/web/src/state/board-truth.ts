@@ -17,6 +17,7 @@ import { isCoordinatorChanged } from "./coordinator-confirm.js";
 import type { ComposerAnchorChip } from "./m8-anchors.js";
 import { formatMergeRefusalPaths, isCoordinatorHandledWorkItem } from "./m8-tasks.js";
 import { formatSendError, type ConnectionStatus } from "./reconnect.js";
+import { stripCheckOutput } from "./terminal-text.js";
 
 // ---- Facts and project-wide lists ----
 
@@ -45,11 +46,7 @@ export function buildDecisionSummary(
     failedTasks = Math.max(0, failedTasks - handledFailedIds.size);
   }
   const notRunYet = boardHasNotRunYet(scene);
-  const untested = options?.drafting
-    ? summary.untestedFeatureIds.filter(
-        id => (scene.rail.features.find(f => f.featureId === id)?.samples.count ?? 0) > 0,
-      ).length
-    : summary.untested;
+  const untested = options?.drafting ? 0 : summary.untested;
   const facts: BoardFact[] = [
     { key: "failed", count: failedTasks, text: text.failedTasks(failedTasks) },
     { key: "planned", count: summary.planned, text: text.planned(summary.planned) },
@@ -125,6 +122,8 @@ export type CheckHealthView = {
   requestKey: string;
 };
 
+const GENERIC_RUNNER_ERROR = /^(?:The check (?:runner|run) failed\.?|检查运行出错)$/u;
+
 export function buildCheckHealthView(
   scene: BoardScene,
   locale: UiLocale = getUiLocale(),
@@ -141,10 +140,23 @@ export function buildCheckHealthView(
     };
   }
   const title = health.state === "report_problem" ? reportProblemTitle(health, text) : text.runnerError;
+  const runError =
+    health.state === "runner_error" && scene.hud.lastRun?.error
+      ? stripCheckOutput(scene.hud.lastRun.error).trim()
+      : "";
+  const healthText = stripCheckOutput(health.text).trim();
+  const detail =
+    health.state === "runner_error"
+      ? runError ||
+        (!healthText || healthText === title || GENERIC_RUNNER_ERROR.test(healthText)
+          ? null
+          : healthText)
+      : health.text;
+  const messageDetail = detail ?? health.text;
   return {
-    ...base, title, detail: health.text, action: text.askFix,
-    message: text.fixMessage(title, health.text),
-    requestKey: `checks:${health.state}:${health.text}`,
+    ...base, title, detail, action: text.askFix,
+    message: text.fixMessage(title, messageDetail),
+    requestKey: `checks:${health.state}:${messageDetail.replace(/\s+/g, " ")}`,
   };
 }
 
@@ -197,7 +209,9 @@ export function featureUnboundTests(scene: BoardScene, featureId: string): reado
 export function buildProjectUnlinkedTestsView(
   scene: BoardScene,
   locale: UiLocale = getUiLocale(),
+  options?: { drafting?: boolean },
 ): UnboundTestsView | null {
+  if (options?.drafting) return null;
   const count = scene.hud.lastRun?.unlinkedCount;
   if (!count || count <= 0) return null;
   return buildUnboundTestsView(scene.hud.unboundTests ?? [], undefined, locale, undefined, count);

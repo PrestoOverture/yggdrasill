@@ -5741,6 +5741,11 @@ pre {
   overflow-wrap: anywhere;
 }
 
+.board-truth-detail {
+  white-space: pre-wrap;
+  max-width: 100%;
+}
+
 .board-truth-note.is-warning {
   color: var(--warning);
 }

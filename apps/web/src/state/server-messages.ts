@@ -101,6 +101,9 @@ export function localizeServerMessage(
       return s.antigravityStartFailed;
     case "Antigravity could not complete the prompt.":
       return s.antigravityPromptFailed;
+    case "Building the integration candidate":
+    case "Building the integration candidate.":
+      return s.buildingIntegrationCandidate;
     default:
       return cleaned;
   }

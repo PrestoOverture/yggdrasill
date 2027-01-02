@@ -101,18 +101,39 @@
 .m8-sidebar-scroll {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
+  overflow: hidden;
   padding: 10px 8px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
 }
 
 .m8-sidebar-section {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-height: 0;
+}
+
+.m8-sidebar-projects {
+  flex: 0 1 auto;
+  max-height: 48%;
+  overflow: hidden;
+}
+
+.m8-sidebar-tasks {
+  flex: 1 1 0;
+  min-height: 120px;
+  overflow: hidden;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.m8-sidebar-section-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .m8-sidebar-section-header {
@@ -125,6 +146,7 @@
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--text-subtle);
+  flex-shrink: 0;
 }
 
 .m8-sidebar-mini-btn {
@@ -1328,7 +1350,8 @@
   min-width: 0;
 }
 
-.m8-question-short-answer-btn {
+.m8-question-short-answer-btn,
+.m8-question-decline-btn {
   flex-shrink: 0;
   max-width: 100%;
   white-space: nowrap;

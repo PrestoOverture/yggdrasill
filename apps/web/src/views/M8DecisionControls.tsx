@@ -764,6 +764,7 @@ export function QuestionAnswerForm({
   requestKey,
   taskConfirmation = false,
   shortAnswer,
+  canDecline = false,
   onSubmitAnswer,
 }: {
   ariaLabel?: string;
@@ -781,6 +782,8 @@ export function QuestionAnswerForm({
   taskConfirmation?: boolean;
   /** Optional one-click recommended short answer, sent verbatim like a typed answer. */
   shortAnswer?: string;
+  /** Coordinator question: offers a quiet one-click decline button. */
+  canDecline?: boolean;
   onSubmitAnswer: (text: string) => AnswerOutcome | Promise<AnswerOutcome>;
 }) {
   const strings = getStrings(locale);
@@ -790,12 +793,14 @@ export function QuestionAnswerForm({
   const normalizedShortAnswer = taskConfirmation
     ? null
     : normalizeQuestionShortAnswer(shortAnswer);
+  const declineAnswer =
+    canDecline && !taskConfirmation ? strings.cards.questionDeclineAnswer : null;
   const [questionText, setQuestionText] = useState("");
   const [refused, setRefused] = useState(false);
   const [refusedAnswer, setRefusedAnswer] = useState<string | null>(null);
   const [choice, setChoice] = useState<TaskAnswer | null>(null);
   const [localBusy, setLocalBusy] = useState(false);
-  const [activeKind, setActiveKind] = useState<"typed" | "short" | null>(null);
+  const [activeKind, setActiveKind] = useState<"typed" | "short" | "decline" | null>(null);
   const inFlightRef = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const formId = useId();
@@ -811,6 +816,7 @@ export function QuestionAnswerForm({
     confirming,
     canAnswer,
   });
+  const declineEnabled = Boolean(declineAnswer) && !isBusy && !confirming && canAnswer;
   // A confirmed answer closes the question later than the confirmation itself goes away.
   const confirmed = useRef(false);
   useEffect(() => () => {
@@ -820,7 +826,7 @@ export function QuestionAnswerForm({
   async function send(
     chosen: TaskAnswer | null = choice,
     overrideText?: string,
-    kind: "typed" | "short" = "typed",
+    kind: "typed" | "short" | "decline" = "typed",
   ) {
     const trimmed = taskConfirmation
       ? (chosen ?? "")
@@ -837,7 +843,7 @@ export function QuestionAnswerForm({
       const wasRefused = outcome === "coordinator_changed";
       setRefused(wasRefused);
       setRefusedAnswer(wasRefused ? trimmed : null);
-      if (outcome !== false && !wasRefused && kind === "typed") {
+      if (outcome !== false && !wasRefused && (kind === "typed" || kind === "decline")) {
         setQuestionText("");
       }
     } finally {
@@ -855,6 +861,11 @@ export function QuestionAnswerForm({
   function handleShortAnswerClick() {
     if (!shortAnswerEnabled || !normalizedShortAnswer) return;
     void send(null, normalizedShortAnswer, "short");
+  }
+
+  function handleDeclineClick() {
+    if (!declineEnabled || !declineAnswer) return;
+    void send(null, declineAnswer, "decline");
   }
 
   function choose(answer: TaskAnswer) {
@@ -905,7 +916,7 @@ export function QuestionAnswerForm({
           title={!canAnswer ? disabledReason : undefined}
           onChange={event => {
             setQuestionText(event.target.value);
-            if (refusedAnswer && event.target.value.trim()) {
+            if (refusedAnswer) {
               setRefusedAnswer(null);
             }
           }}
@@ -929,8 +940,25 @@ export function QuestionAnswerForm({
           disabled={isBusy || confirming || !canAnswer || !questionText.trim()}
           title={!canAnswer ? disabledReason : undefined}
         >
-          {isBusy && activeKind !== "short" ? resolvedSubmittingLabel : resolvedSubmitLabel}
+          {isBusy && activeKind !== "short" && activeKind !== "decline"
+            ? resolvedSubmittingLabel
+            : resolvedSubmitLabel}
         </button>
+        {declineAnswer && (
+          <button
+            type="button"
+            className="btn btn-sm btn-subtle m8-question-decline-btn"
+            data-action="decline-question"
+            data-decline-answer={declineAnswer}
+            disabled={!declineEnabled}
+            title={!canAnswer ? disabledReason : declineAnswer}
+            onClick={handleDeclineClick}
+          >
+            {isBusy && activeKind === "decline"
+              ? resolvedSubmittingLabel
+              : strings.cards.questionDeclineLabel}
+          </button>
+        )}
       </form>
     )}
     {refused && (
@@ -939,8 +967,12 @@ export function QuestionAnswerForm({
         repeat={() =>
           send(
             choice,
-            !questionText.trim() && refusedAnswer ? refusedAnswer : undefined,
-            !questionText.trim() && refusedAnswer === normalizedShortAnswer ? "short" : "typed",
+            refusedAnswer ?? undefined,
+            refusedAnswer === normalizedShortAnswer
+              ? "short"
+              : refusedAnswer === declineAnswer
+                ? "decline"
+                : "typed",
           )
         }
         onConfirmClick={() => { confirmed.current = true; }}
