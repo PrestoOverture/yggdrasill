@@ -9,10 +9,10 @@
 
 ## 2. Server: skipped tests and Merge
 
-- [ ] 2.1 Skipped tests by name; comparison with the target, one confined run when needed
-- [ ] 2.2 One rule for a clean check, used everywhere; the coordinator's review gets new skips; Success Condition 4
-- [ ] 2.3 Python tests in "existing tests modified"; Success Condition 6
-- [ ] 2.4 Affected server and protocol suites and the typecheck; all green
+- [x] 2.1 Skipped tests by name; comparison with the target, one confined run when needed
+- [x] 2.2 One rule for a clean check, used everywhere; the coordinator's review gets new skips; Success Condition 4
+- [x] 2.3 Python tests in "existing tests modified"; Success Condition 6
+- [x] 2.4 Affected server and protocol suites and the typecheck; all green
 
 ## 3. Server: drafting through the conversation (after `heard-at-once`)
 

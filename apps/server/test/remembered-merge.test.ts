@@ -88,12 +88,12 @@ mergeTest("rebuilt checks that skip cases need a new click, with the usual confi
 });
 
 mergeTest("a click that needed a confirmation is not remembered", async h => {
-  await h.skipCases(1);
+  // Only the first candidate skips: the target runs that case, and so does the candidate rebuilt on the moved target.
+  await h.skipOnlyWhere("test -f one.txt && ! test -f main.txt");
   await h.finished("Add one", { "one.txt": "one\n" });
   const server = await h.start();
   const { candidateSha } = await server.state(1, "ready");
   await h.commit({ "main.txt": "moved\n" });
-  await h.skipCases(0);
   await server.click(1, { confirmPartialChecks: true });
   const ready = await server.when(1, "is rebuilt", item => item.state === "ready" && item.candidateSha !== candidateSha);
   expect(ready).toMatchObject({ checks: { outcome: "passed" } });

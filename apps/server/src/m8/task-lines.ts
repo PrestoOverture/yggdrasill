@@ -1,5 +1,5 @@
 import {
-  MAX_UNMERGED_LINE, type DependencyWait, type MergeLine, type TaskCandidateRef, type WorkItem, type WorkItemWaitBlocker,
+  isCleanCheck, MAX_UNMERGED_LINE, type DependencyWait, type MergeLine, type TaskCandidateRef, type WorkItem, type WorkItemWaitBlocker,
 } from "@ygg/protocol";
 import { acceptanceFailed } from "../acceptance/task-evidence.js";
 import type { TaskRecord } from "../store/m8.js";
@@ -18,7 +18,7 @@ function hold(task: Dependency, code: DependencyWait["code"], detail: string): D
 
 export function passedCandidate(record: TaskRecord) {
   const { item, acceptanceResult: result } = record;
-  return item.state === "ready" && item.checks.outcome === "passed" &&
+  return item.state === "ready" && isCleanCheck(item.checks) &&
     item.checks.candidateSha === item.candidateSha && item.reviewVerdict?.outcome === "approved" &&
     (!record.acceptance || (!acceptanceFailed(record) && result?.candidateSha === item.candidateSha &&
       result.targetSha === item.targetSha && result.integrationId === record.integrationId));
@@ -85,7 +85,7 @@ export function lineHold(record: TaskRecord, lower: TaskRecord | undefined, busy
   if (acceptanceFailed(record) || (record.acceptanceRebuild && !record.acceptanceRebuild.decision)) {
     return held("confirmation_required", "has an acceptance result that needs your decision. Merge it by itself");
   }
-  if (item.checks.outcome !== "passed") {
+  if (!isCleanCheck(item.checks)) {
     return held("confirmation_required", "does not have fully passed checks. Merge it by itself");
   }
   if (item.reviewVerdict?.outcome !== "approved") return held("not_approved", "has no approving review");

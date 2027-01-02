@@ -200,6 +200,8 @@ async function harness(files: Record<string, string>) {
       },
       editMessage: async (number: number, body: unknown) =>
         request("POST", `${base}/tasks/${(await server.task(number)).id}/commit-message`, body),
+      cancel: async (number: number) =>
+        workItemSchema.parse(await done("POST", `${base}/tasks/${(await server.task(number)).id}/cancel`, 200)),
       takeBack: async (number: number) => request("POST", `${base}/tasks/${(await server.task(number)).id}/land/take-back`),
       retest: async (number: number) => {
         const { id, candidateSha } = await server.task(number);
@@ -236,6 +238,13 @@ ${script}
     holdChecks: (file = "readme.md") => writeFile(hold, file),
     releaseChecks: () => rm(hold, { force: true }),
     skipCases: (skipped: number) => writeFile(reportFile, report(skipped)),
+    /**
+     * Skips one case only in a checkout where the shell condition holds, so that a target without it runs that case and the
+     * skip is new. `skipCases` skips in every checkout, which the target's run then has too.
+     */
+    skipOnlyWhere: (condition: string) => commit({ ".yggdrasill/board.json": JSON.stringify({ ...JSON.parse(board(2)),
+      testCommand: `if ${condition}; then result='<skipped/>'; else result=; fi; ` +
+        `printf '<testsuite><testcase name="works"/><testcase name="later">%s</testcase></testsuite>' "$result" > "$YGG_JUNIT_PATH"` }) }),
     log: async (ref = "main") => (await git("log", "--first-parent", "--format=%s", ref)).split("\n"),
     record: (number: number) => withStore(store => store.m8.tasks.list(project.id).find(record => record.item.number === number)!),
     /** Rewrites a saved Task while no server runs. */

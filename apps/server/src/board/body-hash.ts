@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { extname } from "node:path";
 import ts from "typescript";
+import { pythonTestBodies } from "./python-tests.js";
 
 function parseTestSource(file: string, source: string): ts.SourceFile | undefined {
   if (!/^\.[cm]?[jt]sx?$/.test(extname(file))) return undefined;
@@ -257,6 +258,7 @@ export function declaredNodeNames(file: string, source: string): string[] {
 }
 
 export function testBodies(file: string, source: string) {
+  if (extname(file) === ".py") return pythonTestBodies(source);
   const tree = parseTestSource(file, source);
   if (!tree) return;
   const { declarations, complete } = testDeclarations(tree);
