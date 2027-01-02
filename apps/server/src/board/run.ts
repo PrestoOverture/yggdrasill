@@ -6,11 +6,13 @@ import {
   DEFAULT_TEST_TIMEOUT_SEC, testTimeoutSecSchema, type Board, type BoardRun, type RunningBoardRun, type RunningBoardVerify,
 } from "@ygg/protocol";
 import { noBrowserEnv } from "../no-browser.js";
+import { pnpmEnvironment } from "../package-managers.js";
 import { boardDir, boardPath } from "./files.js";
 import { BoardError, git, gitLine, parsePorcelainDirtyFiles, repositoryEnv, type Repository } from "./git.js";
 import { publicBindings } from "./groups.js";
 import { recordedResults, validateReport } from "./junit.js";
 import { createReportFolder, readReports, reportStamp } from "./reports.js";
+import { failureReason, keepOutput } from "./run-reason.js";
 import { appendBoardRun, boardStatePath } from "./state.js";
 
 export class BoardRunConflictError extends BoardError {
@@ -114,6 +116,7 @@ export function runCommand(command: string | readonly [string, ...string[]], cwd
     });
     // A detached server can hold either output pipe open after the shell
     // exits. Stop it on exit, then drain the pipes before reading the report.
+    // Without a sandbox it keeps running, so the wait for it is short.
     const drained = output && new Promise<void>(resolve => child.once("close", () => resolve()));
     child.once("exit", async code => {
       if (launcher?.stopSandbox) {
@@ -122,7 +125,7 @@ export function runCommand(command: string | readonly [string, ...string[]], cwd
         try { await launcher.stopSandbox(); }
         catch (error) { reject(error); return; }
       }
-      if (drained) await drained;
+      if (drained) await (launcher?.stopSandbox ? drained : Promise.race([drained, Bun.sleep(1000)]));
       if (timedOut) {
         finish({ exitCode: null, timedOut: true });
       } else if (code === null) {
@@ -147,6 +150,8 @@ function resolveBoardTestTimeout(
 
 export type StartBoardTestRunOptions = {
   timeoutMs?: number;
+  /** Without it a run keeps nothing of the output. */
+  redact?: (text: string) => string;
   onFinish?: (run?: BoardRun) => void | Promise<void>;
 };
 
@@ -188,7 +193,12 @@ export async function startBoardTestRun(
         git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all"),
       ]);
       const dirtyFiles = parsePorcelainDirtyFiles(status);
-      const outcome = await runCommand(testCommand, cwd, report, timeoutMs, { reportDir: reportDir.path });
+      let tail: Buffer = Buffer.alloc(0);
+      const outcome = await runCommand(testCommand, cwd, report, timeoutMs, {
+        reportDir: reportDir.path,
+        env: { ...repositoryEnv(), ...await pnpmEnvironment(root, cwd) },
+        output: chunk => { tail = keepOutput(tail, chunk); },
+      });
       const headAfter = await gitLine(root, "rev-parse", "--verify", "HEAD").catch(() => commit);
       const headChanged = commit !== headAfter;
       const dirty = dirtyFiles.length > 0 || headChanged;
@@ -197,7 +207,10 @@ export async function startBoardTestRun(
           : boardPath(repo.root, board.junitPath)), root, board.testCwd, bindings, board.language);
       // Results that match no sample don't make a passing command a failed run.
       const reportError = problem?.kind === "unmatched" ? undefined : problem?.text;
-      const error = outcome.timedOut ? undefined : outcome.error ?? reportError;
+      // A run that failed before any result says why in the output.
+      const said = !junit?.cases.length && outcome.exitCode !== 0 && options.redact
+        ? failureReason(tail, options.redact) : undefined;
+      const error = said ?? (outcome.timedOut ? undefined : outcome.error ?? reportError);
       const run: BoardRun = {
         id,
         commit,

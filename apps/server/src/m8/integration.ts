@@ -14,6 +14,7 @@ import { createReportFolder, readReports, reportStamp } from "../board/reports.j
 import { runCommand } from "../board/run.js";
 import { ApiError } from "../http/errors.js";
 import { createIntegrationWorktree, discardSnapshotWorktree } from "../orchestration/worktrees.js";
+import { confinedPnpmEnvironment } from "../package-managers.js";
 import { commitIdentity, reserveCandidate } from "./candidate-record.js";
 import { commitText, pathSubject } from "./commit-messages.js";
 import { confine, scratchEnvironment } from "./confinement.js";
@@ -300,7 +301,8 @@ async function regenerateLockfiles(project: Project, path: string, files: string
       signal.throwIfAborted();
       const cwd = await boardDir(path, dirname(file));
       if (!await regularInput(path, file)) return false;
-      const env: NodeJS.ProcessEnv = { ...checkEnvironment(), ...boundary.env };
+      const env: NodeJS.ProcessEnv = { ...checkEnvironment(), ...boundary.env,
+        ...await confinedPnpmEnvironment(boundary.env.TMPDIR, path, cwd) };
       let command: [string, ...string[]];
       if (setup) {
         const [executable, ...args] = setup.regenerate;
@@ -354,12 +356,12 @@ export function checkCandidate(project: Project, candidate: Awaited<ReturnType<t
 export function checkConfinedCommit(project: Project, path: string, sha: string, check: ReturnType<typeof boardCheck>,
   dataDir: string, attempt: string, signal: AbortSignal, date: () => string,
   onReport: (cases: JUnitCase[]) => void = () => {}, redact?: (text: string) => string,
-  cacheOptions?: SetupCacheOptions, onOutput?: (chunk: Buffer) => void): Promise<WorkItemCheck> {
+  cacheOptions?: SetupCacheOptions, onOutput?: (chunk: Buffer) => void, onTests?: () => void): Promise<WorkItemCheck> {
   return runCandidateCheck(path, sha, check, signal, date, async () => {
     const boundary = await confine("integration-check", path, project.path, dataDir, attempt);
     if (!boundary?.setupLauncher) throw new Error("Missing integration filesystem sandbox");
     return { ...boundary, launcher: boundary, cache: setupCache(boundary.serverData, project, path, cacheOptions) };
-  }, redact, onReport, onOutput);
+  }, redact, onReport, onOutput, onTests);
 }
 
 async function hostCheckScratch(attempt: string) {
@@ -477,7 +479,7 @@ async function packageManagerVersion(executable: string, path: string, cwd: stri
 async function runCandidateCheck(path: string, candidateSha: string, check: ReturnType<typeof boardCheck>,
   signal: AbortSignal, date: () => string, prepare: () => Promise<CheckRuntime>,
   redact?: (text: string) => string, onReport?: (cases: JUnitCase[]) => void,
-  onOutput?: (chunk: Buffer) => void): Promise<WorkItemCheck> {
+  onOutput?: (chunk: Buffer) => void, onTests?: () => void): Promise<WorkItemCheck> {
   if (!check) return { outcome: "unavailable", candidateSha };
   const { command, cwd, timeoutSec, junitPath } = check;
   const fields = { candidateSha, command, cwd, timeoutSec };
@@ -497,7 +499,7 @@ async function runCandidateCheck(path: string, candidateSha: string, check: Retu
     const directory = await boardDir(path, cwd);
     runtime = await prepare();
     const stableEnv = checkEnvironment();
-    const env = { ...stableEnv, ...runtime.env };
+    const env = { ...stableEnv, ...runtime.env, ...await confinedPnpmEnvironment(runtime.env.TMPDIR, path, directory) };
     phase = "setup";
     const packages = await dependencySetup(path, directory, candidateSha);
     // A host check uses the person's Go as they have it.
@@ -569,6 +571,7 @@ async function runCandidateCheck(path: string, candidateSha: string, check: Retu
       setupEvidence = { outcome: "skipped" };
     }
     phase = "runner";
+    onTests?.();
     // An install can create a report. Only a report written during the test phase counts.
     const reportRoot = junitPath === undefined ? runtime.env.TMPDIR : path;
     const reportName = junitPath ?? "report.xml";
