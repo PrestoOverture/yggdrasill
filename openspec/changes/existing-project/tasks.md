@@ -18,11 +18,11 @@
 
 Two commits, because the web still calls the old route: first everything additive in `packages/protocol` (the intent on a message, 3.4), then the server with the removal. The old request and response schemas in `packages/protocol` go with the web in group 4.
 
-- [ ] 3.1 Intent on a message for drafting and for binding; instructions added by the server, rewritten for groups
-- [ ] 3.2 The draft route, schemas and session kind go; Success Condition 5
-- [ ] 3.3 The coordinator names the Board when it speaks of "Run tests"
-- [ ] 3.4 The detail of a sample that covers a group names its tests, a bounded list with failed and skipped ones first and a count of what is left out (additive in the sample's own scene)
-- [ ] 3.5 Affected server and protocol suites and the typecheck; all green
+- [x] 3.1 Intent on a message for drafting and for binding; instructions added by the server, rewritten for groups
+- [x] 3.2 The draft route, schemas and session kind go; Success Condition 5
+- [x] 3.3 The coordinator names the Board when it speaks of "Run tests"
+- [x] 3.4 The detail of a sample that covers a group names its tests, a bounded list with failed and skipped ones first and a count of what is left out (additive in the sample's own scene)
+- [x] 3.5 Affected server and protocol suites and the typecheck; all green
 
 ## 4. Gemini: web
 

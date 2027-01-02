@@ -43,6 +43,8 @@ sandboxTest("the briefing carries that guidance", async () => {
 sandboxTest("every kind of coordinator prompt carries the person's button names and keeps tool notes from them", async () => {
   expect(personWords).toContain('Merge is "合并"');
   expect(personWords).toContain('Diff is "改动"');
+  expect(personWords).toContain('the "Run tests" button is on the Board');
+  expect(personWords).toContain("打开「看板」，点击「运行测试」");
   expect(personWords).not.toContain("变基重测");
   expect(personWords).toContain("Never tell the person about your own tool calls");
   expect(personWords).toContain("what they can now do, what a phase leaves out and what happens next");

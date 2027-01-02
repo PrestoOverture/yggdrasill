@@ -590,15 +590,6 @@ const connection = new AgentApp()
       if (m8Role === "worker") await writeFile("tracked.txt", "changed\n");
       return { stopReason: "end_turn" };
     }
-    if (process.env.FAKE_DRAFT_PID && prompt.text.startsWith("The live board")) {
-      await writeFile(process.env.FAKE_DRAFT_PID, String(process.pid));
-      if (agentArgs.includes("--draft-feature")) {
-        const written = await withMcp(mcp => mcp.callTool({
-          name: "upsert_feature", arguments: { featureId: "drafted", title: "Drafted feature", expectedRev: 7 },
-        }));
-        if (written.isError) throw new Error("Draft write failed");
-      }
-    }
     // Messages that waited together arrive as one prompt. The first one's command still counts.
     const command = /^\d+ messages from the person waited[^\n]*\n\nPerson message \d+\n([^\n]*)\n/.exec(prompt.text)?.[1] ?? prompt.text;
     if (m8Role === "coordinator") {

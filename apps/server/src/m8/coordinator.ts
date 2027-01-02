@@ -8,6 +8,7 @@ import type {
   UpdateProjectSettingsRequest,
 } from "@ygg/protocol";
 import type { PackageWake } from "../acceptance/packages.js";
+import { boardInstructions } from "../board/draft-prompt.js";
 import { combineUpkeep, runnerRecipes, type BoardUpkeep } from "../board/upkeep.js";
 import { ApiError } from "../http/errors.js";
 import { readBoardTool } from "../mcp/board-tools.js";
@@ -42,7 +43,10 @@ const isReadyWakeDetail = (detail: string) => detail.startsWith("Worker finished
 type Confirmation = { key: string; token: string; until: number };
 
 export function personTurnText(message: Extract<ConversationMessageEntry["message"], { role: "user" }>) {
-  return message.text + (message.anchors.length ? `\n\nBoard anchors: ${JSON.stringify(message.anchors)}` : "");
+  // Only the durable delivery gets instructions. Briefings, retries and mid-turn handovers all use this same text.
+  const anchors = message.anchors.length ? `\n\nBoard anchors: ${JSON.stringify(message.anchors)}` : "";
+  const guidance = message.intent ? `\n\nServer instructions for this Board request:\n${boardInstructions[message.intent]}` : "";
+  return message.text + anchors + guidance;
 }
 
 export class ProviderConfirmation extends ApiError {

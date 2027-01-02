@@ -6,7 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
-  boardSceneSchema, compileBoardScene, type AcceptanceRunReport, type Board, type Sample, type TestGroup,
+  boardSceneSchema, compileBoardScene, MAX_SAMPLE_GROUP_TESTS, type AcceptanceRunReport, type Board, type Sample, type TestGroup,
 } from "@ygg/protocol";
 import { makeAcceptanceLand } from "../src/acceptance/board-evidence.js";
 import type { PackageVersion } from "../src/acceptance/packages.js";
@@ -350,7 +350,49 @@ test("the detail of a group counts only what its siblings leave it, and names no
     });
     expect(detail.history).toMatchObject([{ result: { code: "failed" } }]);
     expect(detail.failureMessage).toBe("pytest > test_grid[c > d]: boom");
+    expect(detail.groupTests).toEqual({ remaining: 0, items: [
+      { name: "pytest > test_grid[c > d]", status: "failed" },
+      { name: "pytest > test_grid[a-b]", status: "passed" },
+      { name: "pytest > test_gridded", status: "passed" },
+      { name: "pytest > test_simple", status: "passed" },
+      { name: "pytest > test_simple_grid", status: "passed" },
+    ] });
     expect(detail.verifyIntent?.enabled).toBe(false);
+  });
+});
+
+test("only the sample detail lists its latest public tests, with failures and skips before the bounded passes", async () => {
+  const features = [
+    feature("all", [sample("file", { covers: { file: classes } })]),
+    feature("one", [sample("separate", { test: { file: classes, name: "pytest > test_exact" } })]),
+  ];
+  await withProject([classes, py], features, async project => {
+    const repo = await openRepository(project.root);
+    const detail = () => createBoardSampleScene(repo, "all", "file");
+    expect((await detail()).groupTests).toBeUndefined();
+    const passed = Array.from({ length: MAX_SAMPLE_GROUP_TESTS + 3 }, (_, i) => ({ file: classes, name: `test_${i}` }));
+    await project.ran(xunit2([
+      ...passed,
+      { file: classes, name: "test_exact", status: "failed" },
+      { file: classes, name: "test_case[a > b]", cls: "TestA", status: "skipped" },
+      { file: classes, name: "test_case[a > b]", cls: "TestB", status: "failed" },
+    ]));
+    const scene = await detail();
+    expect(scene.tests).toEqual({ passed: passed.length, failed: 1, skipped: 1 });
+    expect(scene.groupTests?.remaining).toBe(5);
+    expect(scene.groupTests?.items).toHaveLength(MAX_SAMPLE_GROUP_TESTS);
+    expect(scene.groupTests?.items.slice(0, 3)).toEqual([
+      { name: "TestB > test_case[a > b]", status: "failed" },
+      { name: "TestA > test_case[a > b]", status: "skipped" },
+      { name: "pytest > test_0", status: "passed" },
+    ]);
+    expect((await createBoardSampleScene(repo, "one", "separate")).groupTests).toBeUndefined();
+    expect(JSON.stringify(compileBoardScene(await project.view()))).not.toContain("groupTests");
+    // History can still show the last matching run, but its names don't belong to the new run.
+    await project.ran(xunit2([{ file: py, name: "test_other" }]));
+    const absent = await detail();
+    expect(absent.history).toHaveLength(1);
+    expect(absent.groupTests).toBeUndefined();
   });
 });
 
@@ -382,5 +424,8 @@ test("a hidden acceptance case for a group proves nothing", async () => {
     const view = await createBoardView(project.root, board, { runs }, new Map(), undefined, [land]);
     expect(view.features[0].samples[0]).toMatchObject({ status: "passed_unfalsified" });
     expect(view.features[0].samples[0].verification?.state).not.toBe("verified");
+    const scene = await createBoardSampleScene(await openRepository(project.root), "f", "group", [land]);
+    expect(scene.groupTests).toEqual({ items: [{ name: "pytest > test_one", status: "passed" }], remaining: 0 });
+    expect(JSON.stringify(scene)).not.toContain(newRed.test);
   });
 });

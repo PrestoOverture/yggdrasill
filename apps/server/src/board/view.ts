@@ -186,8 +186,8 @@ export async function createBoardView(
   runningRun?: RunningBoardRun,
   verifications: readonly BoardVerificationRecord[] = [],
   runningVerify?: RunningBoardVerify,
-  /** All features, where `board` holds only part of them: a group stands for the tests that no other sample holds. */
-  claimFeatures: Board["features"] = board.features,
+  /** Sample detail shares the full Board's latest claims so its names and counts cover the same tests. */
+  latestClaims?: ReadonlyMap<string, TestResult[]>,
 ): Promise<BoardView> {
   const head = await boardHead(root);
   const readGit = createGitReader(root);
@@ -229,7 +229,7 @@ export async function createBoardView(
     resultsByFile.set(result.file, results);
   }
 
-  const claims = await boardTestClaims(root, claimFeatures, run?.results ?? [], readSource);
+  const claims = latestClaims ?? await boardTestClaims(root, board.features, run?.results ?? [], readSource);
   const featureTests = new Map<string, Set<TestResult>>();
   const unlocated = run?.unlocatedResults ?? [];
   const reportedUnlocated = new Set(unlocated.filter(result => result.status === "failed"));
