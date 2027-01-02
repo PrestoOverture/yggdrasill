@@ -12,7 +12,7 @@ import { BoardError, git, gitLine, type Repository } from "./git.js";
 import { boundTestMatcher, boundTestResult } from "./junit.js";
 import { getRunningBoardVerify } from "./run.js";
 import { boardStatePath, readBoardState } from "./state.js";
-import { createBoardView } from "./view.js";
+import { boardTestClaims, createBoardView, groupResult, sampleKey } from "./view.js";
 import type { BoardVerificationRecord } from "./verification.js";
 import type { BoardVerifier } from "./verify.js";
 
@@ -34,14 +34,14 @@ async function resolveTestFile(root: string, file: string) {
   }
 }
 
-function sampleHistory(
-  runs: BoardRun[], test: TestIdentity, matches: ((result: TestResult) => boolean) | undefined,
+async function sampleHistory(
+  runs: BoardRun[], resultOf: (results: TestResult[]) => TestResult | undefined | Promise<TestResult | undefined>,
   labels: ReturnType<typeof boardSampleSceneText>["result"],
-): BoardSampleScene["history"] {
+): Promise<BoardSampleScene["history"]> {
   const history: BoardSampleScene["history"] = [];
   for (let i = runs.length - 1; i >= 0 && history.length < 5; i--) {
     const { commit, startedAt, results } = runs[i];
-    const result = boundTestResult(results, test, matches);
+    const result = await resultOf(results);
     if (result) history.push({
       commit, startedAt, result: {
         code: result.status, text: labels[result.status],
@@ -70,8 +70,10 @@ export async function createBoardSampleScene(repo: Repository, featureId: string
   const committedSample = feature.samples.some(candidate => candidate.id === sampleId);
   const viewSample = test && !file ? { ...sample, test: { ...test, file: "" } } : sample;
   const safeFeature = { ...feature, samples: committedSample ? [viewSample] : [] };
+  // A group stands for what no other sample of the Board holds, so all of them take part.
+  const covers = !test ? sample.covers : undefined;
   const view = await createBoardView(repo.root, { ...board, features: [safeFeature] },
-    { runs }, new Map(), undefined, verifications);
+    { runs }, new Map(), undefined, verifications, undefined, covers ? board.features : undefined);
   const sampleView = view.features[0].samples.find(sample => sample.id === sampleId);
   if (!sampleView) throw new BoardError(404, "Sample not found");
   const text = boardSampleSceneText(board.language);
@@ -79,7 +81,7 @@ export async function createBoardSampleScene(repo: Repository, featureId: string
   const proofSha = verification?.commit ?? verification?.candidateSha;
   const structureProofText = verification?.source === "acceptance" && verification.state === "verified" &&
     verification.proofKind === "structure" && proofSha ? text.structureProof(proofSha) : undefined;
-  let source: BoardSampleScene["source"] = { code: "not_found", text: text.sourceMissing };
+  let source: BoardSampleScene["source"] = { code: "not_found", text: covers ? text.groupSource : text.sourceMissing };
   if (test && file?.exists) {
     // The source and line numbers refer to the returned commit, even in a dirty checkout.
     const text = await git(repo.root, "cat-file", "blob", `${view.head}:${relative(repo.root, file.path)}`).catch(error => {
@@ -89,8 +91,19 @@ export async function createBoardSampleScene(repo: Repository, featureId: string
     if (block) source = { code: "found", file: file.identity, ...block, commit: view.head };
   }
 
-  const history = test && file ? sampleHistory(runs, { ...test, file: file.identity },
-    await boundTestMatcher(test, () => readTestSource(repo.root, file.identity)), text.result) : [];
+  let history: BoardSampleScene["history"] = [];
+  if (test && file) {
+    const identity = { ...test, file: file.identity };
+    const matches = await boundTestMatcher(identity, () => readTestSource(repo.root, file.identity));
+    history = await sampleHistory(runs, results => boundTestResult(results, identity, matches), text.result);
+  } else if (covers) {
+    const group = reportFile(repo.root, covers.file);
+    const read = (path: string) => readTestSource(repo.root, path);
+    history = await sampleHistory(runs, async results => {
+      const claims = await boardTestClaims(repo.root, board.features, results, read);
+      return group ? groupResult(group, claims.get(sampleKey(featureId, sampleId)) ?? []) : undefined;
+    }, text.result);
+  }
   const params = { featureId, sampleId };
   const land = [...lands].reverse().find(land => land.anchors.some(a => a.featureId === featureId && a.sampleId === sampleId));
   const anchor = land?.anchors.find(a => a.featureId === featureId && a.sampleId === sampleId);
@@ -104,7 +117,7 @@ export async function createBoardSampleScene(repo: Repository, featureId: string
     ...boardSampleSceneFields(sampleView, board.language),
     version: 1, featureId, language: board.language,
     ...(frozenBindingRev !== undefined && { frozenBindingRev }),
-    boundBy: test ? text.bindingAuthor : null,
+    boundBy: test || covers ? text.bindingAuthor : null,
     failureMessage: sampleView.status === "failed" ? sampleView.result?.message ?? null : null,
     ...(sampleView.status === "failed" && sampleView.result?.failureKind && { failureKind: sampleView.result.failureKind }),
     ...(verification && { verification: { ...verification, ...(structureProofText && { text: structureProofText }) } }),

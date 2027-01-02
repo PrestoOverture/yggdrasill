@@ -1,12 +1,14 @@
 import { posix } from "node:path";
 import {
-  MAX_SCENE_UNMAPPED_FILES, incompleteReports, reportProblem, resolveGraphPlaces, type Board, type BoardState, type BoardView, type FeatureView, type RunningBoardRun, type RunningBoardVerify,
-  type Sample, type SampleStatus, type SampleView, type TestResult, type UnlocatedResult,
+  MAX_SCENE_UNMAPPED_FILES, UNSORTED_BRANCH_ID, incompleteReports, reportProblem, resolveGraphPlaces, type Board, type BoardState,
+  type BoardView, type FeatureView, type RunningBoardRun, type RunningBoardVerify, type Sample, type SampleStatus, type SampleView,
+  type TestGroup, type TestResult, type UnlocatedResult,
 } from "@ygg/protocol";
 import { acceptanceLandHistory, withAcceptanceSamples } from "../acceptance/board-evidence.js";
 import { bodyHash } from "./body-hash.js";
 import { readTestSource, reportFile } from "./files.js";
 import { createGitReader, gitFields, isBoardMetadataPath, isCommitId } from "./git.js";
+import { claimGroups, countTests, inSuiteAndPrefix, publicBindings, worstResult } from "./groups.js";
 import { boundTestMatcher, boundTestResult } from "./junit.js";
 import { matchFeatureFiles, matchFeaturesByPaths } from "./pathspecs.js";
 import { boardHead } from "./ref.js";
@@ -45,7 +47,70 @@ const lockfileNames = new Set([
 ]);
 
 export function hasLinkedTest(features: Board["features"]) {
-  return features.some(feature => feature.samples.some(sample => sample.test));
+  return publicBindings(features).length > 0;
+}
+
+export const sampleKey = (featureId: string, sampleId: string) => JSON.stringify([featureId, sampleId]);
+
+/**
+ * Which of a run's results each sample stands for: an exact binding first, then the most specific group. Cases of exact
+ * bindings can be shared. A case of a group belongs to one sample of the whole Board.
+ */
+export async function boardTestClaims(root: string, features: Board["features"], results: readonly TestResult[],
+  readSource: (file: string) => Promise<string | undefined>) {
+  const byFile = new Map<string, TestResult[]>();
+  for (const result of results) {
+    const rows = byFile.get(result.file);
+    if (rows) rows.push(result);
+    else byFile.set(result.file, [result]);
+  }
+  const claims = new Map<string, TestResult[]>();
+  const bound = new Set<TestResult>();
+  const groups: [string, TestGroup][] = [];
+  for (const feature of features) {
+    for (const { id, test, covers } of feature.samples) {
+      const key = sampleKey(feature.id, id);
+      if (!test) {
+        const file = covers && reportFile(root, covers.file);
+        if (covers && file) groups.push([key, { ...covers, file }]);
+        continue;
+      }
+      const file = reportFile(root, test.file);
+      const rows = file ? byFile.get(file) : undefined;
+      if (!file || !rows) continue;
+      // Another sample's unreadable test file must not take this one's evidence with it.
+      const matcher = await boundTestMatcher(test, () => readSource(file).catch(() => undefined));
+      const matched = rows.filter(matchesBinding({ file, name: test.name }, matcher));
+      claims.set(key, matched);
+      for (const row of matched) bound.add(row);
+    }
+  }
+  for (const [key, rows] of claimGroups(groups, results, bound)) claims.set(key, rows);
+  return claims;
+}
+
+/** One result for the tests of a group. A failure names its test. */
+export function groupResult(file: string, rows: readonly TestResult[]): TestResult | undefined {
+  const worst = worstResult(rows);
+  if (!worst) return;
+  const durations = rows.flatMap(result => result.durationMs === undefined ? [] : [result.durationMs]);
+  return {
+    file, name: worst.name, status: worst.status,
+    ...(worst.failureKind !== undefined && { failureKind: worst.failureKind }),
+    ...(worst.status === "failed" && { message: worst.message ? `${worst.name}: ${worst.message}` : worst.name }),
+    ...(durations.length > 0 && { durationMs: durations.reduce((total, ms) => total + ms, 0) }),
+  };
+}
+
+/** A sample whose tests were only skipped doesn't lower a feature in which another sample passed. */
+function featureStatus(samples: readonly SampleView[]): SampleStatus {
+  const passed = samples.some(sample => sample.status === "passed_unfalsified" || sample.status === "passed_verified" ||
+    (sample.status === "stale" && sample.result?.status === "passed"));
+  const considered = passed
+    ? samples.filter(sample => !(sample.status === "untested" && sample.reasons.includes("skipped"))) : samples;
+  return considered.length ? considered.reduce((worst, sample) =>
+    statusRank[sample.status] > statusRank[worst] ? sample.status : worst, considered[0].status)
+    : "untested";
 }
 
 /** Agents get up to 20 example paths. */
@@ -121,6 +186,8 @@ export async function createBoardView(
   runningRun?: RunningBoardRun,
   verifications: readonly BoardVerificationRecord[] = [],
   runningVerify?: RunningBoardVerify,
+  /** All features, where `board` holds only part of them: a group stands for the tests that no other sample holds. */
+  claimFeatures: Board["features"] = board.features,
 ): Promise<BoardView> {
   const head = await boardHead(root);
   const readGit = createGitReader(root);
@@ -162,6 +229,8 @@ export async function createBoardView(
     resultsByFile.set(result.file, results);
   }
 
+  const claims = await boardTestClaims(root, claimFeatures, run?.results ?? [], readSource);
+  const featureTests = new Map<string, Set<TestResult>>();
   const unlocated = run?.unlocatedResults ?? [];
   const reportedUnlocated = new Set(unlocated.filter(result => result.status === "failed"));
   const matchedResults = new Set<TestResult>();
@@ -170,10 +239,48 @@ export async function createBoardView(
     const featureChanged = !!(range && changedFiles.size && feature.paths.length
       && (await diffPaths(range, feature.paths)).some(path => !isBoardMetadataPath(path)));
     const placed = withAcceptanceSamples(feature, lands, board.language);
+    const tests = new Set<TestResult>();
+    featureTests.set(feature.id, tests);
+
+    async function groupSample(sample: Sample, covers: TestGroup): Promise<SampleView> {
+      const file = reportFile(root, covers.file);
+      const rows = claims.get(sampleKey(feature.id, sample.id)) ?? [];
+      for (const row of rows) {
+        matchedResults.add(row);
+        tests.add(row);
+      }
+      // A Python case whose module is ambiguous has no class to compare.
+      const possible = file ? unlocated.filter(row => row.files.includes(file) &&
+        inSuiteAndPrefix(row.suite === undefined ? { ...covers, suite: undefined } : covers, row)) : [];
+      for (const row of possible) reportedUnlocated.add(row);
+      const acceptance = await readAcceptance(feature, sample.id, file, undefined, rows, row => rows.includes(row));
+      // A group gets no independent proof. A failed acceptance case still fails it.
+      const verification = acceptance?.verification.state === "verified" ? { ...acceptance.verification,
+        state: "unfalsified" as const, reason: "A group of tests gets no independent proof" } : acceptance?.verification;
+      const bound = { ...sample, ...(verification && { verification }), ...(rows.length && { tests: countTests(rows) }) };
+      if (acceptance?.status === "failed") return { ...bound, ...acceptance };
+      const result = file && groupResult(file, rows);
+      const missing = !result || (result.status !== "failed" && possible.length);
+      if (!run || !file || missing) {
+        const reason = !run ? "no_run_yet" : possible.length ? "result_not_located" : "not_in_last_run";
+        return { ...bound, status: "untested", reasons: [reason] };
+      }
+      const evidence = { ...bound, result, runCommit: run.commit };
+      if (result.status === "skipped") return { ...evidence, status: "untested", reasons: ["skipped"] };
+      if (run.commit === head && result.status === "failed") return { ...evidence, status: "failed", reasons: [] };
+      const reasons: string[] = [];
+      if (changedFiles.has(file)) reasons.push("test_changed_since_run");
+      if (featureChanged) reasons.push("feature_code_changed_since_run");
+      if (featureDirty || dirtyFileSet.has(file)) reasons.push("run_had_uncommitted_changes");
+      const status = reasons.length ? "stale" : result.status === "failed" ? "failed" : "passed_unfalsified";
+      return { ...evidence, status, reasons };
+    }
+
     const samples: SampleView[] = await Promise.all(placed.samples.map(async sample => {
       const test = sample.test;
       const file = test && reportFile(root, test.file);
       if (!test) {
+        if (sample.covers) return groupSample(sample, sample.covers);
         const acceptance = await readAcceptance(feature, sample.id);
         return acceptance ? { ...sample, ...acceptance } : { ...sample, status: "untested", reasons: ["no_test_bound"] };
       }
@@ -184,7 +291,10 @@ export async function createBoardView(
         ? await bodyChanges(readGit, () => readSource(file), file, test, run.commit) : undefined;
       const matches = matchesBinding({ file: file ?? "", name: test.name }, matcher);
       const boundResults = results?.filter(matches) ?? [];
-      for (const row of boundResults) matchedResults.add(row);
+      for (const row of boundResults) {
+        matchedResults.add(row);
+        tests.add(row);
+      }
       const possible: UnlocatedResult[] = file && !result
         ? unlocated.filter(row => row.name === test.name && row.files.includes(file)) : [];
       for (const row of possible) reportedUnlocated.add(row);
@@ -192,7 +302,9 @@ export async function createBoardView(
       const revert = acceptance?.verification.state === "verified" ? undefined :
         await readRevert({ featureId: feature.id, sampleId: sample.id }, test, file, feature.paths, changes?.current, boundResults, matches);
       const verification = revert?.state === "verified" ? revert : acceptance?.verification ?? revert;
-      const bound = { ...sample, ...(verification && { verification }) };
+      const bound = {
+        ...sample, ...(verification && { verification }), ...(boundResults.length && { tests: countTests(boundResults) }),
+      };
       if (acceptance?.status === "failed") return { ...bound, ...acceptance };
       if (!run || !result || !changes || !file) {
         const reason = !run ? "no_run_yet" : possible.length ? "result_not_located" : "not_in_last_run";
@@ -217,11 +329,10 @@ export async function createBoardView(
       return { ...evidence, status, reasons };
     }));
 
-    const status = samples.length ? samples.reduce((worst, sample) =>
-      statusRank[sample.status] > statusRank[worst] ? sample.status : worst, samples[0].status)
-      : "untested";
+    const status = featureStatus(samples);
     const activeBy = activity.get(feature.id);
-    return { ...feature, samples, status: feature.scope?.state === "deferred" ? "untested" : status, changedSinceSeen: changedFeatures.has(feature.id),
+    return { ...feature, samples, ...(tests.size && { tests: countTests(tests) }),
+      status: feature.scope?.state === "deferred" ? "untested" : status, changedSinceSeen: changedFeatures.has(feature.id),
       active: !!activeBy?.length, ...(activeBy?.length && { activeBy }) };
   }));
 
@@ -233,7 +344,10 @@ export async function createBoardView(
   for (const [file, rows] of inspect) {
     const owners = features.filter(feature => ownership.get(feature.id)?.has(file));
     const possible = features.filter(feature => owners.includes(feature) ||
-      feature.samples.some(sample => sample.test?.file === file || sample.test?.file.endsWith("/" + file)));
+      feature.samples.some(({ test, covers }) => {
+        const bound = (test ?? covers)?.file;
+        return bound === file || bound?.endsWith("/" + file);
+      }));
     for (const row of rows) {
       const test = { file, name: row.name };
       if (!matchedResults.has(row)) {
@@ -244,6 +358,21 @@ export async function createBoardView(
       const owner = owners.length === 1 ? owners[0] : undefined;
       if (owner && !owner.samples.length && owner.scope?.state !== "deferred") owner.status = "failed";
       else if (!matchedResults.has(row)) unscopedFailures.push(test);
+    }
+  }
+  // Each case counts once in a branch and in the whole, however many features show it.
+  const counted = new Set<TestResult>();
+  const countedByBranch = new Map<string, Set<TestResult>>();
+  const branchIds = new Set(board.branches?.map(branch => branch.id));
+  for (const feature of board.features) {
+    const rows = featureTests.get(feature.id);
+    if (!rows?.size || feature.scope?.state === "deferred") continue;
+    const branchId = feature.branchId && branchIds.has(feature.branchId) ? feature.branchId : UNSORTED_BRANCH_ID;
+    const branch = countedByBranch.get(branchId) ?? new Set<TestResult>();
+    countedByBranch.set(branchId, branch);
+    for (const row of rows) {
+      counted.add(row);
+      branch.add(row);
     }
   }
   // Bindings change without a new run, so whether the retained results match or matter is decided here and not by the record.
@@ -263,6 +392,10 @@ export async function createBoardView(
     boardRev: board.rev,
     hasTestCommand: Boolean(board.testCommand?.trim()),
     ...(unboundTests.length && { unboundTests }),
+    ...(counted.size && { tests: {
+      all: countTests(counted),
+      branches: Object.fromEntries([...countedByBranch].map(([id, rows]) => [id, countTests(rows)])),
+    } }),
     ...(unscopedFailures.length && { unscopedFailures }),
     trunk: board.trunk ?? "",
     language: board.language ?? "en",

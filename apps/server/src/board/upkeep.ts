@@ -3,6 +3,7 @@ import type { Board, BoardView, TestIdentity } from "@ygg/protocol";
 import { inspectTestBinding, testTemplates } from "./body-hash.js";
 import { boardPath, loadBoard } from "./files.js";
 import { createGitReader, gitFields, isBoardMetadataPath, readCommittedSource } from "./git.js";
+import { inSuiteAndPrefix } from "./groups.js";
 import { boundTestMatcher, testTemplateMatcher, type ReportedTest } from "./junit.js";
 import { coverageGap } from "./view.js";
 
@@ -77,7 +78,9 @@ function declared(result: ReportedTest, source: string): boolean {
     return true;
   }
   // A source this server can't read in full is searched for the title as written.
-  return !("suggestions" in binding) && source.includes(caseName ?? name.slice(name.lastIndexOf(" > ") + 1).trim());
+  const title = caseName ?? name.slice(name.lastIndexOf(" > ") + 1).trim();
+  // A parametrised pytest case is declared as its function.
+  return !("suggestions" in binding) && source.includes(file.endsWith(".py") ? title.replace(/\[.*\]$/s, "") : title);
 }
 
 /** The tests that a Merge added and that no sample of the Board uses, in the order of the report. */
@@ -94,8 +97,11 @@ async function addedTests(root: string, targetSha: string, candidateSha: string,
   const used = await Promise.all(board.features.flatMap(feature => feature.samples)
     .flatMap(sample => sample.test && changed.has(sample.test.file) ? [sample.test] : [])
     .map(async test => ({ ...test, matches: await boundTestMatcher(test, () => read(candidateSha, test.file)) })));
+  // A group holds new tests without a later write.
+  const covers = board.features.flatMap(feature => feature.samples).flatMap(sample => !sample.test && sample.covers ? [sample.covers] : []);
   const unused = tests.filter(result => changed.has(result.file) && !used.some(test => test.file === result.file &&
-    (test.name === result.name || test.matches?.(result))));
+    (test.name === result.name || test.matches?.(result))) &&
+    !covers.some(group => group.file === result.file && inSuiteAndPrefix(group, result)));
   const added = await Promise.all(unused.map(async test => {
     const text = await read(targetSha, test.file);
     return text === undefined || !declared(test, text);

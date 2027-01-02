@@ -42,7 +42,9 @@ async function prepareBoardVerify(repo: Repository, request: BoardVerifyRequest)
   const feature = board?.features.find(feature => feature.id === request.featureId);
   const sample = feature?.samples.find(sample => sample.id === request.sampleId);
   if (!board || !feature || !sample) throw new BoardError(404, "Sample not found in the committed Board");
-  if (!sample.test) throw new BoardError(400, "The sample has no bound test");
+  if (!sample.test) {
+    throw new BoardError(400, sample.covers ? "A group of tests gets no independent proof" : "The sample has no bound test");
+  }
   validateRelativeBoardPath(sample.test.file);
   const check = boardCheck(board);
   if (!check) throw new BoardError(400, "Board has no test command");

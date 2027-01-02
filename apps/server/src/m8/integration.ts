@@ -8,6 +8,7 @@ import { basename, dirname, join, relative } from "node:path";
 import { boardDir, boardPath, committedBoard, within } from "../board/files.js";
 import { boardFile, boardPosition, boardRef, optionalTip } from "../board/ref.js";
 import { BoardError, git, gitFields, gitLine, openRepository, repositoryEnv } from "../board/git.js";
+import { publicBindings } from "../board/groups.js";
 import { validateReport, type JUnitCase } from "../board/junit.js";
 import { createReportFolder, readReports, reportStamp } from "../board/reports.js";
 import { runCommand } from "../board/run.js";
@@ -123,7 +124,7 @@ export function boardCheck(board: Board | undefined) {
     timeoutSec: board?.testTimeoutSec ?? DEFAULT_TEST_TIMEOUT_SEC,
     junitPath: board?.junitPath,
     ...(board?.language && { language: board.language }),
-    bindings: board?.features.flatMap(feature => feature.samples.flatMap(sample => sample.test ? [sample.test] : [])) ?? [],
+    bindings: publicBindings(board?.features ?? []),
   } : undefined;
 }
 

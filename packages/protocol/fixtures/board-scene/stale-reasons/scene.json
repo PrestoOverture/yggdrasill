@@ -12,6 +12,8 @@
       "changed": 0,
       "active": 0
     },
+    "withoutTest": 1,
+    "tally": "1 without a test",
     "head": "abcdef0123456789abcdef0123456789abcdef01",
     "lastRun": null,
     "running": false,
@@ -72,6 +74,8 @@
           "code": "stale",
           "text": "stale"
         },
+        "withoutTest": 1,
+        "tally": "1 without a test",
         "rect": {
           "x": 4.6,
           "y": 0.75,
@@ -103,6 +107,8 @@
           "text": "stale"
         },
         "signal": null,
+        "withoutTest": 1,
+        "tally": "1 without a test",
         "salience": "normal",
         "sampleCount": 4,
         "samples": [
@@ -544,6 +550,8 @@
           "code": "stale",
           "text": "stale"
         },
+        "withoutTest": 1,
+        "tally": "1 without a test",
         "summary": null,
         "leaves": [
           {
@@ -553,6 +561,8 @@
               "code": "stale",
               "text": "stale"
             },
+            "withoutTest": 1,
+            "tally": "1 without a test",
             "line": "The test changed after it was bound.",
             "intent": {
               "code": "zoom_to_feature",
@@ -633,6 +643,8 @@
           "passed_unfalsified": 1,
           "passed_verified": 0
         },
+        "withoutTest": 1,
+        "tally": "1 without a test",
         "primaryReason": {
           "code": "test_changed_since_binding",
           "text": "The test changed after it was bound."
