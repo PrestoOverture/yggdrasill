@@ -17,4 +17,4 @@
 ## 3. Claude: review and acceptance
 
 - [ ] 3.1 Review, rerun the checks, merge, rerun on `main`
-- [ ] 3.2 Three live drafts (Success Condition 6)
+- [x] 3.2 Three live drafts (Success Condition 6)
