@@ -177,7 +177,8 @@ test("Board view shares git reads across 800 samples while preserving results an
         head, boardRev: board.rev, hasTestCommand: Boolean(board.testCommand), trunk: "", language: "en", branches: [], rowSpans: {},
         graphPlaces: resolveGraphPlaces(board), relations: [], unlinked: { files: [], commits: [] }, sinceLastSeen: null,
         coverageGap: { count: 2, paths: [testFile, "unrelated.txt"] },
-        lastRun: { id: run.id, commit: runCommit, startedAt: run.startedAt, exitCode: 0, resultCount: results.length },
+        lastRun: { id: run.id, commit: runCommit, startedAt: run.startedAt, exitCode: 0, resultCount: results.length,
+          counts: { passed: results.length, failed: 0, skipped: 0 }, unlinkedCount: 0 },
         features: features.map(feature => ({
           ...feature, status: "passed_unfalsified", active: false, changedSinceSeen: false,
           tests: { passed: 20, failed: 0, skipped: 0 },
@@ -1655,7 +1656,7 @@ test("manifest recipes are suggestions only and unchanged or Board-only merges s
     await write(root, "go.mod", "module example.test/example");
     const recipes = await runnerRecipes(root);
     expect(recipes.map(recipe => recipe.includes("$YGG_JUNIT_PATH"))).toEqual(Array(6).fill(true));
-    for (const runner of ["bun test", "vitest", "jest", "node --test", "pytest", "gotestsum"])
+    for (const runner of ["bun test", "vitest", "jest", "node --test", "pytest", "go test -json"])
       expect(recipes.some(recipe => recipe.includes(runner))).toBeTrue();
     const head = await commit(root, "Manifests");
     expect(await boardUpkeep(root, 1, head, head, [])).toBeUndefined();

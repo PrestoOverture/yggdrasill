@@ -1,0 +1,127 @@
+{"ImportPath":"example.com/demo/broken [example.com/demo/broken.test]","Action":"build-output","Output":"# example.com/demo/broken [example.com/demo/broken.test]\n"}
+{"ImportPath":"example.com/demo/broken [example.com/demo/broken.test]","Action":"build-output","Output":"broken/broken.go:3:25: cannot use \"no\" (untyped string constant) as int value in return statement\n"}
+{"ImportPath":"example.com/demo/broken [example.com/demo/broken.test]","Action":"build-fail"}
+{"Action":"start","Package":"example.com/demo/broken"}
+{"Action":"output","Package":"example.com/demo/broken","Output":"FAIL\texample.com/demo/broken [build failed]\n","OutputType":"frame"}
+{"Action":"fail","Package":"example.com/demo/broken","Elapsed":0.01,"FailedBuild":"example.com/demo/broken [example.com/demo/broken.test]"}
+{"Action":"start","Package":"example.com/demo/calc"}
+{"Action":"run","Package":"example.com/demo/calc","Test":"TestParse"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"TestParse","Output":"=== RUN   TestParse\n","OutputType":"frame"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"TestParse","Output":"--- PASS: TestParse (0.00s)\n","OutputType":"frame"}
+{"Action":"pass","Package":"example.com/demo/calc","Test":"TestParse","Elapsed":0.01}
+{"Action":"run","Package":"example.com/demo/calc","Test":"TestAdd"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"TestAdd","Output":"=== RUN   TestAdd\n","OutputType":"frame"}
+{"Action":"run","Package":"example.com/demo/calc","Test":"TestAdd/one"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"TestAdd/one","Output":"=== RUN   TestAdd/one\n","OutputType":"frame"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"TestAdd/one","Output":"--- PASS: TestAdd/one (0.00s)\n","OutputType":"frame"}
+{"Action":"pass","Package":"example.com/demo/calc","Test":"TestAdd/one","Elapsed":0.01}
+{"Action":"run","Package":"example.com/demo/calc","Test":"TestAdd/two_words"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"TestAdd/two_words","Output":"=== RUN   TestAdd/two_words\n","OutputType":"frame"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"TestAdd/two_words","Output":"    calc_test.go:20: Add(1, 1) = 2, want 3\n","OutputType":"error"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"TestAdd/two_words","Output":"--- FAIL: TestAdd/two_words (0.00s)\n","OutputType":"frame"}
+{"Action":"fail","Package":"example.com/demo/calc","Test":"TestAdd/two_words","Elapsed":0.01}
+{"Action":"run","Package":"example.com/demo/calc","Test":"TestAdd/three"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"TestAdd/three","Output":"=== RUN   TestAdd/three\n","OutputType":"frame"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"TestAdd/three","Output":"--- PASS: TestAdd/three (0.00s)\n","OutputType":"frame"}
+{"Action":"pass","Package":"example.com/demo/calc","Test":"TestAdd/three","Elapsed":0.01}
+{"Action":"output","Package":"example.com/demo/calc","Test":"TestAdd","Output":"--- FAIL: TestAdd (0.00s)\n","OutputType":"frame"}
+{"Action":"fail","Package":"example.com/demo/calc","Test":"TestAdd","Elapsed":0.01}
+{"Action":"run","Package":"example.com/demo/calc","Test":"TestSkipped"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"TestSkipped","Output":"=== RUN   TestSkipped\n","OutputType":"frame"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"TestSkipped","Output":"    calc_test.go:26: needs a database\n"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"TestSkipped","Output":"--- SKIP: TestSkipped (0.00s)\n","OutputType":"frame"}
+{"Action":"skip","Package":"example.com/demo/calc","Test":"TestSkipped","Elapsed":0.01}
+{"Action":"run","Package":"example.com/demo/calc","Test":"TestPlainFailure"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"TestPlainFailure","Output":"=== RUN   TestPlainFailure\n","OutputType":"frame"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"TestPlainFailure","Output":"printed to stdout\n"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"TestPlainFailure","Output":"    calc_test.go:30: boom:\n","OutputType":"error"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"TestPlainFailure","Output":"        second line\n","OutputType":"error-continue"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"TestPlainFailure","Output":"--- FAIL: TestPlainFailure (0.00s)\n","OutputType":"frame"}
+{"Action":"fail","Package":"example.com/demo/calc","Test":"TestPlainFailure","Elapsed":0.01}
+{"Action":"run","Package":"example.com/demo/calc","Test":"TestOwnAndInside"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"TestOwnAndInside","Output":"=== RUN   TestOwnAndInside\n","OutputType":"frame"}
+{"Action":"run","Package":"example.com/demo/calc","Test":"TestOwnAndInside/inside"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"TestOwnAndInside/inside","Output":"=== RUN   TestOwnAndInside/inside\n","OutputType":"frame"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"TestOwnAndInside/inside","Output":"    calc_test.go:34: inner failure\n","OutputType":"error"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"TestOwnAndInside/inside","Output":"--- FAIL: TestOwnAndInside/inside (0.00s)\n","OutputType":"frame"}
+{"Action":"fail","Package":"example.com/demo/calc","Test":"TestOwnAndInside/inside","Elapsed":0.01}
+{"Action":"output","Package":"example.com/demo/calc","Test":"TestOwnAndInside","Output":"    calc_test.go:35: outer failure\n","OutputType":"error"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"TestOwnAndInside","Output":"--- FAIL: TestOwnAndInside (0.00s)\n","OutputType":"frame"}
+{"Action":"fail","Package":"example.com/demo/calc","Test":"TestOwnAndInside","Elapsed":0.01}
+{"Action":"run","Package":"example.com/demo/calc","Test":"FuzzAdd"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"FuzzAdd","Output":"=== RUN   FuzzAdd\n","OutputType":"frame"}
+{"Action":"run","Package":"example.com/demo/calc","Test":"FuzzAdd/seed#0"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"FuzzAdd/seed#0","Output":"=== RUN   FuzzAdd/seed#0\n","OutputType":"frame"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"FuzzAdd/seed#0","Output":"--- PASS: FuzzAdd/seed#0 (0.00s)\n","OutputType":"frame"}
+{"Action":"pass","Package":"example.com/demo/calc","Test":"FuzzAdd/seed#0","Elapsed":0.01}
+{"Action":"output","Package":"example.com/demo/calc","Test":"FuzzAdd","Output":"--- PASS: FuzzAdd (0.00s)\n","OutputType":"frame"}
+{"Action":"pass","Package":"example.com/demo/calc","Test":"FuzzAdd","Elapsed":0.01}
+{"Action":"run","Package":"example.com/demo/calc","Test":"ExampleAdd"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"ExampleAdd","Output":"=== RUN   ExampleAdd\n","OutputType":"frame"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"ExampleAdd","Output":"--- FAIL: ExampleAdd (0.00s)\n","OutputType":"frame"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"ExampleAdd","Output":"got:\n"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"ExampleAdd","Output":"2\n"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"ExampleAdd","Output":"want:\n"}
+{"Action":"output","Package":"example.com/demo/calc","Test":"ExampleAdd","Output":"3\n"}
+{"Action":"fail","Package":"example.com/demo/calc","Test":"ExampleAdd","Elapsed":0.01}
+{"Action":"output","Package":"example.com/demo/calc","Output":"FAIL\n","OutputType":"frame"}
+{"Action":"output","Package":"example.com/demo/calc","Output":"FAIL\texample.com/demo/calc\t0.100s\n","OutputType":"frame"}
+{"Action":"fail","Package":"example.com/demo/calc","Elapsed":0.01}
+{"Action":"start","Package":"example.com/demo/empty"}
+{"Action":"output","Package":"example.com/demo/empty","Output":"?   \texample.com/demo/empty\t[no test files]\n"}
+{"Action":"skip","Package":"example.com/demo/empty","Elapsed":0.01}
+{"Action":"start","Package":"example.com/demo/external"}
+{"Action":"run","Package":"example.com/demo/external","Test":"TestFromOutside"}
+{"Action":"output","Package":"example.com/demo/external","Test":"TestFromOutside","Output":"=== RUN   TestFromOutside\n","OutputType":"frame"}
+{"Action":"output","Package":"example.com/demo/external","Test":"TestFromOutside","Output":"--- FAIL: TestFromOutside (0.00s)\n","OutputType":"frame"}
+{"Action":"fail","Package":"example.com/demo/external","Test":"TestFromOutside","Elapsed":0.01}
+{"Action":"output","Package":"example.com/demo/external","Output":"FAIL\n","OutputType":"frame"}
+{"Action":"output","Package":"example.com/demo/external","Output":"FAIL\texample.com/demo/external\t0.100s\n","OutputType":"frame"}
+{"Action":"fail","Package":"example.com/demo/external","Elapsed":0.01}
+{"Action":"start","Package":"example.com/demo/mainfail"}
+{"Action":"run","Package":"example.com/demo/mainfail","Test":"TestFine"}
+{"Action":"output","Package":"example.com/demo/mainfail","Test":"TestFine","Output":"=== RUN   TestFine\n","OutputType":"frame"}
+{"Action":"output","Package":"example.com/demo/mainfail","Test":"TestFine","Output":"--- PASS: TestFine (0.00s)\n","OutputType":"frame"}
+{"Action":"pass","Package":"example.com/demo/mainfail","Test":"TestFine","Elapsed":0.01}
+{"Action":"output","Package":"example.com/demo/mainfail","Output":"PASS\n","OutputType":"frame"}
+{"Action":"output","Package":"example.com/demo/mainfail","Output":"leaked goroutine found\n"}
+{"Action":"output","Package":"example.com/demo/mainfail","Output":"FAIL\texample.com/demo/mainfail\t0.100s\n","OutputType":"frame"}
+{"Action":"fail","Package":"example.com/demo/mainfail","Elapsed":0.01}
+{"Action":"start","Package":"example.com/demo/panics"}
+{"Action":"run","Package":"example.com/demo/panics","Test":"TestBefore"}
+{"Action":"output","Package":"example.com/demo/panics","Test":"TestBefore","Output":"=== RUN   TestBefore\n","OutputType":"frame"}
+{"Action":"output","Package":"example.com/demo/panics","Test":"TestBefore","Output":"--- PASS: TestBefore (0.00s)\n","OutputType":"frame"}
+{"Action":"pass","Package":"example.com/demo/panics","Test":"TestBefore","Elapsed":0.01}
+{"Action":"run","Package":"example.com/demo/panics","Test":"TestPanics"}
+{"Action":"output","Package":"example.com/demo/panics","Test":"TestPanics","Output":"=== RUN   TestPanics\n","OutputType":"frame"}
+{"Action":"run","Package":"example.com/demo/panics","Test":"TestPanics/inner"}
+{"Action":"output","Package":"example.com/demo/panics","Test":"TestPanics/inner","Output":"=== RUN   TestPanics/inner\n","OutputType":"frame"}
+{"Action":"output","Package":"example.com/demo/panics","Test":"TestPanics/inner","Output":"--- FAIL: TestPanics/inner (0.00s)\n","OutputType":"frame"}
+{"Action":"fail","Package":"example.com/demo/panics","Test":"TestPanics/inner","Elapsed":0.01}
+{"Action":"output","Package":"example.com/demo/panics","Test":"TestPanics","Output":"--- FAIL: TestPanics (0.00s)\n","OutputType":"frame"}
+{"Action":"output","Package":"example.com/demo/panics","Test":"TestPanics","Output":"panic: kaboom [recovered, repanicked]\n"}
+{"Action":"output","Package":"example.com/demo/panics","Test":"TestPanics","Output":"\n"}
+{"Action":"output","Package":"example.com/demo/panics","Test":"TestPanics","Output":"goroutine 36 [running]:\n"}
+{"Action":"output","Package":"example.com/demo/panics","Test":"TestPanics","Output":"testing.tRunner.func1.2({0x0, 0x0})\n"}
+{"Action":"output","Package":"example.com/demo/panics","Test":"TestPanics","Output":"\t/usr/local/go/src/testing/testing.go:2125 +0x0\n"}
+{"Action":"output","Package":"example.com/demo/panics","Test":"TestPanics","Output":"testing.tRunner.func1()\n"}
+{"Action":"output","Package":"example.com/demo/panics","Test":"TestPanics","Output":"\t/usr/local/go/src/testing/testing.go:2128 +0x0\n"}
+{"Action":"output","Package":"example.com/demo/panics","Test":"TestPanics","Output":"panic({0x0?, 0x0?})\n"}
+{"Action":"output","Package":"example.com/demo/panics","Test":"TestPanics","Output":"\t/usr/local/go/src/runtime/panic.go:859 +0x0\n"}
+{"Action":"output","Package":"example.com/demo/panics","Test":"TestPanics","Output":"example.com/demo/panics.TestPanics.func1(0x0?)\n"}
+{"Action":"output","Package":"example.com/demo/panics","Test":"TestPanics","Output":"\t/work/demo/panics/panics_test.go:8 +0x0\n"}
+{"Action":"output","Package":"example.com/demo/panics","Test":"TestPanics","Output":"testing.tRunner(0x0, 0x0)\n"}
+{"Action":"output","Package":"example.com/demo/panics","Test":"TestPanics","Output":"\t/usr/local/go/src/testing/testing.go:2195 +0x0\n"}
+{"Action":"output","Package":"example.com/demo/panics","Test":"TestPanics","Output":"created by testing.(*T).Run in goroutine 35\n"}
+{"Action":"output","Package":"example.com/demo/panics","Test":"TestPanics","Output":"\t/usr/local/go/src/testing/testing.go:2260 +0x0\n"}
+{"Action":"fail","Package":"example.com/demo/panics","Test":"TestPanics","Elapsed":0.01}
+{"Action":"output","Package":"example.com/demo/panics","Output":"FAIL\texample.com/demo/panics\t0.100s\n","OutputType":"frame"}
+{"Action":"fail","Package":"example.com/demo/panics","Elapsed":0.01}
+{"Action":"start","Package":"example.com/demo/text"}
+{"Action":"run","Package":"example.com/demo/text","Test":"TestParse"}
+{"Action":"output","Package":"example.com/demo/text","Test":"TestParse","Output":"=== RUN   TestParse\n","OutputType":"frame"}
+{"Action":"output","Package":"example.com/demo/text","Test":"TestParse","Output":"--- PASS: TestParse (0.00s)\n","OutputType":"frame"}
+{"Action":"pass","Package":"example.com/demo/text","Test":"TestParse","Elapsed":0.01}
+{"Action":"output","Package":"example.com/demo/text","Output":"PASS\n","OutputType":"frame"}
+{"Action":"output","Package":"example.com/demo/text","Output":"ok  \texample.com/demo/text\t0.100s\n"}
+{"Action":"pass","Package":"example.com/demo/text","Elapsed":0.01}

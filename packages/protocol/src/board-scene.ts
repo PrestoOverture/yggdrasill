@@ -342,6 +342,8 @@ const TEXT = {
       undeclared: (tests: string, count: number) =>
         `The report doesn't say which file ${count === 1 ? "this test is" : "these tests are"} in: ${tests}. ` +
         "Use a report that names the file. Node's does from version 24.12.",
+      packages: (names: string, count: number) =>
+        `${count === 1 ? "This package" : "These packages"} failed outside the tests, for example to build: ${names}.`,
     },
     reasonUnavailable: "The reason is unavailable.",
     unsorted: "Unsorted",
@@ -432,6 +434,7 @@ const TEXT = {
         "请改用不同的名称，把每个文件的测试放进各自的 describe，或使用 Node 24.12 及以上版本。",
       undeclared: (tests: string) =>
         `报告没有写明测试在哪个文件：${tests}。请使用写明文件的报告，Node 从 24.12 版起会写明。`,
+      packages: (names: string) => `这些包在测试之外失败了，比如无法编译：${names}。`,
     },
     reasonUnavailable: "原因未知。",
     unsorted: "未分类",
@@ -490,7 +493,8 @@ const MAX_UNLOCATED_SHOWN = 3;
 
 function unlocatedText(results: readonly UnlocatedResult[], text: SceneText["unlocated"]) {
   const tests = new Map<string, { name: string; files: string[]; failed: number; total: number }>();
-  for (const { name, files, status } of results) {
+  const packages = [...new Set(results.filter(result => result.packageFailure).map(result => result.name))];
+  for (const { name, files, status } of results.filter(result => !result.packageFailure)) {
     const key = JSON.stringify([name, files]);
     const test = tests.get(key) ?? { name, files, failed: 0, total: 0 };
     test.total++;
@@ -506,6 +510,8 @@ function unlocatedText(results: readonly UnlocatedResult[], text: SceneText["unl
     return [sentence(text.list(shown, group.length - shown.length), group.length)];
   };
   return [
+    ...(packages.length ? [text.packages(text.list(packages.slice(0, MAX_UNLOCATED_SHOWN).map(shorten),
+      Math.max(0, packages.length - MAX_UNLOCATED_SHOWN)), packages.length)] : []),
     ...describe(failedFirst.filter(test => test.files.length), text.repeated),
     ...describe(failedFirst.filter(test => !test.files.length), text.undeclared),
   ].join(" ");

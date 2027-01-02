@@ -32,7 +32,7 @@ const covers = testGroupSchema.strict().describe('A group of existing tests inst
   + "the longest prefix, the suite, the file. The write returns how many tests each group caught and refuses one that catches none.");
 const editableSample = sampleSchema.omit({ test: true, place: true })
   .extend({ id, layer: editableLayer, covers: covers.optional() }).strict();
-const testCommand = z.string()
+export const testCommand = z.string()
   .min(1, "Test command must not be empty")
   .max(500, "Test command must be at most 500 characters")
   .refine(value => value.trim().length > 0, "Test command must not be empty")
@@ -388,7 +388,8 @@ async function checkGroups(projectPath: string, board: Board, written: readonly 
 
 function junitWarning(board: Board) {
   return board.junitPath || /\$(?:YGG_JUNIT_(?:PATH|DIR)\b|\{YGG_JUNIT_(?:PATH|DIR)\})/.test(board.testCommand ?? "") ? {} : {
-    warning: "Configure a JUnit reporter writing to $YGG_JUNIT_PATH or set junitPath. Exit status alone supplies no Board evidence.",
+    warning: "This command names no report, so the Board gets the exit code and no result per test. Where the runner can write a report " +
+      "without another tool, have it write to $YGG_JUNIT_PATH or set junitPath. Otherwise keep the plain command and ask the person for nothing.",
   };
 }
 
@@ -609,7 +610,7 @@ export function registerBoardTools(
   }));
 
   server.registerTool("set_test_command", {
-    description: describe(`Store the repository test command with a JUnit reporter writing to $YGG_JUNIT_PATH, optional repo-relative working directory (testCwd), optional repo-relative JUnit report path, and optional timeout in whole seconds (testTimeoutSec, 10–3600, default 900) without running it. ${severalReportsGuidance}`),
+    description: describe(`Store the repository test command, with its report of each test (JUnit XML or the output of go test -json) written to $YGG_JUNIT_PATH where the runner can write one, else plain so that its exit code counts. Takes an optional repo-relative working directory (testCwd), optional repo-relative JUnit report path, and optional timeout in whole seconds (testTimeoutSec, 10–3600, default 900) without running it. ${severalReportsGuidance}`),
     inputSchema: z.strictObject({ ...boardWriteFields, ...setTestCommandFields }),
   }, async args => {
     try {

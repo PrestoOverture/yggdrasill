@@ -21,6 +21,7 @@ import { createCoordinator, personTurnText } from "./coordinator.js";
 import { personInstructions } from "./person-instructions.js";
 import { createProjectState, type ProjectStateWrite } from "./project-state.js";
 import { createTaskActivity } from "./task-activity.js";
+import { createTestRuns, type TestRunInput } from "./test-run.js";
 import { loadScopeBoard, openTaskWorktree, validateFeatureIds } from "./task-git.js";
 import { createTasks, isTurnActivity } from "./tasks.js";
 
@@ -72,6 +73,8 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
   let stopped = false;
   const stopInspecting = new AbortController();
   const inspections = new Set<Promise<unknown>>();
+  const testRuns = createTestRuns({ db, dataDir, date, redact: text => sessions.redactTaskPatch(text, false),
+    publishBoard: hub.publishBoard });
 
   function reviewProgress(current: Project) {
     tasks.watchReviews(current, timings.activityMs);
@@ -300,6 +303,28 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     return { ...result, output: sessions.redactTaskPatch(result.output, result.truncated) };
   }
 
+  /** Runs the tests confined, for an answer. Like an automatic check it needs no approval. */
+  async function runTests(current: Project, sessionId: string, input: TestRunInput) {
+    if (requireActiveReviewCoordinator(current, sessionId).review) {
+      throw new ApiError(409, "A candidate review judges that candidate's own checks. Run the tests in another turn.");
+    }
+    const turn = coordinator.testing(current.id, sessionId);
+    const signal = AbortSignal.any([turn.signal, stopInspecting.signal]);
+    let started = false;
+    const run = testRuns.run(current, input, signal, () => { started = true; turn.show(true); });
+    const settled = run.catch(() => {}).finally(() => inspections.delete(settled));
+    inspections.add(settled);
+    try {
+      return await run;
+    } catch (error) {
+      if (signal.aborted) throw new ApiError(409, "The test run was stopped");
+      throw error;
+    } finally {
+      // A call that was refused must not end what another call shows.
+      if (started) turn.show(false);
+    }
+  }
+
   async function createTask(current: Project, sessionId: string, input: CreateWorkItemRequest) {
     const id = current.id;
     const turn = activeCoordinator(current, sessionId);
@@ -473,6 +498,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
           workerPool: () => db.project(id).settings.agents?.orchestration.workers,
           mark: sessions.personMark(sessionId),
           inspect: (command: string) => inspect(current, command),
+          runTests: (input: TestRunInput) => runTests(current, sessionId, input),
           ask: (request: AskCoordinatorQuestionRequest) => askCoordinatorQuestion(current, sessionId, request),
           acceptance: {
             readiness: () => acceptance.readiness(id),

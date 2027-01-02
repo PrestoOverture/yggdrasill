@@ -44,7 +44,7 @@ test("hello sends a snapshot, only missed events in sequence, then stored live e
 
     hub.websocket.message(peer, JSON.stringify({ type: "hello", afterSeq: cursor.seq }));
     const replay: ServerMessage[] = [
-      { type: "snapshot", sessions: [session], projects: [{ ...project, waiting: { approvals: 0, questions: 0, ready: 0 } }] },
+      { type: "snapshot", sessions: [session], projects: [{ ...project, waiting: { approvals: 0, questions: 0, ready: 0, tasks: 0 } }] },
       { type: "event", envelope: missedOne },
       { type: "event", envelope: missedTwo },
     ];
@@ -85,9 +85,9 @@ test("what waits in a project reaches every signed-in page once per change, with
     card("q", { kind: "question", sessionId: "s", text: "Which secret, exactly?", resolution: null });
     card("a", { ...approval, resolution: { optionId: null, resolvedAt: "2026-12-26T10:01:00.000Z" } });
     const expected = [[1, 0], [1, 1], [0, 1]].map(([approvals, questions]) =>
-      projectWaitingSignalSchema.parse({ type: "project_waiting", projectId: project.id, waiting: { approvals, questions, ready: 0 } }));
+      projectWaitingSignalSchema.parse({ type: "project_waiting", projectId: project.id, waiting: { approvals, questions, ready: 0, tasks: 0 } }));
     expect(frames).toEqual(expected.flatMap(frame => [frame, frame]));
-    expect(store.listProjectsWaiting()).toEqual([{ ...project, waiting: { approvals: 0, questions: 1, ready: 0 } }]);
+    expect(store.listProjectsWaiting()).toEqual([{ ...project, waiting: { approvals: 0, questions: 1, ready: 0, tasks: 0 } }]);
   } finally {
     store.close();
   }

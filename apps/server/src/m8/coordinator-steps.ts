@@ -8,12 +8,12 @@ const stepsByTool: Record<string, CoordinatorStep["kind"]> = {
   no_semantic_change: "board", set_test_command: "board", apply_board_changes: "board",
   create_task: "task", message_task: "task", cancel_task: "task",
   get_task_diff: "reviewed", approve_candidate: "reviewed", request_rework: "reviewed", acceptance_rebuild_decision: "reviewed",
-  ask_question: "asked",
+  ask_question: "asked", run_tests: "looked",
 };
 const looking = new Set<ToolKind>(["read", "search", "fetch", "execute"]);
 
 type Call = { toolKind?: ToolKind; own: boolean };
-type Turn = { calls: Map<string, Call>; startedAt?: string; lastStep?: CoordinatorStep };
+type Turn = { calls: Map<string, Call>; startedAt?: string; lastStep?: CoordinatorStep; testing?: true };
 
 /**
  * What the coordinator does now and finished last in its turn. The server's own tools say what they did. The agent's
@@ -56,12 +56,17 @@ export function createCoordinatorSteps(date: () => string) {
       current.lastStep = { kind, at: date() };
       return true;
     },
+    /** The server runs the tests for this turn, or stopped doing it. */
+    testing(sessionId: string, running: boolean) {
+      turn(sessionId).testing = running || undefined;
+    },
     activity(sessionId: string): ProjectCoordinatorActivity {
       const current = sessions.get(sessionId);
       const times = {
         ...(current?.startedAt && { turnStartedAt: current.startedAt }),
         ...(current?.lastStep && { lastStep: current.lastStep }),
       };
+      if (current?.testing) return { kind: "tool", toolKind: "execute", testing: true, ...times };
       const call = current && [...current.calls.values()].at(-1);
       if (!call) return { kind: "thinking", ...times };
       return { kind: "tool", ...(call.toolKind && { toolKind: call.toolKind }), ...times };

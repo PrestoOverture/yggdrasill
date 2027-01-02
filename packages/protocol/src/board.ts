@@ -155,6 +155,8 @@ export const unlocatedResultSchema = z.object({
   status: testResultSchema.shape.status,
   failureKind: testResultFailureKindSchema.optional(),
   message: z.string().optional(),
+  /** Not a test: a Go package, named here, that failed outside its tests, such as one that didn't build. */
+  packageFailure: z.literal(true).optional(),
 });
 export type UnlocatedResult = z.infer<typeof unlocatedResultSchema>;
 
@@ -186,6 +188,17 @@ const boardRunBaseSchema = z.object({
 
 const boardRunSummarySchema = boardRunBaseSchema.extend({
   resultCount: z.number(),
+  /**
+   * The whole run by outcome, results without a file included: they add up to `resultCount`. One result is one case, so
+   * an expanded case or a subtest counts once. Absent from older servers.
+   */
+  counts: testCountsSchema.optional(),
+  /**
+   * The results of `counts` that no sample of any feature holds, so that linked and not linked are the run. A result that
+   * only a deferred feature holds is linked, although `tests` below leaves deferred features out. A result without a file
+   * is never linked. Absent from older servers.
+   */
+  unlinkedCount: z.int().nonnegative().optional(),
 });
 
 export const runningBoardRunSchema = z.object({

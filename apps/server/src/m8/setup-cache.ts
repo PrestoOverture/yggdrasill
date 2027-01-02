@@ -74,10 +74,13 @@ function treeStamp(root: string, checkout?: string) {
   return hash.digest("hex");
 }
 
-function validRoot(path: unknown, checkout: string): path is string {
+/** Where the installed trees lie and what they are called: node_modules in the checkout unless named otherwise. */
+export type SetupStore = { base: string; name: string };
+
+function validRoot(path: unknown, { base, name }: SetupStore): path is string {
   return typeof path === "string" && !isAbsolute(path) && !path.includes("\0") && path === normalize(path) &&
-    basename(path) === "node_modules" && !path.split("/").slice(0, -1).some(part => ["..", ".git", "node_modules"].includes(part)) &&
-    realpathSync(dirname(join(checkout, path))) === dirname(join(checkout, path));
+    basename(path) === name && !path.split("/").slice(0, -1).some(part => ["..", ".git", name].includes(part)) &&
+    realpathSync(dirname(join(base, path))) === dirname(join(base, path));
 }
 
 function installStamp(tree: string, key: string, roots: string[]) {
@@ -106,7 +109,8 @@ export function setupCache(dataDir: string, project: { id: string; path: string 
   }
 
   return {
-    restore: (key: string | undefined, fallbackReason: string) => exclusive<Restore>(root, async () => {
+    restore: (key: string | undefined, fallbackReason: string, store: SetupStore = { base: checkout, name: "node_modules" }) =>
+    exclusive<Restore>(root, async () => {
       try {
         if (!await checkSpace()) return { mode: "fallback", reason: "Low disk space" };
         if (!key) return { mode: "fallback", reason: fallbackReason };
@@ -123,24 +127,24 @@ export function setupCache(dataDir: string, project: { id: string; path: string 
           const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
           if (manifest.key !== key || !Array.isArray(manifest.roots) || !manifest.roots.length ||
               new Set(manifest.roots).size !== manifest.roots.length ||
-              !manifest.roots.every((path: unknown) => validRoot(path, checkout)) ||
+              !manifest.roots.every((path: unknown) => validRoot(path, store)) ||
               installStamp(tree, key, manifest.roots) !== manifest.stamp) throw new Error();
           roots = manifest.roots;
         } catch {
           await remove(entry);
           return { mode: "fallback", reason: "Cached install is corrupt" };
         }
-        const staging = await mkdtemp(join(checkout, ".ygg-setup-"));
+        const staging = await mkdtemp(join(store.base, ".ygg-setup-"));
         const restored: { destination: string; staged: string }[] = [];
         try {
           for (const [index, path] of roots.entries()) {
-            const destination = join(checkout, path);
+            const destination = join(store.base, path);
             if (await exists(destination)) throw new Error("Dependency destination already exists");
             clone(join(tree, String(index)), join(staging, String(index)));
           }
           for (const [index, path] of roots.entries()) {
             const staged = join(staging, String(index));
-            const destination = join(checkout, path);
+            const destination = join(store.base, path);
             await rename(staged, destination);
             restored.push({ destination, staged });
           }
@@ -158,12 +162,15 @@ export function setupCache(dataDir: string, project: { id: string; path: string 
       }
     }),
 
-    save: (key: string, before: ReturnType<typeof checkoutLayout>) => exclusive(root, async () => {
+    /** `before` is the checkout before the install. With a `store` the install went there and left the checkout alone. */
+    save: (key: string, before: ReturnType<typeof checkoutLayout>, store?: SetupStore) => exclusive(root, async () => {
       let staging: string | undefined;
       try {
         if (!await checkSpace()) return "Low disk space";
         const after = checkoutLayout(checkout);
-        if (after.stamp !== before.stamp || !after.modules.length) return "Install output is outside the supported layout";
+        const base = store?.base ?? checkout;
+        const installed = store ? await exists(join(base, store.name)) ? [store.name] : [] : after.modules;
+        if (after.stamp !== before.stamp || !installed.length) return "Install output is outside the supported layout";
         await mkdir(projectDir, { recursive: true, mode: 0o700 });
         if (realpathSync(projectDir) !== projectDir) throw new Error("Setup cache project directory is a symlink");
         const entry = join(projectDir, key);
@@ -174,15 +181,15 @@ export function setupCache(dataDir: string, project: { id: string; path: string 
         staging = await mkdtemp(join(projectDir, ".staging-"));
         const tree = join(staging, "tree");
         await mkdir(tree);
-        for (const [index, path] of after.modules.entries()) {
-          const source = join(checkout, path);
+        for (const [index, path] of installed.entries()) {
+          const source = join(base, path);
           // pnpm can bind the install to its scratch store in this metadata.
           if (await exists(join(source, ".modules.yaml"))) return "Install metadata refers to the check's pnpm store";
-          treeStamp(source, checkout);
+          treeStamp(source, base);
           clone(source, join(tree, String(index)));
         }
         await writeFile(join(staging, "manifest.json"),
-          JSON.stringify({ key, roots: after.modules, stamp: installStamp(tree, key, after.modules) }), { mode: 0o600 });
+          JSON.stringify({ key, roots: installed, stamp: installStamp(tree, key, installed) }), { mode: 0o600 });
         const previous = (await entries()).sort((a, b) => a.used < b.used ? -1 : a.used > b.used ? 1 : 0);
         for (const { name } of previous.slice(0, Math.max(0, previous.length - maxEntries + 1))) {
           await remove(join(projectDir, name));

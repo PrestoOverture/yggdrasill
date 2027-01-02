@@ -10,6 +10,10 @@ export const blockingDecision = "For every decision you wait for, including the 
 
 export const mergeNoteGuidance = "Use the optional mergeNote on approve_candidate only for consequences the person cannot see in the diff summary. In their language, give up to 300 characters on what to do or know before Merge, such as backing up a database before an automatic upgrade.";
 
+export const runTestsGuidance = "Asked whether the tests pass, or to run them, call run_tests and answer with its numbers in the same turn; don't send the person to a button for that. Never ask them to install a report tool, or to let you add a converter or script to the project. Where a runner writes no report, use its plain command: the exit code counts, and the missing numbers per test matter only if they ask for them.";
+
+export const runTestsDescription = `Run the project's tests on a fresh checkout of the current commit, confined like an automatic check: no network while they run, no approval, and the person's checkout is not used. ${runTestsGuidance} Without command it runs the Board's test command, and a complete run of it shows on the Board. Name command, a shell string run at the repository root, only when the Board has none or the person asks for other tests; it is not stored. Have it write a report of each test to $YGG_JUNIT_PATH to get numbers, for example go test -json ./... > "$YGG_JUNIT_PATH", bun test --reporter=junit --reporter-outfile="$YGG_JUNIT_PATH" or pytest --junitxml="$YGG_JUNIT_PATH" -o junit_family=xunit1.`;
+
 export const personLanguage = "Write every person-visible text in the language the person writes in, including replies, questions, Task titles and briefs, Board text you author, review messages, approve_candidate summaries and request_rework findings.";
 
 /** What the web's buttons read in Chinese, as in apps/web/src/i18n/strings.ts. The keys are their English names. */

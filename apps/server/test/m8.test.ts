@@ -590,7 +590,7 @@ sandboxTest("a briefing carrying the first message replies in the conversation a
     expect(briefing?.text).toContain("A line holds at most five unmerged Tasks and a project six");
     expect(briefing?.text).toContain("move_task_to_branch moves a Task's own work to the target branch, cancel_task gives it up");
     expect(briefing?.text).toContain("Widen set_test_command only after the added tests pass on the target branch");
-    expect(briefing?.text).toContain("Include missing reporter support in the first Task only with the person's agreement");
+    expect(briefing?.text).toContain("Never ask them to install a report tool, or to let you add a converter or script to the project.");
     expect(briefing?.text).toContain("Write every person-visible text in the language the person writes in");
     expect(briefing?.text).toContain("Board text you author, review messages, approve_candidate summaries and request_rework findings");
     expect(briefing?.text).toContain("put a short plan with options and a recommendation on an ask_question card");
@@ -8255,7 +8255,7 @@ sandboxTest("the project list counts what waits by kind, live for a project that
     const otherRoot = join(h.dir, "another-project");
     await repository(otherRoot);
     const other = projectSchema.parse(await h.api("POST", "/projects", 201, { path: otherRoot }));
-    const none = { approvals: 0, questions: 0, ready: 0 };
+    const none = { approvals: 0, questions: 0, ready: 0, tasks: 0 };
     expect([h.project.waiting, other.waiting]).toEqual([none, none]);
     const listed = async () => projectSchema.array().parse(await h.api("GET", "/projects", 200)).map(({ id, waiting }) => [id, waiting]);
     let frames = h.connect(true);
@@ -8273,20 +8273,22 @@ sandboxTest("the project list counts what waits by kind, live for a project that
     await waits({ ...none, approvals: 1 });
     await h.create({ title: "Ask", brief: "question" });
     const question = await h.card("question");
-    await waits({ approvals: 1, questions: 1, ready: 0 });
+    await waits({ ...none, approvals: 1, questions: 1 });
     await h.api("POST", `${h.conversation}/cards/${approval.id}/approval`, 200, { optionId: "allow-current" });
     await waits({ ...none, questions: 1 });
 
+    // The restart interrupts the worker that holds. No card stands for it, so the Task counts itself.
     await h.restart();
-    expect(await listed()).toEqual([[h.project.id, { ...none, questions: 1 }], [other.id, none]]);
+    const restarted = { ...none, questions: 1, tasks: 1 };
+    expect(await listed()).toEqual([[h.project.id, restarted], [other.id, none]]);
     frames = h.connect(true);
     const snapshot = await until("snapshot", () => frames.find(frame => frame.type === "snapshot"));
     if (snapshot.type !== "snapshot") throw new Error("Expected a snapshot");
-    expect(snapshot.projects.map(project => project.waiting)).toEqual([{ ...none, questions: 1 }, none]);
+    expect(snapshot.projects.map(project => project.waiting)).toEqual([restarted, none]);
 
     await h.api("POST", `${h.conversation}/cards/${question.id}/answer`, 202, { text: "blue" });
     const ready = await h.ready(2);
-    await waits({ ...none, ready: 1 });
+    await waits({ ...none, ready: 1, tasks: 1 });
     // The time survives unrelated writes to the Task and ends with the wait.
     const { readyAt } = ready;
     expect(readyAt).toBe(h.store.m8.tasks.get(h.project.id, ready.id)!.readyAt!);
@@ -8295,7 +8297,7 @@ sandboxTest("the project list counts what waits by kind, live for a project that
     expect((await h.boardScene()).scene.m8?.ready).toMatchObject([{ number: 2, since: readyAt }]);
     await h.land(ready, true);
     expect(await h.item(2, item => item.state === "landed")).not.toHaveProperty("readyAt");
-    await waits(none);
+    await waits({ ...none, tasks: 1 });
   } finally { await h.close(); }
 }, testTimeout);
 

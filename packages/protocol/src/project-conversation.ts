@@ -42,7 +42,12 @@ const coordinatorTurnFields = {
 
 export const projectCoordinatorActivitySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("thinking"), ...coordinatorTurnFields }),
-  z.strictObject({ kind: z.literal("tool"), toolKind: toolKindSchema.optional(), ...coordinatorTurnFields }),
+  z.strictObject({
+    kind: z.literal("tool"), toolKind: toolKindSchema.optional(),
+    /** The server runs the project's tests for the coordinator, and will until the call ends. */
+    testing: z.literal(true).optional(),
+    ...coordinatorTurnFields,
+  }),
 ]);
 
 /**

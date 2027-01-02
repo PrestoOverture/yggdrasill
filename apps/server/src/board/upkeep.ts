@@ -2,6 +2,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import type { Board, BoardView, TestIdentity } from "@ygg/protocol";
 import { inspectTestBinding, testTemplates } from "./body-hash.js";
 import { boardPath, loadBoard } from "./files.js";
+import { declaresGoTest } from "./go-test.js";
 import { BoardError, createGitReader, gitFields, isBoardMetadataPath, readCommittedSource } from "./git.js";
 import { inSuiteAndPrefix } from "./groups.js";
 import { boundTestMatcher, testTemplateMatcher, type ReportedTest } from "./junit.js";
@@ -14,7 +15,7 @@ const recipes = {
   jest: 'JEST_JUNIT_OUTPUT_FILE="$YGG_JUNIT_PATH" jest --reporters=default --reporters=jest-junit (requires jest-junit)',
   node: 'node --test --test-reporter=junit --test-reporter-destination="$YGG_JUNIT_PATH"',
   pytest: 'pytest --junitxml="$YGG_JUNIT_PATH" -o junit_family=xunit1',
-  go: 'gotestsum --junitfile "$YGG_JUNIT_PATH" -- ./... (requires gotestsum)',
+  go: 'go test -json ./... > "$YGG_JUNIT_PATH"',
 };
 
 /** The same reporters, each writing one package's report into the folder for several. */
@@ -72,6 +73,7 @@ export async function runnerRecipes(root: string) {
 /** Whether the file already declared this result's test before the Merge. */
 function declared(result: ReportedTest, source: string): boolean {
   const { file, name, caseName } = result;
+  if (file.endsWith(".go")) return declaresGoTest(source, name);
   const binding = inspectTestBinding(file, source, name);
   if (!("suggestions" in binding) && (binding.verified || binding.bodyHash)) return true;
   if (testTemplates(file, source).some(test => testTemplateMatcher(test.name, test.title)?.(result))) {

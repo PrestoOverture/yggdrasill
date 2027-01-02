@@ -208,6 +208,34 @@ const lineTaskFilter = `(json_extract(body, '$.item.state') = 'ready' AND json_t
 const awaitingMergeFilter = `json_extract(body, '$.item.state') = 'ready'
   AND json_type(body, '$.item.pendingMerge') IS NULL`;
 
+/** Tasks that the person's Needs-you list holds, as the web sorts them: failed, interrupted, blocked or asking. */
+const needsPersonFilter = `(json_extract(body, '$.item.state') = 'waiting' AND (
+    json_extract(body, '$.item.wait.reason') IN ('approval', 'input') OR json_extract(body, '$.item.wait.owner.kind') = 'user'
+    OR json_type(body, '$.item.wait.blocker') IS NOT NULL))
+  OR (json_extract(body, '$.item.state') IN ('failed', 'interrupted') AND json_type(body, '$.item.coordinatorHandles') IS NULL)
+  OR (json_extract(body, '$.item.state') = 'reviewing' AND json_extract(body, '$.item.blockedBy.kind') = 'coordinator_approval'
+    AND json_extract(body, '$.item.blockedBy.cardId') <> '')`;
+
+type NeedsPerson = { task: string; number: number; state: string; reason: string | null; blocked: number; card: string | null };
+
+/** Which of the Tasks that wait for the person go first, as the web orders them. It decides who a shared card stands for. */
+function needsPersonPriority({ state, reason, blocked, card }: NeedsPerson) {
+  if (state === "waiting") return reason === "approval" ? 0 : reason === "input" ? 1 : blocked ? 3 : 5;
+  return card ? 0 : state === "failed" ? 2 : state === "interrupted" ? 4 : 6;
+}
+
+/** The Tasks that no open approval or question card stands for. Each card stands for one Task. */
+function tasksWithoutCard(tasks: NeedsPerson[], cards: { id: string; task: string | null }[]) {
+  const open = new Map(cards.map(card => [card.id, card]));
+  let count = 0;
+  for (const task of tasks.sort((a, b) => needsPersonPriority(a) - needsPersonPriority(b) || a.number - b.number)) {
+    const card = (task.card && open.get(task.card)) || [...open.values()].find(card => card.task === task.task);
+    if (card) open.delete(card.id);
+    else count++;
+  }
+  return count;
+}
+
 export function openM8Store(db: Database) {
   for (const table of ["m8_projects", "m8_entries", "m8_tasks", "m8_messages", "m8_turns", "m8_decisions",
     "m8_coordinator_questions", "m11_acceptance"]) {
@@ -226,6 +254,7 @@ export function openM8Store(db: Database) {
   db.exec("DROP INDEX IF EXISTS m8_tasks_ready");
   db.exec(`CREATE INDEX IF NOT EXISTS m8_tasks_awaiting_merge ON m8_tasks(project) WHERE ${awaitingMergeFilter}`);
   db.exec(`CREATE INDEX IF NOT EXISTS m8_tasks_lines ON m8_tasks(project) WHERE ${lineTaskFilter}`);
+  db.exec(`CREATE INDEX IF NOT EXISTS m8_tasks_need_person ON m8_tasks(project) WHERE ${needsPersonFilter}`);
   // Tasks that became Ready under an earlier version kept the time outside the item that clients see.
   db.exec(`
     UPDATE m8_tasks SET body = json_set(body, '$.item.readyAt', json_extract(body, '$.readyAt'))
@@ -334,6 +363,17 @@ export function openM8Store(db: Database) {
   const readyTasks = db.query<{ count: number }, [string]>(`
     SELECT count(*) AS count FROM m8_tasks WHERE project = ? AND ${awaitingMergeFilter}
   `);
+  // The project list reads these too, so each matches its partial index.
+  const needsPerson = db.query<NeedsPerson, [string]>(`
+    SELECT json_extract(body, '$.item.id') AS task, json_extract(body, '$.item.number') AS number,
+      json_extract(body, '$.item.state') AS state, json_extract(body, '$.item.wait.reason') AS reason,
+      json_type(body, '$.item.wait.blocker') IS NOT NULL AS blocked, json_extract(body, '$.item.blockedBy.cardId') AS card
+    FROM m8_tasks WHERE project = ? AND (${needsPersonFilter})
+  `);
+  const openCardTasks = db.query<{ id: string; task: string | null }, [string]>(`
+    SELECT json_extract(body, '$.id') AS id, json_extract(body, '$.card.workItemId') AS task FROM m8_entries
+    WHERE project = ? AND ${openCardFilter} ORDER BY json_extract(body, '$.seq')
+  `);
   // Every project write reads this, so its filter matches the partial index m8_tasks_lines.
   const lineTasks = db.query<{ body: string }, [string]>(`
     SELECT body FROM m8_tasks WHERE project = ? AND (${lineTaskFilter}) ORDER BY rowid
@@ -440,10 +480,12 @@ export function openM8Store(db: Database) {
     lineTasks: (projectId: string): TaskRecord[] => lineTasks.all(projectId).map(row => JSON.parse(row.body)),
     pendingDecisionCards: (projectId: string): PendingDecisionEntry[] =>
       pendingDecisions.all(projectId).map(row => JSON.parse(row.body)),
-    /** What waits for the person: open approval and question cards, and Ready Tasks. */
+    /** What waits for the person: open approval and question cards, Ready Tasks, and other Tasks without a card. */
     waiting(projectId: string): ProjectWaiting {
       const open = Object.fromEntries(openCards.all(projectId).map(row => [row.kind, row.count]));
-      return { approvals: open.approval ?? 0, questions: open.question ?? 0, ready: readyTasks.get(projectId)!.count };
+      const stuck = needsPerson.all(projectId);
+      return { approvals: open.approval ?? 0, questions: open.question ?? 0, ready: readyTasks.get(projectId)!.count,
+        tasks: stuck.length ? tasksWithoutCard(stuck, openCardTasks.all(projectId)) : 0 };
     },
     verifications: {
       ...verifications,

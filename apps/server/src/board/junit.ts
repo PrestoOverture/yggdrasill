@@ -7,6 +7,7 @@ import {
 import { SaxesParser } from "saxes";
 import { testDeclaration } from "./body-hash.js";
 import { readTestSource, reportFile, within } from "./files.js";
+import { isGoTestReport, locateGoCases, parseGoTest, type GoCase } from "./go-test.js";
 import { inSuiteAndPrefix, worstResult } from "./groups.js";
 import { locateNodeCases, type UnlocatedCase } from "./node-results.js";
 import type { Reports } from "./reports.js";
@@ -20,6 +21,8 @@ export type ParseJUnitOptions = {
 export type JUnitCase = Omit<TestResult, "file" | "name"> & Partial<Pick<TestResult, "file" | "name">> & {
   /** The files that could own a result without a file. */
   candidates?: string[];
+  /** A Go package that failed outside a test, such as one that didn't build. */
+  packageFailure?: true;
 };
 
 function junitParser() {
@@ -260,6 +263,10 @@ export async function boundTestMatcher(test: TestIdentity, readSource: () => Pro
     return (result: ReportedTest) => result.name === test.name ||
       (result.name.startsWith(`${test.name}[`) && result.name.endsWith("]"));
   }
+  // go test reports a function with subtests as those subtests.
+  if (test.file.endsWith(".go")) {
+    return (result: ReportedTest) => result.name === test.name || result.name.startsWith(`${test.name}/`);
+  }
   if (!testTemplateMatcher(test.name, test.name)) return;
   const source = await readSource();
   const declaration = source === undefined ? undefined : testDeclaration(test.file, source, test.name);
@@ -288,10 +295,10 @@ export function boundTestResult(
 
 /** What a run keeps of its report: the results with a file, and the named ones that can't be tied to one. */
 export function recordedResults(cases: readonly JUnitCase[]): Pick<BoardRun, "results" | "unlocatedResults"> {
-  const unlocated = cases.flatMap(({ file, name, candidates, suite, status, failureKind, message }): UnlocatedResult[] =>
-    file || !name ? [] : [{
+  const unlocated = cases.flatMap(({ file, name, candidates, suite, status, failureKind, message, packageFailure }):
+    UnlocatedResult[] => file || !name ? [] : [{
       name, files: candidates ?? [], status, ...(failureKind && { failureKind }), ...(message !== undefined && { message }),
-      ...(suite !== undefined && { suite }),
+      ...(suite !== undefined && { suite }), ...(packageFailure && { packageFailure }),
     }]);
   return {
     results: cases.filter((row): row is TestResult => Boolean(row.file && row.name)),
@@ -316,8 +323,19 @@ export async function validateReport(read: () => Promise<string | Reports | unde
     // A report that can't be read must not take the cases of the others with it.
     let broken = written.length !== reports.length;
     const sampleFiles = bindings.map(test => test.file);
+    const goCases: GoCase[] = [];
     for (const { xml, testCwd, packageReport } of written) {
       try {
+        // `go test -json` is a report wherever JUnit is one.
+        if (isGoTestReport(xml)) {
+          const { counts, cases } = parseGoTest(xml);
+          for (const status of ["passed", "failed", "skipped"] as const) report.counts[status] += counts[status];
+          for (const found of cases) {
+            report.cases.push(found.result);
+            goCases.push(found);
+          }
+          continue;
+        }
         const { unlocated, counts, cases } = parseJUnitReport(xml, root, { testCwd, packageReport, sampleFiles });
         for (const status of ["passed", "failed", "skipped"] as const) report.counts[status] += counts[status];
         for (const result of cases) report.cases.push(result);
@@ -326,6 +344,7 @@ export async function validateReport(read: () => Promise<string | Reports | unde
         broken = true;
       }
     }
+    await locateGoCases(root, goCases);
     // Preserve the single-report diagnostic. An incomplete collection cannot establish a pass.
     if (broken && (reports.length > 1 || omissions.size || report.cases.length)) omissions.add("xml");
     if (omissions.size) return { ...(report.cases.length && { report }), problem: incompleteReports([...omissions], language) };
