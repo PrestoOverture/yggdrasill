@@ -53,6 +53,7 @@ export function startServer(options: {
     bridgePath: fileURLToPath(new URL(`./mcp/bridge${extname(import.meta.path)}`, import.meta.url)),
     publishBoard: hub.publishBoard,
     redact: (sessionId, text): string => sessions.redact(sessionId, text),
+    redactFile: (text, truncated): string => sessions.redactTaskPatch(text, truncated),
   });
   const sessions = createSessionManager({
     store: options.store, registry, profiles, hub, mcp, ownsDataDir: true, dataDir: options.dataDir, agentEnvironment: options.agentEnvironment,

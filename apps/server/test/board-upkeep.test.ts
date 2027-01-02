@@ -475,10 +475,14 @@ test("Board requests authorize Board edits, read through inspect and bind groups
     expect(prompt).toContain("a few samples in plain words");
   }
   expect(bindTestsPrompt).toContain("one apply_board_changes call per branch");
-  // Only a draft writes an outline first and runs the tests at its end.
-  expect(draftBoardPrompt).toContain("Write an outline first");
-  expect(draftBoardPrompt).toContain("planning one branch at a time. Relations come last.");
-  expect(draftBoardPrompt).toContain("After the last write, call run_tests once");
+  // Only a draft writes an outline first, with the test command, and binds from the run that follows.
+  const steps = ["Write an outline first", "and set_test_command.", "call run_tests once", "Then one write per branch",
+    "Take covers from unbound.groups", "Without a run or a report, take them from the test files.", "Relations come last.",
+    "Don't run the tests again unless the command changed."];
+  const places = steps.map(step => draftBoardPrompt.indexOf(step));
+  expect(places.every(place => place >= 0)).toBe(true);
+  expect(places).toEqual([...places].sort((a, b) => a - b));
+  expect(draftBoardPrompt).not.toContain("After the last write");
   expect(draftBoardPrompt).toContain("the person pressed Stop");
   expect(bindTestsPrompt).not.toContain("outline");
   expect(bindTestsPrompt).not.toContain("run_tests");

@@ -2,11 +2,11 @@
 
 ## 1. Codex: server and protocol
 
-- [ ] 1.1 Overview for a project without a Board; Success Condition 1
-- [ ] 1.2 Short replies to Board writes; Success Condition 2
-- [ ] 1.3 Order of a draft: outline with the test command, run, bind; Success Condition 3
-- [ ] 1.4 The coordinator hears what the person did to a Task; Success Condition 4
-- [ ] 1.5 Affected server tests and the typecheck, all green
+- [x] 1.1 Overview for a project without a Board; Success Condition 1
+- [x] 1.2 Short replies to Board writes; Success Condition 2
+- [x] 1.3 Order of a draft: outline with the test command, run, bind; Success Condition 3
+- [x] 1.4 The coordinator hears what the person did to a Task; Success Condition 4
+- [x] 1.5 Affected server tests and the typecheck, all green
 
 ## 2. Gemini: web
 

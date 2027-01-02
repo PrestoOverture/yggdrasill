@@ -216,10 +216,11 @@ test("a write says what each group caught and refuses a prefix inside a word, a 
     // One test takes the group's place, and the other way round.
     const one = await project.call("bind_sample",
       { featureId: "output", sampleId: "s", test: { file: py, name: "pytest > test_simple" }, expectedRev: 2 });
-    expect(one.feature.samples[0].covers).toBeUndefined();
+    expect(one).toEqual({ rev: 3, applied: 1, verified: false });
+    expect((await loadBoard(project.root)).features[0].samples[0].covers).toBeUndefined();
     const again = await project.call("upsert_feature",
       { featureId: "output", title: "Output", samples: [{ id: "s", text: "s", layer: "intent", covers: { file: classes } }], expectedRev: 3 });
-    expect(again.feature.samples[0]).not.toHaveProperty("test");
+    expect((await loadBoard(project.root)).features[0].samples[0]).not.toHaveProperty("test");
     expect(again.groups).toEqual([{ featureId: "output", sampleId: "s", tests: 3, failed: 1 }]);
   });
 });
@@ -227,7 +228,8 @@ test("a write says what each group caught and refuses a prefix inside a word, a 
 test("before any run a group is kept and said not to be counted", async () => {
   await withProject([py], [feature("f", [sample("s")])], async project => {
     const result = await project.call("bind_sample", { featureId: "f", sampleId: "s", covers: { file: py }, expectedRev: 1 });
-    expect(result.groups).toEqual([{ featureId: "f", sampleId: "s", note: "Not counted: no run of the tests names this file yet" }]);
+    expect(result).toEqual({ rev: 2, applied: 1, groups: [{ featureId: "f", sampleId: "s" }],
+      note: "Groups without tests are kept and not counted: no run of the tests names their files yet." });
     expect((await project.samples()).s).toMatchObject({ status: "untested", reasons: ["no_run_yet"] });
   });
 });

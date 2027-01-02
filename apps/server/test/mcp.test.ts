@@ -372,7 +372,7 @@ test("MCP writes, replaces, reads and removes ordered relations in standalone ca
 
     const created = await upsert({ ...pluginRelation, text: `  ${pluginRelation.text}  ` }, 7);
     expect(created.isError).toBe(false);
-    expect(created.structuredContent).toEqual({ rev: 8, relation: pluginRelation });
+    expect(created.structuredContent).toEqual({ rev: 8, applied: 1 });
     expect(await stored()).toMatchObject({ version: 1, rev: 8, relations: [pluginRelation] });
 
     const replacement: Relation = {
@@ -386,7 +386,7 @@ test("MCP writes, replaces, reads and removes ordered relations in standalone ca
       ] },
     });
     expect(batch.isError).toBe(false);
-    expect(batch.structuredContent).toMatchObject({ rev: 9, applied: 2, relations: [replacement, reverseRelation] });
+    expect(batch.structuredContent).toEqual({ rev: 9, applied: 2 });
     const bytes = await storedBoard(boardFile).text();
     const read = await client.callTool({ name: "get_board" });
     expect(read.isError).toBe(false);
@@ -396,16 +396,17 @@ test("MCP writes, replaces, reads and removes ordered relations in standalone ca
     expect(read.structuredContent).toEqual(expect.objectContaining({ relations }));
     for (const conflict of [await upsert(pluginRelation, 8), await remove(8)]) {
       expect(conflict.isError).toBe(true);
-      expect(conflict.structuredContent).toEqual({ error: "Revision mismatch", rev: 9, relation: replacement });
+      expect(conflict.structuredContent).toEqual({ error: "Revision mismatch", rev: 9,
+        read: expect.stringContaining("get_board(") });
     }
     const staleBatch = await client.callTool({
       name: "apply_board_changes", arguments: { expectedRev: 8, changes: [{ op: "remove_relation", ...pair }] },
     });
     expect(staleBatch.isError).toBe(true);
-    expect(staleBatch.structuredContent).toMatchObject({ error: "Revision mismatch", rev: 9, relations: [replacement, reverseRelation] });
+    expect(staleBatch.structuredContent).toMatchObject({ error: "Revision mismatch", rev: 9 });
     expect(await storedBoard(boardFile).text()).toBe(bytes);
 
-    expect((await remove(9)).structuredContent).toEqual({ rev: 10, relation: null });
+    expect((await remove(9)).structuredContent).toEqual({ rev: 10, applied: 1 });
     expect((await stored()).relations).toEqual([reverseRelation]);
     const removedLast = await client.callTool({
       name: "apply_board_changes", arguments: { expectedRev: 10, changes: [
@@ -413,7 +414,7 @@ test("MCP writes, replaces, reads and removes ordered relations in standalone ca
       ] },
     });
     expect(removedLast.isError).toBe(false);
-    expect(removedLast.structuredContent).toMatchObject({ rev: 11, applied: 1, relations: [] });
+    expect(removedLast.structuredContent).toEqual({ rev: 11, applied: 1 });
     const withoutRelations = await storedBoard(boardFile).text();
     expect(withoutRelations).not.toContain('"relations"');
     const missing = await remove(11);
@@ -595,7 +596,7 @@ test("Relation lifecycle prunes hand-edited pairs, keeps feature edits, and filt
 
     const removal = await client.callTool({ name: "remove_feature", arguments: { featureId: "policy", expectedRev: 8 } });
     expect(removal.isError).toBe(false);
-    expect(removal.structuredContent).toEqual({ rev: 9, feature: null });
+    expect(removal.structuredContent).toEqual({ rev: 9, applied: 1 });
     expect(await stored()).toMatchObject({ rev: 9, relations: [reportRelation] });
     expect(await read("plugins")).toEqual(expect.objectContaining({ relations: [] }));
 
@@ -693,7 +694,8 @@ test("apply_board_changes repairs invalid stored row spans, preserves valid span
     }));
     const write = await client.callTool({ name: "apply_board_changes", arguments: { expectedRev: 7, changes } });
     expect(write.isError).toBe(false);
-    expect(write.structuredContent).toMatchObject({ rev: 8, applied: 4, features: [{ place: 2 }, { place: 3 }, { place: 4 }, { place: 5 }] });
+    expect(write.structuredContent).toMatchObject({ rev: 8, applied: 4 });
+    expect((await loadBoard(root)).features.slice(-4)).toMatchObject([{ place: 2 }, { place: 3 }, { place: 4 }, { place: 5 }]);
     expected.work.push(1);
     expect((await storedBoard(boardFile).json()).rowSpans).toEqual(expected);
     expect((await loadBoard(root)).rowSpans).toEqual(expected);
@@ -880,7 +882,8 @@ test("agent upserts reuse a retained tail and rebranch without moving any other 
       name: "upsert_feature", arguments: { ...args, expectedRev: 7, branchId: "work" },
     });
     expect(create.isError).toBe(false);
-    expect(create.structuredContent).toMatchObject({ rev: 8, feature: { branchId: "work", shortName: "New", place: 3 } });
+    expect(create.structuredContent).toEqual({ rev: 8, applied: 1, created: { features: ["new"] } });
+    expect((await loadBoard(root)).features.at(-1)).toMatchObject({ branchId: "work", shortName: "New", place: 3 });
     const created = await scene();
     expect(rects(created)).toEqual(before);
     const unknown = await client.callTool({
@@ -893,7 +896,8 @@ test("agent upserts reuse a retained tail and rebranch without moving any other 
       },
     });
     expect(move.isError).toBe(false);
-    expect(move.structuredContent).toMatchObject({ rev: 9, features: [{ branchId: "review", place: 2 }] });
+    expect(move.structuredContent).toEqual({ rev: 9, applied: 1 });
+    expect((await loadBoard(root)).features.at(-1)).toMatchObject({ branchId: "review", place: 2 });
     expect(rects(await scene())).toEqual(before);
     expect(await storedBoard(boardFile).json()).toMatchObject({
       rowSpans: { work: [1, 1, 1, 1], review: [1, 1, 1], _unsorted: [] },
@@ -928,17 +932,19 @@ test("remove_branch rejects non-empty branches atomically and drops the spans of
       name: "upsert_branch", arguments: { expectedRev: 7, branchId: "work", name: "Renamed", summary: "Still contains One." },
     });
     const work = { id: "work", name: "Renamed", summary: "Still contains One." };
-    expect(rename.structuredContent).toMatchObject({ rev: 8, branches: [work, branches[1]] });
+    expect(rename.structuredContent).toEqual({ rev: 8, applied: 1 });
+    expect((await loadBoard(root)).branches).toMatchObject([work, branches[1]]);
     const append = await client.callTool({
       name: "apply_board_changes", arguments: { expectedRev: 8, changes: [
         { op: "upsert_branch", branchId: "extra", name: "Extra" },
         { op: "remove_branch", branchId: "empty" },
       ] },
     });
-    expect(append.structuredContent).toMatchObject({ rev: 9, branches: [work, { id: "extra", name: "Extra" }] });
+    expect(append.structuredContent).toEqual({ rev: 9, applied: 2, created: { branches: ["extra"] } });
+    expect((await loadBoard(root)).branches).toMatchObject([work, { id: "extra", name: "Extra" }]);
     expect((await storedBoard(boardFile).json()).rowSpans).toEqual({ work: [1], extra: [], _unsorted: [] });
     const remove = await client.callTool({ name: "remove_branch", arguments: { expectedRev: 9, branchId: "extra" } });
-    expect(remove.structuredContent).toMatchObject({ rev: 10, branches: [work] });
+    expect(remove.structuredContent).toEqual({ rev: 10, applied: 1 });
     expect(await storedBoard(boardFile).json()).toEqual({
       ...document, rev: 10, branches: [work], rowSpans: { work: [1], _unsorted: [] },
     });
@@ -998,11 +1004,10 @@ test("v2 test.each binds a template and aggregates expanded JUnit cases within i
       source: { code: "found", text: expect.stringContaining('test.each(["ok", "very > long"])') },
       history: [{ result: { code: "passed" } }, { result: { code: "failed" } }],
     });
-    expect(bind.structuredContent).toMatchObject({
-      verified: true, feature: { samples: [
-        { test: { file, name, bodyHash: expect.stringMatching(/^[a-f0-9]{12}$/) } }, { id: "named" },
-      ] },
-    });
+    expect(bind.structuredContent).toMatchObject({ applied: 1, verified: true });
+    expect((await loadBoard(root)).features.find(feature => feature.id === "card")?.samples).toMatchObject([
+      { test: { file, name, bodyHash: expect.stringMatching(/^[a-f0-9]{12}$/) } }, { id: "named" },
+    ]);
     expect(await createBoardSampleScene(repo, "card", "named")).toMatchObject({
       status: { code: "untested" }, reasons: [{ code: "skipped" }],
       history: [{ result: { code: "skipped" } }, { result: { code: "skipped" } }],
@@ -1045,7 +1050,7 @@ test("v2 set_board_meta excludes coverageIgnore pathspecs and rejects repository
     });
     const meta = { trunk: "一个示例项目。", language: "zh-CN", coverageIgnore: [":(glob)docs/*.md"] };
     const write = await client.callTool({ name: "set_board_meta", arguments: { expectedRev: 7, ...meta } });
-    expect(write.structuredContent).toMatchObject({ rev: 8, ...meta });
+    expect(write.structuredContent).toEqual({ rev: 8, applied: 1 });
     expect((await get()).structuredContent).toMatchObject({
       ...meta, coverageGap: { count: 1, paths: ["feature.ts"] },
     });
@@ -1066,7 +1071,7 @@ test("v2 set_board_meta excludes coverageIgnore pathspecs and rejects repository
     const cleared = await client.callTool({
       name: "apply_board_changes", arguments: { expectedRev: 8, changes: [{ op: "set_board_meta", coverageIgnore: [] }] },
     });
-    expect(cleared.structuredContent).toMatchObject({ ...meta, rev: 9, coverageIgnore: [] });
+    expect(cleared.structuredContent).toEqual({ rev: 9, applied: 1 });
     expect((await get()).structuredContent).toMatchObject({ coverageGap: { count: 2 } });
   });
 });
@@ -1219,7 +1224,8 @@ test("MCP over HTTP lists tools, commits board changes, and returns the current 
     const afterUpsert = await h.readBoard();
     expect(afterUpsert.rev).toBe(8);
     expect(afterUpsert.features.at(-1)).toMatchObject({ id: draft.featureId, title: draft.title, samples: draft.samples });
-    expect(upsert.structuredContent).toEqual({ rev: 8, feature: afterUpsert.features.at(-1) });
+    expect(upsert.structuredContent).toEqual({ rev: 8, applied: 1,
+      created: { features: [draft.featureId], items: { [draft.featureId]: draft.samples.map(sample => sample.id) } } });
     expect(upsert.isError).toBe(false);
 
     const binding = { featureId: draft.featureId, sampleId: "sample", test: { file: "check.test.ts", name: "it works" } };
@@ -1231,14 +1237,15 @@ test("MCP over HTTP lists tools, commits board changes, and returns the current 
     expect(feature?.samples).toEqual([{
       ...draft.samples[0], place: 0, test: { ...binding.test, bodyHash: expect.stringMatching(/^[a-f0-9]{12}$/) },
     }]);
-    expect(bind.structuredContent).toEqual({ rev: 9, feature, verified: true });
+    expect(bind.structuredContent).toEqual({ rev: 9, applied: 1, verified: true });
     expect(bind.isError).toBe(false);
 
     const stale = await client.callTool({
       name: "upsert_feature", arguments: { ...draft, title: "Stale title", expectedRev: 8 },
     });
     expect(stale.isError).toBe(true);
-    expect(stale.structuredContent).toEqual({ error: "Revision mismatch", rev: 9, feature });
+    expect(stale.structuredContent).toEqual({ error: "Revision mismatch", rev: 9,
+      read: `Call get_board({ featureIds: ["${draft.featureId}"] }) for what is there now, then write again with this rev.` });
     expect(await h.readBoard()).toEqual(afterBind);
 
     const unknown = new URL(`/mcp/${"0".repeat(64)}`, h.origin);
@@ -1808,7 +1815,10 @@ test("apply_board_changes writes 3 features, mappings, and 6 bound samples atomi
         ],
       });
     }
-    expect(result.structuredContent).toEqual({ rev: 8, applied: 12, features: added, verified: true });
+    expect(result.structuredContent).toEqual({ rev: 8, applied: 12, verified: true, created: {
+      features: added.map(feature => feature.id),
+      items: Object.fromEntries(added.map(({ id, behaviours, samples }) => [id, [...behaviours, ...samples].map(item => item.id)])),
+    } });
   } finally {
     await h.close();
   }
@@ -1933,9 +1943,8 @@ test("apply_board_changes rejects invalid batches atomically with per-change err
       },
     });
     expect(stale.isError).toBe(true);
-    expect(stale.structuredContent).toEqual({
-      error: "Revision mismatch", rev: 7, features: migratedInitialFeatures(),
-    });
+    expect(stale.structuredContent).toEqual({ error: "Revision mismatch", rev: 7,
+      read: 'Call get_board({ detail: "summary" }) for what is there now, then write again with this rev.' });
     expect(await h.readBoard()).toEqual(initialBoard);
   } finally {
     await h.close();
@@ -2037,7 +2046,7 @@ test("set_test_command validates, stores without executing, and works standalone
       arguments: { expectedRev: 7, testCommand: cmd },
     });
     expect(stored.isError).toBe(false);
-    expect(stored.structuredContent).toEqual({ rev: 8, testCommand: cmd });
+    expect(stored.structuredContent).toEqual({ rev: 8, applied: 1 });
     expect(await h.readBoard()).toEqual({ ...initialBoard, rev: 8, rowSpans: { _unsorted: [1, 1, 1] }, features: migratedInitialFeatures(), testCommand: cmd });
     expect(await Bun.file(marker).exists()).toBe(false);
 
@@ -2051,9 +2060,7 @@ test("set_test_command validates, stores without executing, and works standalone
       },
     });
     expect(withCwdAndJunit.isError).toBe(false);
-    expect(withCwdAndJunit.structuredContent).toEqual({
-      rev: 9, testCommand: maxLenCmd, testCwd: subdir, junitPath: "reports/junit.xml", testTimeoutSec: 1200,
-    });
+    expect(withCwdAndJunit.structuredContent).toEqual({ rev: 9, applied: 1 });
     expect(await h.readBoard()).toEqual({
       ...initialBoard, rev: 9, rowSpans: { _unsorted: [1, 1, 1] }, features: migratedInitialFeatures(), testCommand: maxLenCmd, testCwd: subdir, junitPath: "reports/junit.xml", testTimeoutSec: 1200,
     });
@@ -2063,7 +2070,7 @@ test("set_test_command validates, stores without executing, and works standalone
       arguments: { expectedRev: 9, testCommand: "bun test" },
     });
     expect(clearedCwdAndJunit.isError).toBe(false);
-    expect(clearedCwdAndJunit.structuredContent).toEqual({ rev: 10, testCommand: "bun test", warning: expect.stringContaining("$YGG_JUNIT_PATH") });
+    expect(clearedCwdAndJunit.structuredContent).toEqual({ rev: 10, applied: 1, warning: expect.stringContaining("$YGG_JUNIT_PATH") });
     const snapshotRev10 = await h.readBoard();
     expect(snapshotRev10).toEqual({ ...initialBoard, rev: 10, rowSpans: { _unsorted: [1, 1, 1] }, features: migratedInitialFeatures(), testCommand: "bun test" });
 
@@ -2122,7 +2129,8 @@ test("set_test_command validates, stores without executing, and works standalone
       arguments: { expectedRev: 9, testCommand: "bun test" },
     });
     expect(stale.isError).toBe(true);
-    expect(stale.structuredContent).toEqual({ error: "Revision mismatch", rev: 13, testCommand: "bun test" });
+    expect(stale.structuredContent).toEqual({ error: "Revision mismatch", rev: 13,
+      read: expect.stringContaining('get_board({ detail: "summary" })') });
     expect(await h.readBoard()).toEqual(snapshotRev13);
 
     const batched = await client.callTool({
