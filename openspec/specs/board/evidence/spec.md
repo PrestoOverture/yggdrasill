@@ -128,11 +128,19 @@ The Board SHALL recognize literal JavaScript and TypeScript tests, including sup
 - **THEN** the earlier pass becomes stale
 
 ### Requirement: Feature status
-A feature SHALL take its worst sample status in descending order of failed, stale, untested, passed without verification and verified. Deferred features stay neutral. Task trouble alone SHALL NOT turn a feature red.
+A feature SHALL take its worst sample status in descending order of failed, stale, untested, passed without verification and verified. A sample whose tests were only skipped doesn't lower a feature in which another sample passed; the skips are counted beside the state. Deferred features stay neutral. Task trouble alone SHALL NOT turn a feature red.
 
 #### Scenario: Mixed evidence
-- **WHEN** a feature has one verified sample and one untested sample
+- **WHEN** a feature has one verified sample and one sample without a test
 - **THEN** the feature is untested
+
+#### Scenario: Optional packages missing
+- **WHEN** 98 tests of a feature pass and 3 are skipped
+- **THEN** the feature is passed, with 3 skipped beside it
+
+#### Scenario: Only skips
+- **WHEN** all tests of a feature were skipped
+- **THEN** the feature is untested and says that they were skipped
 
 ### Requirement: Failures without samples
 A non-deferred feature without samples SHALL be untested unless it alone owns the path of a failing case on HEAD. Unmatched HEAD failures without such an owner are project-wide.
@@ -274,3 +282,46 @@ A run SHALL keep and count named results without a file, with the files that cou
 #### Scenario: Nothing affected
 - **WHEN** results without a file all passed and no linked sample could be one of them
 - **THEN** no problem appears
+
+### Requirement: Results of a group
+A sample that covers a group SHALL take a failure if any of its tests failed, otherwise a pass if any passed, and give the numbers of passed, failed and skipped tests. Each test counts for one sample only: an exact binding first, then the longest prefix, the suite, the file. A result that may belong to the group but can't be tied to its file leaves the group untested. A group gets no independent proof.
+
+#### Scenario: One of 42 fails
+- **WHEN** one test of a group of 42 fails
+- **THEN** the sample is failed and names that test
+
+#### Scenario: Hidden case for a group
+- **WHEN** a hidden acceptance case passes for a sample that covers a group
+- **THEN** the sample isn't verified
+
+### Requirement: Classes of a report
+The Board SHALL keep tests of the same name in different classes of a file apart. Where a report doesn't tell them apart, the worst result counts.
+
+#### Scenario: Two pytest classes
+- **WHEN** `TestA.test_x` fails and `TestB.test_x` passes in the same file
+- **THEN** no sample for `TestA` shows a pass
+
+### Requirement: Go results in their files
+A Go result names a package and no file. The server SHALL assign it to the test file of that package that declares the test. Subtests belong to the file of their test. Without exactly one such file the result counts but stays without a file.
+
+#### Scenario: Same name in two packages
+- **WHEN** two packages each declare `TestParse`
+- **THEN** each result belongs to the file of its own package
+
+### Requirement: A run by the coordinator
+A complete run of the Board's configured command that the coordinator started SHALL be recorded for its commit like a manual run, with the same rules for an older commit. A run with another command SHALL NOT be recorded.
+
+#### Scenario: Board after the answer
+- **WHEN** the coordinator has run the configured command and answered with the numbers
+- **THEN** the Board shows that run with the same numbers
+
+### Requirement: Agreed behaviours of an open Task
+While a Task that names a feature is not yet merged, cancelled or discarded, an agreed behaviour of that feature without a test SHALL NOT change the state or the counts of the feature, its branch or the overview, if the feature has other tests. The behaviour itself says that it is planned. Failures always count.
+
+#### Scenario: Ready and not merged
+- **WHEN** a feature has 40 passing tests and a Ready Task adds an agreed behaviour that has no test on the target yet
+- **THEN** the feature stays passed and the behaviour reads as planned
+
+#### Scenario: Nothing else to show
+- **WHEN** a new feature has only agreed behaviours without a test
+- **THEN** it stays without tests, as today

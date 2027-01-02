@@ -14,11 +14,11 @@ The Board SHALL display distinct states while loading, when no Board file exists
 - **THEN** the Board displays a no-board card explaining `.yggdrasill/board.json` with "Draft the board" and "Refresh" buttons
 
 ### Requirement: Drafting the Board
-Clicking "Draft the board" SHALL start the draft with the project's coordinator agent and model, without a dialog, and name both. Without a coordinator it SHALL open Settings → Agents instead. While drafting runs, the Board shows a status bar with an "Open in History →" link and refreshes as drafting progresses.
+Clicking "Draft the board" SHALL send one line to the coordinator, without a dialog, and keep the person on the Board, which shows the coordinator's activity with Stop and fills as drafting progresses. Without a coordinator it SHALL open Settings → Agents instead. While the request waits or runs, the button says so.
 
 #### Scenario: Starting a Board draft
-- **WHEN** the person clicks "Draft the board" in a project whose coordinator is Codex
-- **THEN** a status bar names Codex and its model, and the Board refreshes as the draft progresses
+- **WHEN** the person clicks "Draft the board" in a project with a coordinator
+- **THEN** the conversation has one line that asks for it, and the Board shows the progress
 
 #### Scenario: No coordinator
 - **WHEN** the person clicks "Draft the board" in a project without a coordinator
@@ -39,7 +39,7 @@ The Board header SHALL provide a Tree ⇄ Graph view toggle and an All ⇄ Atten
 - **THEN** the same feature selection, lens, and rail level remain active
 
 ### Requirement: Board header actions
-The Board header SHALL display `Run tests`, `Mark as read`, and `Draft board` buttons, disabling any unavailable action with a localized reason.
+The Board header SHALL display `Run tests` and `Mark as read`, and keep drafting the Board again in the More menu once there are features, disabling any unavailable action with a localized reason.
 
 #### Scenario: Actions disabled while verification runs
 - **WHEN** a Board test run or sample verification is active
@@ -284,7 +284,7 @@ A one-click request to the coordinator SHALL be sent as the person's message wit
 - **THEN** the message appears once in the conversation and the Board stays open at the same place
 
 ### Requirement: Unverified passes
-A passing sample without independent acceptance proof SHALL read "Passed · unverified" with a one-line explanation in its detail. The interface does not use "unfalsified". When the Verified count is zero, its pill gives the server's reason.
+A passing sample without independent acceptance proof SHALL read "Passed", with a one-line explanation of the missing proof in its detail. The interface does not use "unfalsified". When the Verified count is zero, its pill gives the server's reason.
 
 #### Scenario: Zero verified
 - **WHEN** acceptance is unavailable and the person points at or focuses the Verified pill
@@ -356,13 +356,6 @@ When the map area is too narrow for three readable columns, the Tree SHALL becom
 #### Scenario: Window grows
 - **WHEN** the window becomes wide again while a feature is selected
 - **THEN** the three columns return and the feature is still selected
-
-### Requirement: Failed Board draft
-When drafting the Board fails, the Board SHALL show the reason in plain words with the agent and model, and offer to draft again. When another agent, model or sign-in is needed, it also offers a button that opens Settings → Agents.
-
-#### Scenario: Usage limit
-- **WHEN** the drafting agent reaches its usage limit
-- **THEN** the Board says which agent and model reached the limit, when it resets if known, and offers the agent settings and another try
 
 ### Requirement: Composer on the Board
 The Board SHALL have the conversation's composer in a compact form, also when there is no Board yet or it is empty. It has the same routing, draft, guards and errors. After sending, the person stays on the Board and sees that the message was sent and what the coordinator is doing.
@@ -444,3 +437,45 @@ The Board's entries of running and merged Tasks SHALL name only the Task's own f
 #### Scenario: Files shared by all features
 - **WHEN** four merged Tasks changed the same script
 - **THEN** no entry lists the other three features
+
+### Requirement: Sample that stands for many tests
+A sample that covers a group SHALL show its text with the numbers of its tests, and on a failure the first failing test. Its detail lists failed and skipped tests first and the passed ones on demand.
+
+#### Scenario: Passed with skips
+- **WHEN** 38 of 42 tests pass and 4 are skipped
+- **THEN** the sample says that 38 passed and 4 were skipped
+
+### Requirement: Missing proof said once
+That a feature has no independent proof SHALL stand once in its detail and not beside its name, in the tree or in the overview.
+
+#### Scenario: No Docker
+- **WHEN** nothing can be verified on this computer
+- **THEN** a feature whose tests pass reads "passed"
+
+### Requirement: The moment after a Merge
+From a completed Merge until the Board of the new commit is loaded, the Board SHALL mark what it shows as being updated.
+
+#### Scenario: Merge on the Board
+- **WHEN** a Merge has completed and the new Board takes a second to load
+- **THEN** the header says that the Board is being updated, and then shows the new numbers
+
+### Requirement: Numbers of a run add up
+Where the Board shows the numbers of a run, they SHALL add up without an explanation: the tests of the run, and of these the ones not linked to a feature. A count of merged features says "features", and it doesn't stand where a count of merged Tasks is expected.
+
+#### Scenario: Tests without a feature
+- **WHEN** a run has 250 passing tests of which 27 aren't linked
+- **THEN** the Board says 250 passed and 27 not linked, and no other total stands beside them
+
+### Requirement: Coordinator's activity once on the Board
+While the bar above the Board's composer shows what the coordinator does, the rail SHALL NOT repeat it.
+
+#### Scenario: Board being drafted
+- **WHEN** the coordinator drafts the Board
+- **THEN** its activity and Stop stand in the bar, and the rail shows only what needs attention
+
+### Requirement: Not run yet
+While the project has no recorded run, a feature or sample that has tests SHALL say that they haven't run yet, and not that it is untested. The same holds for the counts in branches, the overview and the rail.
+
+#### Scenario: Board just drafted
+- **WHEN** a draft has linked tests to nine features and nothing has run
+- **THEN** no feature reads "not tested", and the Board says that the tests haven't run yet

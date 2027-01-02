@@ -75,11 +75,15 @@ Merge SHALL require a person request for the current Ready or Reviewing SHA. Reb
 - **THEN** the server refuses the stale SHA without advancing the branch
 
 ### Requirement: Check confirmations
-Merge SHALL require separate explicit confirmation for unavailable checks or for partial checks on the chosen SHA, even after coordinator approval. The partial challenge reports the skipped count. A passing host result for the same candidate waives only the partial confirmation. Confirmation challenges return 409 without posting a Git refusal.
+Merge SHALL require separate explicit confirmation for unavailable checks or for partial checks that aren't clean on the chosen SHA, even after coordinator approval. The partial challenge names the new skips, or says why they couldn't be compared. A passing host result for the same candidate waives only the partial confirmation. Confirmation challenges return 409 without posting a Git refusal.
 
 #### Scenario: Partial host run
-- **WHEN** both confined and host checks skipped cases
+- **WHEN** both confined and host checks skipped a test that the target runs
 - **THEN** the person must still confirm the skipped checks
+
+#### Scenario: Known skips
+- **WHEN** all skipped tests are skipped on the target too
+- **THEN** one click merges
 
 ### Requirement: Review and acceptance overrides
 Merge during review SHALL require explicit unreviewed confirmation. Failed or unavailable acceptance requires its own confirmation. Each applies to the selected SHA alongside all other required confirmations and Git checks. A successful override is logged, with failed acceptance taking precedence if both apply. Either override suppresses acceptance proof.
@@ -175,14 +179,14 @@ A refused recovery SHALL keep the recorded update until it has landed or nothing
 - **THEN** the server puts the other files of the interrupted Merge back itself and merges the Task
 
 ### Requirement: Remembered Merge
-When a moved target makes a Merge that needed no confirmation rebuild, the server SHALL remember the click and merge once the rebuilt candidate has the same worker commit, a full pass, an approved review and no acceptance concern. Otherwise it stays Ready with the reason and needs a new click. The click survives a restart. Several remembered clicks on one branch are worked off in order.
+When a moved target makes a Merge that needed no confirmation rebuild, the server SHALL remember the click and merge once the rebuilt candidate has the same worker commit, a clean check, an approved review and no acceptance concern. Otherwise it stays Ready with the reason and needs a new click. The click survives a restart. Several remembered clicks on one branch are worked off in order.
 
 #### Scenario: Three clicks
 - **WHEN** the person clicks Merge once on each of three Ready Tasks that don't conflict
 - **THEN** all three merge without another click
 
 #### Scenario: Rebuilt checks skip cases
-- **WHEN** the rebuilt candidate passes with skipped cases
+- **WHEN** the rebuilt candidate passes with newly skipped cases
 - **THEN** it is Ready, not merged, and says why
 
 ### Requirement: Order of remembered clicks
@@ -211,10 +215,10 @@ The person SHALL be able to take back a remembered click until the merge itself 
 - **THEN** the Task no longer counts as one whose checks only run again
 
 ### Requirement: Approval carried over
-A rebuilt candidate SHALL keep the coordinator's approval when the worker commit is unchanged, the target merged in without a conflict, no hidden package is attached and the checks fully pass. The summary says that it was carried over.
+A rebuilt candidate SHALL keep the coordinator's approval when the worker commit is unchanged, the target merged in without a conflict, no hidden package is attached and the check is clean. The summary says that it was carried over.
 
 #### Scenario: Only main moved
-- **WHEN** another Task merges and an approved Task is rebuilt with a full pass
+- **WHEN** another Task merges and an approved Task is rebuilt with a clean check
 - **THEN** it is Ready again without a new review
 
 ### Requirement: Repair merge
@@ -309,3 +313,10 @@ The coordinator's update after a click SHALL name every Task that the click merg
 #### Scenario: Task without changes
 - **WHEN** a line of #1 and #2 merges and #2 changed nothing
 - **THEN** the update names both
+
+### Requirement: New skips in the review
+The review request SHALL name the tests that are newly skipped or missing, and the coordinator sends the Task back or approves it with the reason.
+
+#### Scenario: Test skipped by the worker
+- **WHEN** a candidate skips a test that passed on the target
+- **THEN** the review names the test

@@ -283,3 +283,24 @@ Projects that share a name SHALL show their parent folder beside it in the sideb
 #### Scenario: Two folders named money
 - **WHEN** the projects `o/money` and `p/money` are open
 - **THEN** the sidebar tells them apart by their parent folder
+
+### Requirement: Open project of the same name
+When projects share a name, the header SHALL show the parent folder of the open one too.
+
+#### Scenario: Sidebar closed
+- **WHEN** `ledger` in `r/` is open beside another `ledger` and the sidebar is collapsed
+- **THEN** the header still tells which one it is
+
+### Requirement: Focus in dialogs
+While a dialog is open, Tab and Shift+Tab SHALL move the focus only inside it. When it closes, the focus returns to the element that opened it, if that still exists.
+
+#### Scenario: Tab at the last control
+- **WHEN** the focus is on the last control of the settings and the person presses Tab
+- **THEN** the first control of the settings gets the focus
+
+### Requirement: Header before the data
+Before a project's data has arrived, the header SHALL NOT claim that the project has no coordinator.
+
+#### Scenario: Reload
+- **WHEN** the person reloads the page of a project with a coordinator
+- **THEN** "No coordinator" never appears

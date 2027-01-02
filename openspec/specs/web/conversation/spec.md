@@ -481,3 +481,42 @@ A message that waits behind a running turn SHALL say that the coordinator gets t
 #### Scenario: Second wish
 - **WHEN** the person writes while the coordinator works
 - **THEN** the message says that it is queued, and not that it waits for the end of the turn
+
+### Requirement: Agreeing with one click
+A question that carries a short answer SHALL show it as one button beside the reply field. A click sends it as the answer. With text in the field, only that text is sent.
+
+#### Scenario: Recommended plan
+- **WHEN** the person clicks the button
+- **THEN** the card closes with that answer, as if it had been typed
+
+### Requirement: Height of a question card
+A question card SHALL grow with its text as far as the window allows, leaving the newest message, the reply field and the composer in view, before its text scrolls.
+
+#### Scenario: Plan of sixteen lines
+- **WHEN** a plan of sixteen lines arrives in a 1440×900 window
+- **THEN** all of it is readable without scrolling inside the card
+
+### Requirement: End of the stopped notice
+The notice that the coordinator was stopped SHALL go away once a later message of the person has been answered.
+
+#### Scenario: Next question
+- **WHEN** the person stopped the coordinator, asked something else and got the reply
+- **THEN** no "Stopped." stands above the composer
+
+### Requirement: Lines of a collapsed command
+A collapsed command SHALL offer to show all of it without claiming a line count, and to show less once expanded.
+
+#### Scenario: Long first line
+- **WHEN** a long command starts collapsed, including when its first line wraps
+- **THEN** it offers to show all of it and shows no hidden-line count
+
+### Requirement: Thinking or silent
+While an agent thinks, the coordinator's bar and the row of a Task SHALL tell recent signs from silence. With a sign in the last moments the text says that it goes on. After a minute without any sign it says for how long nothing came. The last finished step may stand beside it, but its age alone SHALL NOT be the only thing that changes.
+
+#### Scenario: Long thought
+- **WHEN** the worker read a file two minutes ago and has sent thoughts since, the last three seconds ago
+- **THEN** the row reads as still thinking with recent signs
+
+#### Scenario: Nothing arrives
+- **WHEN** no sign of any kind arrived for 80 seconds
+- **THEN** the text says that nothing came for 1 minute

@@ -154,3 +154,54 @@ A case that a report assigns to a package SHALL only match files of that package
 #### Scenario: Deleted backend test
 - **WHEN** a backend report names `a.test.ts` and only the frontend has such a file
 - **THEN** the frontend's sample gets no result from it
+
+### Requirement: Skipped tests against the target
+When a candidate's check skips tests, the server SHALL compare them by file, name and number with a confined run of the target commit with the same command, directory and setup. It uses a stored result of that commit or runs it once. New skips are tests that ran there and are now skipped, tests that are missing while the number of skips rose, and new tests that are skipped. Without a comparison the record says why.
+
+#### Scenario: Optional package missing
+- **WHEN** the candidate skips the same 31 tests as the target
+- **THEN** the check has no new skips
+
+#### Scenario: Silenced test
+- **WHEN** a Task marks a failing test as skipped
+- **THEN** the check names it as newly skipped
+
+#### Scenario: Target can't be run
+- **WHEN** the run of the target times out
+- **THEN** the check says that the skips couldn't be compared
+
+### Requirement: Clean check
+A check SHALL count as clean when it passed fully, or when it is partial, at least one test passed and every skip is known from the target. Dependent Tasks, lines, remembered clicks, carried approvals and the interface all use this rule. A stored partial check without a comparison isn't clean.
+
+#### Scenario: Known skips
+- **WHEN** 531 tests pass and 31 are skipped as on the target
+- **THEN** the check is clean
+
+### Requirement: Dependencies of Go modules
+When the check directory has no recognized JavaScript lockfile, a committed regular `go.mod` and `go.sum` and no vendored modules, the setup phase SHALL fetch and verify the modules before the offline test phase, without running their code. The test phase reads them from scratch storage and can't change them for later runs. A failed fetch is a setup failure, and changed module files count as changed dependencies.
+
+#### Scenario: New library
+- **WHEN** a Task adds a Go module that this Mac has never fetched
+- **THEN** its check downloads the module in the setup phase and the tests run without a network
+
+#### Scenario: Module that doesn't exist
+- **WHEN** `go.mod` names a version that can't be fetched
+- **THEN** the setup fails with that reason and the worker gets the repair turn
+
+### Requirement: Reports of go test
+The server SHALL read the event stream of `go test -json` as a test report wherever it reads JUnit, with the same rules for freshness, limits and failures. Tests, subtests and skips become named cases with their messages; a test with subtests counts as one of its own only where it has more to say than they do. A package that fails to build or exits outside a test is a failure.
+
+#### Scenario: Build failure
+- **WHEN** one package doesn't compile and the tests of another pass
+- **THEN** the check fails and names the package
+
+#### Scenario: Subtests
+- **WHEN** a test has three subtests and one fails
+- **THEN** the failure is counted once, at the subtest, with its message
+
+### Requirement: Why a test was skipped
+Where a report says why a test was skipped, the Task's list of skipped tests and the tests behind a Board sample SHALL show the first line of it, at most 200 characters, with known secrets redacted wherever the report's other text is. Tests that passed or are gone carry no reason.
+
+#### Scenario: Missing dependency
+- **WHEN** a report skips a test because a library can't be imported
+- **THEN** the skipped test says so in one line, before and after the Merge

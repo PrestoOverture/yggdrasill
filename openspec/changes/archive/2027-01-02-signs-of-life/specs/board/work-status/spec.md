@@ -7,7 +7,7 @@ Working SHALL include declared or observed features of Tasks working, in review 
 - **WHEN** the coordinator is running another turn
 - **THEN** the linked waiting review still contributes to Working without claiming execution
 
-#### Scenario: Waiting for the click
+#### Scenario: Waiting for the Merge
 - **WHEN** the only open Task of two features is Ready
 - **THEN** Working counts neither of them, and both show the Ready Task
 

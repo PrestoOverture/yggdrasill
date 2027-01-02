@@ -198,7 +198,7 @@ Once a Task has merged, the server SHALL remove its idle, Git-listed integration
 - **THEN** startup removes the checkout and the Board results, Task diff and ability to revert the commit remain available
 
 ### Requirement: Activity of a running Task
-While a worker's turn runs, its Task SHALL say whether the worker is thinking or which kind of tool it uses, which kind of step it finished last and when, and how many files its checkout has changed. The activity ends with the turn. It SHALL NOT contain commands, paths or any other content.
+While a worker's turn runs, its Task SHALL say whether the worker is thinking or which kind of tool it uses, which kind of step it finished last and when, when the last sign of any kind arrived from it, and how many files its checkout has changed. The activity ends with the turn. It SHALL NOT contain commands, paths or any other content.
 
 #### Scenario: Long first turn
 - **WHEN** a worker runs commands for several minutes
@@ -206,14 +206,22 @@ While a worker's turn runs, its Task SHALL say whether the worker is thinking or
 
 #### Scenario: Silent minute
 - **WHEN** a worker edited four files and then nothing arrives from it for a minute
-- **THEN** the Task reports thinking, an edit as the last step with its time, and four changed files
+- **THEN** the Task reports thinking, an edit as the last step with its time, a last sign a minute ago, and four changed files
+
+#### Scenario: Three minutes of thoughts
+- **WHEN** a worker uses no tool for three minutes but sends thoughts
+- **THEN** the time of its last sign stays a few seconds old
 
 ### Requirement: Building on unmerged work
-A Task SHALL build on an unmerged prerequisite only when that one is Ready with fully passed confined checks, an approved review and, if attached, passed acceptance, and has no waiting message, running host check or open decision. The worker then starts on exactly that candidate.
+A Task SHALL build on an unmerged prerequisite only when that one is Ready with a clean confined check, an approved review and, if attached, passed acceptance, and has no waiting message, running host check or open decision. The worker then starts on exactly that candidate.
 
 #### Scenario: No checks configured
 - **WHEN** the prerequisite is Ready with unavailable checks
 - **THEN** its dependent waits for the Merge
+
+#### Scenario: Skips known from the target
+- **WHEN** the prerequisite is Ready and skips only what the target skips
+- **THEN** its dependent starts
 
 #### Scenario: Message to the prerequisite
 - **WHEN** a message waits for a Ready prerequisite

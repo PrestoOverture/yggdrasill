@@ -402,11 +402,11 @@ The briefing SHALL tell the coordinator that a dependent Task goes on by itself 
 - **THEN** the guidance calls for a line of Tasks
 
 ### Requirement: Coordinator's last step
-While the coordinator works, its activity SHALL also say what it finished last in this turn and when: looked at the project, changed the Board, created or changed a Task, reviewed, or asked. It SHALL NOT contain its text or tool input.
+While the coordinator works, its activity SHALL also say what it finished last in this turn and when, and when the last sign of any kind arrived from it. What it finished is: looked at the project, changed the Board, created or changed a Task, reviewed, or asked. It SHALL NOT contain its text or tool input.
 
 #### Scenario: Planning takes minutes
-- **WHEN** the coordinator has changed the Board and prepares Tasks for a minute
-- **THEN** the activity says that it is thinking and that the Board was changed, with the time
+- **WHEN** the coordinator has changed the Board and prepares Tasks for a minute while it sends thoughts
+- **THEN** the activity says that it is thinking, that the Board was changed, with the time, and that the last sign is seconds old
 
 ### Requirement: Title of a Task that grows
 When a message adds work to a Task, the coordinator SHALL be able to change its title in the same step, and is told to do so when the old title no longer covers the work.
@@ -483,11 +483,15 @@ When the coordinator splits a wish into phases, each Task's brief SHALL ask that
 - **THEN** its navigation has no link to settings, and signing out works if signing in does
 
 ### Requirement: Messages during a turn
-While a turn runs that the person's messages started, a further message or answer to the coordinator SHALL come with the result of the next server tool it calls, in order and once. From then on it belongs to that turn. Without another tool call it waits for the next turn. So does a message too long to come with a result, and one behind a result too large or no longer awaited by the agent. Reviews and Task updates take in no messages.
+While a turn runs that the person's messages started, a further message or answer to the coordinator SHALL come with the result of the next server tool it calls, in order and once, with the request to say what comes of it. From then on it belongs to that turn. Without another tool call it waits for the next turn. So does one that together with the result is so long that an agent might cut it or put it into a file, or that the agent no longer awaits. Reviews and Task updates take in no messages.
 
 #### Scenario: Second wish after ten seconds
 - **WHEN** the person sends a second wish while the coordinator reads the project for the first
 - **THEN** the coordinator learns of it in the same turn and plans both together
+
+#### Scenario: Long result
+- **WHEN** the next tool result has nine kilobytes
+- **THEN** it comes alone, and the message comes with a later result or gets the next turn
 
 #### Scenario: Stop after the handover
 - **WHEN** the person presses Stop after the second message was handed over
@@ -520,3 +524,64 @@ The guidance SHALL ask for Task briefs that hold what the person gets, the limit
 #### Scenario: Yearly overview
 - **WHEN** the coordinator creates a Task for a yearly overview page
 - **THEN** the guidance calls for a brief without function names, routes or styles that the person didn't ask for
+
+### Requirement: Where the tests are started
+When the coordinator tells the person to run the tests, the guidance SHALL have it say that the button is on the Board.
+
+#### Scenario: Question about the tests
+- **WHEN** the person asks in the conversation whether the tests pass and there is no run yet
+- **THEN** the answer names the Board and the button there
+
+### Requirement: Reply after messages came in
+What the coordinator writes after it took in a message of the person during its turn SHALL stand below that message, as a message of its own.
+
+#### Scenario: Third wish during the turn
+- **WHEN** the coordinator has written a first sentence, takes in the person's third message and then answers all three
+- **THEN** the answer stands below the third message, and the first sentence stays where it was
+
+### Requirement: Answer that accepts the recommendation
+A question SHALL be able to carry one short answer, in the person's language, that accepts its recommendation. Giving it is the same as typing it. The guidance asks for it where one "yes" starts the recommended plan, and not where the person has to choose or fill in something.
+
+#### Scenario: Plan with a recommendation
+- **WHEN** the coordinator proposes a plan and recommends option A
+- **THEN** the card carries an answer such as "按推荐的做"
+
+### Requirement: Updates make way for the person
+When the person writes while the coordinator handles a Task update, the server SHALL tell it with the result of its next tool call to finish the edit it is in and end the turn, without the message itself, which stays data of the next turn. Words that such a turn writes after the person's message SHALL NOT appear in the conversation, except a question card. A review, and an update about a Task that needs help, run to their end.
+
+#### Scenario: Wish after a Merge
+- **WHEN** the coordinator binds tests after a Merge and the person writes a new wish
+- **THEN** the turn ends after the current edit, the next one starts with the wish, and no older sentence stands below it
+
+#### Scenario: Board edit not finished
+- **WHEN** the turn ended before all tests of the Merge were bound
+- **THEN** the remaining ones are handed over again in a later update
+
+### Requirement: Running the tests
+The coordinator SHALL have a tool that runs the project's tests on a disposable checkout of the target branch's commit, with the sandbox, environment and phases of an automatic check and without an approval. It uses the Board's command, or one the coordinator names for that run. The result holds the outcome, counts, failing tests with their messages and the end of the output, bounded, redacted and marked as data.
+
+#### Scenario: First question about the tests
+- **WHEN** the person asks whether the tests pass and no run is recorded for the commit
+- **THEN** the coordinator runs them and answers with the numbers, and no card appears
+
+#### Scenario: Uncommitted work
+- **WHEN** the person's checkout has changes that aren't committed
+- **THEN** the result says that they weren't part of the run
+
+#### Scenario: Stop during the run
+- **WHEN** the person presses Stop while the tests run
+- **THEN** the run ends and its checkout is removed
+
+### Requirement: No tools to install for a report
+The server SHALL direct the coordinator to answer a question about the tests by running them, and never to ask the person to install a report tool or add a converter to the project. Where a runner writes no report, the command is set without one and its exit code counts.
+
+#### Scenario: Runner without a reporter
+- **WHEN** a project's runner can't write a report the server reads
+- **THEN** the coordinator sets the plain command, and says only that there are no numbers per test if the person asks for them
+
+### Requirement: Agreed examples
+The coordinator's instructions SHALL say that an example or sample output the person agreed to goes word for word into the Task's brief and into an agreed behaviour on the Board, and that the review compares the candidate with it.
+
+#### Scenario: Example in a question card
+- **WHEN** the person accepts a plan that shows a table with three-wide borders
+- **THEN** the instructions call for that table in the brief, for a test of it, and for a comparison at review
