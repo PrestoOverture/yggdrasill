@@ -570,10 +570,11 @@ export function formatSampleGroupCounts(
 export function formatSampleGroupDescription(
   covers: TestGroup,
   locale: UiLocale = getUiLocale(),
+  options?: { sharedFile?: boolean },
 ): string {
   const g = getStrings(locale).board.sampleGroup;
   if (!covers.suite && !covers.prefix) {
-    return g.allTestsInFile(covers.file);
+    return options?.sharedFile ? g.otherTestsInFile(covers.file) : g.allTestsInFile(covers.file);
   }
   const parts: string[] = [covers.file];
   if (covers.suite) {

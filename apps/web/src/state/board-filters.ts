@@ -299,6 +299,7 @@ export function doesFeatureMatchBoardFilter(
   scene: BoardScene,
   featureId: string,
   filter: BoardFeatureFilterKey,
+  drafting: boolean = false,
 ): boolean {
   const mapFeature = scene.map.features.find(feature => feature.featureId === featureId);
   if (!mapFeature) return false;
@@ -341,8 +342,8 @@ export function doesFeatureMatchBoardFilter(
     case "untested":
       return (
         mapFeature.scope?.state !== "deferred" &&
-        (mapFeature.status.code === "untested" ||
-          (railFeature?.sampleCounts.untested ?? 0) > 0)
+        mapFeature.status.code === "untested" &&
+        (!drafting || (railFeature?.samples.count ?? 0) > 0)
       );
     case "changed":
       return Boolean(
@@ -353,10 +354,14 @@ export function doesFeatureMatchBoardFilter(
   }
 }
 
-function countMatchingFeatures(scene: BoardScene, filter: BoardFeatureFilterKey): number {
+function countMatchingFeatures(
+  scene: BoardScene,
+  filter: BoardFeatureFilterKey,
+  drafting: boolean = false,
+): number {
   let count = 0;
   for (const feature of scene.map.features) {
-    if (doesFeatureMatchBoardFilter(scene, feature.featureId, filter)) {
+    if (doesFeatureMatchBoardFilter(scene, feature.featureId, filter, drafting)) {
       count += 1;
     }
   }
@@ -372,6 +377,7 @@ export function buildBoardFilterHud(
   scene: BoardScene,
   activeFilter: BoardFilterKey | null,
   strings: StringsCatalog = STRINGS,
+  drafting: boolean = false,
 ): BoardFilterHudModel {
   const serverCounts = scene.m8?.filterCounts;
 
@@ -445,7 +451,7 @@ export function buildBoardFilterHud(
     {
       key: "untested",
       label: untestedLabel,
-      count: countMatchingFeatures(scene, "untested"),
+      count: countMatchingFeatures(scene, "untested", drafting),
       active: activeFilter === "untested",
       tone: "more",
     },

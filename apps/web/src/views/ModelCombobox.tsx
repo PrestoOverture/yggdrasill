@@ -178,7 +178,7 @@ export function ModelCombobox({
       </div>
 
       {open && visibleOptions.length > 0 && (
-        <ul id={listboxId} className="m8-model-listbox" role="listbox" aria-label={ariaLabel}>
+        <ul id={listboxId} className="m8-model-listbox" role="listbox" tabIndex={-1} aria-label={ariaLabel}>
           {visibleOptions.map((option, index) => {
             const selected = option.id === value;
             const optionTitle = option.detail

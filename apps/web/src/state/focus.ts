@@ -6,7 +6,7 @@ export const AFTER_SETTINGS = [".m8-coordinator-pill", ".m8-composer-box textare
 export const AFTER_ADD_PROJECT = [".m8-sidebar-mini-btn", ".m8-empty-actions button", ".m8-settings-btn"];
 
 const TABBABLE =
-  'a[href], button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+  'a[href], button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), summary, [tabindex]:not([tabindex="-1"])';
 
 /** Gives the focus back to what opened a dialog, or else to the first of `fallbacks` that is there. */
 export function restoreFocus(

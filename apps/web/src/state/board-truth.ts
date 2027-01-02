@@ -27,6 +27,7 @@ export function buildDecisionSummary(
   scene: BoardScene,
   locale: UiLocale = getUiLocale(),
   workItemsById?: ReadonlyMap<string, WorkItem>,
+  options?: { drafting?: boolean },
 ): { title: string; facts: BoardFact[] } | null {
   const summary = scene.m8?.decisionSummary;
   if (!summary) return null;
@@ -44,13 +45,18 @@ export function buildDecisionSummary(
     failedTasks = Math.max(0, failedTasks - handledFailedIds.size);
   }
   const notRunYet = boardHasNotRunYet(scene);
+  const untested = options?.drafting
+    ? summary.untestedFeatureIds.filter(
+        id => (scene.rail.features.find(f => f.featureId === id)?.samples.count ?? 0) > 0,
+      ).length
+    : summary.untested;
   const facts: BoardFact[] = [
     { key: "failed", count: failedTasks, text: text.failedTasks(failedTasks) },
     { key: "planned", count: summary.planned, text: text.planned(summary.planned) },
     {
       key: "untested",
-      count: summary.untested,
-      text: notRunYet ? text.notRunYet(summary.untested) : text.untested(summary.untested),
+      count: untested,
+      text: notRunYet ? text.notRunYet(untested) : text.untested(untested),
     },
   ];
   return { title: text.noDecisions, facts: facts.filter(fact => fact.count > 0) };
@@ -119,9 +125,13 @@ export type CheckHealthView = {
   requestKey: string;
 };
 
-export function buildCheckHealthView(scene: BoardScene, locale: UiLocale = getUiLocale()): CheckHealthView | null {
+export function buildCheckHealthView(
+  scene: BoardScene,
+  locale: UiLocale = getUiLocale(),
+  options?: { drafting?: boolean },
+): CheckHealthView | null {
   const health = scene.hud.checkHealth;
-  if (!health) return null;
+  if (!health || (options?.drafting && health.state === "not_set_up")) return null;
   const text = getStrings(locale).boardTruth;
   const base = { state: health.state };
   if (health.state === "not_set_up") {

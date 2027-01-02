@@ -5552,10 +5552,12 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+  min-height: 22px;
   flex-wrap: wrap;
 }
 
 .m8-live-bar-stop-btn {
+  flex-shrink: 0;
   padding: 2px 8px;
   font-size: 11.5px;
   font-weight: 500;
@@ -5746,6 +5748,7 @@
 
 .m8-live-bar-counts {
   font-variant-numeric: tabular-nums;
+  line-height: 22px;
   white-space: nowrap;
   flex-shrink: 0;
 }

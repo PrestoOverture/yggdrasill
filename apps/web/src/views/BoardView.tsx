@@ -256,6 +256,7 @@ type BoardViewProps = {
   unsavedCommitTaskIds?: ReadonlySet<string>;
   rightPanelOverride?: ReactNode;
   rightPanelWide?: boolean;
+  onDismissRightPanel?: () => void;
   targetAnchor?: { featureId: string; sampleId?: string; nonce: number } | null;
   targetNav?: { nav: BoardNavState; nonce: number } | null;
   onNavChange?: (nav: BoardNavState) => void;
@@ -504,6 +505,7 @@ export function L0AttentionRail({
             onSelectFact={truth.onSelectFact}
             locale={rail.boardLocale}
             workItemsById={workItemsById}
+            drafting={truth.drafting}
           />
         )}
         {truth?.showProjectProblems && (
@@ -1645,7 +1647,12 @@ export function L1FeatureRail({
                     data-layer={item.layer.code}
                     data-layer-rail={item.layer.railStyle}
                   >
-                    <span className="board-layer-text">{item.text}</span>
+                    <span
+                      className={`board-layer-text ${item.text.includes("\n") ? "is-multiline" : ""}`}
+                      data-multiline={item.text.includes("\n") ? "true" : undefined}
+                    >
+                      {item.text}
+                    </span>
                     <LayerTag layer={item.layer} />
                   </li>
                 ))}
@@ -1702,7 +1709,12 @@ export function L1FeatureRail({
                       }}
                     >
                       <div className="board-sample-top">
-                        <span className="board-sample-text">{sample.text}</span>
+                        <span
+                          className={`board-sample-text ${sample.text.includes("\n") ? "is-multiline" : ""}`}
+                          data-multiline={sample.text.includes("\n") ? "true" : undefined}
+                        >
+                          {sample.text}
+                        </span>
                         <div className="board-sample-meta">
                           <LayerTag layer={sample.layer} />
                           <StatusTokenBadge
@@ -1853,7 +1865,12 @@ export function L2SampleRail({
         </div>
 
         <div className="board-detail-title-row">
-          <h2 className="board-detail-title">{rail.text}</h2>
+          <h2
+            className={`board-detail-title ${rail.text.includes("\n") ? "is-multiline" : ""}`}
+            data-multiline={rail.text.includes("\n") ? "true" : undefined}
+          >
+            {rail.text}
+          </h2>
         </div>
 
         <div className="board-card-badges">
@@ -2054,9 +2071,12 @@ export function L2SampleRail({
             <div
               className={`board-layer-item board-l2-io ${
                 rail.layer.code === "verdict" ? "is-highlighted" : ""
-              }`}
+              } ${rail.input?.includes("\n") || rail.output?.includes("\n") ? "is-multiline" : ""}`}
               data-layer={rail.layer.code}
               data-layer-rail={rail.layer.railStyle}
+              data-multiline={
+                rail.input?.includes("\n") || rail.output?.includes("\n") ? "true" : undefined
+              }
             >
               <div>
                 <span className="board-kv-label">{boardStrings.board.l2.input}</span>
@@ -2264,6 +2284,11 @@ export function BoardNotFoundState({
         <h2>{strings.board.empty.noBoardTitle(project.name)}</h2>
         <p>{strings.board.empty.noBoardBody}</p>
         <p className="muted-note">{strings.board.empty.noBoardHint}</p>
+        {isDraftInFlight && (
+          <p className="board-draft-progress" role="status" data-draft-progress="true">
+            {strings.board.empty.draftOutlineProgress}
+          </p>
+        )}
 
         <div className="board-empty-actions">
           <button
@@ -2625,6 +2650,7 @@ export function BoardView({
   unsavedCommitTaskIds,
   rightPanelOverride,
   rightPanelWide = false,
+  onDismissRightPanel,
   targetAnchor,
   targetNav,
   onNavChange,
@@ -3180,9 +3206,9 @@ export function BoardView({
   const headerVm = useMemo(
     () =>
       scene
-        ? buildBoardHeaderViewModel(scene, nav, lens, activeSampleScene, undefined, activeFilter)
+        ? buildBoardHeaderViewModel(scene, nav, lens, activeSampleScene, undefined, activeFilter, isDraftBusy)
         : null,
-    [scene, nav, lens, activeSampleScene, activeFilter, uiLocale],
+    [scene, nav, lens, activeSampleScene, activeFilter, isDraftBusy, uiLocale],
   );
   const hudVm = headerVm?.hud ?? null;
   // The Verified filter can go away while it is on.
@@ -3192,12 +3218,12 @@ export function BoardView({
   }, [verifiedGone]);
   const trunkSentence = useMemo(() => (scene ? buildTrunkSentence(scene) : null), [scene, uiLocale]);
   const trunkNodeVm = useMemo(
-    () => (scene ? buildTrunkNodeViewModel(scene, lens, project?.name) : null),
-    [scene, lens, project?.name, uiLocale],
+    () => (scene ? buildTrunkNodeViewModel(scene, lens, project?.name, isDraftBusy) : null),
+    [scene, lens, project?.name, isDraftBusy, uiLocale],
   );
   const branchNodeVms = useMemo(
-    () => (scene ? buildBranchNodeViewModels(scene, lens) : []),
-    [scene, lens, uiLocale],
+    () => (scene ? buildBranchNodeViewModels(scene, lens, isDraftBusy) : []),
+    [scene, lens, isDraftBusy, uiLocale],
   );
   const effectiveRovingNode = useMemo(
     () => (treeAsList ? reconcileTreeListFocus : reconcileTreeFocus)(rovingNode, scene),
@@ -3232,9 +3258,10 @@ export function BoardView({
             disconnected,
             revealedSampleFeatureIds,
             workItemsById,
+            isDraftBusy,
           )
         : [],
-    [scene, lens, activeFilter, disconnected, revealedSampleFeatureIds, workItemsById, uiLocale],
+    [scene, lens, activeFilter, disconnected, revealedSampleFeatureIds, workItemsById, isDraftBusy, uiLocale],
   );
   const edgeVms = useMemo(() => (scene ? buildEdgeViewModels(scene, lens) : []), [scene, lens]);
   const l0RailVm = useMemo(
@@ -3244,9 +3271,9 @@ export function BoardView({
   const branchRailVm = useMemo(
     () =>
       scene && nav.level === "branch"
-        ? buildBranchRailViewModel(scene, nav.branchId, workItemsById)
+        ? buildBranchRailViewModel(scene, nav.branchId, workItemsById, isDraftBusy)
         : null,
-    [scene, nav, workItemsById, uiLocale],
+    [scene, nav, workItemsById, isDraftBusy, uiLocale],
   );
   const taskNumberById = useMemo(
     () => new Map((workItems ?? []).map(item => [item.id, item.number])),
@@ -3259,9 +3286,9 @@ export function BoardView({
   const l1RailVm = useMemo(
     () =>
       scene && (nav.level === "L1" || nav.level === "L2")
-        ? buildL1RailViewModel(scene, nav.featureId, workItemsById)
+        ? buildL1RailViewModel(scene, nav.featureId, workItemsById, isDraftBusy)
         : null,
-    [scene, nav, workItemsById, uiLocale],
+    [scene, nav, workItemsById, isDraftBusy, uiLocale],
   );
   const l2RailVm = useMemo(() => {
     if (
@@ -3318,6 +3345,7 @@ export function BoardView({
   }, [activeTreeNode, layout, nav, scene]);
 
   function navigateTo(next: BoardNavState) {
+    if (rightPanelOverride) onDismissRightPanel?.();
     if (next.level === "L0") {
       dispatchNav({ type: "go_to_board" });
     } else if (next.level === "branch") {
@@ -3497,8 +3525,10 @@ export function BoardView({
       handleStartDraft,
       lastSeq,
       onAskAgent,
+      onDismissRightPanel,
       onSetView,
       projectId,
+      rightPanelOverride,
       scene,
       syncController,
     ],
@@ -3925,12 +3955,13 @@ export function BoardView({
   const reviewLimit = reviewLimitText(conversation?.coordinator, { locale: uiLocale });
   const publication = buildBoardPublication(scene, uiLocale);
   const boardShare = buildBoardShareAction(scene);
-  const checkHealth = buildCheckHealthView(scene, uiLocale);
+  const checkHealth = buildCheckHealthView(scene, uiLocale, { drafting: isDraftBusy });
   const toggleFilter = (key: BoardFilterKey) => setActiveFilter(prev => toggleBoardFilter(prev, key));
   const l0Truth: L0Truth = {
     onOpenMergedTask: () => { openedFromMergedRef.current = true; },
     scene,
     ask,
+    drafting: isDraftBusy,
     coordinatorNotice: (
       <CoordinatorNotice
         conversation={conversation}
@@ -4101,8 +4132,14 @@ export function BoardView({
         <div className="board-header-row board-header-hud-row">
           <div className="board-counts" role="group" aria-label={STRINGS.boardFilters.groupLabel}>
             <div className="board-counts-group" data-board-filter-unit="features">
-              <span className="board-counts-label" data-board-filter-unit="true">
-                {STRINGS.boardFilters.featuresPrefix}
+              <span
+                className="board-counts-label"
+                data-board-filter-unit="true"
+                data-board-feature-count={scene.map.features.length}
+                title={STRINGS.board.featureCount(scene.map.features.length)}
+              >
+                <span>{STRINGS.boardFilters.featuresPrefix}</span>
+                <strong>{scene.map.features.length}</strong>
               </span>
               {hudVm.primaryFilters.map(pill => {
                 const reason = pill.key === "verified" && pill.count === 0 ? scene.hud.verifiedReason : undefined;
@@ -4223,6 +4260,15 @@ export function BoardView({
                 {STRINGS.board.updatingAfterMerge}
               </span>
             )}
+            {isDraftBusy && !isMapEmpty && (
+              <span
+                className="board-meta-item is-updating"
+                role="status"
+                data-draft-progress="true"
+              >
+                {STRINGS.board.empty.draftBranchesProgress}
+              </span>
+            )}
             <span className="board-meta-item" title={`HEAD ${hudVm.head}`}>
               HEAD <code>{formatShortSha(hudVm.head)}</code>
             </span>
@@ -4257,7 +4303,7 @@ export function BoardView({
                   </span>
                 );
               })()
-            ) : !hudVm.running ? (
+            ) : !hudVm.running && !isDraftBusy ? (
               <span className="board-meta-item">{STRINGS.board.noRunsYet}</span>
             ) : null}
           </div>
@@ -4325,6 +4371,11 @@ export function BoardView({
               <div className="board-empty-card">
                 <h2>{STRINGS.board.empty.noFeaturesTitle}</h2>
                 <p>{STRINGS.board.empty.noFeaturesBody}</p>
+                {isDraftBusy && (
+                  <p className="board-draft-progress" role="status" data-draft-progress="true">
+                    {STRINGS.board.empty.draftOutlineProgress}
+                  </p>
+                )}
 
                 {draftAction && (
                   <div className="board-empty-actions">

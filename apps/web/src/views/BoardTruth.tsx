@@ -529,7 +529,7 @@ export function UnmappedFiles({ scene, locale }: { scene: BoardScene; locale: Ui
 }
 
 export function DecisionSummary({
-  scene, lastRunLine, onSelectFact, activeFact, locale, workItemsById,
+  scene, lastRunLine, onSelectFact, activeFact, locale, workItemsById, drafting,
 }: {
   scene: BoardScene;
   lastRunLine: string;
@@ -537,8 +537,9 @@ export function DecisionSummary({
   activeFact: BoardFact["key"] | null;
   locale: UiLocale;
   workItemsById?: ReadonlyMap<string, WorkItem>;
+  drafting?: boolean;
 }) {
-  const summary = buildDecisionSummary(scene, locale, workItemsById);
+  const summary = buildDecisionSummary(scene, locale, workItemsById, { drafting });
   if (!summary) return null;
   return (
     <div className="board-truth-summary" data-board-section="decision-summary">
@@ -693,4 +694,5 @@ export type L0Truth = {
   ask?: CoordinatorAsk;
   /** The conversation's notice about a coordinator that isn't running. */
   coordinatorNotice?: ReactNode;
+  drafting?: boolean;
 };

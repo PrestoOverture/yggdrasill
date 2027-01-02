@@ -205,9 +205,6 @@ export function reconcilePostMergeUpdate(
   },
 ): BoardPostMergeState {
   if (!current.updating) return current;
-  if (current.preMergeHead !== null && result.head !== current.preMergeHead) {
-    return { updating: false, preMergeHead: null, generation: current.generation };
-  }
   if (result.kind === "full_scene" && result.startedAtGeneration >= current.generation) {
     return { updating: false, preMergeHead: null, generation: current.generation };
   }
@@ -1354,6 +1351,8 @@ export function createBoardSceneSyncController<Handle = ReturnType<typeof setTim
   let activeProjectId: string | null = null;
   let heldState: BoardSceneM8State | null = null;
   let postMerge: BoardPostMergeState = IDLE_BOARD_POST_MERGE;
+  // A refresh that came while the Board waited for the scene after a Merge.
+  let refreshSkipped = false;
   let fullFetchToken = 0;
   let m8RefreshToken = 0;
   let retryTimer: Handle | null = null;
@@ -1445,6 +1444,9 @@ export function createBoardSceneSyncController<Handle = ReturnType<typeof setTim
     }
     if (result.status === "ok") {
       cancelRetry();
+      if (postMerge.updating && startedAtGeneration < postMerge.generation) {
+        return;
+      }
       setPostMerge(
         projectId,
         reconcilePostMergeUpdate(postMerge, {
@@ -1453,6 +1455,11 @@ export function createBoardSceneSyncController<Handle = ReturnType<typeof setTim
           startedAtGeneration,
         }),
       );
+      // It can be newer than this scene.
+      if (refreshSkipped) {
+        refreshSkipped = false;
+        void refreshM8(projectId);
+      }
       const prev = heldState;
       const next = applyBoardSceneM8Refresh(prev, {
         kind: "full_scene",
@@ -1503,14 +1510,10 @@ export function createBoardSceneSyncController<Handle = ReturnType<typeof setTim
     }
     if (result.status === "ok") {
       cancelRetry();
-      setPostMerge(
-        projectId,
-        reconcilePostMergeUpdate(postMerge, {
-          kind: "m8_refresh",
-          head: result.data.scene.hud.head,
-          startedAtGeneration,
-        }),
-      );
+      if (postMerge.updating) {
+        refreshSkipped = true;
+        return;
+      }
       const prev = heldState;
       const next = applyBoardSceneM8Refresh(prev, {
         kind: "m8_refresh",
