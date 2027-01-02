@@ -37,6 +37,7 @@ import type { ModelNameCache } from "./agent-settings.js";
 import { localizeDraftServerMessage } from "./board-draft.js";
 import type { AgentCatalogEntry } from "./catalog.js";
 import { isLandRefusedCard } from "./m8-cards.js";
+import { stripControlCodes } from "./terminal-text.js";
 import {
   getActiveMergeRebuild,
   getActiveMergeRefusal,
@@ -2183,6 +2184,23 @@ export function buildConversationTimeline(params: {
   }
 
   return items;
+}
+
+const QUESTION_FENCE_OR_RULE_RE =
+  /^(?:`{3,}.*|~{3,}.*|-(?:[ \t]*-){2,}|\*(?:[ \t]*\*){2,}|_(?:[ \t]*_){2,})$/;
+
+/**
+ * Returns the first non-empty line of a resolved/cancelled question that isn't
+ * a code fence or horizontal rule, for the collapsed Q/A summary.
+ */
+export function firstQuestionSummaryLine(rawText: string): string {
+  const lines = stripControlCodes(rawText)
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map(line => line.trim())
+    .filter(line => line.length > 0);
+  if (lines.length === 0) return "";
+  return lines.find(line => !QUESTION_FENCE_OR_RULE_RE.test(line)) ?? lines[0]!;
 }
 
 function resolveLiveBarAcceptanceCheck(

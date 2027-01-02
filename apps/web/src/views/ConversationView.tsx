@@ -44,6 +44,7 @@ import {
   buildLiveBarViewModel,
   collectTaskLifecycleCards,
   deriveTaskRowViewModel,
+  firstQuestionSummaryLine,
   formatLocalizedDateTime,
   resolveActivePendingApprovalPointerId,
   resolveDemoClockMs,
@@ -66,7 +67,6 @@ import { candidateFrozenBindingRev } from "../state/board-truth.js";
 import { ConversationLiveBar, PendingDecisionsTray } from "./PendingDecisionsTray.js";
 import { useLiveClockNowMs } from "./WaitingTime.js";
 import {
-  CollapsedQuestionPreview,
   CopyMarkdownButton,
   InlineMarkdownText,
   MarkdownText,
@@ -94,7 +94,6 @@ import {
   distanceFromBottom,
   hasTranscriptLayoutShift,
   isEarlierPagePrepended,
-  isNearBottom,
   pinScrollOnSend,
   recordProgrammaticScrollToBottom,
   reduceTranscriptFocusScroll,
@@ -286,16 +285,13 @@ export function CollapsedQaLine({
   expanded,
   onToggle,
   onOpenTask,
-  onMouseDownToggle,
-  onMouseLeaveToggle,
 }: {
   item: QaLineTimelineItem;
   expanded: boolean;
   onToggle: () => void;
   onOpenTask?: (workItemId: string) => void;
-  onMouseDownToggle?: () => void;
-  onMouseLeaveToggle?: () => void;
 }) {
+  const questionFirstLine = firstQuestionSummaryLine(item.questionText);
   const answerText =
     item.status === "answered"
       ? (item.answerText ?? STRINGS.cards.questionAnswered)
@@ -326,8 +322,6 @@ export function CollapsedQaLine({
           data-qa-toggle={item.id}
           aria-expanded={expanded}
           aria-controls={expanded ? bodyId : undefined}
-          onMouseDown={onMouseDownToggle}
-          onMouseLeave={onMouseLeaveToggle}
           onClick={onToggle}
         >
           {!item.workItemId && (
@@ -337,10 +331,14 @@ export function CollapsedQaLine({
             {expanded ? "▾" : "▸"}
           </span>
           <span className="m8-qa-text">
-            {STRINGS.legibility.decisionsTray.qaQuestionPrefix}
-            <CollapsedQuestionPreview text={item.questionText} />
-            {STRINGS.legibility.decisionsTray.qaAnswerSeparator}
-            <InlineMarkdownText text={answerText} inertLinks />
+            <span className="m8-qa-question">
+              {STRINGS.legibility.decisionsTray.qaQuestionPrefix}
+              <InlineMarkdownText text={questionFirstLine} inertLinks />
+            </span>
+            <span className="m8-qa-answer">
+              {STRINGS.legibility.decisionsTray.qaAnswerSeparator}
+              <InlineMarkdownText text={answerText} inertLinks />
+            </span>
           </span>
         </button>
       </div>
@@ -668,7 +666,6 @@ export function ConversationView({
   const [landOrigin, setLandOrigin] = useState<"row" | "tray">("row");
   const [landErrorTaskId, setLandErrorTaskId] = useState<string | null>(null);
   const [expandedQaIds, setExpandedQaIds] = useState<ReadonlySet<string>>(() => new Set());
-  const qaToggleWasAtBottomRef = useRef(false);
 
   const streamRef = useRef<HTMLDivElement | null>(null);
   const itemsRef = useRef<HTMLDivElement | null>(null);
@@ -796,7 +793,6 @@ export function ConversationView({
 
   useEffect(() => {
     setExpandedQaIds(new Set());
-    qaToggleWasAtBottomRef.current = false;
     scrollStateRef.current = createConversationScrollState();
     readingAnchorRef.current = null;
     prevEntriesBoundsRef.current = {
@@ -1374,41 +1370,7 @@ export function ConversationView({
                     item={item}
                     expanded={isExpanded}
                     onOpenTask={taskId => cardCallbacks.onOpenTask(taskId, "thread")}
-                    onMouseDownToggle={() => {
-                      const el = streamRef.current;
-                      qaToggleWasAtBottomRef.current = Boolean(
-                        el &&
-                          (scrollStateRef.current.stickToBottom ||
-                            isNearBottom({
-                              scrollTop: el.scrollTop,
-                              scrollHeight: el.scrollHeight,
-                              clientHeight: el.clientHeight,
-                            })),
-                      );
-                    }}
-                    onMouseLeaveToggle={() => {
-                      qaToggleWasAtBottomRef.current = false;
-                    }}
                     onToggle={() => {
-                      const el = streamRef.current;
-                      const wasAtBottom =
-                        qaToggleWasAtBottomRef.current ||
-                        Boolean(
-                          el &&
-                            (scrollStateRef.current.stickToBottom ||
-                              isNearBottom({
-                                scrollTop: el.scrollTop,
-                                scrollHeight: el.scrollHeight,
-                                clientHeight: el.clientHeight,
-                              })),
-                        );
-                      qaToggleWasAtBottomRef.current = false;
-                      if (wasAtBottom && el) {
-                        scrollStateRef.current = {
-                          stickToBottom: true,
-                          lastScrollTop: el.scrollTop,
-                        };
-                      }
                       setExpandedQaIds(prev => {
                         const next = new Set(prev);
                         if (next.has(item.id)) next.delete(item.id);
