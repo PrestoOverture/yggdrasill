@@ -344,7 +344,6 @@ export const STRINGS_EN = {
     failedSinceSeen: "Failed since you last looked",
     testFailed: "The test failed.",
     featureCount: (count: number) => `${count} ${count === 1 ? "feature" : "features"}`,
-    branchSkippedTests: (count: number) => `${count} ${count === 1 ? "test" : "tests"} skipped`,
     branchPassedSamples: (count: number) =>
       `${count} ${count === 1 ? "sample" : "samples"} passed`,
     branchVerifiedSamples: (count: number) => `${count} with independent proof`,
@@ -2407,7 +2406,6 @@ export const STRINGS_ZH: StringsCatalog = {
     failedSinceSeen: "上次查看后失败",
     testFailed: "测试失败。",
     featureCount: (count: number) => `${count} 个功能`,
-    branchSkippedTests: (count: number) => `${count} 项测试跳过`,
     branchPassedSamples: (count: number) => `${count} 个样例通过`,
     branchVerifiedSamples: (count: number) => `其中 ${count} 个有独立验收证明`,
     branchStatusCount: (

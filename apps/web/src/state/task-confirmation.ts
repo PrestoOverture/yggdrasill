@@ -72,32 +72,6 @@ export function canUseQuestionShortAnswer(params: {
   );
 }
 
-/**
- * Guards a one-click short-answer activation against double-clicks, non-empty typed drafts,
- * disconnected/confirming state, and already-in-flight submissions.
- */
-export async function executeQuestionShortAnswer<T>(params: {
-  shortAnswer: string | null;
-  draftText: string;
-  busy: boolean;
-  confirming: boolean;
-  canAnswer: boolean;
-  inFlight: { current: boolean };
-  onSubmit: (text: string) => T | Promise<T>;
-}): Promise<{ sent: false } | { sent: true; text: string; outcome: T }> {
-  if (params.inFlight.current || !canUseQuestionShortAnswer(params) || !params.shortAnswer) {
-    return { sent: false };
-  }
-  const text = params.shortAnswer;
-  params.inFlight.current = true;
-  try {
-    const outcome = await params.onSubmit(text);
-    return { sent: true, text, outcome };
-  } finally {
-    params.inFlight.current = false;
-  }
-}
-
 /** Short answers of open question cards by card ID, for Board decision cards. */
 export function questionShortAnswersByCardId(
   entries: readonly ConversationEntry[],

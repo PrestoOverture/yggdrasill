@@ -509,7 +509,6 @@ describe("existing-project 4.3: clean checks, skips by name, and hidden off/skip
     const samples = [
       STRINGS_ZH.boardStatus.passedUnfalsified,
       STRINGS_ZH.board.counts.passed_unfalsified,
-      STRINGS_ZH.board.branchSkippedTests(3),
       STRINGS_ZH.board.tally({ withoutTest: 1, failed: 2, passed: 98, skipped: 3 }),
       STRINGS_ZH.board.sampleGroup.heading,
       STRINGS_ZH.board.sampleGroup.allTestsInFile("test/a.py"),

@@ -33,7 +33,6 @@ import { getInitialLandConfirmation } from "./m8-checks.js";
 import { buildDecisionsTrayViewModel } from "./m8-legibility.js";
 import {
   canUseQuestionShortAnswer,
-  executeQuestionShortAnswer,
   normalizeQuestionShortAnswer,
   questionShortAnswersByCardId,
 } from "./task-confirmation.js";
@@ -70,7 +69,7 @@ afterEach(() => {
 });
 
 describe("said-in-order 2.1: one-click short answer button on question cards (EN + ZH)", () => {
-  test("normalizes single-line short answers and guards draft precedence, disconnect, and double-clicks", async () => {
+  test("normalizes single-line short answers and guards draft precedence and disconnect", () => {
     expect(normalizeQuestionShortAnswer("  按推荐的做  ")).toBe("按推荐的做");
     expect(normalizeQuestionShortAnswer("   ")).toBeNull();
     expect(normalizeQuestionShortAnswer(undefined)).toBeNull();
@@ -123,59 +122,6 @@ describe("said-in-order 2.1: one-click short answer button on question cards (EN
         canAnswer: true,
       }),
     ).toBe(false);
-
-    // Double clicks send exactly once through the shared answer path.
-    const sent: string[] = [];
-    let release!: () => void;
-    const gate = new Promise<void>(resolve => {
-      release = resolve;
-    });
-    const inFlight = { current: false };
-    const first = executeQuestionShortAnswer({
-      shortAnswer: "Go with plan A",
-      draftText: "",
-      busy: false,
-      confirming: false,
-      canAnswer: true,
-      inFlight,
-      onSubmit: async text => {
-        sent.push(text);
-        await gate;
-        return true;
-      },
-    });
-    const second = executeQuestionShortAnswer({
-      shortAnswer: "Go with plan A",
-      draftText: "",
-      busy: false,
-      confirming: false,
-      canAnswer: true,
-      inFlight,
-      onSubmit: async text => {
-        sent.push(text);
-        return true;
-      },
-    });
-    expect(await second).toEqual({ sent: false });
-    release();
-    expect(await first).toEqual({ sent: true, text: "Go with plan A", outcome: true });
-    expect(sent).toEqual(["Go with plan A"]);
-
-    // Typed text prevents sending via the short-answer path.
-    const blockedByDraft = await executeQuestionShortAnswer({
-      shortAnswer: "Go with plan A",
-      draftText: "Plan B instead",
-      busy: false,
-      confirming: false,
-      canAnswer: true,
-      inFlight,
-      onSubmit: async text => {
-        sent.push(text);
-        return true;
-      },
-    });
-    expect(blockedByDraft).toEqual({ sent: false });
-    expect(sent).toEqual(["Go with plan A"]);
   });
 
   for (const locale of LOCALES) {

@@ -196,8 +196,8 @@ export function BoardM8DecisionCard({
   const strings = getStrings(boardLocale);
   const headlineId = useId();
   const confirmationTitle = useContext(TaskConfirmationsContext).get(decision.cardId);
-  const resolvedShortAnswer =
-    shortAnswer ?? useContext(QuestionShortAnswersContext).get(decision.cardId);
+  const contextShortAnswer = useContext(QuestionShortAnswersContext).get(decision.cardId);
+  const resolvedShortAnswer = shortAnswer ?? contextShortAnswer;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
