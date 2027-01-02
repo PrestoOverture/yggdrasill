@@ -138,13 +138,13 @@ describe("Long commands in the Task thread (SC2)", () => {
     kind: "tool_call", key: "a", toolCallId: "a", title, toolKind: "execute", status: "completed",
   });
 
-  test("forty lines start as two, with the count and the approval cards' toggle", () => {
+  test("forty lines start as two, with the approval cards' toggle and no line count", () => {
     for (const [locale, strings] of [["en", STRINGS_EN], ["zh", STRINGS_ZH]] as const) {
       setUiLocale(locale);
       const html = renderToStaticMarkup(<WorkerTimelineItem item={call(LONG)} />);
       expect(html).toContain("echo step-1\necho step-2…");
       expect(html).not.toContain("echo step-3");
-      expect(html).toContain(strings.legibility.decisionsTray.hiddenLines(38));
+      expect(html).not.toContain("m8-command-lines-hint");
       expect(html).toContain(strings.legibility.decisionsTray.showFullCommand);
       expect(html).toContain('aria-expanded="false"');
       expect(html).toContain('data-command-expand="true"');

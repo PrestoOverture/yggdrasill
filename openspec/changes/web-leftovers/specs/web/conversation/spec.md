@@ -8,8 +8,8 @@ The notice that the coordinator was stopped SHALL go away once a later message o
 - **THEN** no "Stopped." stands above the composer
 
 ### Requirement: Lines of a collapsed command
-A collapsed command SHALL say how many of its lines are hidden, counted as they are shown, also when its first line wraps.
+A collapsed command SHALL offer to show all of it without claiming a line count, and to show less once expanded.
 
 #### Scenario: Long first line
-- **WHEN** the first line of a three-line command takes two rows in a narrow window
-- **THEN** the number says what expanding adds
+- **WHEN** a long command starts collapsed, including when its first line wraps
+- **THEN** it offers to show all of it and shows no hidden-line count

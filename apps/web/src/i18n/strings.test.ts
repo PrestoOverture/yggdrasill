@@ -94,14 +94,12 @@ describe("i18n strings (EN + ZH)", () => {
       ["en.legibility.mergeConflict.retrying", STRINGS_EN.legibility.mergeConflict.retrying("bun.lock")],
       ["en.legibility.liveCounts.ready", STRINGS_EN.legibility.liveCounts.ready(1)],
       ["en.legibility.decisionsTray.heading", STRINGS_EN.legibility.decisionsTray.heading(3)],
-      ["en.legibility.decisionsTray.hiddenLines", STRINGS_EN.legibility.decisionsTray.hiddenLines(4)],
       ["en.legibility.decisionsTray.qaLine", STRINGS_EN.legibility.decisionsTray.qaLine("Run?", "Yes")],
       ["zh.coordinatorActivity.usingTool", STRINGS_ZH.coordinatorActivity.usingTool(STRINGS_ZH.toolKinds.execute)],
       ["zh.legibility.attempt", STRINGS_ZH.legibility.attempt(2)],
       ["zh.legibility.mergeConflict.retrying", STRINGS_ZH.legibility.mergeConflict.retrying("bun.lock")],
       ["zh.legibility.liveCounts.ready", STRINGS_ZH.legibility.liveCounts.ready(1)],
       ["zh.legibility.decisionsTray.heading", STRINGS_ZH.legibility.decisionsTray.heading(3)],
-      ["zh.legibility.decisionsTray.hiddenLines", STRINGS_ZH.legibility.decisionsTray.hiddenLines(4)],
       ["zh.legibility.decisionsTray.qaLine", STRINGS_ZH.legibility.decisionsTray.qaLine("运行吗？", "是的")],
       ["en.cards.landRefusal.localChangesTracked", STRINGS_EN.cards.landRefusal.localChangesTracked("a.ts")],
       ["en.cards.landRefusal.localChangesUntracked", STRINGS_EN.cards.landRefusal.localChangesUntracked("a.ts")],
@@ -145,10 +143,10 @@ describe("i18n strings (EN + ZH)", () => {
     expect(STRINGS_ZH.cards.kinds.task_landed).toBe("已合并");
     expect(STRINGS_ZH.task.status.landing).toBe("正在合并");
     expect(STRINGS_ZH.task.status.landed).toBe("已合并");
-    expect(STRINGS_EN.legibility.decisionsTray.showFullCommand).toBe("Show full command");
-    expect(STRINGS_EN.legibility.decisionsTray.hideFullCommand).toBe("Hide");
+    expect(STRINGS_EN.legibility.decisionsTray.showFullCommand).toBe("Show all");
+    expect(STRINGS_EN.legibility.decisionsTray.hideFullCommand).toBe("Show less");
     expect("expandCommand" in STRINGS_EN.legibility.decisionsTray).toBe(false);
-    expect(STRINGS_ZH.legibility.decisionsTray.showFullCommand).toBe("展开完整命令");
+    expect(STRINGS_ZH.legibility.decisionsTray.showFullCommand).toBe("展开全部");
     expect(STRINGS_ZH.legibility.decisionsTray.hideFullCommand).toBe("收起");
     expect("expandCommand" in STRINGS_ZH.legibility.decisionsTray).toBe(false);
   });

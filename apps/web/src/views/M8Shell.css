@@ -5383,11 +5383,6 @@
   overflow-y: auto;
 }
 
-.m8-command-lines-hint {
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
-}
-
 .m8-live-bar-wrap {
   display: flex;
   flex-direction: column;

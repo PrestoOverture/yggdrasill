@@ -25,4 +25,4 @@ The page never shows a state that isn't true for a moment, and the keyboard stay
 2. Test: after a reload the header shows no "No coordinator" before the project's data has arrived.
 3. Test: after a Merge the Board never shows numbers or states of before the Merge as if they were current; until the new ones are there, it says that it is updating.
 4. Test: the "Stopped." bar goes away when a later message was answered.
-5. Test: the line count of a collapsed command is right when its first line wraps.
+5. Test: a collapsed command offers to show all of it and claims no line count.
