@@ -5,6 +5,7 @@ import {
 import { loadBoard } from "../board/files.js";
 import { git, gitLine, isBoardMetadataPath, openRepository, parsePorcelainDirtyFiles } from "../board/git.js";
 import { recordedResults, type JUnitCase } from "../board/junit.js";
+import { failureReason, keepOutput } from "../board/run-reason.js";
 import { appendBoardRun, boardStatePath } from "../board/state.js";
 import { runnerRecipes } from "../board/upkeep.js";
 import { ApiError } from "../http/errors.js";
@@ -16,8 +17,6 @@ const maxFailures = 20;
 const maxNameLength = 300;
 const maxMessageLength = 1500;
 const maxOutputLength = 4000;
-// Redacted before it is cut, so that no cut through a secret leaves a part of it.
-const outputKept = 16 * 1024;
 
 type Check = NonNullable<ReturnType<typeof boardCheck>>;
 
@@ -83,19 +82,28 @@ export function createTestRuns({ db, dataDir, date, redact, publishBoard }: {
 
   /** Records the run on the Board like one by the button, if it ran the command that the Board still has. */
   async function record(project: Project, check: Check, id: string, startedAt: string, result: WorkItemCheck,
-    cases: readonly JUnitCase[]) {
-    const { exitCode, outcome } = result;
-    // Only a command that ran to its end says something about the commit.
-    if (exitCode === undefined || exitCode === null || outcome === "timed_out" ||
-        (result.outcome === "failed" && result.failureKind === "setup")) return false;
+    cases: readonly JUnitCase[], said: Buffer) {
+    const exitCode = result.exitCode ?? null;
+    // Results of a command that was cut off say nothing certain about the commit. A run without any result
+    // is recorded with its reason, so that the Board doesn't say that nothing has run.
+    if (exitCode === null && cases.length) return false;
+    const failedEmpty = !cases.length && exitCode !== 0;
+    const timedOut = result.outcome === "timed_out";
     const board = await readBoard(project.path).catch(() => undefined);
     const current = boardCheck(board);
     if (!board || !current || settingsOf(current) !== settingsOf(check)) return false;
     const problem = result.reportProblem;
+    // Results that match no sample don't make a passing command a failed run.
+    let error = problem && problem.kind !== "unmatched" ? problem.text : undefined;
+    if (failedEmpty) {
+      // Without output, the report problem or the check's own first sentence says what there is to say.
+      error = failureReason(said, redact) ??
+        (timedOut ? undefined : error ?? (result.detail && redact(result.detail.split("\n\n")[0]).slice(0, 300)));
+    }
     const run: BoardRun = {
       id, commit: result.candidateSha, dirty: false, dirtyFiles: [], startedAt, exitCode,
-      // Results that match no sample don't make a passing command a failed run.
-      ...(problem && problem.kind !== "unmatched" && { error: problem.text }),
+      ...(timedOut && { timedOut, timeoutSec: check.timeoutSec }),
+      ...(error && { error }),
       ...(problem && { reportProblem: problem }),
       ...(exitCode !== 0 && !result.counts?.failed && { runnerError: true }),
       ...recordedResults(cases.map(test => test.message === undefined ? test : { ...test, message: redact(test.message) })),
@@ -124,11 +132,14 @@ export function createTestRuns({ db, dataDir, date, redact, publishBoard }: {
     const started = performance.now();
     let cases: JUnitCase[] = [];
     let tail: Buffer = Buffer.alloc(0);
+    // The output of the last phase alone, so that a silent test command isn't explained by the install.
+    let said: Buffer = Buffer.alloc(0);
     let result: WorkItemCheck;
     try {
       const { path } = await createIntegrationWorktree(project.path, id, sha);
       result = await checkConfinedCommit(project, path, sha, check, dataDir, id, signal, date, found => { cases = found; },
-        undefined, undefined, chunk => { tail = Buffer.concat([tail, chunk]).subarray(-outputKept); });
+        undefined, undefined, chunk => { tail = keepOutput(tail, chunk); said = keepOutput(said, chunk); },
+        () => { said = Buffer.alloc(0); });
     } finally {
       try {
         await removeIntegration(project, id);
@@ -139,7 +150,7 @@ export function createTestRuns({ db, dataDir, date, redact, publishBoard }: {
     }
     signal.throwIfAborted();
     const durationMs = Math.round(performance.now() - started);
-    const recorded = configured && await record(project, check, id, startedAt, result, cases).catch(() => {
+    const recorded = configured && await record(project, check, id, startedAt, result, cases, said).catch(() => {
       console.error(`Could not record the test run ${id} on the Board`);
       return false;
     });

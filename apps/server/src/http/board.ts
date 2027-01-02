@@ -24,9 +24,9 @@ type PublishBoard = (projectId: string, rev: number) => void;
 
 export async function handleBoard(
   request: Request, store: Store, id: string | undefined, action: BoardAction,
-  { publishBoard, featureId, sampleId, verifier, m8 }: {
+  { publishBoard, featureId, sampleId, verifier, m8, redact }: {
     publishBoard?: PublishBoard; featureId?: string; sampleId?: string; verifier?: BoardVerifier;
-    m8?: BoardM8Source;
+    m8?: BoardM8Source; redact?: (text: string) => string;
   } = {},
 ): Promise<Response> {
   const project = id && store.getProject(id);
@@ -104,6 +104,7 @@ export async function handleBoard(
     if (action === "view") return Response.json(await view(board));
     if (action === "run") {
       const started = await startBoardTestRun(repo, board, {
+        redact,
         onFinish: async () => {
           if (!publishBoard) return;
           const rev = await loadBoard(repo.root).then(current => current.rev, () => board.rev);

@@ -58,7 +58,9 @@ export function createRoutes(
     {
       method: "POST",
       pattern: new URLPattern({ pathname: "/api/projects/:id/board/test-run" }),
-      handle: (request, { id }) => handleBoard(request, store, id, "run", { publishBoard }),
+      handle: (request, { id }) => handleBoard(request, store, id, "run", {
+        publishBoard, redact: services && (text => services.sessions.redactTaskPatch(text, false)),
+      }),
     },
     {
       method: "POST",

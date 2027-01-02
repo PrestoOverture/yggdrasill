@@ -9,6 +9,7 @@ import { openRepository } from "../board/git.js";
 import { ApiError } from "../http/errors.js";
 import { anyLegacyCheckout, checkoutsRoot, isCheckoutPlace, legacyCheckouts } from "../orchestration/checkout-place.js";
 import { listWorktrees } from "../orchestration/worktrees.js";
+import { workerPackageEnvironment } from "../package-managers.js";
 import { coordinatorReadEnvironment } from "./coordinator-reads.js";
 import { registerSandbox } from "./sandbox-processes.js";
 import { workerAdapter } from "./worker-adapter.js";
@@ -344,6 +345,7 @@ async function launchBoundary(role: ManagedRole | "integration-check", cwd: stri
       };
       workerEnv = {
         ...await workerGitEnvironment(cwd, hooks),
+        ...await workerPackageEnvironment(cwd, scratch, env.XDG_CACHE_HOME),
         // The Board's test command writes its report here. A server run sets its own path.
         YGG_JUNIT_PATH: join(scratch, "junit.xml"),
         YGG_JUNIT_DIR: (await createReportFolder(join(scratch, "junit"))).path,
