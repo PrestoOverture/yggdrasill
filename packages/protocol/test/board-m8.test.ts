@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import {
   applyBoardSceneM8, boardIntentSchema, boardM8IntentSchema, boardSceneM8Schema, boardSceneSchema, boardViewSchema,
   compileBoardScene, compileBoardSceneM8, conversationCardEntrySchema, workItemSchema,
-  type BoardM8Snapshot, type BoardM8TaskContext, type BoardScene, type BoardView,
+  type BoardM8Snapshot, type BoardM8TaskContext, type BoardScene, type BoardView, type CheckSkips,
 } from "../src/index.js";
 
 function fixtureFile(name: string, filename: string) {
@@ -583,4 +583,25 @@ test("both Tasks that built a feature stay merged for it when the later one comp
   expect(merged()).toEqual([2, 3]);
   built.scope = { state: "partial" };
   expect(merged()).toEqual([]);
+});
+
+test("a Ready Task says which skips are new, and asks nothing for those of the target", async () => {
+  const base = await snapshot();
+  const card = async (comparison: CheckSkips["comparison"], language?: string) => {
+    const workItems = base.workItems.map(item => item.id === "t2" && item.state === "ready" && item.checks.outcome === "partial"
+      ? { ...item, checks: { ...item.checks, skips: { tests: [], omitted: 2, comparison } } } : item);
+    return compileBoardScene({ ...await view(), ...(language && { language }) }, { m8: { ...base, workItems } }).m8!.ready[0];
+  };
+  const targetSha = "b".repeat(40);
+  const known = await card({ state: "compared", targetSha, known: 2, new: 0 });
+  expect(known).toMatchObject({ checks: { code: "partial", text: "Checks passed · 2 skipped", clean: true }, requiredConfirmations: [] });
+  expect(known.mergeIntent.params).not.toHaveProperty("confirmPartialChecks");
+  expect(await card({ state: "compared", targetSha, known: 1, new: 1 })).toMatchObject({
+    checks: { text: "Checks passed · 2 skipped · 1 newly skipped or missing" },
+    requiredConfirmations: [{ flag: "confirmPartialChecks", text: "Merge with 1 test newly skipped or missing" }],
+  });
+  expect(await card({ state: "not_compared", reason: "target_failed" }, "zh")).toMatchObject({
+    checks: { text: "检查通过 · 跳过 2 项 · 未能与目标分支对比" },
+    requiredConfirmations: [{ flag: "confirmPartialChecks", text: "跳过了 2 项检查，仍要合并" }],
+  });
 });

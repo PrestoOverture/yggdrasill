@@ -6,7 +6,7 @@ import {
   conversationMessageEntrySchema, pendingDecisionEntrySchema, projectConversationSchema, projectSettingsSchema,
   taskRoutedCardSchema,
 } from "./project-conversation.js";
-import { commitIdentitySchema, gitShaSchema, taskOutcomeSchema, workItemCommitMessageSchema, workItemMessageSchema, workItemReviewVerdictSchema, workItemSchema } from "./work-items.js";
+import { checkSkipsSchema, commitIdentitySchema, gitShaSchema, taskOutcomeSchema, workItemCommitMessageSchema, workItemMessageSchema, workItemReviewVerdictSchema, workItemSchema } from "./work-items.js";
 import { MAX_UNMERGED_LINE, mergeLineResultSchema, taskCandidateRefSchema } from "./work-items.js";
 
 const id = z.string().min(1);
@@ -190,6 +190,8 @@ export const partialChecksConfirmationRequiredSchema = apiErrorSchema.extend({
   code: z.literal("partial_checks_confirmation_required"),
   candidateSha: gitShaSchema,
   skippedCount: z.int().positive(),
+  /** Which tests are new skips, or why they couldn't be compared. */
+  skips: checkSkipsSchema.optional(),
 });
 
 export const workItemCandidateChangedSchema = apiErrorSchema.extend({

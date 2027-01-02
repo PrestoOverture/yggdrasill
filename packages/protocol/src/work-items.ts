@@ -61,6 +61,56 @@ export const workItemCheckCountsSchema = z.object({
 
 export const workItemCheckFailureKindSchema = z.enum(["setup", "runner", "tests"]);
 
+/** The most skipped and missing tests that a check names. */
+export const MAX_SKIPPED_TESTS = 100;
+
+export const skippedTestSchema = z.object({
+  file: z.string().optional(),
+  /** The class of a Python test, which its name leaves out. */
+  suite: z.string().optional(),
+  name: z.string(),
+  /** Reported cases with this identity. */
+  count: z.int().positive(),
+  /**
+   * Only on a new skip: the target runs it and this check skips it; the target runs it and it is gone while the number
+   * of skips rose; or the target doesn't have it. Absent when the target skips it too, or nothing was compared.
+   */
+  change: z.enum(["newly_skipped", "missing", "added"]).optional(),
+});
+export type SkippedTest = z.infer<typeof skippedTestSchema>;
+
+export const skipComparisonProblemSchema = z.enum([
+  /** No test passed, so the check needs the person whatever the target does. */
+  "nothing_passed",
+  /** The report doesn't name every skipped test. */
+  "unnamed",
+  /** The run of the target did not get to the end of the tests. */
+  "target_failed",
+  "target_timed_out",
+  /** The target's report is missing, incomplete or doesn't name every skipped test. */
+  "target_unnamed",
+]);
+export type SkipComparisonProblem = z.infer<typeof skipComparisonProblemSchema>;
+
+export const checkSkipsSchema = z.object({
+  /** New skips come first. */
+  tests: z.array(skippedTestSchema).max(MAX_SKIPPED_TESTS),
+  /** Skipped and missing cases that the list leaves out. */
+  omitted: z.int().nonnegative(),
+  comparison: z.discriminatedUnion("state", [
+    z.object({
+      state: z.literal("compared"),
+      targetSha: gitShaSchema,
+      /** Skipped cases that the target skips too. */
+      known: z.int().nonnegative(),
+      /** Newly skipped, missing and added cases, also those the list leaves out. */
+      new: z.int().nonnegative(),
+    }),
+    z.object({ state: z.literal("not_compared"), reason: skipComparisonProblemSchema }),
+  ]),
+});
+export type CheckSkips = z.infer<typeof checkSkipsSchema>;
+
 export const workItemCheckSetupSchema = z.discriminatedUnion("outcome", [
   z.object({ outcome: z.literal("skipped") }),
   z.object({
@@ -98,6 +148,8 @@ const partialCheckSchema = commandCheckSchema.extend({
   outcome: z.literal("partial"),
   exitCode: z.literal(0),
   counts: workItemCheckCountsSchema.extend({ skipped: z.int().positive() }),
+  /** The skipped tests against the target. Absent on records from before they were compared. */
+  skips: checkSkipsSchema.optional(),
 });
 
 // No command has just a SHA. A command whose reports were incomplete also retains its evidence.
@@ -119,6 +171,19 @@ export const workItemCheckSchema = z.discriminatedUnion("outcome", [
 export const workItemHostCheckSchema = workItemCheckSchema.and(z.object({
   boundary: z.literal("host"), detail: z.string().optional(),
 }));
+
+/**
+ * The one rule for a check that asks nothing of the person: it passed fully, or it is partial, at least one test passed
+ * and every skip is known from the target. A partial check without a comparison isn't clean.
+ */
+export function isCleanCheck(check: {
+  outcome: "passed" | "partial" | "unavailable" | "failed" | "timed_out" | "error";
+  counts?: { passed: number };
+  skips?: CheckSkips;
+} | undefined): boolean {
+  if (check?.outcome !== "partial") return check?.outcome === "passed";
+  return !!check.counts?.passed && check.skips?.comparison.state === "compared" && check.skips.comparison.new === 0;
+}
 
 export const MAX_COMMIT_SUBJECT_LENGTH = 120;
 export const MAX_COMMIT_BODY_LENGTH = 4000;
