@@ -6,7 +6,7 @@ import {
 } from "@ygg/protocol";
 import { acceptanceSceneConcerns, changedBindingRev } from "../acceptance/board-evidence.js";
 import type { Store } from "../store/index.js";
-import { readBoardActivity } from "./activity.js";
+import { openTasksByFeature, readBoardActivity } from "./activity.js";
 import { boardFile, boardPath, isMissing, loadBoard, reportFile } from "./files.js";
 import { bodyHash } from "./body-hash.js";
 import { boundTestMatcher, boundTestResult } from "./junit.js";
@@ -73,6 +73,8 @@ async function baseKey(repo: Repository, store: Store, projectId: string) {
     key: String(Bun.hash(JSON.stringify([
       repo.root, head, ref.branch, board, state, getRunningBoardRun(repo)?.id ?? null, getRunningBoardVerify(repo) ?? null,
       store.m8.verifications.listAll(projectId),
+      // Which behaviours are planned follows the open Tasks, without HEAD or the Board moving.
+      [...openTasksByFeature(store, projectId)],
     ]))),
   };
 }
@@ -83,7 +85,8 @@ async function compileBase(repo: Repository, store: Store, projectId: string,
   const state = readBoardState(await boardStatePath(repo));
   const verifications = store.m8.verifications.listAll(projectId);
   const activity = await readBoardActivity(repo, board.features, store, projectId);
-  const facts = await createBoardView(repo.root, board, state, activity.active, getRunningBoardRun(repo), verifications, getRunningBoardVerify(repo));
+  const facts = await createBoardView(repo.root, board, state, activity.active, getRunningBoardRun(repo), verifications,
+    getRunningBoardVerify(repo), undefined, openTasksByFeature(store, projectId));
   facts.boardSync = await boardSync(repo.root, facts.head, board.rev, ref);
   const commitShasByFeature = new Map<string, string[]>();
   const changed = new Set(facts.sinceLastSeen?.changedFeatureIds);

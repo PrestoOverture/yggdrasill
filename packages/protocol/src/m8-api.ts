@@ -279,6 +279,13 @@ export const taskActivitySignalSchema = z.object({
    * the turn and after steps end. Missing while unknown.
    */
   changedFiles: z.int().nonnegative().optional(),
+  /** When this turn's prompt was sent. Missing with `activity: null`. */
+  turnStartedAt: z.iso.datetime().optional(),
+  /**
+   * When anything last arrived from the worker in this turn: a thought, text, a tool or a plan. Missing before the
+   * first. A newer one alone is sent at most every five seconds.
+   */
+  lastSignAt: z.iso.datetime().optional(),
 });
 
 export type M8InvalidRequestBody = z.infer<typeof m8InvalidRequestBodySchema>;

@@ -1,6 +1,6 @@
 import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
-import type { Board, FeatureView, SessionInfo } from "@ygg/protocol";
+import type { Board, FeatureView, PlannedSample, SessionInfo } from "@ygg/protocol";
 import { readManagedWorktrees } from "../orchestration/worktrees.js";
 import type { Store } from "../store/index.js";
 import { isMissing, reportFile } from "./files.js";
@@ -62,6 +62,22 @@ export function worktreeSessionIds(store: Store, projectId: string, sessions = s
   return new Set(sessions.filter(session => session.runId ||
     (session.role === "task-worker" && session.worktreeId && liveTaskStates.has(taskStates.get(session.id) ?? "")))
     .map(session => session.id));
+}
+
+/** Neither merged nor given up: what such a Task still has to bring isn't missing yet. */
+const settledTaskStates = new Set(["landed", "cancelled", "discarded"]);
+export type OpenTasks = ReadonlyMap<string, PlannedSample["tasks"]>;
+
+/** The open Tasks that name each feature, by number. */
+export function openTasksByFeature(store: Store, projectId: string): OpenTasks {
+  const open = new Map<string, PlannedSample["tasks"]>();
+  for (const { item } of [...store.m8.tasks.list(projectId)].sort((a, b) => a.item.number - b.item.number)) {
+    if (settledTaskStates.has(item.state)) continue;
+    for (const id of new Set(item.featureIds)) {
+      open.set(id, [...open.get(id) ?? [], { workItemId: item.id, taskNumber: item.number }]);
+    }
+  }
+  return open;
 }
 
 export async function readBoardActivity(

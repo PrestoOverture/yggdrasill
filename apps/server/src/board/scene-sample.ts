@@ -6,14 +6,15 @@ import {
 } from "@ygg/protocol";
 import { acceptanceAnchorMatches, acceptanceLandHistory, changedBindingRev, withAcceptanceSamples } from "../acceptance/board-evidence.js";
 import type { FrozenBindings } from "../acceptance/packages.js";
+import type { OpenTasks } from "./activity.js";
 import { testSourceBlock } from "./body-hash.js";
 import { boardPath, isMissing, loadBoard, readTestSource, reportFile } from "./files.js";
 import { BoardError, git, gitLine, type Repository } from "./git.js";
 import { testParts } from "./groups.js";
-import { boundTestMatcher, boundTestResult } from "./junit.js";
+import { boundTestMatcher, boundTestResult, skipReason } from "./junit.js";
 import { getRunningBoardVerify } from "./run.js";
 import { boardStatePath, readBoardState } from "./state.js";
-import { boardTestClaims, createBoardView, groupResult, sampleKey } from "./view.js";
+import { boardTestClaims, createBoardView, groupResult, sampleKey, withPlanned } from "./view.js";
 import type { BoardVerificationRecord } from "./verification.js";
 import type { BoardVerifier } from "./verify.js";
 
@@ -46,7 +47,8 @@ function groupTests(rows: readonly TestResult[]): GroupTests {
       if (row.status !== status) continue;
       // pytest reports classes separately, and its own name around every test, which says nothing.
       const { suite, title } = testParts(row);
-      items.push({ name: suite ? `${suite} > ${title}` : title, status });
+      const message = status === "skipped" ? skipReason(row.message) : undefined;
+      items.push({ name: suite ? `${suite} > ${title}` : title, status, ...(message && { message }) });
     }
   }
   return { items, remaining: rows.length - items.length };
@@ -72,7 +74,7 @@ async function sampleHistory(
 
 export async function createBoardSampleScene(repo: Repository, featureId: string, sampleId: string,
   verifications: readonly BoardVerificationRecord[] = [], verifier?: BoardVerifier, projectId?: string,
-  readyBindings: FrozenBindings[] = []): Promise<BoardSampleScene> {
+  readyBindings: FrozenBindings[] = [], openTasks?: OpenTasks): Promise<BoardSampleScene> {
   // The selected binding is validated below so an unsafe file can render as missing source.
   const board = await loadBoard(repo.root, { checkSamplePaths: false });
   const feature = board.features.find(feature => feature.id === featureId);
@@ -137,7 +139,8 @@ export async function createBoardSampleScene(repo: Repository, featureId: string
     runningVerify: getRunningBoardVerify(repo),
   };
   return boardSampleSceneSchema.parse({
-    ...boardSampleSceneFields(sampleView, board.language),
+    // The view above saw only this sample; whether it is planned depends on the feature's other ones.
+    ...boardSampleSceneFields(withPlanned(feature, sampleView, openTasks), board.language),
     version: 1, featureId, language: board.language,
     ...(rows?.length && { groupTests: groupTests(rows) }),
     ...(frozenBindingRev !== undefined && { frozenBindingRev }),

@@ -64,6 +64,9 @@ export const workItemCheckFailureKindSchema = z.enum(["setup", "runner", "tests"
 /** The most skipped and missing tests that a check names. */
 export const MAX_SKIPPED_TESTS = 100;
 
+/** The most characters of why a test was skipped. Only the first line of the report's reason is kept. */
+export const MAX_SKIP_MESSAGE = 200;
+
 export const skippedTestSchema = z.object({
   file: z.string().optional(),
   /** The class of a Python test, which its name leaves out. */
@@ -76,6 +79,8 @@ export const skippedTestSchema = z.object({
    * of skips rose; or the target doesn't have it. Absent when the target skips it too, or nothing was compared.
    */
   change: z.enum(["newly_skipped", "missing", "added"]).optional(),
+  /** Why the candidate's report says it is skipped. Missing if it gives no reason, and for a test that is gone. */
+  message: z.string().max(MAX_SKIP_MESSAGE).optional(),
 });
 export type SkippedTest = z.infer<typeof skippedTestSchema>;
 

@@ -8,7 +8,7 @@ import {
 } from "@ygg/protocol";
 import type { ProviderParts } from "../agents/provider-environment.js";
 import type { BoardUpkeep } from "../board/upkeep.js";
-import type { JUnitCase } from "../board/junit.js";
+import { skipReason, type JUnitCase } from "../board/junit.js";
 import type { BoardVerificationRecord } from "../board/verification.js";
 import type { FalsificationRecord } from "../m8/falsification.js";
 import type { TestTally } from "../m8/skips.js";
@@ -502,9 +502,14 @@ export function openM8Store(db: Database) {
       },
     },
     checkResults: {
-      save(record: TaskRecord, candidateSha: string, attemptId: string, boundary: "confined" | "host", cases: JUnitCase[]) {
-        // Test output belongs to the runner diagnostic. The result identities and statuses are evidence.
-        const results = cases.map(({ message, ...result }) => result);
+      save(record: TaskRecord, candidateSha: string, attemptId: string, boundary: "confined" | "host", cases: JUnitCase[],
+        redact: (text: string) => string) {
+        // Test output belongs to the runner diagnostic. The result identities and statuses are evidence, and the Board
+        // says why a test was skipped.
+        const results = cases.map(({ message, ...result }) => {
+          const reason = result.status === "skipped" && message !== undefined ? skipReason(redact(message)) : undefined;
+          return reason ? { ...result, message: reason } : result;
+        });
         insertResults.run(record.item.id, candidateSha, attemptId, record.integrationAttempt ?? 1, boundary, JSON.stringify(results));
       },
       get(taskId: string, candidateSha: string, attemptId: string): JUnitCase[] | undefined {

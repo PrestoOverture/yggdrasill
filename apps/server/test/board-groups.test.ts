@@ -6,7 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
-  boardSceneSchema, compileBoardScene, MAX_SAMPLE_GROUP_TESTS, type AcceptanceRunReport, type Board, type Sample, type TestGroup,
+  boardSampleSceneSchema, boardSceneSchema, compileBoardScene, MAX_SAMPLE_GROUP_TESTS, type AcceptanceRunReport, type Board, type Sample, type TestGroup,
 } from "@ygg/protocol";
 import { makeAcceptanceLand } from "../src/acceptance/board-evidence.js";
 import type { PackageVersion } from "../src/acceptance/packages.js";
@@ -428,4 +428,31 @@ test("a hidden acceptance case for a group proves nothing", async () => {
     expect(scene.groupTests).toEqual({ items: [{ name: "test_one", status: "passed" }], remaining: 0 });
     expect(JSON.stringify(scene)).not.toContain(newRed.test);
   });
+});
+
+test("a skipped test in a group says why in one short line, and a long list stays small", async () => {
+  await withProject([py], [feature("output", [sample("all", { covers: { file: py } })])], async project => {
+    const skipped = (name: string, body: string) =>
+      `<testcase name="${name}" classname="test.test_output" file="${py}">${body}</testcase>`;
+    await project.ran(`<testsuites><testsuite name="pytest">${[
+      skipped("test_attribute", `<skipped type="pytest.skip" message="could not import 'numpy'">${py}:12: more text</skipped>`),
+      skipped("test_text", "<skipped>\n  needs a network\n  second line\n</skipped>"),
+      skipped("test_long", `<skipped message="${"很".repeat(500)}"/>`),
+      skipped("test_silent", "<skipped/>"),
+      skipped("test_passes", ""),
+    ].join("")}</testsuite></testsuites>`);
+    const detail = await createBoardSampleScene(await openRepository(project.root), "output", "all");
+    expect(boardSampleSceneSchema.parse(detail)).toEqual(detail);
+    expect(detail.groupTests!.items).toEqual([
+      { name: "test_attribute", status: "skipped", message: "could not import 'numpy'" },
+      { name: "test_text", status: "skipped", message: "needs a network" },
+      { name: "test_long", status: "skipped", message: "很".repeat(199) + "…" },
+      { name: "test_silent", status: "skipped" },
+      { name: "test_passes", status: "passed" },
+    ]);
+  });
+  // Node's report says "true" where a test gave no reason.
+  const node = (message: string) => parseJUnitReport(`<testsuites><testcase name="t" classname="test" file="a.test.js">
+    <skipped type="skipped" message="${message}"/></testcase></testsuites>`, "/repo").cases[0].message;
+  expect([node("true"), node("no &amp;quot;docker&amp;quot;")]).toEqual([undefined, 'no "docker"']);
 });

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   MAX_SKIPPED_TESTS, type CheckSkips, type Project, type SkipComparisonProblem, type SkippedTest, type WorkItemCheck,
 } from "@ygg/protocol";
-import type { JUnitCase } from "../board/junit.js";
+import { skipReason, type JUnitCase } from "../board/junit.js";
 import { testIdentityKey } from "../board/test-identity.js";
 import { createIntegrationWorktree } from "../orchestration/worktrees.js";
 import type { CommitTests, openM8Store } from "../store/m8.js";
@@ -13,7 +13,7 @@ const MAX_NAME_LENGTH = 300;
 
 /** How the cases of one test ended. */
 export type TestTally = { file?: string; suite?: string; name: string; passed: number; failed: number; skipped: number };
-type ReportCase = Pick<JUnitCase, "file" | "name" | "status"> & { suite?: string };
+type ReportCase = Pick<JUnitCase, "file" | "name" | "status" | "message"> & { suite?: string };
 type Check = NonNullable<ReturnType<typeof boardCheck>>;
 type PartialCheck = Extract<WorkItemCheck, { outcome: "partial" }>;
 
@@ -69,15 +69,31 @@ export function compareSkips(candidate: readonly TestTally[], target: readonly T
   return { tests: [...added, ...known], known: casesOf(known), new: casesOf(added) };
 }
 
-/** The stored details: a bounded list of names, and how many cases it leaves out. */
+/** Why the report says each skipped test is skipped, by identity. Not part of a tally, which is stored for a target. */
+function skipReasons(cases: readonly ReportCase[]) {
+  const reasons = new Map<string, string>();
+  for (const result of cases) {
+    if (result.status !== "skipped" || !result.message) continue;
+    const key = testIdentityKey(result);
+    if (!reasons.has(key)) reasons.set(key, result.message);
+  }
+  return reasons;
+}
+
+/** The stored details: a bounded list of names and reasons, and how many cases it leaves out. */
 function evidence(tests: readonly SkippedTest[], skipped: number, comparison: CheckSkips["comparison"],
-  redact: (text: string) => string): CheckSkips {
-  const shown = tests.slice(0, MAX_SKIPPED_TESTS).map(test => ({
-    ...test,
-    ...(test.file && { file: redact(test.file) }),
-    ...(test.suite && { suite: redact(test.suite).slice(0, MAX_NAME_LENGTH) }),
-    name: redact(test.name).slice(0, MAX_NAME_LENGTH),
-  }));
+  redact: (text: string) => string, reasons: ReadonlyMap<string, string>): CheckSkips {
+  const shown = tests.slice(0, MAX_SKIPPED_TESTS).map(test => {
+    const said = test.change === "missing" ? undefined : reasons.get(testIdentityKey(test));
+    const message = said === undefined ? undefined : skipReason(redact(said));
+    return {
+      ...test,
+      ...(test.file && { file: redact(test.file) }),
+      ...(test.suite && { suite: redact(test.suite).slice(0, MAX_NAME_LENGTH) }),
+      name: redact(test.name).slice(0, MAX_NAME_LENGTH),
+      ...(message && { message }),
+    };
+  });
   // The report can count skipped cases that it doesn't name, and missing tests come on top of the skipped ones.
   const unnamed = Math.max(0, skipped - casesOf(tests.filter(test => test.change !== "missing")));
   return { tests: shown, omitted: casesOf(tests.slice(MAX_SKIPPED_TESTS)) + unnamed, comparison };
@@ -175,8 +191,9 @@ export function createSkipComparison(db: ReturnType<typeof openM8Store>, dataDir
     }): Promise<CheckSkips> {
     const { tests, unnamedSkips } = tallyTests(cases ?? []);
     const { passed, skipped } = checks.counts;
+    const reasons = skipReasons(cases ?? []);
     const without = (reason: SkipComparisonProblem) =>
-      evidence(skippedTests(tests), skipped, { state: "not_compared", reason }, redact);
+      evidence(skippedTests(tests), skipped, { state: "not_compared", reason }, redact, reasons);
     if (!passed) return without("nothing_passed");
     if (unnamedSkips || casesOf(skippedTests(tests)) < skipped) return without("unnamed");
     let target = db.commitTests.get(project.id, targetSha, settingsOf(check));
@@ -187,7 +204,7 @@ export function createSkipComparison(db: ReturnType<typeof openM8Store>, dataDir
     if (target.state === "failed") return without(target.problem);
     const compared = compareSkips(tests, target.tests);
     return evidence(compared.tests, skipped,
-      { state: "compared", targetSha, known: compared.known, new: compared.new }, redact);
+      { state: "compared", targetSha, known: compared.known, new: compared.new }, redact, reasons);
   }
 
   /** Checkouts of target runs that a killed server left behind. */

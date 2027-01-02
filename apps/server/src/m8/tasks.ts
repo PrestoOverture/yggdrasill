@@ -1033,7 +1033,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         let checks = await checkCandidate(project, candidate, dataDir, attempt, signal, date, redact,
           cases => { results = cases; });
         if (!allowed()) return;
-        if (results) db.checkResults.save(checking, candidate.evidence.candidateSha, attempt, "confined", results);
+        if (results) db.checkResults.save(checking, candidate.evidence.candidateSha, attempt, "confined", results,
+          text => sessions.redactTaskPatch(text, false));
         if (checks.outcome !== "passed" && checks.outcome !== "partial" && checks.outcome !== "unavailable") {
           const canRepair = checks.failureKind === "tests" ||
             (checks.failureKind === "setup" && candidate.evidence.diffFlags.dependencyFilesChanged);
@@ -1044,7 +1045,8 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         skips.remember(id, candidateSha, candidate.check, checks, results);
         if (checks.outcome === "partial") {
           checks = { ...checks, skips: await skips.compare(project, { targetSha, check: candidate.check! }, checks, results, {
-            signal, redact,
+            // Every known secret, also once the worker's session is gone: skip reasons are the report's own words.
+            signal, redact: text => sessions.redactTaskPatch(redact(text), false),
             onRun: () => projectState.write(id, tx => tx.task(update(current(), {
               detail: "Checking which tests the target skips",
             }))),
@@ -1585,7 +1587,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         projectState.write(project.id, tx => tx.task(update({ ...latest, hostCheckId: undefined }, { hostCheckRunning: undefined })));
         return;
       }
-      if (results) db.checkResults.save(record, sha, attempt, "host", results);
+      if (results) db.checkResults.save(record, sha, attempt, "host", results, text => sessions.redactTaskPatch(text, false));
       projectState.write(project.id, tx => {
         tx.task(update({ ...latest, hostCheckId: undefined }, {
           hostCheckRunning: undefined, hostCheck,

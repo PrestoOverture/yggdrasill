@@ -68,5 +68,11 @@ sandboxTest("every kind of coordinator prompt carries the person's button names 
       expect(await prompt(start), start).toContain(personWords);
     }
     expect(await prompt("Server Task update.")).toContain("never confirm a Merge a second time");
+    // An agreed example is part of the brief and the Board, and the review compares it.
+    expect(await prompt("You are this project's coordinator.")).toContain(
+      "sample output the person agreed to, such as on a question card, is the exception to all this: copy it word for word into the brief, " +
+      "with a test of it asked for, and into an agreed behaviour on the Board, and compare the candidate with it at review");
+    expect(await prompt("Server candidate review for Task #1")).toContain(
+      "compare what the candidate produces with it character by character");
   } finally { await h.close(); }
 });

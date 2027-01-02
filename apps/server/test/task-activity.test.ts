@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
 import { rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { m8ServerUpdateSchema, taskActivitySignalSchema, type TaskActivity, type TaskActivitySignal } from "@ygg/protocol";
@@ -64,7 +64,8 @@ sandboxTest("a Task says what kind of thing its worker does, without any content
     const sent = signals(h);
     expect(sent.at(-1)).toEqual({ type: "m8_task_activity", projectId: h.project.id, workItemId: task.item.id, activity: null });
     for (const signal of sent) {
-      expect(["activity", "changedFiles", "lastStep", "projectId", "type", "workItemId"]).toEqual(expect.arrayContaining(Object.keys(signal)));
+      expect(["activity", "changedFiles", "lastSignAt", "lastStep", "projectId", "turnStartedAt", "type", "workItemId"])
+        .toEqual(expect.arrayContaining(Object.keys(signal)));
     }
     expect(JSON.stringify(sent)).not.toContain(secret);
     // Older pages don't know the message, and it writes nothing: no revision, nothing on the Task.
@@ -143,4 +144,66 @@ test("quick changes are sent at most once per interval, with the latest kind, an
   call("background", "execute");
   await Bun.sleep(80);
   expect(sent).toEqual(["thinking", "edit", "execute", null]);
+});
+
+test("thoughts and text move the time of the last sign, by themselves at most once in five seconds", () => {
+  const sent: TaskActivitySignal[] = [];
+  const activity = createTaskActivity(signal => sent.push(signal), { intervalMs: 0 });
+  const start = Date.parse("2027-01-02T10:00:00.000Z");
+  const at = (seconds: number) => setSystemTime(new Date(start + seconds * 1000));
+  const send = (event: Parameters<typeof activity.event>[2]) => activity.event("p", "t", event);
+  const thought = () => send({ kind: "agent_thought", messageId: "m", text: secret });
+  const text = () => send({ kind: "agent_message", messageId: "n", text: secret, final: false });
+  const signs = () => sent.map(signal => signal.lastSignAt && (Date.parse(signal.lastSignAt) - start) / 1000);
+  try {
+    at(0);
+    send({ kind: "user_message", text: secret });
+    // Nothing has arrived from the worker yet.
+    expect(sent).toEqual([{ type: "m8_task_activity", projectId: "p", workItemId: "t", activity: "thinking",
+      turnStartedAt: new Date(start).toISOString() }]);
+    at(1);
+    thought();
+    expect(signs()).toEqual([undefined, 1]);
+    // Three minutes of thoughts, one every second: an update every five seconds, with the latest time.
+    for (let second = 2; second <= 181; second++) {
+      at(second);
+      second % 2 ? thought() : text();
+    }
+    expect(signs().slice(1)).toEqual(Array.from({ length: 37 }, (_, i) => 1 + i * 5));
+    // A tool is as quick as before, and takes the time of its sign with it.
+    at(182);
+    send({ kind: "tool_call", toolCallId: "1", toolKind: "execute", status: "in_progress", title: secret });
+    expect(sent.at(-1)).toMatchObject({ activity: "execute", lastSignAt: new Date(start + 182_000).toISOString() });
+    // A tool that keeps reporting, a plan or a subagent's thought is a sign, and no more than that.
+    const count = sent.length;
+    at(183);
+    send({ kind: "tool_call", toolCallId: "1", status: "in_progress", title: secret, output: secret });
+    send({ kind: "plan", entries: [] });
+    expect(sent).toHaveLength(count);
+    at(187);
+    send({ kind: "agent_thought", subagentId: "child", messageId: "c", text: secret });
+    expect(sent.at(-1)).toMatchObject({ activity: "execute", lastSignAt: new Date(start + 187_000).toISOString() });
+    // What only records the session says nothing about the worker.
+    at(200);
+    send({ kind: "error", message: secret });
+    expect(sent).toHaveLength(count + 1);
+    expect(JSON.stringify(sent)).not.toContain(secret);
+    for (const signal of sent) expect(taskActivitySignalSchema.parse(signal)).toEqual(signal);
+  } finally { setSystemTime(); }
+});
+
+sandboxTest("a worker's thoughts alone tell the page that it is still there", async () => {
+  const h = await harness();
+  try {
+    await h.listen();
+    const { step } = await worker(h);
+    await reached(h, "thinking");
+    await step({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: secret } });
+    const signed = await until("the sign", () => signals(h).find(signal => signal.lastSignAt));
+    expect(signed).toMatchObject({ activity: "thinking" });
+    expect(Date.parse(signed.lastSignAt!)).toBeGreaterThanOrEqual(Date.parse(signed.turnStartedAt!));
+    expect(JSON.stringify(signals(h))).not.toContain(secret);
+    await step("end");
+    await reached(h, null);
+  } finally { await h.close(); }
 });

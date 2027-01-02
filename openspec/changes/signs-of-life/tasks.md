@@ -2,11 +2,12 @@
 
 ## 1. Codex: server and protocol
 
-- [ ] 1.1 Time of the last sign in both activities; Success Condition 1
-- [ ] 1.2 Agreed behaviours of an open Task; Success Condition 2
-- [ ] 1.3 A Ready Task isn't Working; find out why the trial showed "in progress 2" with Task #1 Ready; Success Condition 3
-- [ ] 1.4 Guidance on agreed examples; Success Condition 4
-- [ ] 1.5 Affected server and protocol suites and the typecheck; all green
+- [x] 1.1 Time of the last sign in both activities; Success Condition 1
+- [x] 1.2 Agreed behaviours of an open Task; Success Condition 2
+- [x] 1.3 A Ready Task isn't Working; find out why the trial showed "in progress 2" with Task #1 Ready; Success Condition 3
+- [x] 1.4 Guidance on agreed examples; Success Condition 4
+- [x] 1.5 Affected server and protocol suites and the typecheck; all green
+- [x] 1.6 Why a skipped test was skipped, in a Task's skip list and a sample's tests; a test for each path
 
 ## 2. Gemini: web
 

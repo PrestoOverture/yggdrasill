@@ -6,7 +6,7 @@ import {
 import { boardSync } from "../board/ref.js";
 import { syncBoard } from "../board/sync.js";
 import { LandRefusal } from "../m8/land.js";
-import { readBoardActivity } from "../board/activity.js";
+import { openTasksByFeature, readBoardActivity } from "../board/activity.js";
 import { loadBoard } from "../board/files.js";
 import { BoardError, gitLine, isCommitId, openRepository } from "../board/git.js";
 import { assertBoardTestIdle, BoardRunConflictError, getRunningBoardRun, getRunningBoardVerify, startBoardTestRun } from "../board/run.js";
@@ -40,7 +40,8 @@ export async function handleBoard(
     async function view(board: Board, state?: BoardState) {
       state ??= readBoardState(await boardStatePath(repo));
       const { active } = await readBoardActivity(repo, board.features, store, projectId);
-      const result = await createBoardView(repo.root, board, state, active, getRunningBoardRun(repo), verifications(), getRunningBoardVerify(repo));
+      const result = await createBoardView(repo.root, board, state, active, getRunningBoardRun(repo), verifications(),
+        getRunningBoardVerify(repo), undefined, openTasksByFeature(store, projectId));
       result.boardSync = await boardSync(repo.root, result.head, board.rev);
       return result;
     }
@@ -79,6 +80,7 @@ export async function handleBoard(
       });
       return Response.json(await createBoardSampleScene(
         repo, decodeURIComponent(featureId), decodeURIComponent(sampleId), verifications(), verifier, projectId, readyBindings,
+        openTasksByFeature(store, projectId),
       ));
     }
 

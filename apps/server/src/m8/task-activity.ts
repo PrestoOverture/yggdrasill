@@ -3,6 +3,13 @@ import { toolKindSchema, type AgentEvent, type TaskActivity, type TaskActivitySi
 /** At most one update of a Task in this time, so that a run of quick tool calls doesn't flood the clients. */
 export const activityIntervalMs = 1000;
 
+/** The time of the last sign is sent with every update. Alone it makes one only this long after the one sent before. */
+export const signIntervalMs = 5000;
+
+/** Anything the agent itself sends during a turn says that it is alive, whatever it holds. */
+export const isSign = ({ kind }: AgentEvent) => kind === "agent_message" || kind === "agent_thought" ||
+  kind === "tool_call" || kind === "plan" || kind === "subagent" || kind === "approval_request";
+
 type Turn = {
   projectId: string;
   /** The kinds of the tools that are still open, oldest first. */
@@ -13,6 +20,9 @@ type Turn = {
   /** A count runs now; steps that end meanwhile ask for one more. */
   counting?: boolean;
   recount?: boolean;
+  startedAt: string;
+  signAt?: number;
+  sentSignAt?: number;
   sent?: string;
   sentAt: number;
   timer?: ReturnType<typeof setTimeout>;
@@ -47,10 +57,14 @@ export function createTaskActivity(publish: (signal: TaskActivitySignal) => void
       ...(turn.changedFiles !== undefined && { changedFiles: turn.changedFiles }),
     };
     const next = JSON.stringify([activity, rest]);
-    if (next === turn.sent) return;
+    const { signAt, sentSignAt } = turn;
+    const newerSign = signAt !== undefined && (sentSignAt === undefined || signAt - sentSignAt >= signIntervalMs);
+    if (next === turn.sent && !newerSign) return;
     turn.sent = next;
+    turn.sentSignAt = signAt;
     turn.sentAt = performance.now();
-    signal(turn.projectId, workItemId, activity, rest);
+    signal(turn.projectId, workItemId, activity,
+      { ...rest, turnStartedAt: turn.startedAt, ...(signAt !== undefined && { lastSignAt: new Date(signAt).toISOString() }) });
   }
 
   function schedule(workItemId: string, turn: Turn) {
@@ -109,9 +123,11 @@ export function createTaskActivity(publish: (signal: TaskActivitySignal) => void
       // Only a prompt starts a turn. What arrives after its end, such as work in the background, shows nothing.
       if (event.kind === "user_message") {
         end(workItemId);
-        turns.set(workItemId, turn = { projectId, tools: new Map(), ended: new Set(), sentAt: 0 });
+        turns.set(workItemId, turn = {
+          projectId, tools: new Map(), ended: new Set(), startedAt: new Date().toISOString(), sentAt: 0,
+        });
         stepped = true;
-      } else if (!turn) {
+      } else if (!turn || !isSign(event)) {
         return;
       } else if (event.kind === "tool_call") {
         if (event.status === "completed" || event.status === "failed") {
@@ -131,9 +147,8 @@ export function createTaskActivity(publish: (signal: TaskActivitySignal) => void
           stepped = finish(turn, kind) || stepped;
         }
         turn.tools.clear();
-      } else {
-        return;
       }
+      if (event.kind !== "user_message") turn.signAt = Date.now();
       schedule(workItemId, turn);
       if (stepped) count(workItemId, turn);
     },

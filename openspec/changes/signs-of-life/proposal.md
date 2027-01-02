@@ -20,6 +20,7 @@ Somebody who waits can tell an agent that thinks from one that hangs, and a Task
 - `board/evidence`: agreed behaviours while their Task is open
 - `board/work-status`: a Ready Task isn't work in progress
 - `web/conversation`: what the lines say while an agent thinks
+- `tasks/checks`: why a test was skipped
 
 ## Success Conditions
 
