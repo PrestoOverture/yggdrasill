@@ -145,6 +145,8 @@ export const boardM8WorkingSchema = z.strictObject({
   blockedBy: reviewBlockerSchema.optional(),
   /** The person clicked Merge. The Task merges by itself once its rebuild passes. */
   pendingMerge: pendingMergeSchema.optional(),
+  /** The Task is Ready and also listed in `ready`, so a list of running work next to that group leaves it out. */
+  ready: z.literal(true).optional(),
 }).refine(ref => ref.declared || ref.observed, "Working scope must be declared or observed");
 export const boardM8MergedSchema = z.strictObject({ featureId: id, task: mergedTaskRefSchema });
 /** Features a Task touches besides the ones it names. They count in no filter because of it. */
@@ -184,7 +186,7 @@ export const boardSceneM8Schema = z.object({
   }).optional(),
   mergedTasks: z.array(mergedTaskRefSchema).optional(),
   touched: z.array(boardM8MergedSchema).optional(),
-  /** For running, failed, interrupted and landed Tasks that name features, by number. */
+  /** For running, Ready, failed, interrupted and landed Tasks that name features, by number. */
   alsoTouched: z.array(boardM8AlsoTouchedSchema).optional(),
   problems: z.array(z.object({
     kind: z.enum(["failure", "acceptance", "failed_task", "parked_task", "runner_error", "report_problem"]),
@@ -464,6 +466,11 @@ export function compileBoardSceneM8(
   const items = new Map(snapshot.workItems.map(item => [item.id, item]));
   const context = (workItemId: string) => snapshot.tasks?.get(workItemId);
   const linked = (item: WorkItem) => onBoard([...item.featureIds, ...context(item.id)?.observedFeatureIds ?? []]);
+  /** What a Task names, or what it touches if it names nothing on the Board. */
+  const own = (item: WorkItem) => {
+    const named = onBoard(item.featureIds);
+    return named.length ? named : linked(item);
+  };
   const byNumber = [...items.values()].sort((a, b) => a.number - b.number);
 
   const blockedReviews = new Map(byNumber.flatMap(item =>
@@ -500,7 +507,7 @@ export function compileBoardSceneM8(
   }
 
   const ready = byNumber.flatMap(item => item.state === "ready"
-    ? [readyEntry(item, linked(item), context(item.id), text)] : []);
+    ? [readyEntry(item, own(item), context(item.id), text)] : []);
 
   const prerequisitesOf = (item: WorkItem): Pick<BoardM8Upcoming, "blocker" | "dependency" | "dependsOnNumbers"> => {
     const blocker = item.state === "waiting" ? item.wait.blocker : undefined;
@@ -568,7 +575,7 @@ export function compileBoardSceneM8(
         ...(blockedBy && { blockedBy }), ...(item.pendingMerge && { pendingMerge: item.pendingMerge }), ...prerequisitesOf(item),
       });
     }
-    if (isRunning(item) || item.state === "failed" || item.state === "interrupted") also(linked(item));
+    if (isRunning(item) || item.state === "ready" || item.state === "failed" || item.state === "interrupted") also(linked(item));
     if (item.state === "failed" || item.state === "interrupted") {
       if (item.state === "failed") failedTasks++;
       problems.push({ kind: item.state === "failed" ? "failed_task" : "parked_task", featureIds, task });
@@ -612,13 +619,16 @@ export function compileBoardSceneM8(
           (complete || facts?.mergedFeatureIds?.includes(featureId)));
         (qualifies ? merged : touched).push({ featureId, task: landed });
       }
-    } else if (isRunning(item)) {
+    } else if (isRunning(item) || item.state === "ready") {
+      // Work that waits for the Merge is still in progress, not planned.
+      const ready = item.state === "ready";
       const declared = new Set(item.featureIds);
       const observed = new Set(facts?.observedFeatureIds);
       for (const featureId of featureIds) {
         working.push({
           featureId, task: taskRef(item, text), declared: declared.has(featureId), observed: observed.has(featureId),
-          executing, ...(blockedBy && { blockedBy }), ...(item.pendingMerge && { pendingMerge: item.pendingMerge }),
+          executing: !ready && executing, ...(blockedBy && { blockedBy }),
+          ...(item.pendingMerge && { pendingMerge: item.pendingMerge }), ...(ready && { ready: true as const }),
         });
       }
     }
