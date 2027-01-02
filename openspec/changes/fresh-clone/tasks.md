@@ -1,0 +1,20 @@
+# Tasks
+
+## 1. Codex: server
+
+- [ ] 1.1 Installed package manager in setup, checks and workers; Success Condition 1
+- [ ] 1.2 Package stores outside a worker's checkout; Success Condition 2
+- [ ] 1.3 Reason of a run without results; Success Condition 3
+- [ ] 1.4 Guidance on defaults; Success Condition 4
+- [ ] 1.5 Affected server tests and the typecheck, all green
+
+## 2. Gemini: web
+
+- [ ] 2.1 Reason of a failed run; nothing to do during a draft
+- [ ] 2.2 Sidebar with many projects; declining a card; missing translation
+- [ ] 2.3 Web tests in both languages for Success Condition 5; web checks green
+
+## 3. Claude: review and acceptance
+
+- [ ] 3.1 Review, rerun the checks, merge, rerun on `main`
+- [ ] 3.2 Live check (Success Condition 6)
