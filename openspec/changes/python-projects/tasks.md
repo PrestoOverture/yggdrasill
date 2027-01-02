@@ -11,5 +11,5 @@
 
 ## 2. Claude: review and acceptance
 
-- [ ] 2.1 Review, rerun the checks, merge, rerun on `main`
-- [ ] 2.2 Live check (Success Condition 7)
+- [x] 2.1 Review, rerun the checks, merge, rerun on `main`
+- [x] 2.2 Live check (Success Condition 7)
