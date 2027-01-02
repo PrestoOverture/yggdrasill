@@ -144,7 +144,8 @@ export async function inspectProject(projectPath: string, dataDir: string, comma
     const limits = `ulimit -c 0 -f 2097152 -t 300 -u ${processIds().length + 200}; exec "$@"`;
     return await run(processes, ["-p", rules, "/bin/sh", "-c", limits, "--",
       // zsh keeps here-documents in the scratch. Apple's bash wants a shared temporary folder for them.
-      "/bin/zsh", "--emulate", "sh", "-f", "-o", "no_ignore_braces", "-c", command], root, env, timeoutMs, outputLimit, signal);
+      // While it emulates sh, -f would turn off wildcards, not the startup files.
+      "/bin/zsh", "--emulate", "sh", "-o", "no_rcs", "-o", "no_ignore_braces", "-c", command], root, env, timeoutMs, outputLimit, signal);
   } finally {
     await removeScratch(serverData, scratch);
   }
