@@ -32,6 +32,8 @@ Not decided and not scheduled. When one is picked, it becomes a change and leave
 
 - **From the live run of `second-trial`:** a later Task that changes bound tests leaves their features "outdated" until someone confirms them, and the coordinator doesn't do it in its update after the Merge; the coordinator writes "the card above" although the card is below; words such as JUnit and hidden acceptance reach someone who wants a small web page; the worker list in Settings offers agents that couldn't be checked, the coordinator list doesn't; an Antigravity coordinator shows nothing of what it does for the first minute.
 
+- **From the trials of 2027-01-02** (reports in the changes `existing-project`, `runs-the-tests` and `heard-at-once`): a run doesn't say which Python or Node it used, so its numbers can differ from the person's own terminal without an explanation; nobody looks at a generated page in a browser before it is called Ready; for about a second after a Merge the Board shows the state before it; workers of Go projects probably can't write Go's build cache (not tested); the coordinator's thoughts could be shown in one line, but the activity was designed to be free of content.
+
 Other smaller findings from 2026-12-23 are under Findings in `openspec/changes/archive/2026-12-23-migrate-docs-to-specs/coverage/`.
 
 ## Using it
