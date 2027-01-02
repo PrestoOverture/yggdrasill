@@ -602,6 +602,10 @@ const connection = new AgentApp()
     // Messages that waited together arrive as one prompt. The first one's command still counts.
     const command = /^\d+ messages from the person waited[^\n]*\n\nPerson message \d+\n([^\n]*)\n/.exec(prompt.text)?.[1] ?? prompt.text;
     if (m8Role === "coordinator") {
+      // The briefing names the mark of the person's words in tool results. A test plants it in files.
+      const mark = /Person messages ([0-9a-f]{32})/.exec(prompt.text)?.[1];
+      const markGate = process.env.FAKE_COORDINATOR_BRIEFING_GATE;
+      if (mark && markGate) await writeFile(`${markGate}.mark`, mark);
       const failure = Bun.file(`${process.env.FAKE_COORDINATOR_BRIEFING_GATE}.fail`);
       const only = Bun.file(`${process.env.FAKE_COORDINATOR_BRIEFING_GATE}.fail-only`);
       if (await failure.exists() && (!await only.exists() || prompt.text.startsWith(await only.text()))) {
@@ -618,16 +622,35 @@ const connection = new AgentApp()
         const gate = (title: string) => requestPermission({ toolCallId: title, title, kind: "read" });
         if (gatedTools) await gate("Before coordinator tools");
         const prefix = gatedTools ? "M8 gated " : "M8 ";
-        const calls: { name: string; args?: Record<string, unknown> }[] = JSON.parse(prompt.text.slice(prefix.length));
+        type Call = { name: string; args?: Record<string, unknown>; parallel?: Call[]; timeoutMs?: number };
+        // What the server adds, such as superseded questions, follows after an empty line.
+        const calls: Call[] = JSON.parse(prompt.text.slice(prefix.length).split("\n\n")[0]);
         const results = await withMcp(async mcp => {
-          const names = (await mcp.listTools()).tools.map(tool => tool.name);
-          const outputs = [];
-          for (const { name, args } of calls) {
-            outputs.push(await mcp.callTool({ name, arguments: args }));
+          const { tools } = await mcp.listTools();
+          const names = tools.map(tool => tool.name);
+          const described = /Person messages ([0-9a-f]{32})/.exec(tools.find(tool => tool.name === "ask_question")?.description ?? "")?.[1];
+          if (described && markGate) await writeFile(`${markGate}.described`, described);
+          const outputs: unknown[] = [];
+          const call = async ({ name, args, timeoutMs }: Call) => {
+            // With a timeout the agent gives up on a slow call and goes on.
+            const options = timeoutMs === undefined ? undefined : { timeout: timeoutMs };
+            return mcp.callTool({ name, arguments: args }, undefined, options).catch(error => {
+              if (!options) throw error;
+              return { abandoned: true };
+            });
+          };
+          // Besides tools: "gate" waits for the person's approval and fails on a refusal, "say" writes text.
+          for (const next of calls) {
+            if (next.parallel) outputs.push(...await Promise.all(next.parallel.map(call)));
+            else if (next.name === "say") await message(String(next.args?.text));
+            else if (next.name === "gate") {
+              if (await gate(String(next.args?.title)) === "reject-current") throw new RequestError(-32000, "API Error: 400 rejected");
+            } else if (next.name !== "quiet") outputs.push(await call(next));
           }
           return { names, outputs };
         });
-        await message(JSON.stringify(results));
+        // "quiet" ends the turn without the report of the results.
+        if (!calls.some(({ name }) => name === "quiet")) await message(JSON.stringify(results));
         if (gatedTools) await gate("After coordinator tools");
       } else if (prompt.text === "MCP permissions") {
         await exerciseMcpPermissions("ask_question", "unknown_tool");

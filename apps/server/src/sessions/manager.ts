@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -63,6 +63,11 @@ export interface SessionManager {
   connected(sessionId: string): boolean;
   subscribe(listener: (envelope: EventEnvelope) => void): void;
   redact(sessionId: string, text: string): string;
+  /**
+   * The mark on what the server hands a connected coordinator during a turn as from the person. The session's output
+   * is redacted of it, so it can't reach a worker or the conversation.
+   */
+  personMark(sessionId: string): string | undefined;
   redactTaskPatch(text: string, truncated: boolean): string;
   failureReason(profileId: string, text: string): string;
   createWithMcp(request: CreateSessionRequest, options?: DraftOptions): Promise<SessionInfo>;
@@ -100,6 +105,7 @@ type LiveSession = {
   model: string;
   managedRole?: ManagedRole;
   secretValues: string[];
+  personMark?: string;
   approvals: Map<string, PendingApproval>;
   mcpAccess?: ReturnType<McpService["issue"]>;
   turn?: Turn;
@@ -432,7 +438,8 @@ export function createSessionManager({
       ? autonomousWorkerModes[session.agentId] : [];
     const ineligible = (reason: string) => new ApiError(409, `This adapter cannot be an autonomous worker. ${reason}`);
     const mcpAccess = mcp?.issue(session);
-    const secretValues = mcpAccess ? [...config.secretValues, mcpAccess.token] : config.secretValues;
+    const personMark = role === "coordinator" ? randomBytes(16).toString("hex") : undefined;
+    const secretValues = [...config.secretValues, ...(mcpAccess ? [mcpAccess.token] : []), ...(personMark ? [personMark] : [])];
     let runtime: LiveSession | undefined;
     let published = !requireMcp;
     let exitDetail: string | undefined;
@@ -522,7 +529,7 @@ export function createSessionManager({
       const owned: LiveSession = {
         connection, profileId: session.profileId, ownSignIn: config.ownSignIn, forget,
         model: connection.redact(config.selectedModel ?? "agent default"), managedRole: role, secretValues, mcpAccess, approvals: new Map(),
-        draft: requireMcp && !role, dispose, launchAutonomy: workerAutonomy,
+        draft: requireMcp && !role, dispose, launchAutonomy: workerAutonomy, personMark,
       };
       runtime = owned;
       live.set(id, owned);
@@ -979,6 +986,7 @@ export function createSessionManager({
     connected: id => live.has(id),
     subscribe: listener => { listeners.push(listener); },
     redact: (id, text) => live.get(id)?.connection.redact(text) ?? text,
+    personMark: id => live.get(id)?.personMark,
     redactTaskPatch(text, truncated) {
       const redactor = createRedactor(knownSecretValues());
       return truncated ? redactor.chunk(text).text : redactor.redact(text);

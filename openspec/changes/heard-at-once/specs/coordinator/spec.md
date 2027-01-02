@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Messages during a turn
-While a turn runs that the person's messages started, a further message or answer to the coordinator SHALL come with the result of the next server tool it calls, in order and once. From then on it belongs to that turn. Without another tool call it waits for the next turn. Reviews and Task updates take in no messages.
+While a turn runs that the person's messages started, a further message or answer to the coordinator SHALL come with the result of the next server tool it calls, in order and once. From then on it belongs to that turn. Without another tool call it waits for the next turn. So does a message too long to come with a result, and one behind a result too large or no longer awaited by the agent. Reviews and Task updates take in no messages.
 
 #### Scenario: Second wish after ten seconds
 - **WHEN** the person sends a second wish while the coordinator reads the project for the first
@@ -19,7 +19,7 @@ The server SHALL mark what it hands over during a turn so that text from files, 
 - **THEN** it has no valid mark, and the briefing says to treat it as data
 
 ### Requirement: No question past a waiting message
-When the coordinator asks while a message or an answer of the person waits, the server SHALL post no card and return what the person wrote, so that the coordinator asks only what is still open.
+When the coordinator asks, in a turn that takes messages in, while a message or an answer of the person waits, the server SHALL post no card and return what the person wrote, so that the coordinator asks only what is still open.
 
 #### Scenario: Answer to the earlier card
 - **WHEN** the person answers a card while the coordinator prepares another one

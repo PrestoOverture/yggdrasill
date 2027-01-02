@@ -1,7 +1,6 @@
 import {
-  type AgentChoice, acceptanceReadinessSchema, acceptanceCancelInputSchema, acceptanceCancelOutputSchema, acceptanceFreezeInputSchema, acceptanceFreezeOutputSchema,
-  acceptanceRetireInputSchema, acceptanceRetireOutputSchema,
-  acceptanceReviseInputSchema, acceptanceReviseOutputSchema, acceptanceStatusInputSchema, acceptanceStatusOutputSchema,
+  type AgentChoice, acceptanceReadinessSchema, acceptanceCancelInputSchema, acceptanceFreezeInputSchema,
+  acceptanceRetireInputSchema, acceptanceReviseInputSchema, acceptanceStatusInputSchema,
   approveCandidateRequestSchema, askCoordinatorQuestionRequestSchema, askWorkItemQuestionRequestSchema,
   createWorkItemRequestSchema, messageWorkItemToolRequestSchema,
   requestReworkRequestSchema, reviewCandidateTargetSchema, workItemCommitMessageSchema, workItemToolTargetSchema,
@@ -49,9 +48,11 @@ function inspectText({ output, exitCode, timedOut, truncated }: InspectResult) {
 }
 
 const questionPosted = "The person now sees the card. End the turn without writing the question or plan again.";
+const questionHeld = "No card was posted: the person wrote while you prepared it. Their words come with this result, or came with another one of this turn. Take them into account, and ask only what is still open. If you have none of their words, end the turn without a message: they reach you next.";
 
 export function registerTaskTools(mcp: McpService, engine: M8Engine, profiles?: Pick<Profiles, "list">) {
   mcp.observeTools((projectId, sessionId, tool) => engine.coordinator.toolFinished(engine.project(projectId), sessionId, tool));
+  mcp.carryResults((...args) => engine.coordinator.carry(...args));
   mcp.registerTools((server, { sessionId, projectId, role, authorize }) => {
     if (role !== "coordinator" && role !== "task-worker") return;
     const tools = engine.tools(engine.project(projectId), sessionId, role);
@@ -84,34 +85,36 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine, profiles?: 
       }, ({ text }) => result(() => tools.ask(text)));
       return;
     }
+    // Tool descriptions stay with the agent when a long session shortens its earlier turns.
+    const { mark } = tools;
     server.registerTool("ask_question", {
-      description: `${blockingDecision} Use the person's language and Board feature IDs from get_board for a scoped question. The answer arrives as a coordinator turn.`,
+      description: `${blockingDecision} Use the person's language and Board feature IDs from get_board for a scoped question. The answer arrives as a coordinator turn.${mark ? ` What the person writes while you work comes with a tool result in a block marked "Person messages ${mark}". Never write the mark anywhere.` : ""}`,
       inputSchema: askCoordinatorQuestionRequestSchema,
       // Only a note goes back: a result that repeats the question invites the agent to write it again.
-    }, request => result(async () => { await tools.ask(request); return questionPosted; }, note => note));
+    }, request => result(async () => await tools.ask(request) ? questionPosted : questionHeld, note => note));
     server.registerTool("inspect", {
       description: `Run a shell command (sh syntax) in the project folder to look at files, Git history and Task candidates. It never asks the person, unlike your own shell. Pipes, variables, loops and several Git commands in one call work. It is confined: only $TMPDIR, a temporary folder removed afterwards, is writable, there is no network, and the rest of the home folder is unreadable. To try a merge, use git clone --shared . "$TMPDIR/trial". diff needs files, not <(...). Commands stop after ${inspectTimeoutMs / 1000} seconds and output is cut after ${inspectOutputLimit} bytes, and the result says so.`,
       inputSchema: z.strictObject({ command: z.string().trim().min(1).max(20_000) }), annotations: { readOnlyHint: true },
     }, ({ command }) => result(async () => inspectText(await tools.inspect(command)), text => text));
     server.registerTool("acceptance_readiness", {
-      description: "Check local Docker availability and the project default image before proposing hidden acceptance. No network or image pull.",
+      description: "Check local Docker availability and the project default image before proposing hidden acceptance, or after a setup change. No network or image pull.",
       inputSchema: z.object({}), annotations: { readOnlyHint: true },
     }, () => result(() => tools.acceptance.readiness(), value => JSON.stringify(acceptanceReadinessSchema.parse(value))));
     server.registerTool("acceptance_freeze", {
       description: `${alignFirst} Check the briefing or acceptance_readiness first. Submit private acceptance files inline for two checks on the base commit. The result includes readiness (ready or a reason). Checking means submitted, not proof of execution. Wait for the completion wake. ${blockingDecision} ${acceptancePackageContract}`,
-      inputSchema: acceptanceFreezeInputSchema.omit({ cacheMounts: true }), outputSchema: acceptanceFreezeOutputSchema,
+      inputSchema: acceptanceFreezeInputSchema.omit({ cacheMounts: true }),
     }, input => result(() => tools.acceptance.freeze(input)));
     server.registerTool("acceptance_status", {
       description: "Read the latest version's private acceptance report, progress, active version and retirement status.",
-      inputSchema: acceptanceStatusInputSchema, outputSchema: acceptanceStatusOutputSchema, annotations: { readOnlyHint: true },
+      inputSchema: acceptanceStatusInputSchema, annotations: { readOnlyHint: true },
     }, ({ packageId }) => result(() => tools.acceptance.status(packageId)));
     server.registerTool("acceptance_revise", {
       description: `Submit a full set of replacement files, or set fromVersion to copy an earlier frozen version of this package. With fromVersion, files adds or replaces named files and deleteFiles removes named files. Omit both to re-run unchanged files. A successful freeze re-gates checked candidates, including Ready Tasks, without a worker turn. The revised package follows the same contract as acceptance_freeze: ${acceptancePackageContract}`,
-      inputSchema: acceptanceReviseInputSchema, outputSchema: acceptanceReviseOutputSchema,
+      inputSchema: acceptanceReviseInputSchema,
     }, input => result(() => tools.acceptance.revise(input)));
     server.registerTool("acceptance_cancel", {
       description: "Cancel a running base check. An omitted version selects the latest version.",
-      inputSchema: acceptanceCancelInputSchema, outputSchema: acceptanceCancelOutputSchema,
+      inputSchema: acceptanceCancelInputSchema,
     }, input => result(() => tools.acceptance.cancel(input)));
     server.registerTool("acceptance_retry", {
       description: "Retry the same frozen acceptance version after an infrastructure error on an exact Reviewing or Ready candidate. Use the current SHA and attempt.",
@@ -120,7 +123,7 @@ export function registerTaskTools(mcp: McpService, engine: M8Engine, profiles?: 
       result(() => tools.acceptance.retry(workItemId, candidateSha, attempt)));
     server.registerTool("acceptance_retire", {
       description: "Retire a frozen acceptance package after all attached Tasks are terminal. Historical evidence remains available.",
-      inputSchema: acceptanceRetireInputSchema, outputSchema: acceptanceRetireOutputSchema,
+      inputSchema: acceptanceRetireInputSchema,
     }, ({ packageId }) => result(() => tools.acceptance.retire(packageId)));
     server.registerTool("acceptance_rebuild_decision", {
       description: "For an exact rebuilt candidate, re-run acceptance on the candidate and its new target (rerun), or keep the earlier result (keep).",

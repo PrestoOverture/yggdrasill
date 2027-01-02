@@ -270,14 +270,18 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
     const board = input.featureIds?.length ? await loadScopeBoard(current) : undefined;
     if (requireActiveReviewCoordinator(current, sessionId).id !== turn.id) throw new ApiError(409, "The coordinator turn has ended");
     const featureIds = validateFeatureIds(input.featureIds, new Set(board?.features.map(feature => feature.id)));
+    // The person's words come first. The coordinator gets them with this result and asks what is still open.
+    if (coordinator.personWrote(current.id, turn)) return;
     const text = sessions.redact(sessionId, input.text);
-    return projectState.write(current.id, tx => {
+    const posted = projectState.write(current.id, tx => {
       const entry = tx.card({ kind: "question", sessionId, text, resolution: null, ...(featureIds.length && { featureIds }) });
       db.coordinatorQuestions.set(current.id, entry.id, {
         cardId: entry.id, text, chainId: turn.chainId, relatedChainIds: turn.relatedChainIds,
       });
       return entry;
     });
+    coordinator.cardPosted(turn.id);
+    return posted;
   }
 
   /** Runs a command that can only look at the project. The sandbox replaces the person's approval. */
@@ -321,6 +325,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
         text: `Start another Task from this request, “${request.title}”? Reply “confirm” or “decline”.`,
         taskConfirmation: { title: request.title }, resolution: null });
       db.decisions.set(id, card.id, { chainId: turn.chainId, relatedChainIds: turn.relatedChainIds, cardId: card.id, request });
+      coordinator.cardPosted(turn.id);
       return card;
     });
     tasks.pump(current);
@@ -458,6 +463,7 @@ export function createM8Engine(store: Store, sessions: SessionManager, hub: Retu
         const scheduled = <T extends object>(taskId: string, result: T) => ({ schedule: tasks.schedule(id, taskId), ...result });
         return { kind: "coordinator" as const,
           workerPool: () => db.project(id).settings.agents?.orchestration.workers,
+          mark: sessions.personMark(sessionId),
           inspect: (command: string) => inspect(current, command),
           ask: (request: AskCoordinatorQuestionRequest) => askCoordinatorQuestion(current, sessionId, request),
           acceptance: {
