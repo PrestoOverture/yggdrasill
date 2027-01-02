@@ -4985,6 +4985,11 @@ test("candidate diff flags distinguish test paths, entry points and dependency f
         flags: { dependencyFilesChanged: true } },
       { file: "bun.lock", contents: "{}", flags: { dependencyFilesChanged: true } },
       { file: "README.md", contents: "# Docs\n", flags: {} },
+      { file: "test_cli.py", contents: "def test_first():\n    assert True\n", flags: { testsChanged: true } },
+      { file: "test_cli.py", contents: "def test_first():\n    assert True\n\n\ndef test_second():\n    assert True\n",
+        flags: { testsChanged: true } },
+      { file: "test_cli.py", contents: "def test_first():\n    assert 1\n\n\ndef test_second():\n    assert True\n",
+        flags: { testsChanged: true, existingTestsModified: true } },
     ]) {
       await writeFile(join(dir, file), contents);
       const after = await commitFiles(dir, `Change ${file}`);
@@ -6663,8 +6668,10 @@ for (const outcome of ["partial", "unavailable"] as const) {
     const h = await harness({ swapAgents: true, reviewMode: "scripted" });
     try {
       if (outcome === "partial") {
-        const report = "<testsuite><testcase/><testcase><skipped/></testcase></testsuite>";
-        await h.configureChecks(`printf '%s' '${report}' > "$YGG_JUNIT_PATH"`);
+        // The target runs the case that the candidate skips.
+        const report = (later: string) => `<testsuite><testcase name="works"/><testcase name="later">${later}</testcase></testsuite>`;
+        await h.configureChecks(`if test "$(git log -1 --format=%s)" = "Configure the target Board checks"; ` +
+          `then printf '%s' '${report("")}'; else printf '%s' '${report("<skipped/>")}'; fi > "$YGG_JUNIT_PATH"`);
       }
       const coordinator = await h.select();
       await h.create({ title: "Review the worker change", brief: "quick" });
@@ -6676,6 +6683,11 @@ for (const outcome of ["partial", "unavailable"] as const) {
         h.store.replayEvents(0, coordinator.conversation.coordinator!.sessionId!).map(({ event }) => event)
           .find(event => event.kind === "user_message" && event.text.startsWith("Server candidate review")));
       expect(prompt).toMatchObject({ text: expect.stringContaining(`"checks":{"outcome":"${outcome}"`) });
+      if (outcome === "partial") {
+        if (prompt.kind !== "user_message") throw new Error("Expected the coordinator's review prompt");
+        expect(prompt.text).toContain("newly skips or loses 1 test case(s)");
+        expect(prompt.text).toContain('"tests":[{"name":"later","count":1,"change":"newly_skipped"}]');
+      }
       expect((await h.detail(reviewing)).cards.some(entry => entry.card.kind === "task_ready")).toBeFalse();
 
       const [verdict] = await approveReview(h, reviewing);
@@ -6689,8 +6701,10 @@ for (const outcome of ["partial", "unavailable"] as const) {
       const { candidateSha } = ready;
       const refusal = await h.api("POST", landPath, 409, { candidateSha });
       if (outcome === "partial") {
-        expect(partialChecksConfirmationRequiredSchema.parse(refusal))
-          .toMatchObject({ candidateSha, skippedCount: 1 });
+        expect(partialChecksConfirmationRequiredSchema.parse(refusal)).toMatchObject({
+          candidateSha, skippedCount: 1,
+          skips: { tests: [{ name: "later", change: "newly_skipped" }], comparison: { state: "compared", new: 1 } },
+        });
         await h.api("POST", landPath, 202, { candidateSha, confirmPartialChecks: true });
       } else {
         expect(checksUnavailableConfirmationRequiredSchema.parse(refusal)).toMatchObject({ candidateSha });

@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import {
-  landRefusalDetailsSchema, MAX_CHANGED_TEST_FILES, workItemCandidateSchema, workItemCommitMessageSchema,
+  isCleanCheck, landRefusalDetailsSchema, MAX_CHANGED_TEST_FILES, workItemCandidateSchema, workItemCommitMessageSchema,
 } from "@ygg/protocol";
 import type {
-  AgentEvent, BoardM8TaskContext, BoardRun, CreateWorkItemRequest, LandLineRequest, LandRefusalDetails, LandWorkItemRequest, MergeFallback, MergeLineResult, NotReviewedCode, Project, SessionMode, TaskFailure, TaskOutcomeCaughtBy,
+  AgentEvent, BoardM8TaskContext, BoardRun, CheckSkips, CreateWorkItemRequest, LandLineRequest, LandRefusalDetails, LandWorkItemRequest, MergeFallback, MergeLineResult, NotReviewedCode, Project, SessionMode, TaskFailure, TaskOutcomeCaughtBy,
   ReassignWorkItemResponse, TaskCandidateRef, UpdateWorkItemCommitMessageRequest, WorkItemCommitMessage, WorkItem, WorkItemCandidate, WorkItemCheck, WorkItemMessage, WorkItemReviewVerdict, WorkItemWait,
 } from "@ygg/protocol";
 import { changedBindingRev, makeAcceptanceLand } from "../acceptance/board-evidence.js";
@@ -33,6 +33,7 @@ import { falsifyCandidate, summarizeFalsification } from "./falsification.js";
 import { settleCheckoutUpdate } from "./checkout-recovery.js";
 import { advanceCandidate, candidateLanded, LandRefusal, type CheckoutUpdate } from "./land.js";
 import type { ProjectStateManager, ProjectStateWrite } from "./project-state.js";
+import { createSkipComparison } from "./skips.js";
 import { sweepWorkerTemp } from "./worker-temp.js";
 import {
   boardOverlap, candidatePatch, ensureTaskWorktree, finishTaskWorktree, legacyHistory, openTaskWorktree,
@@ -87,7 +88,16 @@ export function checkSummary(check: WorkItemCheck | undefined, candidateSha: str
     outcome: check.outcome, reportProblem: check.reportProblem, counts: check.counts, finishedAt: check.finishedAt,
     failureKind: "failureKind" in check ? check.failureKind : undefined,
     setupOutcome: check.setup?.outcome,
+    skips: check.outcome === "partial" ? check.skips : undefined,
   };
+}
+
+/** Why a partial check needs the person. */
+function uncleanReason({ counts: { passed, skipped }, skips }: Extract<WorkItemCheck, { outcome: "partial" }>) {
+  const cases = (count: number) => `${count} test ${count === 1 ? "case" : "cases"}`;
+  if (skips?.comparison.state === "compared") return `The new checks newly skipped or lost ${cases(skips.comparison.new)}.`;
+  if (!passed) return "No test passed in the new checks.";
+  return `The new checks skipped ${cases(skipped)}.${skips ? " They couldn't be compared with the target." : ""}`;
 }
 
 class MergeFirstError extends ApiError {
@@ -104,13 +114,14 @@ class CandidateActionError extends ApiError {
   constructor(message: string,
     readonly code: "candidate_changed" | "checks_unavailable_confirmation_required" | "partial_checks_confirmation_required" |
       "unreviewed_confirmation_required" | "acceptance_failed_confirmation_required",
-    readonly candidateSha: string | null, readonly skippedCount?: number) {
+    readonly candidateSha: string | null, readonly skippedCount?: number, readonly skips?: CheckSkips) {
     super(409, message);
   }
 
   override toResponse() {
     return Response.json({
       error: this.message, code: this.code, candidateSha: this.candidateSha, skippedCount: this.skippedCount,
+      skips: this.skips,
     }, { status: this.status });
   }
 }
@@ -126,6 +137,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   dataDir: string, publishBoard: (projectId: string, rev: number) => void,
   acceptance: ReturnType<typeof createAcceptancePackages>) {
   const { db, date, now } = projectState;
+  const skips = createSkipComparison(db, dataDir, date);
   const { wake, reviewWake, cancelStalledReview, reviewStartPending, quotaHolds } = coordinator;
   const active = new Map<string, Promise<void>>();
   const integrations = new Map<string, { controller: AbortController; done: Promise<void> }>();
@@ -231,11 +243,10 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       return { code: "worker_changed", reason: "The worker's commit is no longer the one you clicked on." };
     }
     if (acceptanceFailed(record)) return { code: "acceptance_failed", reason: "The new candidate did not pass acceptance." };
-    if (checks?.outcome === "partial") {
-      const { skipped } = checks.counts;
-      return { code: "checks_incomplete", reason: `The new checks skipped ${skipped} test ${skipped === 1 ? "case" : "cases"}.` };
+    if (!isCleanCheck(checks)) {
+      return { code: "checks_incomplete", reason: checks?.outcome === "partial" ? uncleanReason(checks)
+        : "There are no check results for the new candidate." };
     }
-    if (checks?.outcome !== "passed") return { code: "checks_incomplete", reason: "There are no check results for the new candidate." };
     if (reviewVerdict?.outcome !== "approved") {
       return { code: "not_approved", reason: reviewVerdict?.outcome === "concern"
         ? "The review of the new candidate raised a concern." : "Nobody reviewed the new candidate." };
@@ -1018,8 +1029,9 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
         const checking = current();
         const sessionId = checking.item.sessionId;
         let results: JUnitCase[] | undefined;
-        const checks = await checkCandidate(project, candidate, dataDir, attempt, signal, date,
-          text => sessionId ? sessions.redact(sessionId, text) : text, cases => { results = cases; });
+        const redact = (text: string) => sessionId ? sessions.redact(sessionId, text) : text;
+        let checks = await checkCandidate(project, candidate, dataDir, attempt, signal, date, redact,
+          cases => { results = cases; });
         if (!allowed()) return;
         if (results) db.checkResults.save(checking, candidate.evidence.candidateSha, attempt, "confined", results);
         if (checks.outcome !== "passed" && checks.outcome !== "partial" && checks.outcome !== "unavailable") {
@@ -1027,6 +1039,17 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
             (checks.failureKind === "setup" && candidate.evidence.diffFlags.dependencyFilesChanged);
           integrationFailed(checks.failureKind ?? "runner", checks.detail ?? "Integration checks failed", { checks }, canRepair);
           return;
+        }
+        const { candidateSha, targetSha } = candidate.evidence;
+        skips.remember(id, candidateSha, candidate.check, checks, results);
+        if (checks.outcome === "partial") {
+          checks = { ...checks, skips: await skips.compare(project, { targetSha, check: candidate.check! }, checks, results, {
+            signal, redact,
+            onRun: () => projectState.write(id, tx => tx.task(update(current(), {
+              detail: "Checking which tests the target skips",
+            }))),
+          }) };
+          if (!allowed()) return;
         }
         const checked = update(current(), { checks, reworkCount: checking.item.reworkCount ?? 0 });
         if (checked.acceptance && (!checked.acceptanceRebuild || checked.acceptanceRebuild.targetSha === checked.item.targetSha)) {
@@ -1149,7 +1172,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
       } else if (reworkFrom && reworkTree === tree) {
         scheduleReady(tx, record, concern(record), true);
       } else if (record.approval && record.approval.tipSha === item.tipSha && withoutConflict &&
-          !record.acceptance && item.checks?.outcome === "passed") {
+          !record.acceptance && isCleanCheck(item.checks)) {
         scheduleReady(tx, record, {
           outcome: "approved", mergeNote: record.approval.mergeNote,
           summary: `${record.approval.summary} (approval carried over: the Task's work is unchanged)`,
@@ -1452,7 +1475,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
           db.outcomes.append(ready, date(), "ready");
           tx.card({ kind: "task_ready", ...cardFields(item), candidate: { ...evidence, acceptance: item.acceptance } });
           if (head && baseBehindBy) postBehind(tx, item, head, baseBehindBy);
-          if (candidate.checks.outcome !== "passed") {
+          if (!isCleanCheck(candidate.checks)) {
             wake(tx, ready, readyToLandDetail, latest.integrationReport, candidateSha);
           }
         });
@@ -1617,6 +1640,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   function rebaseRetest(project: Project, taskId: string, sha: string) {
     const record = selectedCandidate(project, taskId, sha, "rebase");
     requireNoHostCheck(taskId);
+    db.commitTests.forgetFailed(project.id, record.item.targetSha);
     const item = rebuild(project, record);
     pump(project);
     return item;
@@ -1823,10 +1847,11 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
     const { hostCheck } = record.item;
     const hostPassed = hostCheck?.boundary === "host" &&
       hostCheck.candidateSha === request.candidateSha && hostCheck.outcome === "passed";
-    const partial = record.item.checks.outcome === "partial" && !hostPassed ? record.item.checks : undefined;
+    const { checks } = record.item;
+    const partial = checks.outcome === "partial" && !isCleanCheck(checks) && !hostPassed ? checks : undefined;
     if (partial && !request.confirmPartialChecks) {
       throw new CandidateActionError("Confirm merge with skipped checks", "partial_checks_confirmation_required", request.candidateSha,
-        partial.counts.skipped);
+        partial.counts.skipped, partial.skips);
     }
     const reviewing = record.item.state === "reviewing";
     if (reviewing && !request.confirmUnreviewed) {
@@ -2333,6 +2358,7 @@ export function createTasks(store: Store, projectState: ProjectStateManager, ses
   }
 
   async function reconcile(project: Project, activityMs: number) {
+    await skips.sweep(project);
     const merged: TaskRecord[] = [];
     for (const saved of records(project.id)) {
       if (stopped) return;

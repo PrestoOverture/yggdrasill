@@ -3,7 +3,7 @@ import type { Database } from "bun:sqlite";
 import {
   DEFAULT_MAX_CONCURRENT_TASKS, DEFAULT_WORKER_AUTONOMY, NEW_PROJECT_WORKER_AUTONOMY, type AgentSettingsResponse, type AcceptanceRunReport, type PendingDecisionEntry, type ConversationEntry,
   type ConversationMessageEntry, type CreateWorkItemRequest,
-  type ProjectConversation, type ProjectSettings, type ProjectWaiting, type TaskOutcome, type TaskOutcomeCaughtBy,
+  type ProjectConversation, type ProjectSettings, type ProjectWaiting, type SkipComparisonProblem, type TaskOutcome, type TaskOutcomeCaughtBy,
   type WorkItem, type WorkItemCommitMessage, type WorkItemCandidate, type WorkItemCandidateDiffFlags, type WorkItemMessage, type WorkItemReviewVerdict,
 } from "@ygg/protocol";
 import type { ProviderParts } from "../agents/provider-environment.js";
@@ -11,6 +11,7 @@ import type { BoardUpkeep } from "../board/upkeep.js";
 import type { JUnitCase } from "../board/junit.js";
 import type { BoardVerificationRecord } from "../board/verification.js";
 import type { FalsificationRecord } from "../m8/falsification.js";
+import type { TestTally } from "../m8/skips.js";
 import type { CheckoutUpdate } from "../m8/land.js";
 import type { ConflictRepair, WorkerMove } from "../m8/worker-merge.js";
 import type { PackageAttachment, PackageRecord, PackageWake } from "../acceptance/packages.js";
@@ -140,6 +141,12 @@ export type TaskRecord = {
   pendingReady?: { verdict: WorkItemReviewVerdict; falsify: boolean };
 };
 
+/** How the tests ended in a confined run of one commit with one set of test settings. */
+export type CommitTests =
+  | { state: "running"; id: string }
+  | { state: "ready"; tests: TestTally[] }
+  | { state: "failed"; problem: SkipComparisonProblem; timeoutSec: number };
+
 type CandidateAcceptance = {
   integrationId: string;
   version: number;
@@ -240,6 +247,10 @@ export function openM8Store(db: Database) {
     CREATE TABLE IF NOT EXISTS m9_board_verifications (
       project TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (project, id)
     );
+    CREATE TABLE IF NOT EXISTS m12_commit_tests (
+      project TEXT NOT NULL, sha TEXT NOT NULL, settings TEXT NOT NULL, body TEXT NOT NULL,
+      PRIMARY KEY (project, sha, settings)
+    );
   `);
   const insertResults = db.query(`
     INSERT INTO m9_check_results (task, candidate_sha, attempt_id, attempt, boundary, body)
@@ -248,6 +259,21 @@ export function openM8Store(db: Database) {
   const selectResults = db.query<{ body: string }, [string, string, string]>(`
     SELECT body FROM m9_check_results WHERE task = ? AND candidate_sha = ? AND attempt_id = ?
   `);
+  const putCommitTests = db.query(`
+    INSERT INTO m12_commit_tests (project, sha, settings, body) VALUES (?, ?, ?, ?)
+    ON CONFLICT(project, sha, settings) DO UPDATE SET body = excluded.body
+  `);
+  const getCommitTests = db.query<{ body: string }, [string, string, string]>(
+    "SELECT body FROM m12_commit_tests WHERE project = ? AND sha = ? AND settings = ?");
+  const runningCommitTests = db.query<{ sha: string; settings: string; id: string }, [string]>(`
+    SELECT sha, settings, json_extract(body, '$.id') AS id FROM m12_commit_tests
+    WHERE project = ? AND json_extract(body, '$.state') = 'running'
+  `);
+  const stoppedCommitTests = db.query(`
+    DELETE FROM m12_commit_tests WHERE project = ? AND sha = ? AND settings = ? AND json_extract(body, '$.id') = ?
+  `);
+  const failedCommitTests = db.query(
+    "DELETE FROM m12_commit_tests WHERE project = ? AND sha = ? AND json_extract(body, '$.state') = 'failed'");
   const appendOutcome = db.query("INSERT INTO m9_task_outcomes (project, body) VALUES (?, ?)");
   const listOutcomes = db.query<{ body: string }, [string]>(`
     SELECT body FROM m9_task_outcomes WHERE project IN (SELECT value FROM json_each(?)) ORDER BY seq
@@ -440,6 +466,24 @@ export function openM8Store(db: Database) {
       get(taskId: string, candidateSha: string, attemptId: string): JUnitCase[] | undefined {
         const row = selectResults.get(taskId, candidateSha, attemptId);
         return row ? JSON.parse(row.body) : undefined;
+      },
+    },
+    commitTests: {
+      save(projectId: string, sha: string, settings: string, value: CommitTests) {
+        putCommitTests.run(projectId, sha, settings, JSON.stringify(value));
+      },
+      get(projectId: string, sha: string, settings: string): CommitTests | undefined {
+        const row = getCommitTests.get(projectId, sha, settings);
+        return row ? JSON.parse(row.body) : undefined;
+      },
+      running: (projectId: string) => runningCommitTests.all(projectId),
+      /** A run that ended without a result, unless another one has taken its place. */
+      stopped(projectId: string, sha: string, settings: string, id: string) {
+        stoppedCommitTests.run(projectId, sha, settings, id);
+      },
+      /** Lets the next candidate on this commit try its failed run again. */
+      forgetFailed(projectId: string, sha: string) {
+        failedCommitTests.run(projectId, sha);
       },
     },
     outcomes: {
