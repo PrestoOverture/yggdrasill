@@ -5,6 +5,7 @@ import {
   buildLiveBarViewModel,
   toggleExpandedCommandId,
   type DecisionTrayItemViewModel,
+  type DecisionTrayTaskItemViewModel,
   type DecisionsTrayViewModel,
   type LiveBarViewModel,
 } from "../state/m8-legibility.js";
@@ -124,6 +125,38 @@ function DecisionTrayCard({
   );
 }
 
+function DecisionTrayTaskRow({
+  item,
+  onOpenTask,
+}: {
+  item: DecisionTrayTaskItemViewModel;
+  onOpenTask?: (workItemId: string) => void;
+}) {
+  const statusText = item.sublabel ?? item.statusLabel;
+  const label = `${STRINGS.legibility.taskNumberTitle(item.taskNumber, item.title)} — ${statusText}`;
+  return (
+    <div
+      className="m8-tray-decision-card m8-tray-task-card"
+      data-tray-task={item.workItemId}
+      data-task-number={item.taskNumber}
+    >
+      <button
+        type="button"
+        className="m8-tray-task-row"
+        title={label}
+        onClick={() => onOpenTask?.(item.workItemId)}
+      >
+        <span className="m8-tone-dot" data-tone={item.tone} aria-hidden="true" />
+        <span className="m8-tray-task-num">{STRINGS.legibility.shortNumber(item.taskNumber)}</span>
+        <span className="m8-tray-task-title">{item.title}</span>
+        <span className="m8-tray-kind-tag" data-decision-kind="task">
+          {statusText}
+        </span>
+      </button>
+    </div>
+  );
+}
+
 export function PendingDecisionsTray({
   tray,
   disconnected,
@@ -158,7 +191,8 @@ export function PendingDecisionsTray({
   const [busyCardId, setBusyCardId] = useState<string | null>(null);
   const [errorsByCardId, setErrorsByCardId] = useState<ReadonlyMap<string, string>>(new Map());
 
-  const hasDecisions = tray.totalCount > 0 && tray.primary !== null;
+  const trayTasks = tray.tasks ?? [];
+  const hasDecisions = tray.totalCount > 0 && (tray.primary !== null || trayTasks.length > 0);
   if (!hasDecisions && !readyLines) {
     return null;
   }
@@ -189,6 +223,11 @@ export function PendingDecisionsTray({
     : showAll
       ? [tray.primary, ...tray.rest]
       : [tray.primary];
+  const visibleTasks: readonly DecisionTrayTaskItemViewModel[] = showAll
+    ? trayTasks
+    : !tray.primary && trayTasks.length > 0
+      ? [trayTasks[0]!]
+      : [];
 
   function clearError(cardId: string) {
     setErrorsByCardId(prev => {
@@ -275,6 +314,13 @@ export function PendingDecisionsTray({
             onOpenTask={onOpenTask}
             onResolveApproval={handleResolveApproval}
             onAnswerQuestion={handleAnswerQuestion}
+          />
+        ))}
+        {visibleTasks.map(item => (
+          <DecisionTrayTaskRow
+            key={item.workItemId}
+            item={item}
+            onOpenTask={onOpenTask}
           />
         ))}
       </div>

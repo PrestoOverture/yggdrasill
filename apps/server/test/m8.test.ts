@@ -6663,6 +6663,24 @@ function approveReview(h: ReviewHarness, task: WorkItem) {
   });
 }
 
+sandboxTest("a message during a review waits for its verdict without cutting the review short", async () => {
+  const h = await harness({ reviewMode: "scripted" });
+  try {
+    await h.select();
+    await h.create({ title: "Review this", brief: "quick" });
+    const reviewing = await h.item(1, item => item.state === "reviewing");
+    await until("active review", () => h.store.m8.project(h.project.id).turn?.review);
+    const wish = await h.send("Add notes too.");
+    expect((await h.history()).conversation.waitingMessageIds).toEqual([wish.id]);
+    const [result] = await approveReview(h, reviewing);
+    expect(result.content).toHaveLength(1);
+    expect(result.isError).toBeUndefined();
+    expect((await h.ready(1)).reviewVerdict?.outcome).toBe("approved");
+    await h.reply("Coordinator received Add notes too.");
+    expect(reviewTurns(h, reviewing)).toMatchObject([{ state: "complete" }]);
+  } finally { await h.close(); }
+}, testTimeout);
+
 for (const outcome of ["partial", "unavailable"] as const) {
   sandboxTest(`M10 reviews a candidate with ${outcome} checks before requiring Land confirmation`, async () => {
     const h = await harness({ swapAgents: true, reviewMode: "scripted" });
@@ -9194,6 +9212,64 @@ sandboxTest("two merges persist one upkeep wake with public test identities, pat
     expect(response.message.text).toContain("Widen set_test_command only after the added tests pass on the target branch, since it gates every open Task");
   } finally { await h.close(); }
 }, testTimeout);
+
+for (const second of [true, false]) {
+  sandboxTest(`a wish during post-merge upkeep goes next and ${second ? "only the unfinished binding returns" : "completed bindings never return"}`, async () => {
+    const h = await harness({ bindNewTests: true });
+    try {
+      const names = ["adds an item", ...(second ? ["formats a helper"] : [])];
+      const cases = names.map(name => `<testcase file="cart.test.ts" name="${name}"/>`).join("");
+      await mergedFixture(h, [{ samples: names.map(name => mergedSample(name, "intent", false)) }],
+        mergedReport(`if test -f cart.test.ts; then printf '%s' '${cases}'; fi`));
+      await h.create({ title: "Cart", brief: "add cart tests", featureIds: ["one"] });
+      await h.land(await h.ready(1));
+      await h.item(1, item => item.state === "landed");
+      h.engine.coordinator.acceptanceWake(h.project, { packageId: "acc_earlier", version: 1, state: "frozen" }, "earlier");
+      await writeFile(`${h.briefingGate}.bind`, "");
+      h.advance(2100);
+      const gate = await h.card("approval", card => card.kind === "approval" && card.title === "Before binding");
+      const { turn, conversation } = h.store.m8.project(h.project.id);
+      const session = conversation.coordinator!.sessionId!;
+      if (second) h.engine.coordinator.acceptanceWake(h.project, { packageId: "acc_later", version: 1, state: "frozen" }, "later");
+      const wish = await h.send("Add a search box.");
+      expect((await h.history()).conversation.waitingMessageIds).toEqual([wish.id]);
+      await rm(`${h.briefingGate}.bind`);
+      await h.api("POST", `${h.conversation}/cards/${gate.id}/approval`, 200, { optionId: "allow-current" });
+      await h.reply("Coordinator received Add a search box.");
+      const bound = async () => (await loadBoard(h.root)).features[0].samples.flatMap(sample => sample.test?.name ?? []);
+      expect(await bound()).toEqual([names[0]]);
+      const update = h.store.m8.turns.get(h.project.id, turn!.id)!;
+      expect(update.state).toBe("complete");
+      expect(update.carried).toBeUndefined();
+      expect(update.relatedChainIds ?? []).not.toContain(wish.id);
+      expect(h.workerMessages(session)).toContainEqual(expect.stringContaining("#2 can be merged."));
+      const transcript = async () => (await h.history()).entries.flatMap(entry =>
+        entry.kind === "message" && entry.seq >= wish.seq ? [entry.message.text] : []);
+      expect(await transcript()).toEqual([wish.message.text, "Coordinator received Add a search box."]);
+      expect((await h.history()).entries.find(entry => entry.kind === "message" && entry.message.text === "Updating the Board."))
+        .toMatchObject({ message: { status: "complete" } });
+      const prompts = () => h.store.listSessions(h.project.id).filter(s => s.role === "coordinator").flatMap(s =>
+        coordinatorPrompts(h, s.id).map(event => event.text));
+      expect(prompts().slice(-2)).toEqual([expect.stringContaining("Post-merge Board upkeep"), wish.message.text]);
+      await h.restart();
+      h.advance(2100);
+      await idle(h);
+      expect(await bound()).toEqual(names);
+      const updates = prompts().filter(text => text.startsWith("Server Task update."));
+      expect(updates).toHaveLength(second ? 2 : 1);
+      if (second) {
+        const resumed = updates.find(text => !text.includes(names[0]));
+        expect(resumed).toContain("Resume only the unfinished Board edits for #1");
+        expect(resumed).toContain('"newTests":[{"file":"cart.test.ts","name":"formats a helper"}]');
+        const delivered = h.store.m8.turns.list(h.project.id).find(t => t.upkeep && t.state === "complete");
+        expect(delivered?.acceptanceSignals?.map(signal => signal.packageId)).toEqual(["acc_later"]);
+        expect(delivered?.relatedChainIds).toContain(turn!.chainId);
+        expect(delivered?.relatedChainIds).not.toContain(wish.id);
+      }
+      expect(await transcript()).toEqual([wish.message.text, "Coordinator received Add a search box."]);
+    } finally { await h.close(); }
+  }, testTimeout);
+}
 
 sandboxTest("a Task's new tests are bound after its Merge without the person, once, and one that fits nothing is left", async () => {
   const h = await harness({ bindNewTests: true });

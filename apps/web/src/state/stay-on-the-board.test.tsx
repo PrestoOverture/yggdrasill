@@ -468,7 +468,8 @@ describe("2.2 Empty Board waiting items, unread replies, header activity, return
     expect(questionHtml).toContain('class="m8-question-form"');
     expect(questionHtml).toContain("Create read-later app");
     expect(questionHtml).toContain("Merge");
-    expect(questionHtml).toContain("Thinking…");
+    // While the bar above the Board's composer shows running coordinator activity, the rail does not repeat it.
+    expect(questionHtml).not.toContain("Thinking…");
 
     // Coordinator error on an empty Board
     const errorConv: ProjectConversation = {

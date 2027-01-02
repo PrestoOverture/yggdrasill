@@ -4756,12 +4756,30 @@ pre {
   animation: pulse 1.2s ease-in-out infinite;
 }
 
+.board-counts-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 3px 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  flex-shrink: 0;
+}
+
 .board-counts-label {
   font-size: 11px;
   font-weight: 600;
-  color: var(--text-muted);
+  color: var(--text);
   white-space: nowrap;
+  padding-right: 6px;
   margin-right: 2px;
+  border-right: 1px solid var(--border);
+  line-height: 1;
+}
+
+.board-counts-group .board-filter-pill {
+  height: 20px;
 }
 
 .board-filter-pill {

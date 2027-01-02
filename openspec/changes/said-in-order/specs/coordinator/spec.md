@@ -15,7 +15,7 @@ A question SHALL be able to carry one short answer, in the person's language, th
 - **THEN** the card carries an answer such as "按推荐的做"
 
 ### Requirement: Updates make way for the person
-When the person writes while the coordinator handles a Task update, the server SHALL tell it with the result of its next tool call to finish the edit it is in and end the turn, without the message itself, which stays data of the next turn. Words that such a turn writes after the person's message SHALL NOT appear in the conversation, except a question card. A review isn't cut short.
+When the person writes while the coordinator handles a Task update, the server SHALL tell it with the result of its next tool call to finish the edit it is in and end the turn, without the message itself, which stays data of the next turn. Words that such a turn writes after the person's message SHALL NOT appear in the conversation, except a question card. A review, and an update about a Task that needs help, run to their end.
 
 #### Scenario: Wish after a Merge
 - **WHEN** the coordinator binds tests after a Merge and the person writes a new wish

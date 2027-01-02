@@ -44,9 +44,9 @@ function groupTests(rows: readonly TestResult[]): GroupTests {
     for (const row of rows) {
       if (items.length === MAX_SAMPLE_GROUP_TESTS) break;
       if (row.status !== status) continue;
-      // pytest reports classes separately, including for methods with the same name.
-      const name = row.suite ? `${row.suite} > ${testParts(row).title}` : row.name;
-      items.push({ name, status });
+      // pytest reports classes separately, and its own name around every test, which says nothing.
+      const { suite, title } = testParts(row);
+      items.push({ name: suite ? `${suite} > ${title}` : title, status });
     }
   }
   return { items, remaining: rows.length - items.length };

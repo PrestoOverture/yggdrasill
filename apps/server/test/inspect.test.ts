@@ -57,6 +57,13 @@ async function snapshot() {
   return Promise.all(files.map(async path => [path, await readFile(path, "base64")]));
 }
 
+sandboxTest("wildcards and braces find files, and a pattern without a match stays as written", async () => {
+  await Promise.all(["one", "two"].map(name => write(join(root, "globbed", `test_${name}.py`), "")));
+  const result = await inspect("cd globbed && echo *.py test_{one,two}.py *.go && ls *_two*");
+  expect(result.output).toBe("test_one.py test_two.py test_one.py test_two.py *.go\ntest_two.py\n");
+  await rm(join(root, "globbed"), { recursive: true });
+});
+
 sandboxTest("reads files, history and a Task's candidate with pipes, variables and temporary files", async () => {
   const base = await gitLine(root, "rev-parse", "HEAD");
   const { path } = await createTaskWorktree(root, "inspect-task", base);

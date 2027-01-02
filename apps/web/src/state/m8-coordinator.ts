@@ -105,6 +105,23 @@ export function formatCoordinatorLiveBarText(
 }
 
 /**
+ * True when the coordinator live bar above the Board's composer already displays
+ * the coordinator's current live activity, so the Board rail should not repeat it.
+ */
+export function isCoordinatorActivityInLiveBar(
+  coordinator: Pick<ProjectCoordinator, "status" | "activity" | "activeTurnId"> | null | undefined,
+  disconnected = false,
+): boolean {
+  if (disconnected || !coordinator) return false;
+  return (
+    formatCoordinatorLiveBarText(coordinator, {
+      nowMs: 0,
+      canStop: Boolean(coordinator.activeTurnId),
+    }) !== null
+  );
+}
+
+/**
  * Describes live coordinator work (starting, thinking, tool use, awaiting approval)
  * in the active UI locale for both the header pill and the Board.
  * Returns null when idle, inactive, errored, or disconnected.

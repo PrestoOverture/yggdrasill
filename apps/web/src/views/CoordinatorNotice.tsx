@@ -14,7 +14,10 @@ import {
   type CoordinatorStartStore,
 } from "../state/coordinator-trouble.js";
 import { formatConfigurationChanges, formatNotConfirmed } from "../state/coordinator-confirm.js";
-import { describeCoordinatorActivity } from "../state/m8-coordinator.js";
+import {
+  describeCoordinatorActivity,
+  isCoordinatorActivityInLiveBar,
+} from "../state/m8-coordinator.js";
 import { AgentQuotaHint } from "./AgentQuotaHint.js";
 import { useCoordinatorConfirm } from "./ConfirmChangedCoordinator.js";
 
@@ -81,7 +84,7 @@ export function CoordinatorNotice({
     ? trouble : null;
 
   if (!shown) {
-    if (placement === "rail") {
+    if (placement === "rail" && !isCoordinatorActivityInLiveBar(conversation?.coordinator, disconnected)) {
       const activity = describeCoordinatorActivity(conversation?.coordinator, disconnected, locale);
       if (activity) {
         return (
