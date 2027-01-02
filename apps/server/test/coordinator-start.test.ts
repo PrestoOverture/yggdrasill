@@ -1,6 +1,7 @@
 import { expect } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { MAX_MESSAGE_TEXT_LENGTH } from "@ygg/protocol";
 import {
   carrying, failTurns, harness, holdStartup, profileId, recoverTurns, refusedModel, releaseStartup, sandboxTest, startupEntered, until,
@@ -488,5 +489,21 @@ sandboxTest("Claude Code and Codex can be chosen as coordinator after a failed c
     const sent = await h.send("Plan the export");
     expect((await h.status("idle")).waitingMessageIds).toEqual([]);
     expect(carrying(h, sent.seq)).toHaveLength(1);
+  } finally { await h.close(); }
+});
+
+sandboxTest("the briefing of a uv project says that its packages are installed and names pytest", async () => {
+  if (!Bun.which("uv")) return;
+  const h = await harness();
+  try {
+    await writeFile(join(h.project.path, "pyproject.toml"),
+      '[project]\nname = "demo"\nversion = "0.1"\n[dependency-groups]\ndev = ["pytest"]\n');
+    await writeFile(join(h.project.path, "uv.lock"), "version = 1\n");
+    await h.select();
+    await h.send("Hello");
+    await h.status("idle");
+    const briefing = h.prompts().find(prompt => prompt.coordinatorTurnKind === "briefing")!.text;
+    expect(briefing).toContain("installs the packages of uv.lock");
+    expect(briefing).toContain('pytest --junitxml=\\"$YGG_JUNIT_PATH\\"');
   } finally { await h.close(); }
 });
