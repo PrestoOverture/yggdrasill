@@ -7,6 +7,11 @@
 - [x] 1.3 A short answer on a question; Success Condition 3
 - [x] 1.4 Affected server and protocol suites and the typecheck; all green
 
+## 1b. Codex: updates make way
+
+- [ ] 1b.1 An update ends after its current tool call when the person writes, and its later words don't appear; Success Condition 4
+- [ ] 1b.2 Affected server suites and the typecheck; all green
+
 ## 2. Gemini: web
 
 - [x] 2.1 The short answer as one button on the card
