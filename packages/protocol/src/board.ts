@@ -186,6 +186,17 @@ const boardRunBaseSchema = z.object({
 
 const boardRunSummarySchema = boardRunBaseSchema.extend({
   resultCount: z.number(),
+  /**
+   * The whole run by outcome, results without a file included: they add up to `resultCount`. One result is one case, so
+   * an expanded case or a subtest counts once. Absent from older servers.
+   */
+  counts: testCountsSchema.optional(),
+  /**
+   * The results of `counts` that no sample of any feature holds, so that linked and not linked are the run. A result that
+   * only a deferred feature holds is linked, although `tests` below leaves deferred features out. A result without a file
+   * is never linked. Absent from older servers.
+   */
+  unlinkedCount: z.int().nonnegative().optional(),
 });
 
 export const runningBoardRunSchema = z.object({

@@ -69,7 +69,7 @@ export function worstResult(results: readonly TestResult[]): TestResult | undefi
   return results.find(result => result.status === "failed") ?? results.find(result => result.status === "passed") ?? results[0];
 }
 
-export function countTests(results: Iterable<TestResult>): TestCounts {
+export function countTests(results: Iterable<Pick<TestResult, "status">>): TestCounts {
   const counts = { passed: 0, failed: 0, skipped: 0 };
   for (const { status } of results) counts[status]++;
   return counts;

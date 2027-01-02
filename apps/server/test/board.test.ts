@@ -177,7 +177,8 @@ test("Board view shares git reads across 800 samples while preserving results an
         head, boardRev: board.rev, hasTestCommand: Boolean(board.testCommand), trunk: "", language: "en", branches: [], rowSpans: {},
         graphPlaces: resolveGraphPlaces(board), relations: [], unlinked: { files: [], commits: [] }, sinceLastSeen: null,
         coverageGap: { count: 2, paths: [testFile, "unrelated.txt"] },
-        lastRun: { id: run.id, commit: runCommit, startedAt: run.startedAt, exitCode: 0, resultCount: results.length },
+        lastRun: { id: run.id, commit: runCommit, startedAt: run.startedAt, exitCode: 0, resultCount: results.length,
+          counts: { passed: results.length, failed: 0, skipped: 0 }, unlinkedCount: 0 },
         features: features.map(feature => ({
           ...feature, status: "passed_unfalsified", active: false, changedSinceSeen: false,
           tests: { passed: 20, failed: 0, skipped: 0 },

@@ -77,7 +77,7 @@ test("a Task that became Ready under an earlier version tells clients since when
     old.close();
     const store = openStore(filename);
     expect(store.m8.tasks.list("project").map(({ item }) => item.readyAt)).toEqual([ready, undefined, undefined]);
-    expect(store.m8.waiting("project")).toEqual({ approvals: 0, questions: 0, ready: 2 });
+    expect(store.m8.waiting("project")).toEqual({ approvals: 0, questions: 0, ready: 2, tasks: 0 });
     store.close();
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

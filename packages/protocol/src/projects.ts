@@ -1,10 +1,15 @@
 import { z } from "zod";
 
-/** What waits for the person in a project, by kind. Open approval and question cards, and Ready Tasks. */
+/** What waits for the person in a project, by kind. Open approval and question cards, Ready Tasks, and other Tasks. */
 export const projectWaitingSchema = z.object({
   approvals: z.int().nonnegative(),
   questions: z.int().nonnegative(),
   ready: z.int().nonnegative(),
+  /**
+   * Failed, interrupted and blocked Tasks that wait for the person and that none of the cards above stands for.
+   * Absent from older servers.
+   */
+  tasks: z.int().nonnegative().optional(),
 });
 
 export const projectSchema = z.object({

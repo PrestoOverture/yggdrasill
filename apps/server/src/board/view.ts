@@ -423,6 +423,8 @@ export async function createBoardView(
         ...(problem && { reportProblem: problem }),
         ...(run.runnerError && { runnerError: true }),
         resultCount: run.results.length + unlocated.length,
+        counts: countTests([...run.results, ...unlocated]),
+        unlinkedCount: run.results.filter(result => !matchedResults.has(result)).length + unlocated.length,
       },
     }),
     ...(runningRun && { runningRun }),
