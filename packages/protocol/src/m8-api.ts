@@ -3,7 +3,7 @@ import { agentChoiceSchema } from "./agent-settings.js";
 import { apiErrorSchema, clientMessageSchema, serverMessageSchema } from "./api.js";
 import {
   approvalCardSchema, boardAnchorSchema, COORDINATOR_CONFIGURATION_CHANGED, coordinatorConfigurationChangeSchema, conversationCardEntrySchema, conversationEntrySchema,
-  conversationMessageEntrySchema, pendingDecisionEntrySchema, projectConversationSchema, projectSettingsSchema,
+  conversationIntentSchema, conversationMessageEntrySchema, pendingDecisionEntrySchema, projectConversationSchema, projectSettingsSchema,
   shortAnswerSchema, taskRoutedCardSchema,
 } from "./project-conversation.js";
 import { checkSkipsSchema, commitIdentitySchema, gitShaSchema, taskOutcomeSchema, workItemCommitMessageSchema, workItemMessageSchema, workItemReviewVerdictSchema, workItemSchema } from "./work-items.js";
@@ -76,6 +76,7 @@ export const coordinatorConfigurationChangedSchema = apiErrorSchema.extend({
 
 export const sendConversationMessageRequestSchema = z.strictObject({
   text: boundedMessageText,
+  intent: conversationIntentSchema.optional(),
   anchors: z.array(boardAnchorSchema).optional(),
   route: z.literal("coordinator").optional(),
 });

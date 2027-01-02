@@ -232,10 +232,17 @@ export const boardSceneSchema = z.object({
   m8: boardSceneM8Schema.optional(),
 });
 
+export const MAX_SAMPLE_GROUP_TESTS = 100;
+
 export const boardSampleSceneSchema = sampleSceneFields.extend({
   version: z.literal(1),
   featureId: z.string(),
   language: z.string().optional(),
+  /** Public tests behind this group's counts, with suite-qualified names. Failures first, then skips, then passes. */
+  groupTests: z.object({
+    items: z.array(z.object({ name: z.string(), status: testResultSchema.shape.status })).max(MAX_SAMPLE_GROUP_TESTS),
+    remaining: z.int().nonnegative(),
+  }).optional(),
   boundBy: z.string().nullable(),
   failureMessage: z.string().nullable(),
   failureKind: testResultFailureKindSchema.optional(),

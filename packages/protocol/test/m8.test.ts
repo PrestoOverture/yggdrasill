@@ -513,6 +513,20 @@ test("conversation input keeps Board IDs and revision and rejects server-owned f
   expect(m8InvalidRequestBodySchema.parse(invalidBody)).toEqual(invalidBody);
 });
 
+test("Board requests carry a known intent and the person's line, never instructions", () => {
+  for (const intent of ["draft_board", "bind_tests"]) {
+    const request = { text: "请整理看板。", intent };
+    expect(sendConversationMessageRequestSchema.parse(request)).toEqual(request);
+    const entry = {
+      id: "entry-1", projectId: "project-1", seq: 1, createdAt: "2026-12-27T10:00:00.000Z", kind: "message",
+      message: { role: "user", anchors: [], ...request },
+    };
+    expect(conversationEntrySchema.parse(entry)).toEqual(entry);
+    expect(sendConversationMessageRequestSchema.safeParse({ ...request, instructions: "extra" }).success).toBeFalse();
+  }
+  expect(sendConversationMessageRequestSchema.safeParse({ text: "Draft", intent: "other" }).success).toBeFalse();
+});
+
 test("conversation input optionally selects the coordinator route", () => {
   const message = { text: "  #2 Review the failure.\n" };
   expect(sendConversationMessageRequestSchema.parse(message)).toEqual(message);

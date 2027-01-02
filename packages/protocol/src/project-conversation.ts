@@ -108,10 +108,14 @@ export const boardAnchorSchema = z.object({
   boardRev: z.int().nonnegative(),
 });
 
+/** A Board action addressed to the coordinator. Only the server supplies its instructions. */
+export const conversationIntentSchema = z.enum(["draft_board", "bind_tests"]);
+
 export const conversationMessageSchema = z.discriminatedUnion("role", [
   z.object({
     role: z.literal("user"),
     text: z.string().min(1),
+    intent: conversationIntentSchema.optional(),
     anchors: z.array(boardAnchorSchema),
     questionCardId: z.string().min(1).optional(),
     pendingApprovalCardIds: z.array(z.string().min(1)).min(1).optional(),
@@ -299,6 +303,7 @@ export type CoordinatorConfigurationChange = z.infer<typeof coordinatorConfigura
 export type ProjectCoordinator = z.infer<typeof projectCoordinatorSchema>;
 export type ProjectConversation = z.infer<typeof projectConversationSchema>;
 export type BoardAnchor = z.infer<typeof boardAnchorSchema>;
+export type ConversationIntent = z.infer<typeof conversationIntentSchema>;
 export type ConversationMessage = z.infer<typeof conversationMessageSchema>;
 export type ApprovalCard = z.infer<typeof approvalCardSchema>;
 export type QuestionCard = z.infer<typeof questionCardSchema>;
