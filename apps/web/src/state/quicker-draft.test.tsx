@@ -642,6 +642,7 @@ describe("quicker-draft web (SC5)", () => {
     let resolveM8!: (v: Awaited<ReturnType<BoardSceneSyncApi["getBoardSceneM8"]>>) => void;
     let resolvePostFull!: (v: Awaited<ReturnType<BoardSceneSyncApi["getBoardScene"]>>) => void;
     let fullCalls = 0;
+    let m8Calls = 0;
     const seenWorkingCounts: number[] = [];
     const updatingTransitions: boolean[] = [];
 
@@ -651,7 +652,7 @@ describe("quicker-draft web (SC5)", () => {
           ++fullCalls === 1
             ? { status: "ok", scene: preScene, baseSeq: 1 }
             : new Promise(r => { resolvePostFull = r; }),
-        getBoardSceneM8: () => new Promise(r => { resolveM8 = r; }),
+        getBoardSceneM8: () => { m8Calls += 1; return new Promise(r => { resolveM8 = r; }); },
       },
       {
         onState: (_id, state) => {
@@ -688,6 +689,8 @@ describe("quicker-draft web (SC5)", () => {
     expect(seenWorkingCounts).toEqual([0, 0]);
     expect(sync.getState()?.scene.m8?.filterCounts?.merged).toBe(1);
     expect(updatingTransitions).toEqual([true, false]);
+    // The skipped refresh can have been newer than the scene, so it is asked for again.
+    expect(m8Calls).toBe(2);
   });
 
   test("new Chinese UI strings avoid forbidden character '说'", () => {
