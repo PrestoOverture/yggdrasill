@@ -469,8 +469,8 @@ describe("heard-at-once 2.4: same-name projects show parent folder in sidebar an
   test("computes shortest distinguishing parent suffix only for colliding project names", () => {
     const labels = resolveProjectParentLabels([
       { id: "r", name: "records", path: "/workspace/records" },
-      { id: "m-o", name: "money", path: "/Users/kwang/projects/o/money" },
-      { id: "m-p", name: "money", path: "/Users/kwang/projects/p/money" },
+      { id: "m-o", name: "money", path: "/Users/alex/projects/o/money" },
+      { id: "m-p", name: "money", path: "/Users/alex/projects/p/money" },
       { id: "a-w", name: "api", path: "/workspace/work/app/api" },
       { id: "a-p", name: "api", path: "/workspace/personal/app/api" },
       { id: "a-s", name: "api", path: "/workspace/solo/api" },
