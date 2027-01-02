@@ -447,7 +447,7 @@ describe("Board legibility & work status filters (27.3)", () => {
     expect(shellCss).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.m8-live-bar-dot\.is-animated[\s\S]*?animation:\s*none\s*!important;/su);
   });
 
-  test("SC3 & SC5: L1/L2 show 'Passed · unverified' and amber 'Re-check' in EN and ZH plus Declared/Observed working scope", () => {
+  test("SC3 & SC5: L1/L2 show 'Passed' / '通过' and amber 'Re-check' in EN and ZH plus Declared/Observed working scope", () => {
     const enScene = makeBoardWithWorkStatus("en");
     const zhScene = makeBoardWithWorkStatus("zh");
 
@@ -466,7 +466,8 @@ describe("Board legibility & work status filters (27.3)", () => {
         locale="en"
       />,
     );
-    expect(unfalsifiedBadgeEn).toContain("Passed · unverified");
+    expect(unfalsifiedBadgeEn).toContain(">Passed<");
+    expect(unfalsifiedBadgeEn).not.toContain("unverified");
     expect(staleBadgeEn).toContain("Re-check");
 
     setUiLocale("zh");
@@ -484,7 +485,8 @@ describe("Board legibility & work status filters (27.3)", () => {
         locale="zh"
       />,
     );
-    expect(unfalsifiedBadgeZh).toContain("已通过 · 未验证");
+    expect(unfalsifiedBadgeZh).toContain(">通过<");
+    expect(unfalsifiedBadgeZh).not.toContain("未验证");
     expect(staleBadgeZh).toContain("待重检");
 
     const l1Declared = buildL1RailViewModel(enScene, "lookup");

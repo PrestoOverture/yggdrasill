@@ -1046,12 +1046,19 @@ export function BranchRail({
                   <div className="board-branch-leaf-top">
                     <span className="board-branch-leaf-name">{leaf.name}</span>
                     <ConcernMarker concern={leaf.concern} />
+                  </div>
+                  <div className="board-branch-leaf-status-row" data-feature-line="true">
                     <StatusTokenBadge
                       token={leaf.status.token}
                       visual={leaf.status.visual}
                       locale={uiLocale}
                       compact
                     />
+                    {leaf.tally && (
+                      <span className="board-branch-leaf-tally" data-feature-tally="true">
+                        · {leaf.tally}
+                      </span>
+                    )}
                   </div>
                   {leaf.line && <div className="board-branch-leaf-line">{leaf.line}</div>}
                 </button>
@@ -1202,11 +1209,19 @@ export function L1FeatureRail({
 
         <div className="board-detail-title-row">
           <h2 className="board-detail-title">{rail.header.title}</h2>
+        </div>
+
+        <div className="board-detail-status-row" data-feature-line="true">
           <StatusTokenBadge
             token={rail.header.status.token}
             visual={rail.header.status.visual}
             locale={rail.boardLocale}
           />
+          {rail.header.tally && (
+            <span className="board-feature-tally" data-feature-tally="true">
+              · {rail.header.tally}
+            </span>
+          )}
         </div>
 
         {rail.header.concern && (
@@ -1240,9 +1255,13 @@ export function L1FeatureRail({
           </div>
         )}
 
-        {rail.header.statusSentence && (
+        {rail.header.statusSentence ? (
           <p className="board-status-sentence">{rail.header.statusSentence}</p>
-        )}
+        ) : rail.header.status.token.code === "passed_unfalsified" ? (
+          <p className="board-truth-note" data-board-note="unverified">
+            {boardStrings.boardTruth.unverifiedHint}
+          </p>
+        ) : null}
 
         {rail.header.actionControls.length > 0 && (
           <div className="board-rail-actions">
@@ -1827,6 +1846,11 @@ export function L1FeatureRail({
                           />
                         </div>
                       </div>
+                      {sample.testsLine && (
+                        <div className="board-sample-tests" data-sample-group-counts="true">
+                          {sample.testsLine}
+                        </div>
+                      )}
                       {(sample.input !== undefined || sample.output !== undefined) && (
                         <div className="board-sample-io">
                           <span className="board-io-in">{sample.input ?? "—"}</span>
@@ -1976,7 +2000,9 @@ export function L2SampleRail({
 
         {rail.status.token.code === "passed_unfalsified" && (
           <p className="board-truth-note" data-board-note="unverified">
-            {boardStrings.boardTruth.unverifiedHint}
+            {rail.covers
+              ? boardStrings.board.sampleGroup.unverifiedHint
+              : boardStrings.boardTruth.unverifiedHint}
           </p>
         )}
         <FrozenBindingNote rev={rail.frozenBindingRev} locale={rail.boardLocale} />
@@ -2035,6 +2061,43 @@ export function L2SampleRail({
       </div>
 
       <div className="board-rail-scroll">
+        {rail.covers && rail.groupDescription && (
+          <section
+            className="board-section"
+            aria-label={boardStrings.board.sampleGroup.heading}
+            data-board-section="sample-group"
+          >
+            <h3 className="board-section-title">{boardStrings.board.sampleGroup.heading}</h3>
+            <div className="board-sample-group-card">
+              <div className="board-sample-group-desc">{rail.groupDescription}</div>
+              {rail.tests && (
+                <div className="board-sample-group-counts" data-sample-group-counts="true">
+                  {rail.tests.failed > 0 && (
+                    <span className="board-sample-group-count is-failed" data-group-count="failed">
+                      {boardStrings.board.sampleGroup.failedCount(rail.tests.failed)}
+                    </span>
+                  )}
+                  {rail.tests.skipped > 0 && (
+                    <span className="board-sample-group-count is-skipped" data-group-count="skipped">
+                      {boardStrings.board.sampleGroup.skippedCount(rail.tests.skipped)}
+                    </span>
+                  )}
+                  {rail.tests.passed > 0 && (
+                    <span className="board-sample-group-count is-passed" data-group-count="passed">
+                      {boardStrings.board.sampleGroup.passedCount(rail.tests.passed)}
+                    </span>
+                  )}
+                  <span className="board-sample-group-total">
+                    {boardStrings.board.sampleGroup.totalTests(
+                      rail.tests.passed + rail.tests.failed + rail.tests.skipped,
+                    )}
+                  </span>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
         {(rail.input !== undefined || rail.output !== undefined) && (
           <section className="board-section">
             <h3 className="board-section-title">{boardStrings.board.l2.example}</h3>
@@ -2143,7 +2206,7 @@ export function L2SampleRail({
           </section>
         )}
 
-        {!acceptanceOnly && (
+        {!acceptanceOnly && !(rail.covers && rail.source.code === "not_found") && (
           <section className="board-section" aria-label={boardStrings.board.l2.testSource}>
             <h3 className="board-section-title">{boardStrings.board.l2.testSource}</h3>
             {rail.source.code === "found" ? (
@@ -3271,7 +3334,7 @@ export function BoardView({
     if (!scene || !layout) return null;
     const target = resolveTooltipSampleTarget(activeTreeNode, nav);
     if (!target) return null;
-    const meta = resolveSampleMetadata(scene, target.featureId, target.sampleId);
+    const meta = resolveSampleMetadata(scene, target.featureId, target.sampleId, uiLocale);
     if (!meta) return null;
     const posFeature = layout.features.find(f => f.featureId === target.featureId);
     const posSample = posFeature?.samples.find(s => s.sampleId === target.sampleId);
@@ -4114,6 +4177,15 @@ export function BoardView({
             <span className="board-meta-item" title={`HEAD ${hudVm.head}`}>
               HEAD <code>{formatShortSha(hudVm.head)}</code>
             </span>
+            {hudVm.tally && (
+              <span
+                className="board-meta-item"
+                data-board-overview-tally="true"
+                title={hudVm.tally}
+              >
+                {hudVm.tally}
+              </span>
+            )}
             {hudVm.running && (
               <span className="board-meta-item">
                 {hudVm.runningVerify ? STRINGS.board.verifyingSampleMeta : STRINGS.board.runningTestsMeta}
@@ -4629,7 +4701,7 @@ export function BoardView({
                         maxWidth: `${activeSampleTooltip.position.maxWidthPx}px`,
                       }}
                     >
-                      <SampleTooltipContent meta={activeSampleTooltip.meta} />
+                      <SampleTooltipContent meta={activeSampleTooltip.meta} locale={uiLocale} />
                     </div>
                   )}
                 </div>

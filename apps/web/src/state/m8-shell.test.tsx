@@ -3195,8 +3195,7 @@ describe("M8 Web Shell SSR rendering against stubbed runtime", () => {
         }}
       />,
     );
-    expect(skippedFalsificationHtml).toContain(STRINGS.checks.falsification.outcomes.skipped);
-    expect(skippedFalsificationHtml).toContain("Disabled in project settings");
+    expect(skippedFalsificationHtml).toBe("");
 
     const errorFalsificationHtml = renderToStaticMarkup(
       <FalsificationEvidence

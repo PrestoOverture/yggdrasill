@@ -247,7 +247,7 @@ export const STRINGS_EN = {
       stale: "Stale",
       untested: "Untested",
       passed_verified: "Verified",
-      passed_unfalsified: "Unverified",
+      passed_unfalsified: "Passed",
       changed: "Changed",
       active: "Active",
       unmapped: "Unmapped",
@@ -344,6 +344,7 @@ export const STRINGS_EN = {
     failedSinceSeen: "Failed since you last looked",
     testFailed: "The test failed.",
     featureCount: (count: number) => `${count} ${count === 1 ? "feature" : "features"}`,
+    branchSkippedTests: (count: number) => `${count} ${count === 1 ? "test" : "tests"} skipped`,
     branchPassedSamples: (count: number) =>
       `${count} ${count === 1 ? "sample" : "samples"} passed`,
     branchVerifiedSamples: (count: number) => `${count} with independent proof`,
@@ -354,8 +355,45 @@ export const STRINGS_EN = {
       status === "passed_verified"
         ? `${count} verified ${count === 1 ? "sample" : "samples"}`
         : status === "passed_unfalsified"
-          ? `${count} unverified ${count === 1 ? "sample" : "samples"}`
+          ? `${count} passed`
           : `${count} ${status}`,
+    tally: ({
+      withoutTest,
+      failed,
+      passed,
+      skipped,
+    }: {
+      withoutTest?: number;
+      failed?: number;
+      passed?: number;
+      skipped?: number;
+    }) =>
+      [
+        withoutTest && `${withoutTest} without a test`,
+        failed && `${failed} failed`,
+        passed && `${passed} passed`,
+        skipped && `${skipped} skipped`,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    sampleGroup: {
+      heading: "Test group",
+      allTestsInFile: (file: string) => `All tests in ${file}`,
+      classLabel: (name: string) => `class ${name}`,
+      suiteLabel: (name: string) => `suite ${name}`,
+      prefixLabel: (prefix: string) => `prefix ${prefix}`,
+      totalTests: (count: number) => `${count} ${count === 1 ? "test" : "tests"}`,
+      failedOfTotal: (failed: number, total: number) =>
+        total === 1 ? "1 test failed" : `${failed} of ${total} tests failed`,
+      allPassed: (count: number) => `${count} ${count === 1 ? "test" : "tests"} passed`,
+      allSkipped: (count: number) => `${count} ${count === 1 ? "test" : "tests"} skipped`,
+      passedAndSkipped: (passed: number, skipped: number) =>
+        `${passed} passed · ${skipped} skipped`,
+      failedCount: (count: number) => `${count} failed`,
+      skippedCount: (count: number) => `${count} skipped`,
+      passedCount: (count: number) => `${count} passed`,
+      unverifiedHint: "Tests pass; a group of tests has no independent acceptance proof.",
+    },
     statusSentence: (
       count: number,
       total: number,
@@ -405,6 +443,7 @@ export const STRINGS_EN = {
       noCommit: "There is no project commit to mark.",
       hostCheckRunning: "A host check is running.",
       mergeBlocked: "Open the Task to see what blocks Merge.",
+      groupNoProof: "A group of tests gets no independent proof.",
     },
     empty: {
       noProjectBody: "Add a local Git repository to view its feature board.",
@@ -488,8 +527,10 @@ export const STRINGS_EN = {
       confirm: {
         confirmAcceptanceFailed: () => "Merge even though acceptance failed",
         confirmChecksUnavailable: () => "Merge without checks",
-        confirmPartialChecks: (skipped: number) =>
-          `Merge with ${skipped} skipped ${skipped === 1 ? "check" : "checks"}`,
+        confirmPartialChecks: (skipped: number, newSkips?: number) =>
+          newSkips
+            ? `Merge with ${newSkips} ${newSkips === 1 ? "test" : "tests"} newly skipped or missing`
+            : `Merge with ${skipped} skipped ${skipped === 1 ? "check" : "checks"}`,
       },
       upcomingState: {
         queued: "Queued",
@@ -1133,6 +1174,40 @@ export const STRINGS_EN = {
       `${counts.passed} passed · ${counts.failed} failed · ${counts.skipped} skipped`,
     partialSublabel: (skippedCount: number) =>
       `Partial checks (${skippedCount} skipped)`,
+    skips: {
+      cleanPassed: (passed: number, skipped: number, branch?: string) =>
+        `Checks passed · ${passed} passed · ${skipped} skipped (${
+          branch ? `same as ${branch}` : "same as target"
+        })`,
+      newHeading: (count: number) => `${count} newly skipped or missing`,
+      moreSameAsBranch: (count: number, branch?: string) =>
+        `${count} more same as ${branch ?? "target"}`,
+      knownListToggle: (count: number, branch?: string) =>
+        `${count} skipped (same as ${branch ?? "target"})`,
+      uncomparedListHeading: (count: number) =>
+        `${count} skipped ${count === 1 ? "test" : "tests"}`,
+      omitted: (count: number) => `and ${count} more not listed`,
+      changes: {
+        newly_skipped: "newly skipped",
+        missing: "missing",
+        added: "new, skipped",
+      },
+      notComparedReasons: {
+        nothing_passed: () => "No test passed in this check, so it needs your confirmation.",
+        unnamed: (branch?: string) =>
+          `The test report did not name every skipped test, so they could not be compared with ${branch ?? "the target branch"}.`,
+        target_failed: (branch?: string) =>
+          `The check on ${branch ?? "the target branch"} did not finish, so skipped tests could not be compared.`,
+        target_timed_out: (branch?: string) =>
+          `The check on ${branch ?? "the target branch"} timed out, so skipped tests could not be compared.`,
+        target_unnamed: (branch?: string) =>
+          `The test report on ${branch ?? "the target branch"} was missing or did not name every skipped test, so they could not be compared.`,
+      },
+      readyPartialNewSkips: (count: number) => `${count} newly skipped or missing`,
+      readyPartialNotCompared: (branch?: string) =>
+        `not compared with ${branch ?? "the target branch"}`,
+      readyPartialNothingPassed: "no test passed",
+    },
     diffFlagsAriaLabel: "Candidate diff flags",
     diffFlags: {
       testsChanged: "Tests changed",
@@ -1758,7 +1833,6 @@ export const STRINGS_EN = {
   codedNotices: {
     modeNote: (mode: string, friendlyLabel?: string | null) =>
       friendlyLabel ? `Effective mode: ${friendlyLabel} (${mode})` : `Effective mode: ${mode}`,
-    autoFalsifyDisabled: "Automatic falsification is disabled",
   },
   legibility: {
     reconnectingLastKnown: "Reconnecting · last known state",
@@ -1958,7 +2032,7 @@ export const STRINGS_EN = {
     merged: "Merged",
     failed: "Failed",
     untested: "Untested",
-    passedUnfalsified: "Passed · unverified",
+    passedUnfalsified: "Passed",
     passedVerified: "Verified",
     recheck: "Re-check",
     problem: "Problem",
@@ -2236,7 +2310,7 @@ export const STRINGS_ZH: StringsCatalog = {
       stale: "已过期",
       untested: "未测",
       passed_verified: "已验证",
-      passed_unfalsified: "未验证",
+      passed_unfalsified: "通过",
       changed: "有改动",
       active: "进行中",
       unmapped: "未映射",
@@ -2333,6 +2407,7 @@ export const STRINGS_ZH: StringsCatalog = {
     failedSinceSeen: "上次查看后失败",
     testFailed: "测试失败。",
     featureCount: (count: number) => `${count} 个功能`,
+    branchSkippedTests: (count: number) => `${count} 项测试跳过`,
     branchPassedSamples: (count: number) => `${count} 个样例通过`,
     branchVerifiedSamples: (count: number) => `其中 ${count} 个有独立验收证明`,
     branchStatusCount: (
@@ -2343,9 +2418,46 @@ export const STRINGS_ZH: StringsCatalog = {
         failed: `${count} 个失败`,
         stale: `${count} 个已过期`,
         untested: `${count} 个没测`,
-        passed_unfalsified: `${count} 个样例未验证`,
+        passed_unfalsified: `${count} 个通过`,
         passed_verified: `${count} 个样例已验证`,
       })[status],
+    tally: ({
+      withoutTest,
+      failed,
+      passed,
+      skipped,
+    }: {
+      withoutTest?: number;
+      failed?: number;
+      passed?: number;
+      skipped?: number;
+    }) =>
+      [
+        withoutTest && `${withoutTest} 项没有测试`,
+        failed && `${failed} 项失败`,
+        passed && `${passed} 项通过`,
+        skipped && `${skipped} 项跳过`,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    sampleGroup: {
+      heading: "测试分组",
+      allTestsInFile: (file: string) => `${file} 中的全部测试`,
+      classLabel: (name: string) => `类 ${name}`,
+      suiteLabel: (name: string) => `套件 ${name}`,
+      prefixLabel: (prefix: string) => `前缀 ${prefix}`,
+      totalTests: (count: number) => `共 ${count} 项测试`,
+      failedOfTotal: (failed: number, total: number) =>
+        total === 1 ? "1 项测试失败" : `${total} 项测试中 ${failed} 项失败`,
+      allPassed: (count: number) => `${count} 项测试通过`,
+      allSkipped: (count: number) => `${count} 项测试跳过`,
+      passedAndSkipped: (passed: number, skipped: number) =>
+        `${passed} 项通过 · ${skipped} 项跳过`,
+      failedCount: (count: number) => `${count} 项失败`,
+      skippedCount: (count: number) => `${count} 项跳过`,
+      passedCount: (count: number) => `${count} 项通过`,
+      unverifiedHint: "测试通过了；按组绑定的测试没有独立验收证明。",
+    },
     statusSentence: (
       count: number,
       total: number,
@@ -2392,6 +2504,7 @@ export const STRINGS_ZH: StringsCatalog = {
       noCommit: "项目暂无可标记的提交。",
       hostCheckRunning: "本机检查正在运行。",
       mergeBlocked: "打开任务查看阻止合并的原因。",
+      groupNoProof: "按组绑定的测试不支持独立验收证明。",
     },
     empty: {
       noProjectBody: "添加本地 Git 仓库以查看功能看板。",
@@ -2471,7 +2584,10 @@ export const STRINGS_ZH: StringsCatalog = {
       confirm: {
         confirmAcceptanceFailed: () => "验收失败，仍要合并",
         confirmChecksUnavailable: () => "没有检查结果，仍要合并",
-        confirmPartialChecks: (skipped: number) => `跳过了 ${skipped} 项检查，仍要合并`,
+        confirmPartialChecks: (skipped: number, newSkips?: number) =>
+          newSkips
+            ? `新跳过或缺失了 ${newSkips} 项测试，仍要合并`
+            : `跳过了 ${skipped} 项检查，仍要合并`,
       },
       upcomingState: {
         queued: "排队中",
@@ -3079,6 +3195,37 @@ export const STRINGS_ZH: StringsCatalog = {
     countsSummary: (counts: { passed: number; failed: number; skipped: number }) =>
       `${counts.passed} 通过 · ${counts.failed} 失败 · ${counts.skipped} 跳过`,
     partialSublabel: (skippedCount: number) => `部分检查（${skippedCount} 项跳过）`,
+    skips: {
+      cleanPassed: (passed: number, skipped: number, branch?: string) =>
+        `检查通过 · ${passed} 通过 · ${skipped} 跳过（与 ${branch ?? "目标分支"} 相同）`,
+      newHeading: (count: number) => `新增跳过或缺失 ${count} 项`,
+      moreSameAsBranch: (count: number, branch?: string) =>
+        `另有 ${count} 项与 ${branch ?? "目标分支"} 相同`,
+      knownListToggle: (count: number, branch?: string) =>
+        `查看与 ${branch ?? "目标分支"} 相同的 ${count} 项跳过`,
+      uncomparedListHeading: (count: number) => `跳过 ${count} 项测试`,
+      omitted: (count: number) => `另有 ${count} 项未列出`,
+      changes: {
+        newly_skipped: "新跳过",
+        missing: "缺失",
+        added: "新增但跳过",
+      },
+      notComparedReasons: {
+        nothing_passed: () => "这次检查没有测试通过，需要你确认。",
+        unnamed: (branch?: string) =>
+          `测试报告没有写出所有跳过测试的名称，无法与 ${branch ?? "目标分支"} 对比。`,
+        target_failed: (branch?: string) =>
+          `${branch ?? "目标分支"} 上的检查没有跑完，无法对比跳过的测试。`,
+        target_timed_out: (branch?: string) =>
+          `${branch ?? "目标分支"} 上的检查超时了，无法对比跳过的测试。`,
+        target_unnamed: (branch?: string) =>
+          `${branch ?? "目标分支"} 的测试报告缺失，或没有写出所有跳过测试的名称，无法对比。`,
+      },
+      readyPartialNewSkips: (count: number) => `新跳过或缺失 ${count} 项`,
+      readyPartialNotCompared: (branch?: string) =>
+        `未能与 ${branch ?? "目标分支"} 对比`,
+      readyPartialNothingPassed: "没有测试通过",
+    },
     diffFlagsAriaLabel: "候选提交改动标记",
     diffFlags: {
       testsChanged: "改动了测试",
@@ -3678,7 +3825,6 @@ export const STRINGS_ZH: StringsCatalog = {
   codedNotices: {
     modeNote: (mode: string, friendlyLabel?: string | null) =>
       friendlyLabel ? `有效模式：${friendlyLabel}（${mode}）` : `有效模式：${mode}`,
-    autoFalsifyDisabled: "自动证伪检查已关闭",
   },
   legibility: {
     reconnectingLastKnown: "正在重新连接 · 显示最近已知状态",
@@ -3877,7 +4023,7 @@ export const STRINGS_ZH: StringsCatalog = {
     merged: "已合并",
     failed: "失败",
     untested: "未测试",
-    passedUnfalsified: "已通过 · 未验证",
+    passedUnfalsified: "通过",
     passedVerified: "已验证",
     recheck: "待重检",
     problem: "问题",

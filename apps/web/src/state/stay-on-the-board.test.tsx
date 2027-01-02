@@ -1834,10 +1834,10 @@ describe("3b.3 Diff stat formatting, Chinese copy, CSS casing, mode IDs, and one
 describe("3b.4 Branch counter units, feature name truncation, branch selection box, and Merge tab layout", () => {
   test("branch status lines name feature and sample units separately in EN and ZH", () => {
     expect(STRINGS_ZH.board.featureCount(6)).toBe("6 个功能");
-    expect(STRINGS_ZH.board.branchStatusCount(10, "passed_unfalsified")).toBe("10 个样例未验证");
+    expect(STRINGS_ZH.board.branchStatusCount(10, "passed_unfalsified")).toBe("10 个通过");
     expect(STRINGS_ZH.board.branchStatusCount(2, "passed_verified")).toBe("2 个样例已验证");
     expect(STRINGS_EN.board.featureCount(6)).toBe("6 features");
-    expect(STRINGS_EN.board.branchStatusCount(10, "passed_unfalsified")).toBe("10 unverified samples");
+    expect(STRINGS_EN.board.branchStatusCount(10, "passed_unfalsified")).toBe("10 passed");
     expect(STRINGS_EN.board.branchStatusCount(1, "passed_verified")).toBe("1 verified sample");
   });
 

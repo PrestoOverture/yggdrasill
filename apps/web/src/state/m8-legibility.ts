@@ -1,3 +1,4 @@
+import { isCleanCheck } from "@ygg/protocol";
 import type { AttemptReason, MergeFallback, PendingMerge } from "@ygg/protocol";
 import {
   isCheckedAgain,
@@ -1785,7 +1786,7 @@ export function deriveTaskRowViewModel(params: {
     item?.state === "ready" &&
     !pendingMerge &&
     (mergeRefusal !== null ||
-      item.checks.outcome === "partial" ||
+      (item.checks.outcome === "partial" && !isCleanCheck(item.checks)) ||
       item.reviewVerdict?.outcome === "concern" ||
       item.reviewVerdict?.outcome === "not_reviewed");
 

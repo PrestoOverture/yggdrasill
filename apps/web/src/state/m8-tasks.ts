@@ -1,13 +1,14 @@
-import type {
-  AgentEvent,
-  ConversationCard,
-  ConversationCardEntry,
-  ConversationEntry,
-  LandRefusalDetails,
-  PendingDecisionEntry,
-  WorkItem,
-  WorkItemMessage,
-  WorkItemWaitBlocker,
+import {
+  isCleanCheck,
+  type AgentEvent,
+  type ConversationCard,
+  type ConversationCardEntry,
+  type ConversationEntry,
+  type LandRefusalDetails,
+  type PendingDecisionEntry,
+  type WorkItem,
+  type WorkItemMessage,
+  type WorkItemWaitBlocker,
 } from "@ygg/protocol";
 import { getStrings, STRINGS, type StringsCatalog, type UiLocale } from "../i18n/strings.js";
 import { formatShortSha } from "./board.js";
@@ -1136,12 +1137,13 @@ function getLiveWorkItemStatusMeta(
             matchingHost.outcome === "timed_out" ||
             matchingHost.outcome === "error"),
       );
+      const needsPartial = item.checks.outcome === "partial" && !isCleanCheck(item.checks);
       const sublabel =
         behind > 0
           ? STRINGS.task.status.baseBehind(behind)
           : item.checks.outcome === "unavailable"
             ? STRINGS.cards.checksUnavailable
-            : item.checks.outcome === "partial"
+            : needsPartial && item.checks.outcome === "partial"
               ? hostFailed
                 ? STRINGS.checks.hostFailedSublabel
                 : STRINGS.checks.partialSublabel(item.checks.counts.skipped)
@@ -1150,7 +1152,7 @@ function getLiveWorkItemStatusMeta(
                 : undefined;
       return {
         label: readyLabel,
-        tone: item.checks.outcome === "partial" || unreviewed ? "warning" : "positive",
+        tone: needsPartial || unreviewed ? "warning" : "positive",
         ...(sublabel !== undefined ? { sublabel } : {}),
       };
     }
@@ -1192,6 +1194,7 @@ export function getWorkItemActions(item: WorkItem): WorkItemActionState {
     isLandable &&
     !hostCheckRunning &&
     item.checks.outcome === "partial" &&
+    !isCleanCheck(item.checks) &&
     !hostCheckPassedForCandidate;
   const canRunHostCheck = canRunHostCheckForWorkItem(item);
 

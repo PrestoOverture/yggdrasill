@@ -1,4 +1,5 @@
 import {
+  isCleanCheck,
   parseTaskAddress,
   type ConversationCard,
   type ConversationCardEntry,
@@ -636,18 +637,22 @@ export function deriveCardActions(
         : undefined;
       const hostCheckPassedForCandidate =
         candidateMatches && hasPassedHostCheck(liveHostCheck, card.candidate.candidateSha);
+      const cleanCheck = isCleanCheck(card.candidate.checks);
       const isPartialChecks =
         candidateMatches &&
         !hostCheckRunning &&
         card.candidate.checks.outcome === "partial" &&
+        !cleanCheck &&
         !hostCheckPassedForCandidate;
       const canRunHostCheck = Boolean(
         candidateMatches &&
           !waitingMerge &&
           !hostCheckRunning &&
           card.candidate.checks.outcome === "partial" &&
+          !cleanCheck &&
           workItem?.state === "ready" &&
-          workItem.checks.outcome === "partial",
+          workItem.checks.outcome === "partial" &&
+          !isCleanCheck(workItem.checks),
       );
 
       return {

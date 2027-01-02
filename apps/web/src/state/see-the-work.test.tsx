@@ -938,7 +938,7 @@ describe("see-the-work: Board branch status line, deferred count, L1/L2 detail, 
         expect(line).not.toContain(locale === "zh" ? "独立验收证明" : "independent proof");
       }
 
-      // L1 feature & L2 sample keep "Passed · Unverified" / "已通过 · 未验证" and its explanation.
+      // L1 feature & L2 sample badges read "Passed" / "通过"; missing proof is explained once in detail.
       const featureWithUnverified = scene.rail.features.find(
         f => f.sampleCounts.passed_unfalsified > 0,
       )!;
@@ -949,7 +949,7 @@ describe("see-the-work: Board branch status line, deferred count, L1/L2 detail, 
       );
       expect(unverifiedSample).toBeDefined();
       expect(localizeBoardStatusText(unverifiedSample!.status.token.code, locale)).toBe(
-        locale === "zh" ? "已通过 · 未验证" : "Passed · unverified",
+        locale === "zh" ? "通过" : "Passed",
       );
 
       const sampleRes = await stub.api.getBoardSampleScene(
@@ -961,7 +961,7 @@ describe("see-the-work: Board branch status line, deferred count, L1/L2 detail, 
       if (sampleRes.status === "ok") {
         const l2 = buildL2RailViewModel(sampleRes.sample, scene);
         expect(localizeBoardStatusText(l2.status.token.code, locale)).toBe(
-          locale === "zh" ? "已通过 · 未验证" : "Passed · unverified",
+          locale === "zh" ? "通过" : "Passed",
         );
       }
 

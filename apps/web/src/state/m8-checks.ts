@@ -1,24 +1,30 @@
-import type {
-  AcceptanceSummary,
-  ConversationEntry,
-  FalsificationCase,
-  FalsificationSummary,
-  NotReviewedCode,
-  WorkItem,
-  WorkItemCandidateDiffFlags,
-  WorkItemCheck,
-  WorkItemCheckCounts,
-  WorkItemCheckFailureKind,
-  WorkItemCheckSetup,
-  WorkItemDetailResponse,
-  WorkItemHostCheck,
-  WorkItemReviewVerdict,
+import {
+  isCleanCheck,
+  type AcceptanceSummary,
+  type CheckSkips,
+  type ConversationEntry,
+  type FalsificationCase,
+  type FalsificationSummary,
+  type NotReviewedCode,
+  type SkipComparisonProblem,
+  type SkippedTest,
+  type WorkItem,
+  type WorkItemCandidateDiffFlags,
+  type WorkItemCheck,
+  type WorkItemCheckCounts,
+  type WorkItemCheckFailureKind,
+  type WorkItemCheckSetup,
+  type WorkItemDetailResponse,
+  type WorkItemHostCheck,
+  type WorkItemReviewVerdict,
 } from "@ygg/protocol";
 import type { LandConfirmationRequired } from "../api/m8-client.js";
 import { STRINGS, getStrings, type StringsCatalog, type UiLocale } from "../i18n/strings.js";
 import { decodeBasicHtmlEntities } from "./markdown.js";
 
 import { acceptanceFailingCount, acceptanceResult } from "./m8-acceptance.js";
+
+export { isCleanCheck };
 
 export type DiffFlagChipKey =
   | "existingTestsModified"
@@ -82,9 +88,147 @@ export type PendingLandConfirmation = {
 } & (
   | { kind: "acceptance"; failingCount?: number; infraError?: true; version?: number }
   | { kind: "unavailable" }
-  | { kind: "partial"; skippedCount: number; diffFlags?: WorkItemCandidateDiffFlags }
+  | {
+      kind: "partial";
+      skippedCount: number;
+      diffFlags?: WorkItemCandidateDiffFlags;
+      skips?: CheckSkips;
+      targetBranch?: string;
+    }
   | { kind: "unreviewed" }
 );
+
+export type SkippedTestViewModel = {
+  key: string;
+  file?: string;
+  displayName: string;
+  count: number;
+  change?: SkippedTest["change"];
+  changeLabel?: string;
+};
+
+export type CheckSkipsViewModel =
+  | {
+      state: "compared";
+      targetSha: string;
+      newCount: number;
+      knownCount: number;
+      newTests: readonly SkippedTestViewModel[];
+      knownTests: readonly SkippedTestViewModel[];
+      newOmitted: number;
+      knownOmitted: number;
+      newHeading: string | null;
+      moreKnownLabel: string | null;
+      knownListToggle: string | null;
+      newOmittedLabel: string | null;
+      knownOmittedLabel: string | null;
+    }
+  | {
+      state: "not_compared";
+      reason: SkipComparisonProblem;
+      reasonText: string;
+      tests: readonly SkippedTestViewModel[];
+      omitted: number;
+      listHeading: string | null;
+      omittedLabel: string | null;
+    };
+
+export function isCleanPartialCheck(
+  check:
+    | {
+        outcome: WorkItemCheck["outcome"];
+        counts?: { passed: number; failed: number; skipped: number };
+        skips?: CheckSkips;
+      }
+    | undefined,
+): check is {
+  outcome: "partial";
+  counts: { passed: number; failed: number; skipped: number };
+  skips: CheckSkips;
+} {
+  return Boolean(check?.outcome === "partial" && isCleanCheck(check) && check.counts && check.skips);
+}
+
+export function formatCleanPartialCheckSummary(
+  counts: { passed: number; skipped: number },
+  targetBranch?: string,
+  locale?: UiLocale,
+): string {
+  return getStrings(locale).checks.skips.cleanPassed(counts.passed, counts.skipped, targetBranch);
+}
+
+function toSkippedTestVm(
+  test: SkippedTest,
+  index: number,
+  strings: StringsCatalog,
+): SkippedTestViewModel {
+  const displayName = test.suite ? `${test.suite} :: ${test.name}` : test.name;
+  return {
+    key: `${index}:${test.file ?? ""}:${test.suite ?? ""}:${test.name}:${test.change ?? ""}`,
+    ...(test.file ? { file: test.file } : {}),
+    displayName,
+    count: test.count,
+    ...(test.change ? { change: test.change, changeLabel: strings.checks.skips.changes[test.change] } : {}),
+  };
+}
+
+export function buildCheckSkipsViewModel(
+  skips: CheckSkips | undefined,
+  targetBranch?: string,
+  locale?: UiLocale,
+): CheckSkipsViewModel | null {
+  if (!skips) return null;
+  const strings = getStrings(locale);
+  const copy = strings.checks.skips;
+
+  if (skips.comparison.state === "compared") {
+    const newTests: SkippedTestViewModel[] = [];
+    const knownTests: SkippedTestViewModel[] = [];
+    let newListedCases = 0;
+    let knownListedCases = 0;
+    skips.tests.forEach((test, index) => {
+      const vm = toSkippedTestVm(test, index, strings);
+      if (test.change !== undefined) {
+        newTests.push(vm);
+        newListedCases += test.count;
+      } else {
+        knownTests.push(vm);
+        knownListedCases += test.count;
+      }
+    });
+    const newCount = skips.comparison.new;
+    const knownCount = skips.comparison.known;
+    const newOmitted = Math.max(0, newCount - newListedCases);
+    const knownOmitted = Math.max(0, knownCount - knownListedCases);
+    return {
+      state: "compared",
+      targetSha: skips.comparison.targetSha,
+      newCount,
+      knownCount,
+      newTests,
+      knownTests,
+      newOmitted,
+      knownOmitted,
+      newHeading: newCount > 0 ? copy.newHeading(newCount) : null,
+      moreKnownLabel: knownCount > 0 ? copy.moreSameAsBranch(knownCount, targetBranch) : null,
+      knownListToggle: knownCount > 0 ? copy.knownListToggle(knownCount, targetBranch) : null,
+      newOmittedLabel: newOmitted > 0 ? copy.omitted(newOmitted) : null,
+      knownOmittedLabel: knownOmitted > 0 ? copy.omitted(knownOmitted) : null,
+    };
+  }
+
+  const tests = skips.tests.map((test, index) => toSkippedTestVm(test, index, strings));
+  const totalCases = tests.reduce((sum, test) => sum + test.count, 0) + skips.omitted;
+  return {
+    state: "not_compared",
+    reason: skips.comparison.reason,
+    reasonText: copy.notComparedReasons[skips.comparison.reason](targetBranch),
+    tests,
+    omitted: skips.omitted,
+    listHeading: totalCases > 0 ? copy.uncomparedListHeading(totalCases) : null,
+    omittedLabel: skips.omitted > 0 ? copy.omitted(skips.omitted) : null,
+  };
+}
 
 export function getCheckOutcomeLabel(outcome: WorkItemCheck["outcome"]): string {
   return STRINGS.checks.outcomes[outcome];
@@ -140,7 +284,8 @@ export function canRunHostCheckForWorkItem(workItem: WorkItem | undefined): bool
       workItem.state === "ready" &&
       !workItem.pendingMerge &&
       !workItem.hostCheckRunning &&
-      workItem.checks.outcome === "partial",
+      workItem.checks.outcome === "partial" &&
+      !isCleanCheck(workItem.checks),
   );
 }
 
@@ -315,6 +460,7 @@ export function getInitialLandConfirmation(
   hostCheck?: WorkItemHostCheck,
   workItemState?: WorkItem["state"],
   acceptance?: AcceptanceSummary,
+  targetBranch?: string,
 ): PendingLandConfirmation | null {
   const result = acceptanceResult(acceptance);
   const isInfraError = result?.outcome === "infra_error" || (!result && acceptance?.state === "infra_error");
@@ -338,7 +484,7 @@ export function getInitialLandConfirmation(
       originCandidateSha: candidateSha,
     };
   }
-  if (checks?.outcome === "partial") {
+  if (checks?.outcome === "partial" && !isCleanCheck(checks)) {
     if (hasPassedHostCheck(hostCheck, candidateSha)) {
       return null;
     }
@@ -347,6 +493,8 @@ export function getInitialLandConfirmation(
       candidateSha,
       skippedCount: checks.counts.skipped,
       ...(diffFlags ? { diffFlags } : {}),
+      ...(checks.skips ? { skips: checks.skips } : {}),
+      ...(targetBranch ? { targetBranch } : {}),
       source: "local",
       originCandidateSha: candidateSha,
     };
@@ -399,12 +547,21 @@ export function getLandConfirmationFromResponse(
     const matchedFallback =
       originCandidateSha === confirmation.candidateSha ? fallbackDiffFlags : undefined;
     const diffFlags = liveDiffFlags ?? matchedFallback;
+    const liveSkips =
+      liveWorkItem &&
+      liveWorkItem.candidateSha === confirmation.candidateSha &&
+      liveWorkItem.checks?.outcome === "partial"
+        ? liveWorkItem.checks.skips
+        : undefined;
+    const skips = confirmation.skips ?? liveSkips;
 
     return {
       kind: "partial",
       candidateSha: confirmation.candidateSha,
       skippedCount: confirmation.skippedCount,
       ...(diffFlags ? { diffFlags } : {}),
+      ...(skips ? { skips } : {}),
+      ...(liveWorkItem?.targetBranch ? { targetBranch: liveWorkItem.targetBranch } : {}),
       source: "server",
       originCandidateSha,
     };
@@ -492,16 +649,25 @@ export function resolveVisibleLandConfirmation(
     }
   }
 
-  if (pending.kind === "partial" && hasPassedHostCheck(workItem.hostCheck, pending.candidateSha)) {
+  if (
+    pending.kind === "partial" &&
+    (hasPassedHostCheck(workItem.hostCheck, pending.candidateSha) ||
+      (workItem.candidateSha === pending.candidateSha && isCleanCheck(workItem.checks)))
+  ) {
     return null;
   }
 
-  if (
-    pending.kind === "partial" &&
-    workItem.candidateSha === pending.candidateSha &&
-    workItem.diffFlags
-  ) {
-    return { ...pending, diffFlags: workItem.diffFlags };
+  if (pending.kind === "partial" && workItem.candidateSha === pending.candidateSha) {
+    const liveSkips =
+      workItem.checks?.outcome === "partial" ? workItem.checks.skips : undefined;
+    return {
+      ...pending,
+      ...(workItem.diffFlags ? { diffFlags: workItem.diffFlags } : {}),
+      ...(liveSkips && !pending.skips ? { skips: liveSkips } : {}),
+      ...(workItem.targetBranch && !pending.targetBranch
+        ? { targetBranch: workItem.targetBranch }
+        : {}),
+    };
   }
 
   return pending;
@@ -532,6 +698,7 @@ export async function executeLandAttempt(params: {
     effectiveHostCheck,
     params.liveWorkItem?.state,
     acceptance,
+    params.liveWorkItem?.targetBranch,
   );
   if (initial) {
     return { pendingConfirmation: initial };
@@ -969,7 +1136,13 @@ export function buildFalsificationViewModel(
   falsification: FalsificationSummary | undefined,
   options?: BuildFalsificationOptions,
 ): FalsificationViewModel | null {
-  if (!falsification) return null;
+  if (
+    !falsification ||
+    falsification.outcome === "skipped" ||
+    falsification.reasonCode === "auto_falsify_disabled"
+  ) {
+    return null;
+  }
   const { outcome, counts, finishedAt, cases } = falsification;
   const caseViewModels: FalsificationCaseViewModel[] = cases.map((entry, idx) => ({
     key: `${idx}:${entry.file}:${entry.name}:${entry.caseName ?? ""}`,
@@ -1025,21 +1198,16 @@ export function buildFalsificationViewModel(
       ? "danger"
       : outcome === "declined"
         ? "warning"
-        : outcome === "skipped"
-          ? "neutral"
-          : toneCounts.falsified > 0 &&
-              toneCounts.unfalsified === 0 &&
-              toneCounts.error === 0 &&
-              toneCounts.missing === 0
-            ? "positive"
-            : toneCounts.unfalsified > 0 || toneCounts.error > 0 || toneCounts.missing > 0
-              ? "warning"
-              : "neutral";
+        : toneCounts.falsified > 0 &&
+            toneCounts.unfalsified === 0 &&
+            toneCounts.error === 0 &&
+            toneCounts.missing === 0
+          ? "positive"
+          : toneCounts.unfalsified > 0 || toneCounts.error > 0 || toneCounts.missing > 0
+            ? "warning"
+            : "neutral";
   const isProvisional = !options?.isLanded;
-  const reason =
-    falsification.reasonCode === "auto_falsify_disabled"
-      ? STRINGS.codedNotices.autoFalsifyDisabled
-      : falsification.reason?.trim() || null;
+  const reason = falsification.reason?.trim() || null;
 
   const visibleTaskCases = scopedToTask ? taskCases.slice(0, MAX_INLINE_TASK_CASES) : [];
   const hiddenTaskCaseCount = scopedToTask ? Math.max(0, taskCases.length - visibleTaskCases.length) : 0;

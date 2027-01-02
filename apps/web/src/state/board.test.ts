@@ -58,6 +58,7 @@ import {
   findDraftSession,
   formatBoardTimestamp,
   formatDurationMs,
+  localizeBoardStatusText,
   formatL2HistoryResultText,
   formatSceneLastRunText,
   formatShortSha,
@@ -2132,14 +2133,14 @@ describe("Restored scene v3 coverage from main (Finding 7)", () => {
         expect(line1.title).toBe(raw.name);
         expect(line1.status.display, `${name}:${raw.featureId}`).toBe("symbol_only");
         expect(line1.status.visibleText, `${name}:${raw.featureId}`).toBeNull();
-        expect(line1.status.accessibleLabel, `${name}:${raw.featureId}`).toBe(raw.status.text);
+        expect(line1.status.accessibleLabel, `${name}:${raw.featureId}`).toBe(
+          localizeBoardStatusText(raw.status.code, "en"),
+        );
         expect(line1.status.visual.symbol, `${name}:${raw.featureId}`).toBe(
           expectedSymbols[raw.status.code],
         );
         if (raw.status.code === "passed_unfalsified") {
-          expect(line1.status.accessibleLabel).toBe(
-            name === "tree" ? "通过 · 未证伪" : "passed · not falsified",
-          );
+          expect(line1.status.accessibleLabel).toBe("Passed");
           expect(line1.status.visual.filled).toBe(false);
           expect(line1.status.visual.borderStyle).toBe("dashed");
           expect(line1.status.dotVisual.filled).toBe(false);
@@ -2801,7 +2802,7 @@ describe("M9.2 solid green, counts split, L2 verification provenance, Verify, an
     });
     expect(unfalsifiedHud).toEqual({
       key: "passed_unfalsified",
-      label: "Unverified",
+      label: "Passed",
       count: scene.hud.counts.passed_unfalsified ?? 0,
       emphasized: false,
       statusCode: "passed_unfalsified",

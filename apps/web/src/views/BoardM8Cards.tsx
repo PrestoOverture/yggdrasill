@@ -7,8 +7,10 @@ import { getStrings, type UiLocale } from "../i18n/strings.js";
 import {
   buildConfirmLandOptions,
   formatCheckCounts,
+  formatCleanPartialCheckSummary,
   formatNotReviewedReason,
   getLandConfirmationFromResponse,
+  isCleanPartialCheck,
   type LandConfirmOptions,
   type PendingLandConfirmation,
 } from "../state/m8-checks.js";
@@ -41,6 +43,7 @@ import { normalizeMergeNote } from "../state/merge-note.js";
 import { executeTaskContinue, type ActiveMergeRebuild, type ActiveMergeRefusal } from "../state/m8-tasks.js";
 import type { ConnectionStatus } from "../state/reconnect.js";
 import {
+  CheckSkipsEvidence,
   CommitSubjectLine,
   DiffFlagChips,
   LandConfirmationBox,
@@ -598,7 +601,7 @@ export function BoardM8ReadyCard({
             getLandConfirmationFromResponse(
               res.confirmation,
               item.candidateSha,
-              undefined,
+              liveWorkItem,
               item.diffFlags,
             ),
           );
@@ -685,14 +688,43 @@ export function BoardM8ReadyCard({
             {strings.task.status.readyMergeRefused}
           </div>
         )}
-        <div className="board-m8-status-line" data-checks-code={item.checks.code}>
-          <span>{item.checks.text}</span>
-          {item.checks.counts && (
-            <span className="board-m8-counts">
-              {formatCheckCounts(item.checks.counts, boardLocale)}
-            </span>
-          )}
-        </div>
+        {(() => {
+          const checkObj = {
+            outcome: item.checks.code,
+            counts: item.checks.counts,
+            skips: item.checks.skips,
+          };
+          const cleanPartial = isCleanPartialCheck(checkObj);
+          const targetBranch = liveWorkItem?.targetBranch;
+          const checksDisplayText = cleanPartial
+            ? formatCleanPartialCheckSummary(checkObj.counts, targetBranch, boardLocale)
+            : item.checks.text;
+          return (
+            <>
+              <div
+                className="board-m8-status-line"
+                data-checks-code={cleanPartial ? "passed" : item.checks.code}
+                data-clean-check={cleanPartial ? "true" : undefined}
+              >
+                <span>{checksDisplayText}</span>
+                {item.checks.counts && !cleanPartial && (
+                  <span className="board-m8-counts">
+                    {formatCheckCounts(item.checks.counts, boardLocale)}
+                  </span>
+                )}
+              </div>
+              {item.checks.skips && (
+                <CheckSkipsEvidence
+                  skips={item.checks.skips}
+                  targetBranch={targetBranch}
+                  clean={cleanPartial}
+                  compact
+                  locale={boardLocale}
+                />
+              )}
+            </>
+          );
+        })()}
         {item.reviewVerdict && (
           <div
             className="board-m8-status-line"

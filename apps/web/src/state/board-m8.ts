@@ -1,6 +1,7 @@
 import {
   boardM8SignalSchema,
   compileBoardSceneM8,
+  isCleanCheck,
   type BoardIntent,
   type BoardM8Decision,
   type BoardM8Intent,
@@ -367,6 +368,8 @@ export function localizeBoardDisabledReason(
       return strings.board.railControls.noRelations;
     case "No first-parent base for this feature. Provide a base commit":
       return strings.board.disabledReasons.noBaseCommit;
+    case "A group of tests gets no independent proof":
+      return strings.board.disabledReasons.groupNoProof;
     default: {
       const mergeFirstMatch = /^(?:Merge #(\d+) first|请先合并 #(\d+)|先合并 #(\d+))$/.exec(reason);
       if (mergeFirstMatch) {
@@ -383,15 +386,42 @@ export function localizeBoardDisabledReason(
 export function localizeBoardM8Ready(
   entry: BoardM8Ready,
   locale: UiLocale = getUiLocale(),
+  targetBranch?: string,
 ): BoardM8Ready {
   const strings = getStrings(locale);
   const skipped = entry.checks.counts?.skipped ?? 0;
+  const skips = entry.checks.skips;
+  const clean = isCleanCheck({
+    outcome: entry.checks.code,
+    counts: entry.checks.counts,
+    skips,
+  });
+  const newSkips = skips?.comparison.state === "compared" ? skips.comparison.new : 0;
+  const skipNote = !skips
+    ? undefined
+    : skips.comparison.state === "compared"
+      ? newSkips
+        ? strings.checks.skips.readyPartialNewSkips(newSkips)
+        : undefined
+      : skips.comparison.reason === "nothing_passed"
+        ? strings.checks.skips.readyPartialNothingPassed
+        : strings.checks.skips.readyPartialNotCompared(targetBranch);
   const checksText =
-    entry.checks.code === "partial"
-      ? `${strings.board.m8.checksPartial(skipped)}${
-          entry.checks.hostCheckPassed ? ` · ${strings.board.m8.hostCheckPassed}` : ""
-        }`
-      : strings.checks.outcomes[entry.checks.code];
+    entry.checks.code === "partial" && clean && entry.checks.counts
+      ? strings.checks.skips.cleanPassed(
+          entry.checks.counts.passed,
+          entry.checks.counts.skipped,
+          targetBranch,
+        )
+      : entry.checks.code === "partial"
+        ? [
+            skipNote ? strings.checks.outcomes.partial : strings.board.m8.checksPartial(skipped),
+            skipNote,
+            entry.checks.hostCheckPassed ? strings.board.m8.hostCheckPassed : undefined,
+          ]
+            .filter(Boolean)
+            .join(" · ")
+        : strings.checks.outcomes[entry.checks.code];
   return {
     ...entry,
     label: strings.boardEvidence.taskRef(entry.number),
@@ -433,7 +463,10 @@ export function localizeBoardM8Ready(
       : {}),
     requiredConfirmations: entry.requiredConfirmations.map(conf => ({
       ...conf,
-      text: strings.board.m8.confirm[conf.flag](skipped),
+      text:
+        conf.flag === "confirmPartialChecks"
+          ? strings.board.m8.confirm.confirmPartialChecks(skipped, newSkips)
+          : strings.board.m8.confirm[conf.flag](),
     })),
   };
 }

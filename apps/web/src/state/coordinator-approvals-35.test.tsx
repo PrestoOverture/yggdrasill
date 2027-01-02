@@ -537,7 +537,7 @@ describe("35.2 SC4: coded notices are localized with an English fallback", () =>
     expect(notice && notice.kind === "status_notice" ? notice.detail : null).toBe('Effective agent mode is "bypassPermissions".');
   });
 
-  test("falsification skip is localized by reasonCode; otherwise the reason stays as written", () => {
+  test("skipped or disabled automatic falsification produces no view model", () => {
     const skipped: FalsificationSummary = {
       outcome: "skipped",
       reason: "Automatic falsification is disabled",
@@ -547,12 +547,12 @@ describe("35.2 SC4: coded notices are localized with an English fallback", () =>
       cases: [],
     };
     setUiLocale("zh");
-    expect(buildFalsificationViewModel(skipped)?.reason).toBe("自动证伪检查已关闭");
+    expect(buildFalsificationViewModel(skipped)).toBeNull();
     setUiLocale("en");
-    expect(buildFalsificationViewModel(skipped)?.reason).toBe("Automatic falsification is disabled");
+    expect(buildFalsificationViewModel(skipped)).toBeNull();
     setUiLocale("zh");
     const { reasonCode: _code, ...uncoded } = skipped;
-    expect(buildFalsificationViewModel({ ...uncoded, reason: "Some other reason" })?.reason).toBe("Some other reason");
+    expect(buildFalsificationViewModel({ ...uncoded, reason: "Some other reason" })).toBeNull();
   });
 });
 

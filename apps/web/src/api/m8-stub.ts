@@ -10,6 +10,7 @@ import {
   compileBoardScene,
   compileBoardSceneM8,
   conversationEntrySchema,
+  isCleanCheck,
   landLineRequestSchema,
   landLineResponseSchema,
   parseTaskAddress,
@@ -39,10 +40,12 @@ import {
   type BoardSceneBase,
   type BoardSceneM8RefreshResponse,
   type BoardView,
+  type CheckSkips,
   type ConversationCardEntry,
   type CoordinatorConfigurationChange,
   type ConversationEntry,
   type ConversationMessageEntry,
+  type SkippedTest,
   type PendingDecisionEntry,
   type EventEnvelope,
   type M8ServerMessage,
@@ -5918,6 +5921,270 @@ function buildRichDemoDiff(): string {
     );
   }
 
+  if (boardOptions.skips) {
+    const knownSkippedTests: SkippedTest[] = [
+      { file: "test/test_input.py", name: "test_pandas_dataframe", count: 8 },
+      { file: "test/test_input.py", name: "test_numpy_record_array", count: 6 },
+      { file: "test/test_optional.py", name: "test_wcwidth_parity", count: 5 },
+      { file: "test/test_optional.py", name: "test_attrs_instances", count: 4 },
+      { file: "test/test_optional.py", name: "test_polars_dataframe", count: 4 },
+      { file: "test/test_markup.py", suite: "TestMarkup", name: "test_latex_optional_pkg", count: 4 },
+    ];
+    const cleanSkips: CheckSkips = {
+      tests: knownSkippedTests,
+      omitted: 0,
+      comparison: { state: "compared", targetSha: SHA_C, known: 31, new: 0 },
+    };
+    const newSkips: CheckSkips = {
+      tests: [
+        {
+          file: "test/test_cli.py",
+          name: "test_columns_with_spaces",
+          count: 1,
+          change: "newly_skipped",
+        },
+        {
+          file: "test/test_wide.py",
+          suite: "TestWideChars",
+          name: "test_cjk_wrap_column",
+          count: 1,
+          change: "missing",
+        },
+        ...knownSkippedTests,
+      ],
+      omitted: 0,
+      comparison: { state: "compared", targetSha: SHA_C, known: 31, new: 2 },
+    };
+    const uncomparedSkips: CheckSkips = {
+      tests: knownSkippedTests.slice(0, 3),
+      omitted: 12,
+      comparison: { state: "not_compared", reason: "target_timed_out" },
+    };
+    const skipFinishedAt = new Date(demoNow - 90_000).toISOString();
+    const cleanTask = workItemSchema.parse({
+      id: "task-31",
+      projectId: "records",
+      number: 31,
+      title: "Zero-dependency CJK wide-character alignment",
+      brief: "Use stdlib east_asian_width when wcwidth is not installed.",
+      profileId: "default:codex",
+      model: "gpt-5.3-codex",
+      sessionId: "worker-31",
+      effectiveMode: { id: "workspace-write", name: "Autonomous" },
+      worktreeId: "tree-31",
+      branch: "ygg/task-31-cjk-width",
+      targetBranch: "master",
+      featureIds: boardOptions.board === "groups" ? ["wide-chars"] : ["lookup"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: new Date(demoNow - 600_000).toISOString(),
+      updatedAt: skipFinishedAt,
+      readyAt: skipFinishedAt,
+      workStartedAt: new Date(demoNow - 540_000).toISOString(),
+      lastActivityAt: skipFinishedAt,
+      state: "ready",
+      baseSha: SHA_C,
+      tipSha: SHA_E,
+      targetSha: SHA_C,
+      candidateSha: SHA_E,
+      commit: {
+        subject: "Add zero-dependency stdlib wide-character width support",
+        author: { name: "Kai", email: "kai@example.com" },
+        committer: { name: "Kai", email: "kai@example.com" },
+        identityFallback: false,
+        signingRequested: false,
+      },
+      diffStat: "2 files changed, 84 insertions(+), 12 deletions(-)",
+      diffFlags: {
+        testsChanged: true,
+        testEntryPointsChanged: false,
+        dependencyFilesChanged: false,
+        existingTestsModified: false,
+      },
+      checks: {
+        outcome: "partial",
+        candidateSha: SHA_E,
+        command: 'pytest --junitxml="$YGG_JUNIT_PATH" -o junit_family=xunit1',
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: skipFinishedAt,
+        counts: { passed: 531, failed: 0, skipped: 31 },
+        setup: { outcome: "skipped" },
+        skips: cleanSkips,
+      },
+      falsification: {
+        outcome: "skipped",
+        reason: "Automatic falsification is disabled",
+        reasonCode: "auto_falsify_disabled",
+        counts: { falsified: 0, unfalsified: 0, error: 0, missing: 0 },
+        finishedAt: skipFinishedAt,
+        cases: [],
+      },
+      reviewVerdict: {
+        outcome: "approved",
+        summary: "Zero-dependency CJK width calculation works cleanly; all 531 tests pass.",
+      },
+    });
+
+    const newSkipTask = workItemSchema.parse({
+      id: "task-32",
+      projectId: "records",
+      number: 32,
+      title: "Add --columns option to CLI",
+      brief: "Allow selecting and reordering columns by name or 1-based index.",
+      profileId: "default:codex",
+      model: "gpt-5.3-codex",
+      sessionId: "worker-32",
+      effectiveMode: { id: "workspace-write", name: "Autonomous" },
+      worktreeId: "tree-32",
+      branch: "ygg/task-32-cli-columns",
+      targetBranch: "master",
+      featureIds: boardOptions.board === "groups" ? ["cli-flags"] : ["csv"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: new Date(demoNow - 480_000).toISOString(),
+      updatedAt: skipFinishedAt,
+      readyAt: new Date(demoNow - 60_000).toISOString(),
+      workStartedAt: new Date(demoNow - 420_000).toISOString(),
+      lastActivityAt: skipFinishedAt,
+      state: "ready",
+      baseSha: SHA_C,
+      tipSha: SHA_D,
+      targetSha: SHA_C,
+      candidateSha: SHA_D,
+      commit: {
+        subject: "Add --columns selection option to CLI",
+        author: { name: "Kai", email: "kai@example.com" },
+        committer: { name: "Kai", email: "kai@example.com" },
+        identityFallback: false,
+        signingRequested: false,
+      },
+      diffStat: "2 files changed, 67 insertions(+), 4 deletions(-)",
+      diffFlags: {
+        testsChanged: true,
+        testEntryPointsChanged: false,
+        dependencyFilesChanged: false,
+        existingTestsModified: true,
+      },
+      checks: {
+        outcome: "partial",
+        candidateSha: SHA_D,
+        command: 'pytest --junitxml="$YGG_JUNIT_PATH" -o junit_family=xunit1',
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: skipFinishedAt,
+        counts: { passed: 529, failed: 0, skipped: 33 },
+        setup: { outcome: "skipped" },
+        skips: newSkips,
+      },
+      falsification: {
+        outcome: "skipped",
+        reason: "The candidate changes no production paths",
+        counts: { falsified: 0, unfalsified: 0, error: 0, missing: 0 },
+        finishedAt: skipFinishedAt,
+        cases: [],
+      },
+      reviewVerdict: {
+        outcome: "concern",
+        summary: "Two tests became skipped or missing compared with master.",
+      },
+    });
+
+    const uncomparedTask = workItemSchema.parse({
+      id: "task-33",
+      projectId: "records",
+      number: 33,
+      title: "Add box_cn full-width table format",
+      brief: "Add box_cn format using full-width Chinese box-drawing borders.",
+      profileId: "default:codex",
+      model: "gpt-5.3-codex",
+      sessionId: "worker-33",
+      effectiveMode: { id: "workspace-write", name: "Autonomous" },
+      worktreeId: "tree-33",
+      branch: "ygg/task-33-box-cn",
+      targetBranch: "master",
+      featureIds: boardOptions.board === "groups" ? ["plain-grid"] : ["edit"],
+      dependsOn: [],
+      overlappingWorkItemIds: [],
+      createdAt: new Date(demoNow - 360_000).toISOString(),
+      updatedAt: skipFinishedAt,
+      readyAt: new Date(demoNow - 30_000).toISOString(),
+      workStartedAt: new Date(demoNow - 300_000).toISOString(),
+      lastActivityAt: skipFinishedAt,
+      state: "ready",
+      baseSha: SHA_C,
+      tipSha: SHA_A,
+      targetSha: SHA_C,
+      candidateSha: SHA_A,
+      commit: {
+        subject: "Add box_cn full-width table border format",
+        author: { name: "Kai", email: "kai@example.com" },
+        committer: { name: "Kai", email: "kai@example.com" },
+        identityFallback: false,
+        signingRequested: false,
+      },
+      diffStat: "2 files changed, 48 insertions(+), 1 deletion(-)",
+      checks: {
+        outcome: "partial",
+        candidateSha: SHA_A,
+        command: 'pytest --junitxml="$YGG_JUNIT_PATH" -o junit_family=xunit1',
+        cwd: ".",
+        timeoutSec: 900,
+        exitCode: 0,
+        finishedAt: skipFinishedAt,
+        counts: { passed: 518, failed: 0, skipped: 31 },
+        setup: { outcome: "skipped" },
+        skips: uncomparedSkips,
+      },
+      reviewVerdict: {
+        outcome: "approved",
+        summary: "Full-width box_cn borders render cleanly; baseline comparison timed out.",
+      },
+    });
+
+    const chosen =
+      boardOptions.skips === "clean"
+        ? [cleanTask]
+        : boardOptions.skips === "new"
+          ? [newSkipTask]
+          : boardOptions.skips === "uncompared"
+            ? [uncomparedTask]
+            : [cleanTask, newSkipTask, uncomparedTask];
+    workItemsByProject.set("records", chosen);
+    const readyEntries: ConversationEntry[] = chosen.flatMap((task, idx) => {
+      if (task.state !== "ready") return [];
+      return [
+        {
+          id: `ready-skips-${task.number}`,
+          projectId: "records",
+          seq: 100 + idx,
+          createdAt: task.readyAt ?? skipFinishedAt,
+          kind: "card" as const,
+          card: {
+            kind: "task_ready" as const,
+            workItemId: task.id,
+            taskNumber: task.number,
+            candidate: {
+              baseSha: task.baseSha,
+              tipSha: task.tipSha,
+              targetSha: task.targetSha,
+              candidateSha: task.candidateSha,
+              diffStat: task.diffStat,
+              ...(task.commit ? { commit: task.commit } : {}),
+              ...(task.diffFlags ? { diffFlags: task.diffFlags } : {}),
+              checks: task.checks,
+              ...(task.falsification ? { falsification: task.falsification } : {}),
+              ...(task.reviewVerdict ? { reviewVerdict: task.reviewVerdict } : {}),
+            },
+          },
+        },
+      ];
+    });
+    entriesByProject.set("records", readyEntries);
+  }
+
   if (boardOptions.tasks === "unreviewed-ready") {
     const items = workItemsByProject.get("records") ?? [];
     const keepIds = new Set(["task-25", "task-26", "task-27"]);
@@ -7312,7 +7579,7 @@ function buildRichDemoDiff(): string {
       entry.baseScene,
       {
         revision, workItems: localizedWorkItems, cards, tasks, includeWorkStatus: true,
-        independentAcceptance: boardOptions.verified !== "off",
+        independentAcceptance: boardOptions.verified !== "off" && boardOptions.board !== "groups",
         ...(boardOptions.merged === "clone" && {
           finishedFeatureIds: view.features
             .filter(f => f.samples.length > 0 && f.samples.every(sample => sample.status.startsWith("passed")))
@@ -8521,7 +8788,12 @@ function buildRichDemoDiff(): string {
         };
       }
       const hostPassed = hasPassedHostCheck(task.hostCheck, task.candidateSha);
-      if (task.checks.outcome === "partial" && !hostPassed && !payload.confirmPartialChecks) {
+      if (
+        task.checks.outcome === "partial" &&
+        !isCleanCheck(task.checks) &&
+        !hostPassed &&
+        !payload.confirmPartialChecks
+      ) {
         return {
           status: "confirmation_required",
           confirmation: {
@@ -8529,6 +8801,7 @@ function buildRichDemoDiff(): string {
             code: "partial_checks_confirmation_required",
             candidateSha: task.candidateSha,
             skippedCount: task.checks.counts.skipped,
+            ...(task.checks.skips ? { skips: task.checks.skips } : {}),
           },
         };
       }
@@ -9488,9 +9761,11 @@ function buildRichDemoDiff(): string {
         ? "Board tests are already running"
         : view.runningVerify
           ? "Board verification is already running"
-          : !sample.test && sample.verification?.source !== "acceptance"
-            ? "The sample has no bound test"
-            : null;
+          : sample.covers && !sample.test
+            ? "A group of tests gets no independent proof"
+            : !sample.test && sample.verification?.source !== "acceptance"
+              ? "The sample has no bound test"
+              : null;
       const verifyIntent = verifyDisabledReason === null
         ? {
             code: "verify_sample" as const,
@@ -9513,6 +9788,8 @@ function buildRichDemoDiff(): string {
         layer: { code: sample.layer, text: sample.layer === "verdict" ? "decided by human" : null },
         input: sample.input,
         output: sample.output,
+        ...(sample.covers && !sample.test ? { covers: sample.covers } : {}),
+        ...(sample.tests ? { tests: sample.tests } : {}),
         status: {
           code: sample.status,
           text: statusText,
@@ -9521,7 +9798,9 @@ function buildRichDemoDiff(): string {
           code,
           text: code === "feature_code_changed_since_run"
             ? "The feature code changed after the test ran."
-            : "No test is bound to this sample.",
+            : code === "skipped"
+              ? "The test was skipped."
+              : "No test is bound to this sample.",
         })),
         boundBy: sample.test ? `${sample.test.file} :: ${sample.test.name}` : null,
         failureMessage: sample.status === "failed" ? result?.message ?? null : null,
@@ -9541,8 +9820,10 @@ function buildRichDemoDiff(): string {
               commit: view.head,
               text: `test("${sample.test.name}", () => {\n  expect(lookupRecordById(records, "rec-42")?.id).toBe("rec-42");\n});`,
             }
-          : { code: "not_found", text: "Source not found." },
-        history: sample.test ? [
+          : sample.covers
+            ? { code: "not_found", text: "This sample stands for a group of tests." }
+            : { code: "not_found", text: "Source not found." },
+        history: sample.test || sample.covers ? [
           {
             commit: SHA_C,
             startedAt: "2026-12-03T08:58:00.000Z",
