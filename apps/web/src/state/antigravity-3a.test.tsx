@@ -27,7 +27,7 @@ import {
   resolveHighlightedModelOptionIndex,
   type ModelComboboxOption,
 } from "./agent-settings.js";
-import { localizeDraftServerMessage } from "./board-draft.js";
+import { localizeServerMessage } from "./server-messages.js";
 import { buildBoardInterruptedTasks } from "./board-m8.js";
 import { deriveCardSupersedingMaps } from "./m8-cards.js";
 import { buildConversationTimeline, buildDecisionsTrayViewModel } from "./m8-legibility.js";
@@ -294,7 +294,7 @@ describe("3a.1: Continue button on interrupted Tasks", () => {
             number: item.number,
             label: `#${item.number}`,
             title: item.title,
-            detail: localizeDraftServerMessage(item.detail!, locale),
+            detail: localizeServerMessage(item.detail!, locale),
             features: [],
             openIntent: {
               code: "open_task",
@@ -582,13 +582,13 @@ describe("3a.3: Chinese localization, Antigravity mode, model dropdown priority,
 
   it("translates server errors and context-loss notices in ZH and renders Antigravity autonomous mode as 自主 / Autonomous", () => {
     setUiLocale("zh");
-    expect(localizeDraftServerMessage("Coordinator is busy", "zh")).toBe(
+    expect(localizeServerMessage("Coordinator is busy", "zh")).toBe(
       STRINGS_ZH.serverMessages.coordinatorBusy,
     );
-    expect(localizeDraftServerMessage("Worker turn interrupted by a server restart", "zh")).toBe(
+    expect(localizeServerMessage("Worker turn interrupted by a server restart", "zh")).toBe(
       STRINGS_ZH.serverMessages.workerTurnInterruptedRestart,
     );
-    expect(localizeDraftServerMessage("Context could not be restored.", "zh")).toBe(
+    expect(localizeServerMessage("Context could not be restored.", "zh")).toBe(
       STRINGS_ZH.serverMessages.contextNotRestored,
     );
     expect(formatSendError(new Error("Coordinator is busy")).message).toBe(

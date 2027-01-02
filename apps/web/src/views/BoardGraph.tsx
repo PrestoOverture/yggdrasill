@@ -103,6 +103,8 @@ export function BoardGraph({
   activeFilter = null,
   disconnected = false,
   workItemsById,
+  draftBusy = false,
+  draftLabel,
   onDispatchIntent,
 }: {
   scene: BoardScene;
@@ -115,6 +117,8 @@ export function BoardGraph({
   activeFilter?: BoardFilterKey | null;
   disconnected?: boolean;
   workItemsById?: ReadonlyMap<string, WorkItem>;
+  draftBusy?: boolean;
+  draftLabel?: string;
   onDispatchIntent: (intent: BoardIntent) => void;
 }) {
   const [rovingId, setRovingId] = useState<string | null>(null);
@@ -187,11 +191,12 @@ export function BoardGraph({
             <button
               type="button"
               className="btn btn-sm btn-subtle"
-              disabled={!draft.enabled || mutationBusy}
+              disabled={!draft.enabled || mutationBusy || draftBusy}
+              aria-busy={draftBusy || undefined}
               title={localizeBoardDisabledReason(draft.disabledReason) ?? undefined}
               onClick={() => onDispatchIntent(draft)}
             >
-              {STRINGS.board.actions.draftBoard}
+              {draftLabel ?? STRINGS.board.actions.draftBoard}
             </button>
           )}
           {rearrange && (

@@ -12,8 +12,6 @@ import {
   boardVerifyResponseSchema,
   boardViewSchema,
   boardSyncSchema,
-  draftBoardErrorSchema,
-  draftBoardResponseSchema,
   landRefusalDetailsSchema,
   type BoardSyncIntent,
   browserSessionResponseSchema,
@@ -69,7 +67,6 @@ import type {
 import {
   BOARD_CONFLICT_NOTICE,
   parseBoardTestRunResponse,
-  parseDraftBoardResponse,
   type BoardSlot,
 } from "../state/board.js";
 import { formatBoardSyncRefusal, type BoardSyncActionResult } from "../state/board-truth.js";
@@ -147,30 +144,6 @@ export type BoardMutationResult =
 export type BoardTestRunStartResult =
   | { status: "started"; runId: string }
   | { status: "already_running"; runId: string };
-
-export type DraftBoardStarted = {
-  status: "started";
-  sessionId: string;
-  profileId?: string;
-  agentId?: string;
-  model?: string;
-};
-
-export type DraftBoardFailure = {
-  status: "error";
-  message: string;
-  code?: string;
-  profileId?: string;
-  agentId?: string;
-  model?: string;
-  sessionId?: string;
-  httpStatus?: number;
-};
-
-export type DraftBoardResult =
-  | DraftBoardStarted
-  | { status: "coordinator_required"; message: string }
-  | DraftBoardFailure;
 
 export type PickDirectoryResult =
   | { status: "picked"; path: string }
@@ -1078,75 +1051,6 @@ export function createApiClient(token: string | null, options: ApiClientOptions 
         method: "POST",
         body: JSON.stringify(payload),
       });
-    },
-
-    async draftBoard(projectId: string, profileId?: string): Promise<DraftBoardResult> {
-      try {
-        const response = await request(
-          `/api/projects/${encodeURIComponent(projectId)}/board/draft`,
-          {
-            method: "POST",
-            body: JSON.stringify(profileId ? { profileId } : {}),
-          },
-        );
-        const text = await response.text();
-        let raw: unknown = undefined;
-        try {
-          raw = text ? JSON.parse(text) : undefined;
-        } catch {
-          raw = undefined;
-        }
-
-        if (response.ok) {
-          const full = draftBoardResponseSchema.safeParse(raw);
-          if (full.success) {
-            return { status: "started", ...full.data };
-          }
-          const legacy = parseDraftBoardResponse(raw);
-          if (legacy) {
-            return { status: "started", ...legacy };
-          }
-          return {
-            status: "error",
-            message: "Server did not return a drafting sessionId",
-            httpStatus: response.status,
-          };
-        }
-
-        const parsedError = draftBoardErrorSchema.safeParse(raw);
-        if (
-          response.status === 409 &&
-          parsedError.success &&
-          parsedError.data.code === "coordinator_required"
-        ) {
-          return {
-            status: "coordinator_required",
-            message: parsedError.data.error,
-          };
-        }
-        if (parsedError.success) {
-          return {
-            status: "error",
-            message: parsedError.data.error,
-            ...(parsedError.data.code ? { code: parsedError.data.code } : {}),
-            ...(parsedError.data.profileId ? { profileId: parsedError.data.profileId } : {}),
-            ...(parsedError.data.agentId ? { agentId: parsedError.data.agentId } : {}),
-            ...(parsedError.data.model ? { model: parsedError.data.model } : {}),
-            ...(parsedError.data.sessionId ? { sessionId: parsedError.data.sessionId } : {}),
-            httpStatus: response.status,
-          };
-        }
-        return {
-          status: "error",
-          message: extractServerErrorMessage(raw) ?? `Request failed (${response.status})`,
-          httpStatus: response.status,
-        };
-      } catch (error) {
-        return {
-          status: "error",
-          message: error instanceof Error ? error.message : "Network error",
-        };
-      }
     },
 
     async rearrangeBoardGraph(projectId: string, expectedRev: number): Promise<BoardMutationResult> {

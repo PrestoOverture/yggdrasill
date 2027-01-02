@@ -20,7 +20,7 @@ import { canEditCommitMessage, resolveReadyCommitSubject } from "../state/commit
 import type { LandLineFn } from "../state/merge-line.js";
 import { resolveReadyCardMergeNote } from "../state/merge-note.js";
 import { stripCheckOutput } from "../state/terminal-text.js";
-import { localizeDraftServerMessage } from "../state/board-draft.js";
+import { localizeServerMessage } from "../state/server-messages.js";
 import { STRINGS } from "../i18n/strings.js";
 import { formatDiffStat } from "../state/diff-stat.js";
 import { WaitingTime } from "./WaitingTime.js";
@@ -295,7 +295,7 @@ export function ConversationCardView({
     } catch (err) {
       setError(
         err instanceof Error && err.message.trim()
-          ? localizeDraftServerMessage(err.message.trim())
+          ? localizeServerMessage(err.message.trim())
           : STRINGS.conversation.sendFailedGeneric,
       );
     } finally {
@@ -916,7 +916,7 @@ export function ConversationCardView({
               >
                 {cardMergeConflict
                   ? cardMergeConflict.label
-                  : localizeDraftServerMessage(stripCheckOutput(card.detail))}
+                  : localizeServerMessage(stripCheckOutput(card.detail))}
               </div>
               {(!isSelfTask || actions.canDiscard) && (
                 <div className="m8-card-actions">

@@ -1,15 +1,28 @@
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { isCleanCheck, type CheckSkips, type WorkItem } from "@ygg/protocol";
+import * as protocol from "@ygg/protocol";
+import {
+  COORDINATOR_CONFIGURATION_CHANGED,
+  isCleanCheck,
+  type BoardSampleScene,
+  type CheckSkips,
+  type ConversationEntry,
+  type ProjectConversation,
+  type WorkItem,
+} from "@ygg/protocol";
+import { ApiClientError, createApiClient } from "../api/client.js";
 import { createM8StubRuntime } from "../api/m8-stub.js";
 import { parseDemoBoardOptions } from "../api/m8-stub-board.js";
-import { setUiLocale, STRINGS_ZH, type UiLocale } from "../i18n/strings.js";
+import { getStrings, setUiLocale, STRINGS_EN, STRINGS_ZH, type UiLocale } from "../i18n/strings.js";
 import {
   buildBranchNodeViewModels,
   buildBranchRailViewModel,
   buildFeatureNodeViewModels,
   buildHudViewModel,
   buildL1RailViewModel,
+  buildL2GroupTestsViewModel,
   buildL2RailViewModel,
   buildTrunkNodeViewModel,
   formatBoardTally,
@@ -18,6 +31,14 @@ import {
   layoutBoardScene,
   resolveSampleMetadata,
 } from "./board.js";
+import {
+  BOARD_DRAFT_REQUEST_KEY,
+  buildUnboundTestsView,
+  createCoordinatorRequestStore,
+  resolveBoardDraftButtonState,
+} from "./board-truth.js";
+import { createDraftStore } from "./draft-store.js";
+import { buildConversationMessagePayload } from "./m8-anchors.js";
 import { deriveCardActions } from "./m8-cards.js";
 import {
   buildCheckSkipsViewModel,
@@ -28,16 +49,18 @@ import {
   getLandConfirmationFromResponse,
   isCleanPartialCheck,
 } from "./m8-checks.js";
-import { deriveTaskRowViewModel } from "./m8-legibility.js";
+import { buildLiveBarViewModel, deriveTaskRowViewModel } from "./m8-legibility.js";
 import { getWorkItemActions, getWorkItemStatusMeta } from "./m8-tasks.js";
 import { BoardM8ReadyCard } from "../views/BoardM8Cards.js";
-import { BranchRail, L1FeatureRail, L2SampleRail } from "../views/BoardView.js";
+import { BoardShareMenu } from "../views/BoardTruth.js";
+import { BoardNotFoundState, BranchRail, L1FeatureRail, L2SampleRail } from "../views/BoardView.js";
 import {
   CheckDetailsCard,
   CheckStatusPill,
   FalsificationEvidence,
   LandConfirmationBox,
 } from "../views/CheckEvidence.js";
+import { ConversationLiveBar } from "../views/PendingDecisionsTray.js";
 import { TaskPanel } from "../views/TaskPanel.js";
 
 const noop = () => {};
@@ -543,5 +566,477 @@ describe("existing-project 4.3: clean checks, skips by name, and hidden off/skip
     for (const text of samples) {
       expect(text.includes("说"), `ZH copy contains 说: ${text}`).toBe(false);
     }
+  });
+});
+
+describe("existing-project 4.1 & 4.4: drafting and binding through conversation, live bar with Stop, and groupTests (EN + ZH)", () => {
+  afterEach(() => {
+    setUiLocale("en");
+  });
+
+  test("removes old draft schemas, client function, state/board-draft.ts, draft banner CSS, and old demo options", () => {
+    expect("draftBoardRequestSchema" in protocol).toBe(false);
+    expect("draftBoardResponseSchema" in protocol).toBe(false);
+    expect("draftBoardErrorSchema" in protocol).toBe(false);
+
+    const api = createApiClient("tok");
+    expect("draftBoard" in api).toBe(false);
+    expect(existsSync(resolve(import.meta.dir, "./board-draft.ts"))).toBe(false);
+
+    const css = readFileSync(resolve(import.meta.dir, "../styles.css"), "utf8");
+    expect(css).not.toContain(".board-draft-status");
+
+    for (const key of [
+      "draftAgain",
+      "draftFailedTitle",
+      "draftQuotaTitle",
+      "draftStatusOpenInHistory",
+      "draftStatusLabels",
+    ]) {
+      expect(key in STRINGS_EN.board.empty).toBe(false);
+      expect(key in STRINGS_ZH.board.empty).toBe(false);
+    }
+    expect("draftNeedsMcp" in STRINGS_EN.serverMessages).toBe(false);
+    expect("draftNeedsMcp" in STRINGS_ZH.serverMessages).toBe(false);
+
+    expect(parseDemoBoardOptions(new URLSearchParams("draft=running"))).toEqual({ draft: "running" });
+    expect(parseDemoBoardOptions(new URLSearchParams("draft=stopped"))).toEqual({ draft: "stopped" });
+    expect(parseDemoBoardOptions(new URLSearchParams("draft=quota"))).toEqual({});
+    expect(parseDemoBoardOptions(new URLSearchParams("draft=unavailable"))).toEqual({});
+  });
+
+  for (const locale of ["en", "zh"] as const satisfies readonly UiLocale[]) {
+    test(`draft_board and bind_tests send one short line with intent and no instructions, without touching composer draft (${locale})`, async () => {
+      setUiLocale(locale);
+      const strings = getStrings(locale);
+      const draftStore = createDraftStore(undefined);
+      draftStore.setText("records", "Half-written composer note");
+
+      const sentPayloads: unknown[] = [];
+      const store = createCoordinatorRequestStore(async (_projectId, text, options) => {
+        const payload = buildConversationMessagePayload(text, options?.anchors ?? [], {
+          route: "coordinator",
+          ...(options?.intent ? { intent: options.intent } : {}),
+        });
+        sentPayloads.push(payload);
+        return `msg-${sentPayloads.length}`;
+      });
+
+      // Draft the board: one short line + intent "draft_board", no instructions.
+      const draftText = strings.board.empty.draftMessage;
+      expect(draftText.includes("\n")).toBe(false);
+      await store.request("records", BOARD_DRAFT_REQUEST_KEY, draftText, {
+        intent: "draft_board",
+        allowRepeat: true,
+      });
+
+      // Ask the coordinator to bind: one short line + intent "bind_tests" + optional feature anchor.
+      const unboundView = buildUnboundTestsView(
+        [
+          { file: "test/export.test.ts", name: "quotes commas" },
+          { file: "test/export.test.ts", name: "keeps column order" },
+        ],
+        "CSV export",
+        locale,
+        {
+          featureId: "csv",
+          boardRev: 5,
+          featureTitle: "CSV export",
+          label: "CSV export",
+        },
+      )!;
+      expect(unboundView.intent).toBe("bind_tests");
+      expect(unboundView.message.includes("\n")).toBe(false);
+      expect(unboundView.message).not.toContain("quotes commas");
+      await store.request("records", unboundView.requestKey, unboundView.message, {
+        intent: unboundView.intent,
+        anchors: unboundView.anchors,
+      });
+
+      expect(sentPayloads).toEqual([
+        { text: draftText, intent: "draft_board", route: "coordinator" },
+        {
+          text: unboundView.message,
+          intent: "bind_tests",
+          anchors: [{ featureId: "csv", boardRev: 5 }],
+          route: "coordinator",
+        },
+      ]);
+      // Composer draft stays completely untouched.
+      expect(draftStore.get("records").text).toBe("Half-written composer note");
+    });
+
+    test(`same send path handles coordinator changed, disconnected, usage limit, queue, running, and Stop (${locale})`, async () => {
+      setUiLocale(locale);
+      const strings = getStrings(locale);
+
+      // 1. Coordinator changed keeps intent + anchors on changedRequest so confirming resends identically.
+      const changedStore = createCoordinatorRequestStore(async () => {
+        throw new ApiClientError(
+          409,
+          "Coordinator profile changed",
+          COORDINATOR_CONFIGURATION_CHANGED,
+        );
+      });
+      const changedState = await changedStore.request(
+        "records",
+        BOARD_DRAFT_REQUEST_KEY,
+        strings.board.empty.draftMessage,
+        { intent: "draft_board", allowRepeat: true },
+      );
+      expect(changedState).toMatchObject({
+        status: "failed",
+        changedText: strings.board.empty.draftMessage,
+        changedOptions: { intent: "draft_board" },
+      });
+
+      // 2. Disconnected network error uses composer's formatSendError message.
+      const offlineStore = createCoordinatorRequestStore(async () => {
+        throw new TypeError("Failed to fetch");
+      });
+      const offlineState = await offlineStore.request(
+        "records",
+        BOARD_DRAFT_REQUEST_KEY,
+        strings.board.empty.draftMessage,
+        { intent: "draft_board", allowRepeat: true, connectionStatus: "Reconnecting" },
+      );
+      expect(offlineState).toMatchObject({
+        status: "failed",
+        message: strings.conversation.sendFailedUnreachable,
+      });
+
+      // 3. Button states: sending -> queued -> running -> waiting (usage limit) -> idle after Stop.
+      const draftEntry: Extract<ConversationEntry, { kind: "message" }> & {
+        message: Extract<Extract<ConversationEntry, { kind: "message" }>["message"], { role: "user" }>;
+      } = {
+        id: "msg-draft-1",
+        projectId: "empty-repo",
+        seq: 1,
+        createdAt: "2027-01-02T09:00:00.000Z",
+        kind: "message",
+        message: {
+          role: "user",
+          text: strings.board.empty.draftMessage,
+          intent: "draft_board",
+          anchors: [],
+        },
+      };
+      const sendingState = resolveBoardDraftButtonState({
+        conversation: null,
+        entries: [],
+        requestState: { status: "sending" },
+        locale,
+      });
+      expect(sendingState).toMatchObject({
+        phase: "sending",
+        busy: true,
+        label: strings.board.empty.draftSendingButton,
+      });
+
+      const queuedState = resolveBoardDraftButtonState({
+        conversation: {
+          coordinator: {
+            profileId: "default:claude",
+            sessionId: "coord-1",
+            status: "running",
+            activeTurnId: "turn-other",
+          },
+          waitingMessageIds: ["msg-draft-1"],
+        },
+        entries: [draftEntry],
+        locale,
+      });
+      expect(queuedState).toMatchObject({
+        phase: "queued",
+        busy: true,
+        label: strings.board.empty.draftQueuedButton,
+      });
+
+      const runningConv: ProjectConversation = {
+        projectId: "empty-repo",
+        coordinator: {
+          profileId: "default:claude",
+          sessionId: "coord-1",
+          status: "running",
+          activeTurnId: "turn-draft-1",
+          activity: {
+            kind: "tool",
+            toolKind: "search",
+            turnStartedAt: "2027-01-02T09:00:00.000Z",
+            lastStep: { kind: "looked", at: "2027-01-02T09:00:10.000Z" },
+          },
+        },
+      };
+      const runningState = resolveBoardDraftButtonState({
+        conversation: runningConv,
+        entries: [draftEntry],
+        locale,
+      });
+      expect(runningState).toMatchObject({
+        phase: "running",
+        busy: true,
+        label: strings.board.empty.draftRunningButton,
+      });
+
+      // Empty Board shows busy button and NO draft banner; shared live bar shows activity + Stop.
+      const emptyRunningHtml = renderToStaticMarkup(
+        <BoardNotFoundState
+          project={{ id: "empty-repo", name: "tabulate", path: "/tmp/tabulate", addedAt: "2027-01-02T08:00:00.000Z" }}
+          draftState={runningState}
+          onDraftBoard={noop}
+          onRefresh={noop}
+        />,
+      );
+      expect(emptyRunningHtml).toContain(strings.board.empty.draftRunningButton);
+      expect(emptyRunningHtml).toContain('disabled=""');
+      expect(emptyRunningHtml).not.toContain("board-draft-status");
+
+      const liveBarVm = buildLiveBarViewModel({
+        coordinator: runningConv.coordinator,
+        workItems: [],
+        pendingDecisions: [],
+        coordinatorOnly: true,
+        nowMs: Date.parse("2027-01-02T09:00:25.000Z"),
+        strings,
+      });
+      expect(liveBarVm.visible).toBe(true);
+      expect(liveBarVm.canStop).toBe(true);
+      expect(liveBarVm.activeTurnId).toBe("turn-draft-1");
+      const liveBarHtml = renderToStaticMarkup(
+        <ConversationLiveBar liveBar={liveBarVm} onStop={noop} />,
+      );
+      expect(liveBarHtml).toContain('data-action="stop-coordinator"');
+      expect(liveBarHtml).toContain(strings.conversation.stop);
+
+      // Usage limit: message waits in waitingMessageIds -> button says waiting.
+      const quotaWaitingState = resolveBoardDraftButtonState({
+        conversation: {
+          coordinator: {
+            profileId: "default:claude",
+            sessionId: null,
+            status: "error",
+            detail: "quota",
+            quotaError: {
+              model: "claude-opus-4-6",
+              hint: "Choose another model.",
+              code: "choose_another_model",
+              since: "2027-01-02T09:00:00.000Z",
+            },
+          },
+          waitingMessageIds: ["msg-draft-1"],
+        },
+        entries: [draftEntry],
+        locale,
+      });
+      expect(quotaWaitingState).toMatchObject({
+        phase: "waiting",
+        busy: true,
+        label: strings.board.empty.draftWaitingButton,
+      });
+
+      // Stopped draft: message is marked stopped and coordinator is closed -> button usable again.
+      const stoppedState = resolveBoardDraftButtonState({
+        conversation: {
+          coordinator: {
+            profileId: "default:claude",
+            sessionId: null,
+            status: "closed",
+          },
+          waitingMessageIds: [],
+        },
+        entries: [
+          {
+            ...draftEntry,
+            message: { ...draftEntry.message, stopped: true },
+          },
+        ],
+        locale,
+      });
+      expect(stoppedState).toMatchObject({
+        phase: "idle",
+        busy: false,
+        label: strings.board.empty.draftBoard,
+      });
+
+      // Filled Board keeps Draft board in the ⋯ menu, reflecting running/disabled states.
+      const menuHtml = renderToStaticMarkup(
+        <BoardShareMenu
+          draft={{
+            label: runningState.label,
+            disabled: true,
+            busy: true,
+            onTrigger: noop,
+          }}
+          locale={locale}
+          initialOpen={true}
+        />,
+      );
+      expect(menuHtml).toContain('data-board-menu="trigger"');
+      expect(menuHtml).toContain('data-board-action="draft"');
+      expect(menuHtml).toContain(strings.board.empty.draftRunningButton);
+    });
+
+    test(`group sample detail lists failed and skipped groupTests first, passed on demand, and 'and N more' (${locale})`, async () => {
+      setUiLocale(locale);
+      const strings = getStrings(locale);
+      const stub = createM8StubRuntime({ board: "groups" });
+      const sceneRes = await stub.api.getBoardScene("records");
+      expect(sceneRes.status).toBe("ok");
+      if (sceneRes.status !== "ok") return;
+
+      // Demo stub sample wc-emoji: 1 failed, 1 skipped, 10 passed.
+      const sampleRes = await stub.api.getBoardSampleScene("records", "wide-chars", "wc-emoji");
+      expect(sampleRes.status).toBe("ok");
+      if (sampleRes.status !== "ok") return;
+      expect(sampleRes.sample.groupTests?.items).toHaveLength(12);
+      expect(sampleRes.sample.groupTests?.remaining).toBe(0);
+
+      const l2 = buildL2RailViewModel(sampleRes.sample, sceneRes.scene);
+      expect(l2.groupTests?.attention.map(t => `${t.status}:${t.name}`)).toEqual([
+        "failed:TestWideChars > test_wide_emoji_align",
+        "skipped:TestWideChars > test_wide_zwj_sequence",
+      ]);
+      expect(l2.groupTests?.passed).toHaveLength(10);
+      expect(l2.groupTests?.passedTotal).toBe(10);
+
+      const html = renderToStaticMarkup(<L2SampleRail rail={l2} onDispatchIntent={noop} />);
+      expect(html).toContain('data-board-group-tests="true"');
+      expect(html).toContain("TestWideChars &gt; test_wide_emoji_align");
+      expect(html).toContain("TestWideChars &gt; test_wide_zwj_sequence");
+      // Failed appears before skipped, and both appear before the collapsed passed <details>.
+      expect(html.indexOf("test_wide_emoji_align")).toBeLessThan(html.indexOf("test_wide_zwj_sequence"));
+      expect(html.indexOf("test_wide_zwj_sequence")).toBeLessThan(html.indexOf('data-group-tests="passed"'));
+      expect(html).toContain(strings.board.sampleGroup.passedTestsToggle(10));
+      expect(html).toContain("TestWideChars &gt; test_wide_cjk_width");
+
+      // Large group with remaining omitted passed tests ("and 23 more" / "另有 23 项").
+      const largeSample: BoardSampleScene = {
+        ...sampleRes.sample,
+        tests: { passed: 120, failed: 1, skipped: 2 },
+        groupTests: {
+          items: [
+            { name: "TestBig > test_fail_1", status: "failed" },
+            { name: "TestBig > test_skip_1", status: "skipped" },
+            { name: "TestBig > test_skip_2", status: "skipped" },
+            ...Array.from({ length: 97 }, (_, idx) => ({
+              name: `TestBig > test_pass_${idx + 1}`,
+              status: "passed" as const,
+            })),
+          ],
+          remaining: 23,
+        },
+      };
+      const largeL2 = buildL2RailViewModel(largeSample, sceneRes.scene);
+      expect(largeL2.groupTests?.passedTotal).toBe(120);
+      expect(largeL2.groupTests?.remainingInPassed).toBe(true);
+      const largeHtml = renderToStaticMarkup(<L2SampleRail rail={largeL2} onDispatchIntent={noop} />);
+      expect(largeHtml).toContain(strings.board.sampleGroup.passedTestsToggle(120));
+      expect(largeHtml).toContain(strings.board.sampleGroup.moreTests(23));
+
+      // Group where cap was reached inside attention items (passed.length === 0, remaining > 0).
+      const overflowAttention = buildL2GroupTestsViewModel({
+        items: Array.from({ length: 100 }, (_, idx) => ({
+          name: `test_skip_${idx + 1}`,
+          status: "skipped" as const,
+        })),
+        remaining: 15,
+      })!;
+      expect(overflowAttention.remainingInPassed).toBe(false);
+      expect(overflowAttention.passed).toHaveLength(0);
+      const overflowHtml = renderToStaticMarkup(
+        <L2SampleRail
+          rail={{ ...largeL2, groupTests: overflowAttention }}
+          onDispatchIntent={noop}
+        />,
+      );
+      expect(overflowHtml).not.toContain('data-group-tests="passed"');
+      expect(overflowHtml).toContain(strings.board.sampleGroup.moreTests(15));
+    });
+  }
+
+  test("demo stub drafts empty-repo through conversation, stops cleanly, and binds unbound tests", async () => {
+    setUiLocale("zh");
+    const stub = createM8StubRuntime({ empty: "ready" });
+    expect((await stub.api.getBoardScene("empty-repo")).status).toBe("not_found");
+
+    // Start drafting via conversation message with intent "draft_board".
+    const sent = await stub.m8.sendConversationMessage("empty-repo", {
+      text: STRINGS_ZH.board.empty.draftMessage,
+      intent: "draft_board",
+      route: "coordinator",
+    });
+    expect(sent.message.role).toBe("user");
+    if (sent.message.role === "user") {
+      expect(sent.message.intent).toBe("draft_board");
+    }
+
+    const runningConv = await stub.m8.getConversation("empty-repo");
+    expect(runningConv.conversation.coordinator?.status).toBe("running");
+    expect(runningConv.conversation.coordinator?.activeTurnId).toBeTruthy();
+
+    // Stop cancels the progressive draft turn cleanly.
+    const stopRes = await stub.m8.stopCoordinatorTurn("empty-repo", {
+      turnId: runningConv.conversation.coordinator!.activeTurnId!,
+    });
+    expect(stopRes.turnId).toBe(runningConv.conversation.coordinator!.activeTurnId!);
+    const afterStop = await stub.m8.getConversation("empty-repo");
+    expect(afterStop.conversation.coordinator?.status).toBe("closed");
+    const stoppedEntry = afterStop.entries.find(e => e.id === sent.id);
+    expect(
+      stoppedEntry?.kind === "message" && stoppedEntry.message.role === "user"
+        ? stoppedEntry.message.stopped
+        : false,
+    ).toBe(true);
+
+    // Preset draft=running starts with 2 branches and active coordinator.
+    const midStub = createM8StubRuntime({ draft: "running" });
+    const midScene = await midStub.api.getBoardScene("empty-repo");
+    expect(midScene.status).toBe("ok");
+    if (midScene.status === "ok") {
+      expect(midScene.scene.map.branches).toHaveLength(2);
+    }
+
+    // bind_tests clears feature unbound tests on the demo Board.
+    const bindStub = createM8StubRuntime();
+    const beforeBind = await bindStub.api.getBoardScene("records");
+    expect(beforeBind.status).toBe("ok");
+    if (beforeBind.status === "ok") {
+      const lookupBefore = beforeBind.scene.rail.features.find(f => f.featureId === "lookup");
+      expect(lookupBefore?.unboundTests?.length).toBeGreaterThan(0);
+    }
+    await bindStub.m8.sendConversationMessage("records", {
+      text: STRINGS_ZH.boardTruth.bindMessage("Search by record ID"),
+      intent: "bind_tests",
+      anchors: [{ featureId: "lookup", boardRev: 4 }],
+      route: "coordinator",
+    });
+    const afterBind = await bindStub.api.getBoardScene("records");
+    expect(afterBind.status).toBe("ok");
+    if (afterBind.status === "ok") {
+      const lookupAfter = afterBind.scene.rail.features.find(f => f.featureId === "lookup");
+      expect(lookupAfter?.unboundTests ?? []).toHaveLength(0);
+    }
+  });
+
+  test("new Chinese strings for 4.1 and 4.4 use 主 Agent and never contain 说", () => {
+    const zhSamples = [
+      STRINGS_ZH.board.empty.draftBoard,
+      STRINGS_ZH.board.empty.draftMessage,
+      STRINGS_ZH.board.empty.draftSendingButton,
+      STRINGS_ZH.board.empty.draftWaitingButton,
+      STRINGS_ZH.board.empty.draftQueuedButton,
+      STRINGS_ZH.board.empty.draftRunningButton,
+      STRINGS_ZH.boardTruth.bindMessage("CSV 导出"),
+      STRINGS_ZH.boardTruth.bindProjectMessage,
+      STRINGS_ZH.board.sampleGroup.failedLabel,
+      STRINGS_ZH.board.sampleGroup.skippedLabel,
+      STRINGS_ZH.board.sampleGroup.passedTestsToggle(12),
+      STRINGS_ZH.board.sampleGroup.moreTests(23),
+    ];
+    for (const text of zhSamples) {
+      expect(text.includes("说"), `ZH copy contains 说: ${text}`).toBe(false);
+    }
+    expect(STRINGS_ZH.board.empty.draftWaitingButton).toContain("主 Agent");
+    expect(STRINGS_ZH.board.empty.draftQueuedButton).toContain("主 Agent");
   });
 });

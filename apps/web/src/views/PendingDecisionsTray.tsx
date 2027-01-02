@@ -1,22 +1,25 @@
-import { useState, type ReactNode } from "react";
-import type { PendingDecisionEntry } from "@ygg/protocol";
+import { useMemo, useState, type ReactNode } from "react";
+import type { PendingDecisionEntry, ProjectConversation, WorkItem } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
 import {
+  buildLiveBarViewModel,
   toggleExpandedCommandId,
   type DecisionTrayItemViewModel,
   type DecisionsTrayViewModel,
   type LiveBarViewModel,
 } from "../state/m8-legibility.js";
 import { isCoordinatorChanged } from "../state/coordinator-confirm.js";
+import type { TaskActivityByWorkItem } from "../state/task-activity.js";
 import { questionCardText } from "../state/task-confirmation.js";
-import { localizeDraftServerMessage } from "../state/board-draft.js";
+import { localizeServerMessage } from "../state/server-messages.js";
+import { useUiLocale } from "./LanguageSwitcher.js";
 import {
   ApprovalDecisionPanel,
   QuestionAnswerForm,
   ScrollableQuestionText,
   type AnswerOutcome,
 } from "./M8DecisionControls.js";
-import { WaitingTime } from "./WaitingTime.js";
+import { useLiveClockNowMs, WaitingTime } from "./WaitingTime.js";
 
 function DecisionTrayCard({
   item,
@@ -199,7 +202,7 @@ export function PendingDecisionsTray({
   function recordError(cardId: string, err: unknown) {
     const message =
       err instanceof Error && err.message.trim()
-        ? localizeDraftServerMessage(err.message.trim())
+        ? localizeServerMessage(err.message.trim())
         : STRINGS.conversation.sendFailedGeneric;
     setErrorsByCardId(prev => new Map(prev).set(cardId, message));
   }
@@ -550,6 +553,84 @@ export function ConversationLiveBar({
         </div>
       )}
     </div>
+  );
+}
+
+export function LiveConversationLiveBar({
+  conversation,
+  workItems = [],
+  pendingDecisions = [],
+  taskActivities,
+  reviewLimit = null,
+  disconnected = false,
+  coordinatorOnly = false,
+  needsClock = false,
+  propNowMs,
+  fallbackNowMs = Date.now(),
+  stopping = false,
+  stopNotice = null,
+  stopError = null,
+  onStop,
+  onOpenTask,
+  onDismissStopNotice,
+}: {
+  conversation: ProjectConversation | null;
+  workItems?: readonly WorkItem[];
+  pendingDecisions?: readonly PendingDecisionEntry[];
+  taskActivities?: TaskActivityByWorkItem;
+  reviewLimit?: string | null;
+  disconnected?: boolean;
+  coordinatorOnly?: boolean;
+  needsClock?: boolean;
+  propNowMs?: number;
+  fallbackNowMs?: number;
+  stopping?: boolean;
+  stopNotice?: string | null;
+  stopError?: string | null;
+  onStop?: (turnId: string) => void;
+  onOpenTask?: (workItemId: string, tab?: "thread" | "diff" | "checks" | "land") => void;
+  onDismissStopNotice?: () => void;
+}) {
+  useUiLocale();
+  const nowMs = useLiveClockNowMs(propNowMs, {
+    enabled: needsClock && !disconnected,
+    fallbackNow: () => fallbackNowMs,
+  });
+  const liveBar = useMemo(
+    () =>
+      buildLiveBarViewModel({
+        coordinator: conversation?.coordinator ?? null,
+        acceptanceChecks: coordinatorOnly ? undefined : conversation?.acceptanceChecks,
+        workItems,
+        pendingDecisions,
+        taskActivities,
+        reviewLimit,
+        disconnected,
+        coordinatorOnly,
+        nowMs,
+      }),
+    [
+      conversation?.coordinator,
+      conversation?.acceptanceChecks,
+      coordinatorOnly,
+      workItems,
+      pendingDecisions,
+      taskActivities,
+      reviewLimit,
+      disconnected,
+      nowMs,
+    ],
+  );
+  return (
+    <ConversationLiveBar
+      liveBar={liveBar}
+      stopping={stopping}
+      stopNotice={stopNotice}
+      stopError={stopError}
+      onStop={onStop}
+      onOpenTask={onOpenTask}
+      onDismissStopNotice={onDismissStopNotice}
+    />
   );
 }
 

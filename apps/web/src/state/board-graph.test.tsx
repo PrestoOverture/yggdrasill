@@ -64,7 +64,6 @@ function makeContext(scene: BoardScene, overrides: Partial<BoardIntentContext> =
     scene,
     lastSeq: 0,
     api: {
-      draftBoard: unexpected,
       markBoardSeen: unexpected,
       moveBoardFeature: unexpected,
       rearrangeBoardGraph: unexpected,
@@ -75,7 +74,6 @@ function makeContext(scene: BoardScene, overrides: Partial<BoardIntentContext> =
     setLens: unexpected,
     setView: unexpected,
     confirmGraphRearrange: unexpected,
-    onDraftStarted: unexpected,
     openMoveDialog: unexpected,
     onAskAgent: unexpected,
     onConflict: unexpected,

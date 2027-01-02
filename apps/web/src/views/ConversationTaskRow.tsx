@@ -18,7 +18,7 @@ import {
   resolveOpenMergeLineCandidates,
   type LandLineFn,
 } from "../state/merge-line.js";
-import { localizeDraftServerMessage } from "../state/board-draft.js";
+import { localizeServerMessage } from "../state/server-messages.js";
 import { resolveWorkItemMergeNote } from "../state/merge-note.js";
 import {
   CommitSubjectLine,
@@ -321,7 +321,7 @@ export function ConversationTaskRow({
     } catch (err) {
       setLineError(
         err instanceof Error && err.message.trim()
-          ? localizeDraftServerMessage(err.message.trim(), uiLocale)
+          ? localizeServerMessage(err.message.trim(), uiLocale)
           : STRINGS.conversation.sendFailedGeneric,
       );
     } finally {

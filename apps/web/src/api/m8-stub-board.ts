@@ -120,10 +120,8 @@
  *                                               coordinator step in live bar, coordinator-handled #10
  *                                               continuing on its own, multi-routed chips, cancelled
  *                                               Task in Closed, deferred feature on the Board
- *   draft=error | sync-error | quota | unavailable
- *                                               Board draft fails asynchronously with a model error,
- *                                               synchronously with a rejected model, with a usage
- *                                               limit + reset time, or with 503 service unavailable
+ *   draft=running | stopped                     "New Project (Empty)" mid-draft (coordinator active
+ *                                               with Stop and partial branches) or stopped draft
  *
  * Stay on the Board (stay-on-the-board):
  *
@@ -155,7 +153,16 @@
  *                                               falsification hidden), 2 new skips + 31 known,
  *                                               and uncompared (target timed out)
  */
-import { boardSyncSchema, reportProblem, type BoardSync, type BoardSyncIntent, type BoardView, type TestCounts } from "@ygg/protocol";
+import {
+  boardSyncSchema,
+  MAX_SAMPLE_GROUP_TESTS,
+  reportProblem,
+  type BoardSampleScene,
+  type BoardSync,
+  type BoardSyncIntent,
+  type BoardView,
+  type TestCounts,
+} from "@ygg/protocol";
 import { formatBoardSyncRefusal, type BoardSyncActionResult } from "../state/board-truth.js";
 
 export type DemoCoordinatorTrouble =
@@ -178,7 +185,7 @@ export type DemoBoardOptions = {
   merge?: "waiting" | "taken-back" | "conflict-repair" | "conflict-resolved";
   agents?: "unchecked";
   add?: "empty" | "no-commits" | "missing" | "manual";
-  draft?: "error" | "sync-error" | "quota" | "unavailable";
+  draft?: "running" | "stopped";
   empty?: "ready" | "question" | "working" | "error";
   diff?: "rich";
   chain?: "line" | "line-5" | "confirm" | "stop";
@@ -202,7 +209,7 @@ const CHOICES = {
   merge: ["waiting", "taken-back", "conflict-repair", "conflict-resolved"],
   agents: ["unchecked"],
   add: ["empty", "no-commits", "missing", "manual"],
-  draft: ["error", "sync-error", "quota", "unavailable"],
+  draft: ["running", "stopped"],
   empty: ["ready", "question", "working", "error"],
   diff: ["rich"],
   chain: ["line", "line-5", "confirm", "stop"],
@@ -378,8 +385,9 @@ function sumCounts(list: readonly (TestCounts | undefined)[]): TestCounts {
 /**
  * 4 branches × 2 features × 6 grouped samples (= 8 features, 48 samples, ~549 tests)
  * modelling an existing Python table-formatting library without hidden acceptance.
+ * Pass `branchLimit` (1–4) to build progressive branch-by-branch snapshots during drafting.
  */
-function applyDemoGroupsBoard(view: BoardView): void {
+export function applyDemoGroupsBoard(view: BoardView, branchLimit = 4): void {
   const sample = (
     id: string,
     text: string,
@@ -442,12 +450,15 @@ function applyDemoGroupsBoard(view: BoardView): void {
 
   view.trunk =
     "Format tabular data into readable plain-text, grid, markup and CLI tables with optional CJK wide-character alignment.";
-  view.branches = [
+  const allBranches = [
     { id: "parse", name: "Data parsing & formatting", summary: "Accept sequences, dicts and headers, infer types and align columns." },
     { id: "formats", name: "Table output formats", summary: "Render plain, grid, box and markup table layouts." },
     { id: "wide", name: "Wrapping & wide characters", summary: "Measure East Asian width, wrap cells and keep ANSI sequences intact." },
     { id: "cli", name: "Command line & options", summary: "CLI flags, column selection and optional integrations." },
   ];
+  const clampedLimit = Math.max(1, Math.min(allBranches.length, branchLimit));
+  view.branches = allBranches.slice(0, clampedLimit);
+  const includedBranchIds = new Set(view.branches.map(b => b.id));
 
   const features: BoardView["features"] = [
     {
@@ -649,13 +660,15 @@ function applyDemoGroupsBoard(view: BoardView): void {
     },
   ];
 
-  view.features = features;
+  const visibleFeatures = features.filter(f => f.branchId && includedBranchIds.has(f.branchId));
+  const visibleFeatureIds = new Set(visibleFeatures.map(f => f.id));
+  view.features = visibleFeatures;
   view.relations = [
     { featureId: "plain-grid", reliesOn: "input-headers", text: "Grid rendering formats normalized rows from input parsing.", evidence: [], verified: true },
     { featureId: "markup", reliesOn: "types-align", text: "Markup escaping uses aligned cell strings.", evidence: [], verified: true },
     { featureId: "cli-flags", reliesOn: "plain-grid", text: "CLI passes parsed rows to table border renderers.", evidence: [], verified: true },
-  ];
-  view.graphPlaces = {
+  ].filter(r => visibleFeatureIds.has(r.featureId) && visibleFeatureIds.has(r.reliesOn));
+  const allGraphPlaces: Record<string, { col: number; row: number }> = {
     "input-headers": { col: 0, row: 0 },
     "types-align": { col: 0, row: 1 },
     "plain-grid": { col: 1, row: 0 },
@@ -665,14 +678,17 @@ function applyDemoGroupsBoard(view: BoardView): void {
     "cli-flags": { col: 3, row: 0 },
     "optional-deps": { col: 3, row: 1 },
   };
+  view.graphPlaces = Object.fromEntries(
+    Object.entries(allGraphPlaces).filter(([id]) => visibleFeatureIds.has(id)),
+  );
   view.unboundTests = [];
   delete view.runningRun;
   delete view.runningVerify;
-  const allTests = sumCounts(features.map(f => f.tests));
+  const allTests = sumCounts(visibleFeatures.map(f => f.tests));
   const branchTests: Record<string, TestCounts> = {};
   for (const branch of view.branches) {
     branchTests[branch.id] = sumCounts(
-      features.filter(f => f.branchId === branch.id).map(f => f.tests),
+      visibleFeatures.filter(f => f.branchId === branch.id).map(f => f.tests),
     );
   }
   view.tests = { all: allTests, branches: branchTests };
@@ -680,9 +696,92 @@ function applyDemoGroupsBoard(view: BoardView): void {
     id: "run-groups-1",
     commit: view.head,
     startedAt: "2027-01-02T08:59:00.000Z",
-    exitCode: 1,
+    exitCode: allTests.failed > 0 ? 1 : 0,
     resultCount: allTests.passed + allTests.failed + allTests.skipped,
   };
+}
+
+/** Builds a fresh progressive BoardView snapshot for demo drafting of an empty project. */
+export function buildDemoDraftedBoardView(head: string, branchCount: number, rev: number): BoardView {
+  const view: BoardView = {
+    head,
+    boardRev: rev,
+    language: "zh",
+    trunk: "",
+    branches: [],
+    features: [],
+    relations: [],
+    unlinked: { files: [], commits: [] },
+    sinceLastSeen: null,
+    coverageGap: { count: 0, paths: [] },
+    hasTestCommand: true,
+    boardSync: pending(rev, false),
+  };
+  applyDemoGroupsBoard(view, branchCount);
+  return view;
+}
+
+const DEMO_WIDE_EMOJI_TESTS: {
+  failed: readonly string[];
+  skipped: readonly string[];
+  passed: readonly string[];
+} = {
+  failed: ["test_wide_emoji_align"],
+  skipped: ["test_wide_zwj_sequence"],
+  passed: [
+    "test_wide_cjk_width",
+    "test_wide_hangul_padding",
+    "test_wide_katakana_columns",
+    "test_wide_ambiguous_symbols",
+    "test_wide_mixed_header_align",
+    "test_wide_multiline_cjk",
+    "test_wide_box_border_width",
+    "test_wide_fullwidth_digits",
+    "test_wide_zero_width_space",
+    "test_wide_rtl_markers",
+  ],
+};
+
+/** Generates deterministic suite-qualified groupTests for a demo group sample (failures -> skips -> passes). */
+export function buildDemoSampleGroupTests(
+  sample: BoardView["features"][number]["samples"][number],
+): BoardSampleScene["groupTests"] | undefined {
+  if (!sample.covers || sample.test || !sample.tests) return undefined;
+  const { failed, skipped, passed } = sample.tests;
+  const total = failed + skipped + passed;
+  if (total === 0) return undefined;
+
+  const qualify = (title: string) =>
+    sample.covers?.suite ? `${sample.covers.suite} > ${title}` : title;
+  const basePrefix = sample.covers.prefix ?? "test_case_";
+  const items: NonNullable<BoardSampleScene["groupTests"]>["items"] = [];
+
+  if (sample.id === "wc-emoji") {
+    for (const title of DEMO_WIDE_EMOJI_TESTS.failed.slice(0, failed)) {
+      if (items.length < MAX_SAMPLE_GROUP_TESTS) items.push({ name: qualify(title), status: "failed" });
+    }
+    for (const title of DEMO_WIDE_EMOJI_TESTS.skipped.slice(0, skipped)) {
+      if (items.length < MAX_SAMPLE_GROUP_TESTS) items.push({ name: qualify(title), status: "skipped" });
+    }
+    for (const title of DEMO_WIDE_EMOJI_TESTS.passed.slice(0, passed)) {
+      if (items.length < MAX_SAMPLE_GROUP_TESTS) items.push({ name: qualify(title), status: "passed" });
+    }
+    return { items, remaining: Math.max(0, total - items.length) };
+  }
+
+  for (let i = 0; i < failed && items.length < MAX_SAMPLE_GROUP_TESTS; i += 1) {
+    const title = i === 0 && sample.result?.name && sample.result.status === "failed"
+      ? sample.result.name
+      : `${basePrefix}fail_${i + 1}`;
+    items.push({ name: qualify(title), status: "failed" });
+  }
+  for (let i = 0; i < skipped && items.length < MAX_SAMPLE_GROUP_TESTS; i += 1) {
+    items.push({ name: qualify(`${basePrefix}skip_${i + 1}`), status: "skipped" });
+  }
+  for (let i = 0; i < passed && items.length < MAX_SAMPLE_GROUP_TESTS; i += 1) {
+    items.push({ name: qualify(`${basePrefix}case_${i + 1}`), status: "passed" });
+  }
+  return { items, remaining: Math.max(0, total - items.length) };
 }
 
 const changed = (): BoardSyncActionResult => ({

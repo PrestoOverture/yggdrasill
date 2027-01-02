@@ -1,7 +1,9 @@
 import { useContext, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { BoardScene, BoardSyncIntent, WorkItem } from "@ygg/protocol";
+import type { BoardScene, BoardSyncIntent, ConversationIntent, WorkItem } from "@ygg/protocol";
 import { getStrings, type UiLocale } from "../i18n/strings.js";
-import { localizeDraftServerMessage } from "../state/board-draft.js";
+import type { ComposerAnchorChip } from "../state/m8-anchors.js";
+import type { ConnectionStatus } from "../state/reconnect.js";
+import { localizeServerMessage } from "../state/server-messages.js";
 import {
   formatMergedTimeDisplay,
   sortMergedTasksNewestFirst,
@@ -29,8 +31,9 @@ export type CoordinatorAsk = {
   store: CoordinatorRequestStore;
   projectId: string;
   onOpenAgentSettings: () => void;
-  /** Messages a coordinator that isn't running yet still owes an answer. */
+  /** Messages waiting in the coordinator queue (stopped coordinator or running another turn). */
   waitingIds?: ReadonlySet<string>;
+  connectionStatus?: ConnectionStatus;
 };
 
 export function FrozenBindingNote({ rev, locale }: { rev: number | undefined; locale?: UiLocale }) {
@@ -43,13 +46,15 @@ export function FrozenBindingNote({ rev, locale }: { rev: number | undefined; lo
 }
 
 export function CoordinatorAskButton({
-  ask, requestKey, message, label, locale,
+  ask, requestKey, message, label, locale, intent, anchors,
 }: {
   ask: CoordinatorAsk;
   requestKey: string;
   message: string;
   label: string;
   locale: UiLocale;
+  intent?: ConversationIntent;
+  anchors?: readonly ComposerAnchorChip[];
 }) {
   const text = getStrings(locale).boardTruth;
   useSyncExternalStore(ask.store.subscribe, ask.store.snapshot, ask.store.snapshot);
@@ -57,9 +62,15 @@ export function CoordinatorAskButton({
   const confirmKey = `ask:${requestKey}`;
   const confirm = useCoordinatorConfirm(confirmKey);
   const changedText = state?.status === "failed" ? state.changedText : undefined;
+  const changedOptions = state?.status === "failed" ? state.changedOptions : undefined;
   const done = state?.status === "sending" || state?.status === "sent";
   const waiting = state?.status === "sent" && state.messageId !== undefined &&
     ask.waitingIds?.has(state.messageId);
+  const requestOptions = {
+    ...(intent ? { intent } : {}),
+    ...(anchors?.length ? { anchors } : {}),
+    ...(ask.connectionStatus ? { connectionStatus: ask.connectionStatus } : {}),
+  };
   return (
     <span className="board-ask">
       <button
@@ -71,7 +82,7 @@ export function CoordinatorAskButton({
         onClick={() => {
           if (confirm?.confirming) return;
           confirm?.clear();
-          void ask.store.request(ask.projectId, requestKey, message);
+          void ask.store.request(ask.projectId, requestKey, message, requestOptions);
         }}
       >
         {waiting ? text.waitingForCoordinator
@@ -80,7 +91,12 @@ export function CoordinatorAskButton({
       {changedText !== undefined && (
         <ConfirmChangedCoordinator
           requestKey={confirmKey}
-          repeat={() => ask.store.request(ask.projectId, requestKey, changedText)}
+          repeat={() =>
+            ask.store.request(ask.projectId, requestKey, changedText, {
+              ...changedOptions,
+              ...(ask.connectionStatus ? { connectionStatus: ask.connectionStatus } : {}),
+            })
+          }
           focusFallbacks={[`[data-ask-key="${requestKey.replace(/["\\]/g, "\\$&")}"]`]}
           locale={locale}
         />
@@ -89,7 +105,7 @@ export function CoordinatorAskButton({
         <span className="board-ask-error" role="alert">
           {state.noCoordinator
             ? text.noCoordinator
-            : text.sendFailed(localizeDraftServerMessage(state.message, locale))}
+            : text.sendFailed(localizeServerMessage(state.message, locale))}
           {state.noCoordinator && (
             <button type="button" className="board-ask-settings" onClick={ask.onOpenAgentSettings}>
               {text.openAgentSettings}
@@ -281,12 +297,21 @@ export function BoardPublicationBadge({
   );
 }
 
+export type BoardMenuDraftAction = {
+  label: string;
+  disabled: boolean;
+  busy?: boolean;
+  title?: string;
+  onTrigger: () => void;
+};
+
 export function BoardShareMenu({
-  share, action, onDispatch, locale, initialOpen = false,
+  share, draft, action, onDispatch, locale, initialOpen = false,
 }: {
-  share: BoardShareAction;
-  action: BoardSyncActionState;
-  onDispatch: (intent: BoardSyncIntent) => void;
+  share?: BoardShareAction | null;
+  draft?: BoardMenuDraftAction | null;
+  action?: BoardSyncActionState;
+  onDispatch?: (intent: BoardSyncIntent) => void;
   locale: UiLocale;
   initialOpen?: boolean;
 }) {
@@ -319,8 +344,14 @@ export function BoardShareMenu({
     };
   }, [open]);
 
+  if (!share && !draft) return null;
+
   return (
-    <div className="board-menu-wrap" ref={wrapRef} data-board-sync="local">
+    <div
+      className="board-menu-wrap"
+      ref={wrapRef}
+      data-board-sync={share ? "local" : undefined}
+    >
       <button
         ref={triggerRef}
         type="button"
@@ -342,27 +373,49 @@ export function BoardShareMenu({
           data-board-menu="panel"
           aria-label={text.boardMenu}
         >
-          <div className="board-menu-status" data-board-local-only="true">
-            <strong>{text.localOnlyTitle}</strong>
-            <p className="board-menu-note">{text.localOnlyNote}</p>
-          </div>
-          <button
-            type="button"
-            role="menuitem"
-            className="board-popover-choice"
-            data-board-action="share"
-            disabled={!share.commit?.enabled}
-            aria-disabled={action.busy || undefined}
-            aria-busy={action.busy || undefined}
-            onClick={() => share.commit && !action.busy && onDispatch(share.commit)}
-          >
-            <strong>{action.busy ? text.sharingBoard : text.shareBoard}</strong>
-            <span>{text.shareBoardHint(share.branch)}</span>
-          </button>
-          {action.error && (
-            <span className="board-sync-error" role="alert" data-board-share-error="true">
-              {text.refused(action.error)}
-            </span>
+          {share && (
+            <>
+              <div className="board-menu-status" data-board-local-only="true">
+                <strong>{text.localOnlyTitle}</strong>
+                <p className="board-menu-note">{text.localOnlyNote}</p>
+              </div>
+              <button
+                type="button"
+                role="menuitem"
+                className="board-popover-choice"
+                data-board-action="share"
+                disabled={!share.commit?.enabled}
+                aria-disabled={action?.busy || undefined}
+                aria-busy={action?.busy || undefined}
+                onClick={() => share.commit && !action?.busy && onDispatch?.(share.commit)}
+              >
+                <strong>{action?.busy ? text.sharingBoard : text.shareBoard}</strong>
+                <span>{text.shareBoardHint(share.branch)}</span>
+              </button>
+              {action?.error && (
+                <span className="board-sync-error" role="alert" data-board-share-error="true">
+                  {text.refused(action.error)}
+                </span>
+              )}
+            </>
+          )}
+          {draft && (
+            <button
+              type="button"
+              role="menuitem"
+              className="board-popover-choice"
+              data-board-action="draft"
+              disabled={draft.disabled}
+              aria-busy={draft.busy || undefined}
+              title={draft.title}
+              onClick={() => {
+                if (draft.disabled) return;
+                setOpen(false);
+                draft.onTrigger();
+              }}
+            >
+              <strong>{draft.label}</strong>
+            </button>
           )}
         </div>
       )}
@@ -444,8 +497,13 @@ export function UnboundTests({ view, ask, locale }: { view: UnboundTestsView; as
       )}
       {ask && (
         <CoordinatorAskButton
-          ask={ask} locale={locale} label={text.askBind}
-          requestKey={view.requestKey} message={view.message}
+          ask={ask}
+          locale={locale}
+          label={text.askBind}
+          requestKey={view.requestKey}
+          message={view.message}
+          intent={view.intent}
+          anchors={view.anchors}
         />
       )}
     </section>

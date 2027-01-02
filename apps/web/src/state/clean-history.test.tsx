@@ -856,7 +856,6 @@ describe("clean-history: live acceptance fixes (4.1-4.3)", () => {
             path: "/tmp/json-server",
             addedAt: "2027-01-01T00:00:00.000Z",
           }}
-          onJumpToSession={() => {}}
           onDraftBoard={() => {}}
           onRefresh={() => {}}
         />,

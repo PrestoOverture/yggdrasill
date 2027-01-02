@@ -13,7 +13,7 @@ import {
   type StringsCatalog,
   type UiLocale,
 } from "../i18n/strings.js";
-import { localizeDraftServerMessage } from "./board-draft.js";
+import { localizeServerMessage } from "./server-messages.js";
 import type { WorkspaceState } from "./workspace.js";
 
 export type PlanEntry = {
@@ -143,7 +143,7 @@ export function formatHistorySessionTitle(
 ): string {
   const trimmed = title.trim();
   if (!trimmed) return strings.settings.historySessionTitleUntitled;
-  if (trimmed === "Draft board") return strings.board.empty.draftStatusTitle;
+  if (trimmed === "Draft board") return strings.board.actions.draftBoard;
   if (trimmed === "Project coordinator") return strings.settings.historySessionTitleCoordinator;
   return trimmed;
 }
@@ -155,7 +155,7 @@ export function formatHistoryStatusDetail(
   const trimmed = detail.trim();
   if (!trimmed) return "";
   if (trimmed === "quota") return strings.settings.historyStatusBadges.quota;
-  return localizeDraftServerMessage(trimmed);
+  return localizeServerMessage(trimmed);
 }
 
 export function getSessionModeControl({ mode, status }: Pick<SessionInfo, "mode" | "status">) {
@@ -225,20 +225,20 @@ export function formatStatusDetailWithModeNote(
   const locale = localeForStrings(strings);
   const formatted = formatModeNote(note, strings);
   if (!formatted) {
-    return localizeDraftServerMessage(detail, locale);
+    return localizeServerMessage(detail, locale);
   }
   const match = EFFECTIVE_MODE_DETAIL_SEGMENT_RE.exec(detail);
   if (match) {
     const before = detail.slice(0, match.index).trim();
     const after = detail.slice(match.index + match[0].length).trim();
     const parts = [
-      before ? localizeDraftServerMessage(before, locale) : "",
+      before ? localizeServerMessage(before, locale) : "",
       formatted,
-      after ? localizeDraftServerMessage(after, locale) : "",
+      after ? localizeServerMessage(after, locale) : "",
     ].filter(Boolean);
     return parts.join(" ");
   }
-  const localizedDetail = detail.trim() ? localizeDraftServerMessage(detail, locale) : "";
+  const localizedDetail = detail.trim() ? localizeServerMessage(detail, locale) : "";
   return localizedDetail ? `${localizedDetail} ${formatted}` : formatted;
 }
 

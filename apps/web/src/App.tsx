@@ -187,7 +187,7 @@ import {
 } from "./views/AuthScreen.js";
 import { jumpToApprovalCard } from "./views/approval-jump.js";
 import { BoardView } from "./views/BoardView.js";
-import { createCoordinatorRequestStore } from "./state/board-truth.js";
+import { createCoordinatorRequestStore, type CoordinatorRequestOptions } from "./state/board-truth.js";
 import { createCoordinatorStartStore } from "./state/coordinator-trouble.js";
 import { AFTER_SETTINGS, restoreFocus } from "./state/focus.js";
 import { createRepeatClickHandlers } from "./state/repeat-click.js";
@@ -1437,7 +1437,10 @@ export function App({
   async function handleSendConversationMessage(
     text: string,
     anchors: readonly ComposerAnchorChip[],
-    options?: { route?: SendConversationMessageRequest["route"] },
+    options?: {
+      route?: SendConversationMessageRequest["route"];
+      intent?: SendConversationMessageRequest["intent"];
+    },
   ) {
     if (!m8 || !selectedProjectId) return;
     const payload = buildConversationMessagePayload(text, anchors, options);
@@ -1446,11 +1449,20 @@ export function App({
   }
 
   // One store per client, so a request sent from the Board stays sent while the person moves around.
-  const sendToCoordinatorRef = useRef<(projectId: string, text: string) => Promise<string | void>>(async () => {});
-  sendToCoordinatorRef.current = async (projectId, text) => {
+  const sendToCoordinatorRef = useRef<
+    (
+      projectId: string,
+      text: string,
+      options?: Pick<CoordinatorRequestOptions, "intent" | "anchors">,
+    ) => Promise<string | void>
+  >(async () => {});
+  sendToCoordinatorRef.current = async (projectId, text, options) => {
     if (!m8) throw new Error(STRINGS.board.m8.actionFailedFallback);
     // Not through the composer: what the person has drafted and anchored stays as it is.
-    const payload = buildConversationMessagePayload(text, [], { route: "coordinator" });
+    const payload = buildConversationMessagePayload(text, options?.anchors ?? [], {
+      route: "coordinator",
+      ...(options?.intent ? { intent: options.intent } : {}),
+    });
     const entry = await m8.sendConversationMessage(projectId, payload);
     updateProjectM8State(projectId, state => applyRestConversationEntry(state, entry));
     // Before the button says "Sent": whether this message still waits. The live update may be late.
@@ -1461,7 +1473,10 @@ export function App({
     return entry.id;
   };
   const coordinatorRequests = useMemo(
-    () => createCoordinatorRequestStore((projectId, text) => sendToCoordinatorRef.current(projectId, text)),
+    () =>
+      createCoordinatorRequestStore((projectId, text, options) =>
+        sendToCoordinatorRef.current(projectId, text, options),
+      ),
     [m8],
   );
   const chosenCoordinator = resolveEffectiveCoordinatorChoice(activeM8State?.settings, activeM8State?.conversation);
@@ -2412,6 +2427,7 @@ export function App({
                 connectionStatus={connectionStatus}
                 isDemoMode={demoEnabled}
                 onSendMessage={handleSendConversationMessage}
+                onStopCoordinatorTurn={handleStopCoordinatorTurn}
                 onMessageTask={handleMessageTask}
                 onOpenConversation={() => handleChangeMode("chat")}
                 onRemoveAnchor={target => {

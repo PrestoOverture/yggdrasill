@@ -368,7 +368,8 @@ describe("unbound tests", () => {
     const { scene } = await loadDemo();
     const one = buildUnboundTestsView(featureUnboundTests(scene, "lookup"), "Search by record ID", "en")!;
     expect(one.summary).toBe("1 unbound test");
-    expect(one.message).toContain("ignores surrounding spaces in an ID");
+    expect(one.intent).toBe("bind_tests");
+    expect(one.message).toBe("Bind the unbound tests for “Search by record ID”.");
     expect(text(renderToStaticMarkup(<UnboundTests view={one} locale="en" />)))
       .toContain("ignores surrounding spaces in an ID");
     const several = buildUnboundTestsView(featureUnboundTests(scene, "csv"), "CSV export", "zh")!;

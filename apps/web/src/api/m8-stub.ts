@@ -64,6 +64,8 @@ import {
 } from "@ygg/protocol";
 import {
   applyDemoBoard,
+  buildDemoDraftedBoardView,
+  buildDemoSampleGroupTests,
   createDemoBoardSync,
   DEMO_ACCEPTANCE_UNAVAILABLE,
   DEMO_FROZEN_BINDING_REV,
@@ -72,7 +74,7 @@ import {
   type DemoBoardOptions,
   type DemoCoordinatorTrouble,
 } from "./m8-stub-board.js";
-import { getUiLocale, type UiLocale } from "../i18n/strings.js";
+import { getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
 import type { CoordinatorAgentInfo } from "../state/m8-coordinator.js";
 import {
   isAffirmativeApprovalText,
@@ -1290,30 +1292,17 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
       "empty-repo",
       projectSettingsSchema.parse({
         projectId: "empty-repo",
-        coordinatorProfileId: boardOptions.draft
-          ? "default:codex"
-          : boardOptions.empty
-            ? "default:claude"
-            : null,
-        ...(boardOptions.draft
+        coordinatorProfileId: boardOptions.draft || boardOptions.empty ? "default:claude" : null,
+        ...(boardOptions.draft || boardOptions.empty
           ? {
               agents: {
                 orchestration: {
-                  coordinator: { profileId: "default:codex", model: "gpt-5.4" },
-                  workers: [],
+                  coordinator: { profileId: "default:claude", model: "claude-opus-4-6" },
+                  workers: [{ profileId: "default:codex", model: "gpt-5.4" }],
                 },
               },
             }
-          : boardOptions.empty
-            ? {
-                agents: {
-                  orchestration: {
-                    coordinator: { profileId: "default:claude", model: "claude-opus-4-6" },
-                    workers: [{ profileId: "default:codex", model: "gpt-5.4" }],
-                  },
-                },
-              }
-            : {}),
+          : {}),
         instructions: "",
         decisions: "",
         maxConcurrentTasks: 2,
@@ -1322,31 +1311,54 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
     ],
   ]);
 
-  const emptyCoordinator: ProjectCoordinator | null = boardOptions.empty
-    ? boardOptions.empty === "working"
+  const emptyCoordinator: ProjectCoordinator | null =
+    boardOptions.draft === "running"
       ? {
           profileId: "default:claude",
           model: "claude-opus-4-6",
           sessionId: "coordinator-empty",
           status: "running",
-          activeTurnId: "turn-empty-1",
-          activity: { kind: "thinking" },
+          activeTurnId: "turn-draft-demo",
+          activity: {
+            kind: "tool",
+            toolKind: "search",
+            turnStartedAt: "2026-12-03T09:04:42.000Z",
+            lastStep: { kind: "looked", at: "2026-12-03T09:04:57.000Z" },
+          },
         }
-      : boardOptions.empty === "error"
+      : boardOptions.draft === "stopped"
         ? {
             profileId: "default:claude",
             model: "claude-opus-4-6",
             sessionId: null,
-            status: "error",
-            detail: DEMO_REFUSED_MODEL,
+            status: "closed",
+            detail: "Your next message starts the coordinator.",
           }
-        : {
-            profileId: "default:claude",
-            model: "claude-opus-4-6",
-            sessionId: "coordinator-empty",
-            status: "idle",
-          }
-    : null;
+        : boardOptions.empty
+          ? boardOptions.empty === "working"
+            ? {
+                profileId: "default:claude",
+                model: "claude-opus-4-6",
+                sessionId: "coordinator-empty",
+                status: "running",
+                activeTurnId: "turn-empty-1",
+                activity: { kind: "thinking" },
+              }
+            : boardOptions.empty === "error"
+              ? {
+                  profileId: "default:claude",
+                  model: "claude-opus-4-6",
+                  sessionId: null,
+                  status: "error",
+                  detail: DEMO_REFUSED_MODEL,
+                }
+              : {
+                  profileId: "default:claude",
+                  model: "claude-opus-4-6",
+                  sessionId: "coordinator-empty",
+                  status: "idle",
+                }
+          : null;
 
   const conversationsByProject = new Map<string, ProjectConversation>([
     [
@@ -4347,7 +4359,24 @@ export function createM8StubRuntime(boardOptions: DemoBoardOptions = {}): M8Stub
   }));
 
   const emptyEntries: ConversationEntry[] =
-    boardOptions.empty === "question"
+    boardOptions.draft === "running" || boardOptions.draft === "stopped"
+      ? [
+          {
+            id: "empty-draft-msg-1",
+            projectId: "empty-repo",
+            seq: 1,
+            createdAt: "2026-12-03T09:04:42.000Z",
+            kind: "message",
+            message: {
+              role: "user",
+              text: getStrings(getUiLocale()).board.empty.draftMessage,
+              intent: "draft_board",
+              anchors: [],
+              ...(boardOptions.draft === "stopped" ? { stopped: true as const } : {}),
+            },
+          },
+        ]
+      : boardOptions.empty === "question"
       ? [
           {
             id: "empty-msg-1",
@@ -4801,7 +4830,23 @@ function buildRichDemoDiff(): string {
   });
   applyDemoBoard(seedBoard, boardOptions);
   const syncDemoBoard = createDemoBoardSync(boardOptions);
-  const boardViewByProject = new Map<string, BoardView>([["records", seedBoard]]);
+  const boardViewByProject = new Map<string, BoardView>([
+    ["records", seedBoard],
+    ...(boardOptions.draft === "running"
+      ? ([["empty-repo", buildDemoDraftedBoardView(SHA_C, 2, 2)]] as const)
+      : []),
+  ]);
+  const draftTimersByProject = new Map<string, ReturnType<typeof setTimeout>[]>();
+  const cancelDraftTimers = (projectId: string) => {
+    const timers = draftTimersByProject.get(projectId);
+    if (!timers) return;
+    timers.forEach(clearTimeout);
+    draftTimersByProject.delete(projectId);
+  };
+  const cancelAllDraftTimers = () => {
+    for (const timers of draftTimersByProject.values()) timers.forEach(clearTimeout);
+    draftTimersByProject.clear();
+  };
 
   const legacySessions: WebSessionInfo[] = [
     {
@@ -7748,7 +7793,10 @@ function buildRichDemoDiff(): string {
       entry.baseScene,
       {
         revision, workItems: localizedWorkItems, cards, tasks, includeWorkStatus: true,
-        independentAcceptance: boardOptions.verified !== "off" && boardOptions.board !== "groups",
+        independentAcceptance:
+          boardOptions.verified !== "off" &&
+          boardOptions.board !== "groups" &&
+          projectId !== "empty-repo",
         ...(boardOptions.merged === "clone" && {
           finishedFeatureIds: view.features
             .filter(f => f.samples.length > 0 && f.samples.every(sample => sample.status.startsWith("passed")))
@@ -7813,7 +7861,7 @@ function buildRichDemoDiff(): string {
         (settings?.coordinatorProfileId ? { profileId: settings.coordinatorProfileId } : null);
       const entries = getProjectEntries(projectId);
       const items = getProjectWorkItems(projectId);
-      const forceCoordinator = payload.route === "coordinator";
+      const forceCoordinator = payload.route === "coordinator" || Boolean(payload.intent);
       if (boardOptions.coordinator === "offline" && forceCoordinator) {
         throw new ApiClientError(502, "The coordinator could not be reached");
       }
@@ -7895,6 +7943,7 @@ function buildRichDemoDiff(): string {
         message: {
           role: "user",
           text: payload.text,
+          ...(payload.intent ? { intent: payload.intent } : {}),
           anchors: payload.anchors ?? [],
           ...(pendingApprovals.length > 0
             ? { pendingApprovalCardIds: pendingApprovals.map(card => card.id) }
@@ -7987,6 +8036,139 @@ function buildRichDemoDiff(): string {
           emit({ type: "m8_conversation", revision: rev, conversation: liveConversation });
         }
         const coordSessionId = liveConversation.coordinator?.sessionId ?? "coordinator-1";
+        if (payload.intent === "draft_board") {
+          const turnId = `turn-draft-${++nextIdCounter}`;
+          const startIso = now;
+          const runningConv = projectConversationSchema.parse({
+            ...liveConversation,
+            coordinator: {
+              ...liveConversation.coordinator,
+              sessionId: coordSessionId,
+              status: "running",
+              activeTurnId: turnId,
+              activity: {
+                kind: "tool",
+                toolKind: "search",
+                turnStartedAt: startIso,
+                lastStep: { kind: "looked", at: startIso },
+              },
+            },
+          });
+          conversationsByProject.set(projectId, runningConv);
+          emit({ type: "m8_conversation", revision: rev, conversation: runningConv });
+
+          cancelDraftTimers(projectId);
+          const timers: ReturnType<typeof setTimeout>[] = [];
+          const baseRev = boardViewByProject.get(projectId)?.boardRev ?? 0;
+          const stepDelayMs = 450;
+          for (let branchCount = 1; branchCount <= 4; branchCount += 1) {
+            const timer = setTimeout(() => {
+              const latest = conversationsByProject.get(projectId);
+              if (latest?.coordinator?.activeTurnId !== turnId) return;
+              const nextBoardRev = baseRev + branchCount;
+              boardViewByProject.set(
+                projectId,
+                buildDemoDraftedBoardView(SHA_C, branchCount, nextBoardRev),
+              );
+              emit({ type: "board", projectId, rev: nextBoardRev });
+
+              const stepRev = nextRev(projectId);
+              const stepAt = nextDemoTimestamp(projectId);
+              if (branchCount < 4) {
+                const updatedConv = projectConversationSchema.parse({
+                  ...latest,
+                  coordinator: {
+                    ...latest.coordinator,
+                    activity: {
+                      kind: "tool",
+                      toolKind: "edit",
+                      turnStartedAt: startIso,
+                      lastStep: { kind: "board", at: stepAt },
+                    },
+                  },
+                });
+                conversationsByProject.set(projectId, updatedConv);
+                emit({ type: "m8_conversation", revision: stepRev, conversation: updatedConv });
+              } else {
+                draftTimersByProject.delete(projectId);
+                const latestEntries = getProjectEntries(projectId);
+                const replySeq = (latestEntries.at(-1)?.seq ?? 0) + 1;
+                const replyText =
+                  getUiLocale() === "zh"
+                    ? "已起草 4 个分支、8 个功能，并按组绑定了现有测试。"
+                    : "Drafted 4 branches and 8 features, and bound the existing tests in groups.";
+                const coordEntry: ConversationMessageEntry = {
+                  id: `msg-${++nextIdCounter}`,
+                  projectId,
+                  seq: replySeq,
+                  createdAt: nextDemoTimestamp(projectId),
+                  kind: "message",
+                  message: {
+                    role: "coordinator",
+                    text: replyText,
+                    sessionId: coordSessionId,
+                    status: "complete",
+                  },
+                };
+                appendEntry(projectId, coordEntry, stepRev);
+                const { activeTurnId: _doneTurn, activity: _doneAct, ...idleCoord } =
+                  latest.coordinator;
+                const idleConv = projectConversationSchema.parse({
+                  ...latest,
+                  coordinator: { ...idleCoord, status: "idle" },
+                });
+                conversationsByProject.set(projectId, idleConv);
+                emit({ type: "m8_conversation", revision: stepRev, conversation: idleConv });
+              }
+            }, branchCount * stepDelayMs);
+            (timer as { unref?: () => void }).unref?.();
+            timers.push(timer);
+          }
+          draftTimersByProject.set(projectId, timers);
+          return userEntry;
+        }
+        if (payload.intent === "bind_tests") {
+          const view = boardViewByProject.get(projectId);
+          if (view) {
+            const targetFeatureId = payload.anchors?.[0]?.featureId;
+            if (targetFeatureId) {
+              const feature = view.features.find(f => f.id === targetFeatureId);
+              const removed = new Set(
+                (feature?.unboundTests ?? []).map(t => `${t.file}\n${t.name}`),
+              );
+              if (feature) feature.unboundTests = [];
+              if (view.unboundTests) {
+                view.unboundTests = view.unboundTests.filter(
+                  t => !removed.has(`${t.file}\n${t.name}`),
+                );
+              }
+            } else {
+              for (const feature of view.features) feature.unboundTests = [];
+              view.unboundTests = [];
+            }
+            view.boardRev += 1;
+            emit({ type: "board", projectId, rev: view.boardRev });
+          }
+          const bindReply =
+            getUiLocale() === "zh"
+              ? "已将未绑定的测试按组绑定到看板样例。"
+              : "Bound the unbound tests to Board samples.";
+          const coordEntry: ConversationMessageEntry = {
+            id: `msg-${++nextIdCounter}`,
+            projectId,
+            seq: seq + 1,
+            createdAt: now,
+            kind: "message",
+            message: {
+              role: "coordinator",
+              text: bindReply,
+              sessionId: coordSessionId,
+              status: "complete",
+            },
+          };
+          appendEntry(projectId, coordEntry, rev);
+          return userEntry;
+        }
         const anchorSummary = payload.anchors?.length
           ? ` (anchored to ${payload.anchors.map(a => a.sampleId ? `${a.featureId}/${a.sampleId}@r${a.boardRev}` : `${a.featureId}@r${a.boardRev}`).join(", ")})`
           : "";
@@ -8020,6 +8202,7 @@ function buildRichDemoDiff(): string {
       if (!coordinator || coordinator.activeTurnId !== parsed.turnId) {
         throw new ApiClientError(409, "This coordinator turn is no longer active");
       }
+      cancelDraftTimers(projectId);
       // Stop drops what was waiting for the start it ends.
       if (projectId === TROUBLE_PROJECT && coordinator.status === "starting") {
         clearTimeout(startTimer);
@@ -9959,6 +10142,10 @@ function buildRichDemoDiff(): string {
         output: sample.output,
         ...(sample.covers && !sample.test ? { covers: sample.covers } : {}),
         ...(sample.tests ? { tests: sample.tests } : {}),
+        ...(() => {
+          const groupTests = buildDemoSampleGroupTests(sample);
+          return groupTests ? { groupTests } : {};
+        })(),
         status: {
           code: sample.status,
           text: statusText,
@@ -10087,143 +10274,6 @@ function buildRichDemoDiff(): string {
         view.boardRev += 1;
         emit({ type: "board", projectId, rev: view.boardRev });
       }
-    },
-    async draftBoard(projectId, profileId) {
-      if (boardOptions.draft === "unavailable") {
-        return {
-          status: "error",
-          message: "Session service is unavailable",
-          httpStatus: 503,
-        };
-      }
-      const settings = settingsByProject.get(projectId);
-      const choice: AgentChoice | undefined = profileId
-        ? { profileId }
-        : settings?.agents?.orchestration.coordinator ??
-          (settings?.coordinatorProfileId ? { profileId: settings.coordinatorProfileId } : undefined);
-      if (!choice) {
-        return {
-          status: "coordinator_required",
-          message: "Select a coordinator in agent settings first",
-        };
-      }
-
-      const profile = profiles.find(p => p.id === choice.profileId);
-      const agentId = profile?.agentId ?? "claude";
-      const model = choice.model ?? profile?.model;
-      const project = projects.find(p => p.id === projectId);
-      const sessionId = `draft-sess-${++nextIdCounter}`;
-      const nowIso = new Date(demoNow).toISOString();
-      const emitDraftEvent = (event: AgentEvent) => {
-        const envelope: EventEnvelope = { seq: nextSeq++, sessionId, ts: nowIso, event };
-        const list = sessionEvents.get(sessionId) ?? [];
-        list.push(envelope);
-        sessionEvents.set(sessionId, list);
-        emit({ type: "event", envelope });
-      };
-      const draftBriefing: AgentEvent = {
-        kind: "user_message",
-        text: "The live board can have local edits that are absent from the checkout. Call get_board({ detail: \"summary\" }) first.\n\nRead this repository thoroughly before writing anything.",
-      };
-      const isBadModel = Boolean(
-        model && /nonexistent|does-not-exist|bad-model|missing-model/i.test(model),
-      );
-
-      if (boardOptions.draft === "sync-error") {
-        const failedSession: WebSessionInfo = {
-          id: sessionId,
-          projectId,
-          profileId: choice.profileId,
-          agentId,
-          ...(model ? { model } : {}),
-          title: "Draft board",
-          cwd: project?.path ?? "/workspace",
-          status: "error",
-          createdAt: nowIso,
-        };
-        legacySessions.push(failedSession);
-        emit({ type: "session", session: failedSession });
-        emitDraftEvent(draftBriefing);
-        emitDraftEvent({
-          kind: "error",
-          message:
-            "Could not apply and verify the requested model. Check the profile and model selection.",
-        });
-        emitDraftEvent({
-          kind: "status",
-          status: "error",
-          detail:
-            "Could not apply and verify the requested model. Check the profile and model selection.",
-        });
-        return {
-          status: "error",
-          message:
-            "Could not apply and verify the requested model. Check the profile and model selection.",
-          profileId: choice.profileId,
-          agentId,
-          ...(model ? { model } : {}),
-          sessionId,
-          httpStatus: 409,
-        };
-      }
-
-      const session: WebSessionInfo = {
-        id: sessionId,
-        projectId,
-        profileId: choice.profileId,
-        agentId,
-        ...(model ? { model } : {}),
-        title: "Draft board",
-        cwd: project?.path ?? "/workspace",
-        status: "running",
-        createdAt: nowIso,
-      };
-      legacySessions.push(session);
-      emit({ type: "session", session });
-      emitDraftEvent(draftBriefing);
-
-      if (boardOptions.draft === "quota") {
-        const resetsAt = new Date(demoNow + 60 * 60_000).toISOString();
-        const quotaSession: WebSessionInfo = { ...session, status: "error" };
-        legacySessions[legacySessions.length - 1] = quotaSession;
-        emit({ type: "session", session: quotaSession });
-        emitDraftEvent({
-          kind: "error",
-          message: "Agent prompt failed: Usage limit reached",
-          quota: {
-            model: model ?? "agent default",
-            hint: "Choose another model in the profile",
-            code: "choose_another_model",
-            resetsAt,
-          },
-        });
-        emitDraftEvent({ kind: "status", status: "error", detail: "quota" });
-      } else if (boardOptions.draft === "error" || isBadModel) {
-        const reason = isBadModel
-          ? `Model not found: ${model}`
-          : "Could not apply and verify the requested model. Check the profile and model selection.";
-        const errorSession: WebSessionInfo = { ...session, status: "error" };
-        legacySessions[legacySessions.length - 1] = errorSession;
-        emit({ type: "session", session: errorSession });
-        emitDraftEvent({ kind: "error", message: `Agent prompt failed: ${reason}` });
-        emitDraftEvent({ kind: "status", status: "error", detail: reason });
-      } else {
-        emitDraftEvent({
-          kind: "tool_call",
-          toolCallId: `tc-${sessionId}`,
-          title: "Inspecting repository structure",
-          toolKind: "search",
-          status: "in_progress",
-        });
-      }
-
-      return {
-        status: "started",
-        sessionId,
-        profileId: choice.profileId,
-        agentId,
-        ...(model ? { model } : {}),
-      };
     },
     async rearrangeBoardGraph(projectId) {
       const view = boardViewByProject.get(projectId);
@@ -10499,6 +10549,7 @@ function buildRichDemoDiff(): string {
     return () => {
       arrivals.forEach(clearTimeout);
       activityTimers.forEach(clearTimeout);
+      cancelAllDraftTimers();
       listeners.delete(onMessage);
     };
   }

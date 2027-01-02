@@ -64,7 +64,7 @@ import {
 import { ConversationCardView, type CardActionCallbacks } from "./ConversationCardView.js";
 import { ConversationTaskRow, type ConversationTaskRowProps } from "./ConversationTaskRow.js";
 import { candidateFrozenBindingRev } from "../state/board-truth.js";
-import { ConversationLiveBar, PendingDecisionsTray } from "./PendingDecisionsTray.js";
+import { LiveConversationLiveBar, PendingDecisionsTray } from "./PendingDecisionsTray.js";
 import { useLiveClockNowMs } from "./WaitingTime.js";
 import {
   CopyMarkdownButton,
@@ -72,7 +72,7 @@ import {
   MarkdownText,
   UserMessageText,
 } from "./MarkdownText.js";
-import { localizeDraftServerMessage } from "../state/board-draft.js";
+import { localizeServerMessage } from "../state/server-messages.js";
 import { CoordinatorNotice } from "./CoordinatorNotice.js";
 import {
   queuedCoordinatorMessageIds,
@@ -435,80 +435,6 @@ function LiveConversationTaskRow({
     ],
   );
   return <ConversationTaskRow {...rowProps} row={liveRow} />;
-}
-
-function LiveConversationLiveBar({
-  conversation,
-  workItems,
-  pendingDecisions,
-  taskActivities,
-  reviewLimit,
-  disconnected,
-  needsClock,
-  propNowMs,
-  fallbackNowMs,
-  stopping,
-  stopNotice,
-  stopError,
-  onStop,
-  onOpenTask,
-  onDismissStopNotice,
-}: {
-  conversation: ProjectConversation | null;
-  workItems: readonly WorkItem[];
-  pendingDecisions: readonly PendingDecisionEntry[];
-  taskActivities?: TaskActivityByWorkItem;
-  reviewLimit: string | null;
-  disconnected: boolean;
-  needsClock: boolean;
-  propNowMs?: number;
-  fallbackNowMs: number;
-  stopping: boolean;
-  stopNotice: string | null;
-  stopError: string | null;
-  onStop?: (turnId: string) => void;
-  onOpenTask: (workItemId: string, tab?: "thread" | "diff" | "checks" | "land") => void;
-  onDismissStopNotice: () => void;
-}) {
-  useUiLocale();
-  const nowMs = useLiveClockNowMs(propNowMs, {
-    enabled: needsClock && !disconnected,
-    fallbackNow: () => fallbackNowMs,
-  });
-  const liveBar = useMemo(
-    () =>
-      buildLiveBarViewModel({
-        coordinator: conversation?.coordinator ?? null,
-        acceptanceChecks: conversation?.acceptanceChecks,
-        workItems,
-        pendingDecisions,
-        taskActivities,
-        reviewLimit,
-        disconnected,
-        nowMs,
-      }),
-    [
-      conversation?.coordinator,
-      conversation?.acceptanceChecks,
-      workItems,
-      pendingDecisions,
-      taskActivities,
-      reviewLimit,
-      disconnected,
-      nowMs,
-    ],
-  );
-  return (
-    <ConversationLiveBar
-      liveBar={liveBar}
-      stopping={stopping}
-      stopNotice={stopNotice}
-      stopError={stopError}
-      onStop={onStop}
-      onOpenTask={onOpenTask}
-      onDismissStopNotice={onDismissStopNotice}
-    />
-  );
 }
 
 function getTranscriptItemAnchorId(node: Element): string | null {
@@ -1122,7 +1048,7 @@ export function ConversationView({
     } catch (err) {
       setLandError(
         err instanceof Error && err.message.trim()
-          ? localizeDraftServerMessage(err.message.trim(), uiLocale)
+          ? localizeServerMessage(err.message.trim(), uiLocale)
           : STRINGS.conversation.sendFailedGeneric,
       );
     } finally {
@@ -1150,7 +1076,7 @@ export function ConversationView({
     } catch (err) {
       setLandError(
         err instanceof Error && err.message.trim()
-          ? localizeDraftServerMessage(err.message.trim(), uiLocale)
+          ? localizeServerMessage(err.message.trim(), uiLocale)
           : STRINGS.conversation.sendFailedGeneric,
       );
     } finally {
@@ -1532,7 +1458,7 @@ export function ConversationView({
                     data-message-failure="true"
                     title={formatLocalizedDateTime(entry.createdAt) ?? undefined}
                   >
-                    {localizeDraftServerMessage(message.text.trim().replace(/\s+/g, " "), uiLocale)}
+                    {localizeServerMessage(message.text.trim().replace(/\s+/g, " "), uiLocale)}
                   </div>
                 );
               }

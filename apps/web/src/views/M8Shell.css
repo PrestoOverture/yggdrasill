@@ -6363,6 +6363,7 @@
   overflow-y: auto;
 }
 
+.board-composer-dock .m8-live-bar-wrap,
 .board-composer-dock .m8-composer-box,
 .board-composer-dock .m8-composer-anchors,
 .board-composer-dock .m8-coordinator-required-banner,

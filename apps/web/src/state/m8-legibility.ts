@@ -35,7 +35,7 @@ import {
   type UiLocale,
 } from "../i18n/strings.js";
 import type { ModelNameCache } from "./agent-settings.js";
-import { localizeDraftServerMessage } from "./board-draft.js";
+import { localizeServerMessage } from "./server-messages.js";
 import type { AgentCatalogEntry } from "./catalog.js";
 import { isLandRefusedCard } from "./m8-cards.js";
 import { stripControlCodes } from "./terminal-text.js";
@@ -1303,7 +1303,7 @@ export function formatTaskFailureOneLine(params: {
 
   const rawDetail = latestFailedCard?.detail ?? item?.detail;
   const detailLocale = strings === STRINGS_ZH ? "zh" : strings === STRINGS_EN ? "en" : getUiLocale();
-  return summarizeFirstLine(rawDetail ? localizeDraftServerMessage(rawDetail, detailLocale) : undefined);
+  return summarizeFirstLine(rawDetail ? localizeServerMessage(rawDetail, detailLocale) : undefined);
 }
 
 /**
@@ -2455,6 +2455,8 @@ export function buildLiveBarViewModel(params: {
   taskActivities?: TaskActivityByWorkItem | null;
   reviewLimit?: string | null;
   disconnected?: boolean;
+  /** When true (e.g. on the Board), only show coordinator activity and Stop without duplicating Task counts. */
+  coordinatorOnly?: boolean;
   nowMs?: number;
   strings?: StringsCatalog;
 }): LiveBarViewModel {
@@ -2466,6 +2468,7 @@ export function buildLiveBarViewModel(params: {
     taskActivities = null,
     reviewLimit = null,
     disconnected = false,
+    coordinatorOnly = false,
     nowMs = Date.now(),
     strings = STRINGS,
   } = params;
@@ -2475,27 +2478,29 @@ export function buildLiveBarViewModel(params: {
   const runningWorkItems: WorkItem[] = [];
   const stoppedReviewItems: WorkItem[] = [];
 
-  for (const item of workItems) {
-    if (item.state === "reviewing" && getReviewApprovalBlockerCardId(item) === null) {
-      if (item.reviewStopped) {
-        stoppedReviewItems.push(item);
-        continue;
+  if (!coordinatorOnly) {
+    for (const item of workItems) {
+      if (item.state === "reviewing" && getReviewApprovalBlockerCardId(item) === null) {
+        if (item.reviewStopped) {
+          stoppedReviewItems.push(item);
+          continue;
+        }
+        workingCount += 1;
+        if (isRunningTaskForActivityDisplay(item, reviewLimit)) {
+          runningWorkItems.push(item);
+        }
+      } else if (
+        item.state === "working" ||
+        item.state === "landing" ||
+        isCoordinatorHandledWorkItem(item)
+      ) {
+        workingCount += 1;
+        if (isRunningTaskForActivityDisplay(item, reviewLimit)) {
+          runningWorkItems.push(item);
+        }
+      } else if (item.state === "ready") {
+        if (!item.pendingMerge) readyCount += 1;
       }
-      workingCount += 1;
-      if (isRunningTaskForActivityDisplay(item, reviewLimit)) {
-        runningWorkItems.push(item);
-      }
-    } else if (
-      item.state === "working" ||
-      item.state === "landing" ||
-      isCoordinatorHandledWorkItem(item)
-    ) {
-      workingCount += 1;
-      if (isRunningTaskForActivityDisplay(item, reviewLimit)) {
-        runningWorkItems.push(item);
-      }
-    } else if (item.state === "ready") {
-      if (!item.pendingMerge) readyCount += 1;
     }
   }
 
@@ -2532,7 +2537,7 @@ export function buildLiveBarViewModel(params: {
       label: strings.task.reviewStoppedBrief,
     }));
 
-  const needsYouCount = summarizeNeedsYou(workItems, pendingDecisions).count;
+  const needsYouCount = coordinatorOnly ? 0 : summarizeNeedsYou(workItems, pendingDecisions).count;
 
   const countParts: string[] = [];
   if (workingCount > 0) countParts.push(strings.legibility.liveCounts.working(workingCount));
@@ -2542,12 +2547,20 @@ export function buildLiveBarViewModel(params: {
 
   const activeTurnId = !disconnected && coordinator?.activeTurnId ? coordinator.activeTurnId : null;
   const canStop = activeTurnId !== null;
+  const coordinatorWasActive =
+    coordinator !== null &&
+    (coordinator.status === "starting" ||
+      coordinator.status === "running" ||
+      coordinator.status === "awaiting_approval" ||
+      Boolean(coordinator.activeTurnId));
 
   let activityText: string | null = null;
   let activityAnimated = false;
 
   if (disconnected) {
-    activityText = strings.legibility.reconnectingLastKnown;
+    if (!coordinatorOnly || coordinatorWasActive) {
+      activityText = strings.legibility.reconnectingLastKnown;
+    }
     activityAnimated = false;
   } else {
     const liveActivity = formatCoordinatorLiveBarText(coordinator, {
@@ -2561,10 +2574,12 @@ export function buildLiveBarViewModel(params: {
     }
   }
 
-  const acceptanceCheck = resolveLiveBarAcceptanceCheck(acceptanceChecks, nowMs, strings);
+  const acceptanceCheck = coordinatorOnly
+    ? null
+    : resolveLiveBarAcceptanceCheck(acceptanceChecks, nowMs, strings);
 
   const visible =
-    disconnected ||
+    (!coordinatorOnly && disconnected) ||
     activityText !== null ||
     runningTasks.length > 0 ||
     stoppedReviews.length > 0 ||

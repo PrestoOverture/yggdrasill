@@ -9,6 +9,7 @@ import {
   useReducer,
   useRef,
   useState,
+  useSyncExternalStore,
   type DragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
@@ -26,18 +27,12 @@ import type {
   Project,
   PublicProfile,
   SampleStatus,
+  StopCoordinatorTurnResponse,
   WorkItem,
 } from "@ygg/protocol";
-import type { ApiClient, DraftBoardFailure, DraftBoardStarted } from "../api/client.js";
-import { STRINGS, getStrings, getUiLocale } from "../i18n/strings.js";
+import type { ApiClient } from "../api/client.js";
+import { STRINGS, getStrings } from "../i18n/strings.js";
 import type { ModelNameCache } from "../state/agent-settings.js";
-import {
-  failedDraftState,
-  resolveBoardDraftViewModel,
-  startedDraftState,
-  type BoardDraftProjectState,
-  type BoardDraftViewModel,
-} from "../state/board-draft.js";
 import { toggleBoardFilter, type BoardFilterKey } from "../state/board-filters.js";
 import { canEditCommitMessage, resolveReadyCommitSubject } from "../state/commit-message.js";
 import { CLOCK_TICK_FINISHED_MS, formatLocalizedDateTime } from "../state/m8-legibility.js";
@@ -64,7 +59,6 @@ import {
   createDebouncedBoardRefetcher,
   dispatchBoardIntent,
   executeBoardSampleVerify,
-  findDraftSession,
   formatShortSha,
   getRevealedSampleFeatureIds,
   getSelectedTreeNode,
@@ -115,6 +109,7 @@ import type { SessionViewModel } from "../state/viewModels.js";
 import type { BoardSignal } from "../state/workspace.js";
 import type { BoardViewMode } from "../state/preferences.js";
 import {
+  BOARD_DRAFT_REQUEST_KEY,
   buildBoardPublication,
   buildBoardShareAction,
   branchSubtitleLines,
@@ -125,6 +120,8 @@ import {
   featureUnboundTests,
   IDLE_BOARD_SYNC,
   projectUnboundTests,
+  resolveBoardDraftButtonState,
+  type BoardDraftButtonState,
   type BoardFact,
   type BoardSyncActionState,
   type CoordinatorRequestStore,
@@ -171,7 +168,15 @@ import {
   type LandLineFn,
 } from "../state/merge-line.js";
 import { resolveBoardReadyMergeNote } from "../state/merge-note.js";
-import { buildCoordinatorTrouble, heldMessageIds, type CoordinatorStartStore } from "../state/coordinator-trouble.js";
+import {
+  buildCoordinatorTrouble,
+  heldMessageIds,
+  queuedCoordinatorMessageIds,
+  type CoordinatorStartStore,
+} from "../state/coordinator-trouble.js";
+import { localizeServerMessage } from "../state/server-messages.js";
+import { ConfirmChangedCoordinator } from "./ConfirmChangedCoordinator.js";
+import { LiveConversationLiveBar } from "./PendingDecisionsTray.js";
 import { describeCoordinatorActivity } from "../state/m8-coordinator.js";
 import { derivePendingDecisionsFromEntries } from "../state/m8-store.js";
 import {
@@ -200,8 +205,8 @@ import { ConversationComposer } from "./ConversationComposer.js";
 import { useUiLocale } from "./LanguageSwitcher.js";
 import { MoveFeatureDialog } from "./MoveFeatureDialog.js";
 import type { DraftStore } from "../state/draft-store.js";
-import type { ComposerAnchorChip } from "../state/m8-anchors.js";
-import type { SendConversationMessageFn } from "../state/m8-cards.js";
+import { createAnchorChipFromBoard, type ComposerAnchorChip } from "../state/m8-anchors.js";
+import { executeStopCoordinatorTurn, type SendConversationMessageFn } from "../state/m8-cards.js";
 import type { ConnectionStatus } from "../state/reconnect.js";
 
 export { FeatureNode };
@@ -261,6 +266,7 @@ type BoardViewProps = {
   connectionStatus?: ConnectionStatus;
   isDemoMode?: boolean;
   onSendMessage?: SendConversationMessageFn;
+  onStopCoordinatorTurn?: (turnId: string) => Promise<StopCoordinatorTurnResponse>;
   onMessageTask?: (taskId: string, text: string) => Promise<void>;
   onRemoveAnchor?: (anchor: { featureId: string; sampleId?: string }) => void;
   onOpenConversation?: () => void;
@@ -290,17 +296,6 @@ function sampleCountLabel(code: SampleStatus, strings = STRINGS): string {
   return strings.board.counts[code];
 }
 
-function countCompletedToolCalls(session: SessionViewModel | null): number {
-  if (!session) return 0;
-  let count = 0;
-  for (const item of session.items) {
-    if (item.kind === "tool_call" && item.status === "completed") {
-      count += 1;
-    }
-  }
-  return count;
-}
-
 function LayerTag({ layer }: { layer: LayerVisual }) {
   if (!layer.visibleLabel) return null;
   return (
@@ -313,156 +308,6 @@ function LayerTag({ layer }: { layer: LayerVisual }) {
         {layer.visibleLabel}
       </span>
     </span>
-  );
-}
-
-export function DraftSessionStatusInline({
-  draft,
-  compact,
-  onDraftAgain,
-  onOpenAgentSettings,
-  onJumpToSession,
-  onDismiss,
-}: {
-  draft: BoardDraftViewModel;
-  compact?: boolean;
-  onDraftAgain?: () => void;
-  onOpenAgentSettings?: () => void;
-  onJumpToSession: (sessionId: string) => void;
-  onDismiss?: () => void;
-}) {
-  const uiLocale = useUiLocale();
-  const strings = getStrings(uiLocale);
-
-  if (draft.kind === "failed") {
-    return (
-      <div
-        className={`board-draft-status is-error ${compact ? "is-compact" : ""}`}
-        role="alert"
-        data-board-draft-status="failed"
-        data-board-draft-quota={draft.quota ? "true" : undefined}
-      >
-        <div className="board-draft-error-copy">
-          <div className="board-draft-error-head">
-            <strong className="board-draft-status-title">{draft.title}</strong>
-            {draft.agentModel && (
-              <span
-                className="meta-pill board-draft-agent"
-                data-board-draft-agent={draft.agentModel.combined}
-                title={draft.agentModel.modelId ?? undefined}
-              >
-                {draft.agentModel.combined}
-              </span>
-            )}
-          </div>
-          {draft.quota ? (
-            <div className="board-draft-quota">
-              <div>{draft.quota.headline}</div>
-              <div>{draft.quota.hint}</div>
-              {draft.quota.resetsLabel && (
-                <div>
-                  {strings.coordinator.quotaResetsLabel}{" "}
-                  <time dateTime={draft.quota.resetsAt}>{draft.quota.resetsLabel}</time>
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="board-draft-error-reason">{draft.reason}</div>
-          )}
-        </div>
-        <div className="board-draft-status-actions">
-          {onDraftAgain && (
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              data-board-draft-retry="true"
-              onClick={onDraftAgain}
-            >
-              {strings.board.empty.draftAgain}
-            </button>
-          )}
-          {draft.needsAgentSettings && onOpenAgentSettings && (
-            <button
-              type="button"
-              className="btn btn-sm btn-subtle"
-              data-board-draft-agent-settings="true"
-              onClick={onOpenAgentSettings}
-            >
-              {strings.agents.openAgentSettings}
-            </button>
-          )}
-          {draft.sessionId && (
-            <button
-              type="button"
-              className="btn btn-sm btn-subtle"
-              data-board-draft-history="true"
-              onClick={() => onJumpToSession(draft.sessionId!)}
-            >
-              {strings.board.empty.draftStatusOpenInHistory}
-            </button>
-          )}
-          {draft.canDismiss && onDismiss && (
-            <button
-              type="button"
-              className="btn-icon"
-              onClick={onDismiss}
-              aria-label={strings.board.empty.draftDismissStatus}
-            >
-              ×
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div
-      className={`board-draft-status ${compact ? "is-compact" : ""}`}
-      role="status"
-      aria-live="polite"
-      data-board-draft-status={draft.status}
-    >
-      <div className="board-draft-status-main">
-        <span className="status-badge" data-tone={draft.statusTone}>
-          <span className="status-dot" aria-hidden="true" />
-          {draft.statusLabel}
-        </span>
-        <span className="board-draft-status-title">{strings.board.empty.draftStatusTitle}</span>
-        {draft.agentModel && (
-          <span
-            className="meta-pill board-draft-agent"
-            data-board-draft-agent={draft.agentModel.combined}
-            title={draft.agentModel.modelId ?? undefined}
-          >
-            {draft.agentModel.combined}
-          </span>
-        )}
-        <span className="board-draft-status-detail">{draft.activity}</span>
-      </div>
-      <div className="board-draft-status-actions">
-        {draft.sessionId && (
-          <button
-            type="button"
-            className="btn btn-sm btn-subtle"
-            data-board-draft-history="true"
-            onClick={() => onJumpToSession(draft.sessionId!)}
-          >
-            {strings.board.empty.draftStatusOpenInHistory}
-          </button>
-        )}
-        {draft.canDismiss && onDismiss && (
-          <button
-            type="button"
-            className="btn-icon"
-            onClick={onDismiss}
-            aria-label={strings.board.empty.draftDismissStatus}
-          >
-            ×
-          </button>
-        )}
-      </div>
-    </div>
   );
 }
 
@@ -2098,6 +1943,64 @@ export function L2SampleRail({
                   </span>
                 </div>
               )}
+              {rail.groupTests && (
+                <div className="board-sample-group-tests" data-board-group-tests="true">
+                  {rail.groupTests.attention.length > 0 && (
+                    <ul className="board-sample-group-test-list" data-group-tests="attention">
+                      {rail.groupTests.attention.map((item, idx) => (
+                        <li
+                          key={`${item.status}:${item.name}:${idx}`}
+                          className={`board-sample-group-test-item is-${item.status}`}
+                          data-group-test-status={item.status}
+                        >
+                          <span className={`board-sample-group-test-badge is-${item.status}`}>
+                            {item.status === "failed"
+                              ? boardStrings.board.sampleGroup.failedLabel
+                              : boardStrings.board.sampleGroup.skippedLabel}
+                          </span>
+                          <span className="board-sample-group-test-name">{item.name}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {!rail.groupTests.remainingInPassed && rail.groupTests.remaining > 0 && (
+                    <p
+                      className="board-sample-group-more"
+                      data-group-tests-remaining={rail.groupTests.remaining}
+                    >
+                      {boardStrings.board.sampleGroup.moreTests(rail.groupTests.remaining)}
+                    </p>
+                  )}
+                  {rail.groupTests.passed.length > 0 && (
+                    <details className="board-sample-group-passed" data-group-tests="passed">
+                      <summary className="board-sample-group-passed-toggle">
+                        {boardStrings.board.sampleGroup.passedTestsToggle(
+                          rail.groupTests.passedTotal,
+                        )}
+                      </summary>
+                      <ul className="board-sample-group-test-list">
+                        {rail.groupTests.passed.map((item, idx) => (
+                          <li
+                            key={`passed:${item.name}:${idx}`}
+                            className="board-sample-group-test-item is-passed"
+                            data-group-test-status="passed"
+                          >
+                            <span className="board-sample-group-test-name">{item.name}</span>
+                          </li>
+                        ))}
+                      </ul>
+                      {rail.groupTests.remainingInPassed && rail.groupTests.remaining > 0 && (
+                        <p
+                          className="board-sample-group-more"
+                          data-group-tests-remaining={rail.groupTests.remaining}
+                        >
+                          {boardStrings.board.sampleGroup.moreTests(rail.groupTests.remaining)}
+                        </p>
+                      )}
+                    </details>
+                  )}
+                </div>
+              )}
             </div>
           </section>
         )}
@@ -2291,30 +2194,26 @@ export function L2SampleRail({
 
 export function BoardNotFoundState({
   project,
-  draft,
+  draftState,
   draftBusy = false,
+  draftFeedback,
   onDraftBoard,
-  onOpenDraftPicker,
-  onOpenAgentSettings,
-  onJumpToSession,
-  onDismissDraft,
   onRefresh,
 }: {
   project: Project;
-  draft?: BoardDraftViewModel | null;
+  draftState?: BoardDraftButtonState;
   draftBusy?: boolean;
+  draftFeedback?: ReactNode;
   onDraftBoard?: () => void;
-  onOpenDraftPicker?: () => void;
-  onOpenAgentSettings?: () => void;
-  onJumpToSession: (sessionId: string) => void;
-  onDismissDraft?: () => void;
   onRefresh: () => void;
 }) {
   const uiLocale = useUiLocale();
   const strings = getStrings(uiLocale);
-  const startDraft = onDraftBoard ?? onOpenDraftPicker ?? (() => {});
-  const isDraftInFlight = draftBusy || (draft?.kind === "running" && draft.inFlight);
-  const isDraftFailed = draft?.kind === "failed";
+  const startDraft = onDraftBoard ?? (() => {});
+  const isDraftInFlight = draftBusy || Boolean(draftState?.busy);
+  const buttonLabel =
+    draftState?.label ??
+    (draftBusy ? strings.board.empty.draftRunningButton : strings.board.empty.draftBoard);
 
   return (
     <section className="board-empty" aria-label={strings.shell.modes.board}>
@@ -2323,36 +2222,24 @@ export function BoardNotFoundState({
         <p>{strings.board.empty.noBoardBody}</p>
         <p className="muted-note">{strings.board.empty.noBoardHint}</p>
 
-        {draft && (
-          <DraftSessionStatusInline
-            draft={draft}
-            onDraftAgain={startDraft}
-            onOpenAgentSettings={onOpenAgentSettings}
-            onJumpToSession={onJumpToSession}
-            onDismiss={onDismissDraft}
-          />
-        )}
-
         <div className="board-empty-actions">
-          {!isDraftFailed && (
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={isDraftInFlight}
-              aria-busy={isDraftInFlight || undefined}
-              onClick={startDraft}
-            >
-              {draftBusy
-                ? strings.board.empty.draftStartingButton
-                : isDraftInFlight
-                  ? strings.board.empty.draftRunningButton
-                  : strings.board.empty.draftBoard}
-            </button>
-          )}
+          <button
+            type="button"
+            className="btn btn-primary"
+            data-action="draft-board"
+            data-draft-phase={draftState?.phase ?? (isDraftInFlight ? "running" : "idle")}
+            disabled={isDraftInFlight}
+            aria-busy={isDraftInFlight || undefined}
+            onClick={startDraft}
+          >
+            {buttonLabel}
+          </button>
           <button type="button" className="btn btn-subtle" onClick={onRefresh}>
             {strings.board.empty.refresh}
           </button>
         </div>
+
+        {draftFeedback && <div className="board-draft-feedback">{draftFeedback}</div>}
       </div>
     </section>
   );
@@ -2659,18 +2546,17 @@ export function EmptyBoardWaitingRail({
   );
 }
 
+const NO_COORDINATOR_REQUESTS: ReturnType<CoordinatorRequestStore["snapshot"]> = new Map();
+const subscribeNoCoordinatorRequests = () => () => {};
+const getNoCoordinatorRequests = () => NO_COORDINATOR_REQUESTS;
+
 export function BoardView({
   api,
   project,
   view,
   onSetView,
   lastSeq,
-  profiles,
-  agents,
   effectiveCoordinator,
-  profileChecksByProfileId,
-  cachedModelNames,
-  sessions,
   workItems,
   taskActivities,
   conversationEntries = [],
@@ -2710,6 +2596,7 @@ export function BoardView({
   connectionStatus = "Connected",
   isDemoMode = false,
   onSendMessage,
+  onStopCoordinatorTurn,
   onMessageTask,
   onRemoveAnchor,
   onOpenConversation,
@@ -2771,10 +2658,10 @@ export function BoardView({
     featureId: string;
     expectedRev: number;
   } | null>(null);
-  const [draftStateByProject, setDraftStateByProject] = useState<
-    Record<string, BoardDraftProjectState>
-  >({});
-  const draftInFlightRef = useRef<Set<string>>(new Set());
+  const [stoppingCoordinator, setStoppingCoordinator] = useState(false);
+  const [stopNotice, setStopNotice] = useState<string | null>(null);
+  const [stopError, setStopError] = useState<string | null>(null);
+  const stoppedTurnIdRef = useRef<string | null>(null);
   const [draggingFeatureId, setDraggingFeatureId] = useState<string | null>(null);
   const [dragOverTargetKey, setDragOverTargetKey] = useState<string | null>(null);
   const [viewport, setViewport] = useState<BoardViewportMeasurement | null>(null);
@@ -2794,7 +2681,18 @@ export function BoardView({
 
   useEffect(() => {
     setBoardReplyAfterSeq(null);
+    setStopNotice(null);
+    setStopError(null);
+    stoppedTurnIdRef.current = null;
   }, [projectId]);
+
+  const activeCoordinatorTurnId = !disconnected ? (conversation?.coordinator?.activeTurnId ?? null) : null;
+  useEffect(() => {
+    if (activeCoordinatorTurnId && activeCoordinatorTurnId !== stoppedTurnIdRef.current) {
+      setStopNotice(null);
+      setStopError(null);
+    }
+  }, [activeCoordinatorTurnId]);
 
   const scene = sceneState.kind === "ready" ? sceneState.scene : null;
   const activeSampleScene = sampleState.kind === "ready" ? sampleState.sample : null;
@@ -3156,54 +3054,27 @@ export function BoardView({
     );
   }, [boardSignal, projectId]);
 
-  const trackedDraft = projectId ? (draftStateByProject[projectId] ?? null) : null;
-  const trackedDraftSessionId =
-    trackedDraft && "sessionId" in trackedDraft ? (trackedDraft.sessionId ?? null) : null;
-  const draftSession = useMemo(
-    () => findDraftSession(sessions, trackedDraftSessionId),
-    [sessions, trackedDraftSessionId],
+  useSyncExternalStore(
+    coordinatorRequests?.subscribe ?? subscribeNoCoordinatorRequests,
+    coordinatorRequests?.snapshot ?? getNoCoordinatorRequests,
+    coordinatorRequests?.snapshot ?? getNoCoordinatorRequests,
   );
-  const activeDraftSessionId = draftSession?.session.id ?? trackedDraftSessionId;
-  const draftVm = useMemo(
+  const draftRequestState =
+    projectId && coordinatorRequests
+      ? coordinatorRequests.get(projectId, BOARD_DRAFT_REQUEST_KEY)
+      : undefined;
+  const draftButtonState = useMemo(
     () =>
-      resolveBoardDraftViewModel({
-        tracked: trackedDraft,
-        session: draftSession,
-        effectiveCoordinator,
-        profiles,
-        agents,
-        checksByProfileId: profileChecksByProfileId,
-        cachedModelNames,
+      resolveBoardDraftButtonState({
+        conversation,
+        entries: conversationEntries,
+        requestState: draftRequestState,
+        disconnected,
         locale: uiLocale,
       }),
-    [
-      agents,
-      cachedModelNames,
-      draftSession,
-      effectiveCoordinator,
-      profileChecksByProfileId,
-      profiles,
-      trackedDraft,
-      uiLocale,
-    ],
+    [conversation, conversationEntries, disconnected, draftRequestState, uiLocale],
   );
-  const isDraftStarting = trackedDraft?.kind === "starting";
-  const isDraftBusy = isDraftStarting || (draftVm?.kind === "running" && draftVm.inFlight);
-
-  const draftToolCount = countCompletedToolCalls(draftSession);
-  const draftSessionStatus = draftSession?.status ?? null;
-  const prevDraftProgressRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!projectId || !activeDraftSessionId) {
-      prevDraftProgressRef.current = null;
-      return;
-    }
-    const signature = `${projectId}:${activeDraftSessionId}:${draftSessionStatus ?? "pending"}:${draftToolCount}`;
-    if (prevDraftProgressRef.current !== null && prevDraftProgressRef.current !== signature) {
-      refetcherRef.current.trigger(projectId);
-    }
-    prevDraftProgressRef.current = signature;
-  }, [activeDraftSessionId, draftSessionStatus, draftToolCount, projectId]);
+  const isDraftBusy = draftButtonState.busy;
 
   const layout = useMemo(() => {
     if (!scene) return null;
@@ -3370,91 +3241,86 @@ export function BoardView({
     }
   }
 
-  const applyDraftStarted = useCallback(
-    (targetProjectId: string, draft: DraftBoardStarted) => {
-      setDraftStateByProject(prev => ({
-        ...prev,
-        [targetProjectId]: startedDraftState(draft),
-      }));
-      if (projectIdRef.current === targetProjectId) {
-        setActionError(null);
-        setConflictNotice(null);
-      }
-      refetcherRef.current.trigger(targetProjectId);
-    },
-    [],
-  );
-
-  const applyDraftFailed = useCallback(
-    (targetProjectId: string, failure: DraftBoardFailure) => {
-      setDraftStateByProject(prev => ({
-        ...prev,
-        [targetProjectId]: failedDraftState(failure),
-      }));
-    },
-    [],
-  );
-
-  const clearDraftState = useCallback((targetProjectId: string) => {
-    setDraftStateByProject(prev => {
-      if (!(targetProjectId in prev)) return prev;
-      const next = { ...prev };
-      delete next[targetProjectId];
-      return next;
-    });
-  }, []);
-
-  const handleStartDraft = useCallback(
-    async (profileId?: string) => {
-      if (!projectId || draftInFlightRef.current.has(projectId)) return;
-      const targetProjectId = projectId;
-      draftInFlightRef.current.add(targetProjectId);
-      setDraftStateByProject(prev => ({
-        ...prev,
-        [targetProjectId]: {
-          kind: "starting",
-          ...(profileId
-            ? { profileId }
-            : effectiveCoordinator
-              ? {
-                  profileId: effectiveCoordinator.profileId,
-                  ...(effectiveCoordinator.model ? { model: effectiveCoordinator.model } : {}),
-                }
-              : {}),
+  const handleStartDraft = useCallback(async () => {
+    if (!projectId || isDraftBusy) return;
+    if (!effectiveCoordinator) {
+      onOpenAgentSettings?.();
+      return;
+    }
+    const targetProjectId = projectId;
+    setActionError(null);
+    setConflictNotice(null);
+    setStopNotice(null);
+    setStopError(null);
+    const text = getStrings(uiLocale).board.empty.draftMessage;
+    if (coordinatorRequests) {
+      const result = await coordinatorRequests.request(
+        targetProjectId,
+        BOARD_DRAFT_REQUEST_KEY,
+        text,
+        {
+          intent: "draft_board",
+          allowRepeat: true,
+          connectionStatus,
         },
-      }));
-      setActionError(null);
-      setConflictNotice(null);
-      try {
-        const result = await api.draftBoard(targetProjectId, profileId);
-        if (result.status === "started") {
-          applyDraftStarted(targetProjectId, result);
-        } else if (result.status === "coordinator_required") {
-          clearDraftState(targetProjectId);
-          if (projectIdRef.current === targetProjectId) {
-            onOpenAgentSettings?.();
-          }
-        } else {
-          applyDraftFailed(targetProjectId, result);
+      );
+      if (result.status === "failed" && result.noCoordinator) {
+        coordinatorRequests.forget(targetProjectId, BOARD_DRAFT_REQUEST_KEY);
+        if (projectIdRef.current === targetProjectId) {
+          onOpenAgentSettings?.();
         }
+      }
+      return;
+    }
+    if (onSendMessage) {
+      try {
+        await onSendMessage(text, [], { route: "coordinator", intent: "draft_board" });
       } catch (error) {
-        applyDraftFailed(targetProjectId, {
-          status: "error",
-          message: error instanceof Error ? error.message : "Failed to start board draft",
+        if ((error as { code?: unknown } | null)?.code === "coordinator_required") {
+          if (projectIdRef.current === targetProjectId) onOpenAgentSettings?.();
+          return;
+        }
+        if (projectIdRef.current === targetProjectId) {
+          setActionError(
+            error instanceof Error ? localizeServerMessage(error.message, uiLocale) : String(error),
+          );
+        }
+      }
+    }
+  }, [
+    connectionStatus,
+    coordinatorRequests,
+    effectiveCoordinator,
+    isDraftBusy,
+    onOpenAgentSettings,
+    onSendMessage,
+    projectId,
+    uiLocale,
+  ]);
+
+  const handleStopCoordinator = useCallback(
+    async (turnId: string) => {
+      if (!onStopCoordinatorTurn || stoppingCoordinator) return;
+      setStoppingCoordinator(true);
+      setStopError(null);
+      try {
+        const result = await executeStopCoordinatorTurn({
+          turnId,
+          onStopTurn: onStopCoordinatorTurn,
+          strings: getStrings(uiLocale),
         });
+        if (result.status === "stopped" || result.status === "already_stopped") {
+          stoppedTurnIdRef.current = turnId;
+          setStopNotice(result.notice);
+          setStopError(null);
+        } else {
+          setStopError(result.message);
+        }
       } finally {
-        draftInFlightRef.current.delete(targetProjectId);
+        setStoppingCoordinator(false);
       }
     },
-    [
-      api,
-      applyDraftFailed,
-      applyDraftStarted,
-      clearDraftState,
-      effectiveCoordinator,
-      onOpenAgentSettings,
-      projectId,
-    ],
+    [onStopCoordinatorTurn, stoppingCoordinator, uiLocale],
   );
 
   const dispatchIntent = useCallback(
@@ -3462,7 +3328,7 @@ export function BoardView({
       setMoreMenuOpen(false);
       if (!projectId || !scene) return;
       if (intent.code === "draft_board" && intent.enabled) {
-        await handleStartDraft(intent.params.profileId);
+        await handleStartDraft();
         return;
       }
       const isMutation =
@@ -3496,12 +3362,7 @@ export function BoardView({
           if (confirmed && retry) setConflictNotice(null);
           return confirmed;
         },
-        onDraftStarted: draft => applyDraftStarted(projectId, draft),
-        onDraftFailed: failure => applyDraftFailed(projectId, failure),
-        onCoordinatorRequired: () => {
-          clearDraftState(projectId);
-          onOpenAgentSettings?.();
-        },
+        onDraftBoard: () => handleStartDraft(),
         openMoveDialog: (featureId, expectedRev) => {
           setMoveDialogTarget({ featureId, expectedRev });
         },
@@ -3530,14 +3391,10 @@ export function BoardView({
       actionBusy,
       activeSampleScene,
       api,
-      applyDraftFailed,
-      applyDraftStarted,
-      clearDraftState,
       fetchScene,
       handleStartDraft,
       lastSeq,
       onAskAgent,
-      onOpenAgentSettings,
       onSetView,
       projectId,
       scene,
@@ -3594,11 +3451,6 @@ export function BoardView({
     nav.level,
     rightPanelOverride,
   ]);
-
-  function handleDismissDraftBanner() {
-    if (!projectId) return;
-    clearDraftState(projectId);
-  }
 
   async function handleVerifySample(featureId: string, sampleId: string) {
     if (!projectId) return;
@@ -3754,6 +3606,31 @@ export function BoardView({
     );
   }
 
+  const boardLiveBarNeedsClock =
+    !disconnected &&
+    conversation?.coordinator?.status === "running" &&
+    Boolean(
+      conversation.coordinator.activity?.turnStartedAt ||
+        conversation.coordinator.activity?.lastStep,
+    );
+
+  const boardLiveBar = (
+    <LiveConversationLiveBar
+      conversation={conversation ?? null}
+      disconnected={disconnected}
+      coordinatorOnly={true}
+      needsClock={boardLiveBarNeedsClock}
+      stopping={stoppingCoordinator}
+      stopNotice={stopNotice}
+      stopError={stopError}
+      onStop={onStopCoordinatorTurn ? turnId => void handleStopCoordinator(turnId) : undefined}
+      onDismissStopNotice={() => {
+        setStopNotice(null);
+        setStopError(null);
+      }}
+    />
+  );
+
   const boardComposer = onSendMessage && project ? (
     <ConversationComposer
       key={`board-composer:${project.id}`}
@@ -3774,11 +3651,49 @@ export function BoardView({
       draftStore={draftStore}
       draftProjectId={project.id}
       focusNonce={composerFocusNonce}
+      onBeforeSend={() => {
+        setStopNotice(null);
+        setStopError(null);
+      }}
+      beforeComposer={boardLiveBar}
       onOpenConversation={onOpenConversation}
       boardReplyAfterSeq={boardReplyAfterSeq}
       onBoardReplyAfterSeqChange={setBoardReplyAfterSeq}
     />
-  ) : null;
+  ) : (
+    boardLiveBar
+  );
+
+  const draftFeedback = (() => {
+    if (!project || draftRequestState?.status !== "failed") return null;
+    if (draftRequestState.changedText !== undefined && coordinatorRequests) {
+      const changedText = draftRequestState.changedText;
+      const changedOptions = draftRequestState.changedOptions;
+      return (
+        <ConfirmChangedCoordinator
+          requestKey={`ask:${BOARD_DRAFT_REQUEST_KEY}`}
+          repeat={() =>
+            coordinatorRequests.request(project.id, BOARD_DRAFT_REQUEST_KEY, changedText, {
+              ...changedOptions,
+              allowRepeat: true,
+              connectionStatus,
+            })
+          }
+          onOpenAgentSettings={onOpenAgentSettings}
+          focusFallbacks={['[data-action="draft-board"]', '[data-board-menu="trigger"]']}
+          locale={uiLocale}
+        />
+      );
+    }
+    if (draftRequestState.noCoordinator) return null;
+    return (
+      <span className="board-ask-error" role="alert">
+        {getStrings(uiLocale).boardTruth.sendFailed(
+          localizeServerMessage(draftRequestState.message, uiLocale),
+        )}
+      </span>
+    );
+  })();
 
   if (sceneState.kind === "loading" || sceneState.kind === "idle") {
     return (
@@ -3818,12 +3733,9 @@ export function BoardView({
             <div className="board-map-pane">
               <BoardNotFoundState
                 project={project}
-                draft={draftVm}
-                draftBusy={isDraftStarting}
+                draftState={draftButtonState}
+                draftFeedback={draftFeedback}
                 onDraftBoard={() => void handleStartDraft()}
-                onOpenAgentSettings={onOpenAgentSettings}
-                onJumpToSession={onJumpToSession}
-                onDismissDraft={handleDismissDraftBanner}
                 onRefresh={() => void fetchScene(project.id, true)}
               />
             </div>
@@ -3866,12 +3778,9 @@ export function BoardView({
         ) : (
           <BoardNotFoundState
             project={project}
-            draft={draftVm}
-            draftBusy={isDraftStarting}
+            draftState={draftButtonState}
+            draftFeedback={draftFeedback}
             onDraftBoard={() => void handleStartDraft()}
-            onOpenAgentSettings={onOpenAgentSettings}
-            onJumpToSession={onJumpToSession}
-            onDismissDraft={handleDismissDraftBanner}
             onRefresh={() => void fetchScene(project.id, true)}
           />
         )}
@@ -3909,11 +3818,16 @@ export function BoardView({
   const branchById = new Map(branchNodeVms.map(branch => [branch.branchId, branch]));
   const featureById = new Map(featureNodeVms.map(feature => [feature.featureId, feature]));
   const edgeVmByKey = new Map(edgeVms.map(edge => [edge.key, edge]));
+  const askWaitingIds = new Set<string>([
+    ...heldMessageIds(conversation),
+    ...queuedCoordinatorMessageIds(conversation),
+  ]);
   const ask: CoordinatorAsk | undefined = coordinatorRequests && {
     store: coordinatorRequests,
     projectId: project.id,
     onOpenAgentSettings: () => onOpenAgentSettings?.(),
-    waitingIds: heldMessageIds(conversation),
+    waitingIds: askWaitingIds,
+    connectionStatus,
   };
   const reviewLimit = reviewLimitText(conversation?.coordinator, { locale: uiLocale });
   const publication = buildBoardPublication(scene, uiLocale);
@@ -3946,12 +3860,30 @@ export function BoardView({
       toggleFilter(fact === "failed" ? "problems" : fact === "planned" ? "planned" : "untested_fact"),
   };
   const l1Unbound = nav.level === "L1" && l1RailVm
-    ? buildUnboundTestsView(featureUnboundTests(scene, nav.featureId), l1RailVm.header.title, uiLocale)
+    ? buildUnboundTestsView(
+        featureUnboundTests(scene, nav.featureId),
+        l1RailVm.header.title,
+        uiLocale,
+        createAnchorChipFromBoard({ featureId: nav.featureId }, scene),
+      )
     : null;
 
   const moveFeature = moveDialogTarget ? featureById.get(moveDialogTarget.featureId) : undefined;
   const draftAction = hudVm.actionControls.find(c => c.intent.code === "draft_board");
   const isMapEmpty = branchNodeVms.length === 0 && featureNodeVms.length === 0;
+  const headerActionControls = hudVm.actionControls.filter(c => c.intent.code !== "draft_board");
+  const draftMenuLabel = isDraftBusy ? draftButtonState.label : STRINGS.board.actions.draftBoard;
+  const menuDraftAction =
+    !isMapEmpty && draftAction
+      ? {
+          label: draftMenuLabel,
+          disabled: !draftAction.intent.enabled || actionBusy || isDraftBusy,
+          busy: isDraftBusy,
+          title:
+            localizeBoardDisabledReason(draftAction.intent.disabledReason, uiLocale) ?? undefined,
+          onTrigger: () => void dispatchIntent(draftAction.intent),
+        }
+      : null;
   const isStacked = Boolean(layout?.areas.stacked);
   const isCompactHeader =
     viewport !== null ? isBoardHeaderCompact(viewport.containerWidthPx) : false;
@@ -4041,26 +3973,24 @@ export function BoardView({
             </div>
 
             <div className="board-header-actions">
-              {hudVm.actionControls.map(control => {
-                const isDraftControl = control.intent.code === "draft_board";
-                return (
-                  <button
-                    key={control.intent.code}
-                    type="button"
-                    className={`btn btn-sm ${
-                      control.tone === "primary" ? "btn-primary" : "btn-subtle"
-                    }`}
-                    disabled={!control.intent.enabled || actionBusy || (isDraftControl && isDraftBusy)}
-                    title={localizeBoardDisabledReason(control.intent.disabledReason, uiLocale) ?? undefined}
-                    onClick={() => void dispatchIntent(control.intent)}
-                  >
-                    {control.label}
-                  </button>
-                );
-              })}
-              {boardShare && (
+              {headerActionControls.map(control => (
+                <button
+                  key={control.intent.code}
+                  type="button"
+                  className={`btn btn-sm ${
+                    control.tone === "primary" ? "btn-primary" : "btn-subtle"
+                  }`}
+                  disabled={!control.intent.enabled || actionBusy}
+                  title={localizeBoardDisabledReason(control.intent.disabledReason, uiLocale) ?? undefined}
+                  onClick={() => void dispatchIntent(control.intent)}
+                >
+                  {control.label}
+                </button>
+              ))}
+              {(boardShare || menuDraftAction) && (
                 <BoardShareMenu
                   share={boardShare}
+                  draft={menuDraftAction}
                   action={syncAction}
                   onDispatch={intent => {
                     focusAfterSyncRef.current = true;
@@ -4224,15 +4154,8 @@ export function BoardView({
           </div>
         </div>
 
-        {draftVm && !isMapEmpty && (
-          <DraftSessionStatusInline
-            draft={draftVm}
-            compact
-            onDraftAgain={() => void handleStartDraft()}
-            onOpenAgentSettings={onOpenAgentSettings}
-            onJumpToSession={onJumpToSession}
-            onDismiss={handleDismissDraftBanner}
-          />
+        {!isMapEmpty && draftFeedback && (
+          <div className="board-draft-feedback">{draftFeedback}</div>
         )}
 
         {conflictNotice && (
@@ -4284,6 +4207,8 @@ export function BoardView({
               activeFilter={activeFilter}
               disconnected={disconnected}
               workItemsById={workItemsById}
+              draftBusy={isDraftBusy}
+              draftLabel={draftMenuLabel}
               onDispatchIntent={dispatchIntent}
             />
           ) : isMapEmpty ? (
@@ -4292,36 +4217,27 @@ export function BoardView({
                 <h2>{STRINGS.board.empty.noFeaturesTitle}</h2>
                 <p>{STRINGS.board.empty.noFeaturesBody}</p>
 
-                {draftVm && (
-                  <DraftSessionStatusInline
-                    draft={draftVm}
-                    onDraftAgain={() => void handleStartDraft()}
-                    onOpenAgentSettings={onOpenAgentSettings}
-                    onJumpToSession={onJumpToSession}
-                    onDismiss={handleDismissDraftBanner}
-                  />
-                )}
-
-                {draftAction && draftVm?.kind !== "failed" && (
+                {draftAction && (
                   <div className="board-empty-actions">
                     <button
                       type="button"
                       className="btn btn-primary"
+                      data-action="draft-board"
+                      data-draft-phase={draftButtonState.phase}
                       disabled={!draftAction.intent.enabled || actionBusy || isDraftBusy}
+                      aria-busy={isDraftBusy || undefined}
                       title={
                         localizeBoardDisabledReason(draftAction.intent.disabledReason, uiLocale) ??
                         undefined
                       }
                       onClick={() => void dispatchIntent(draftAction.intent)}
                     >
-                      {isDraftStarting
-                        ? STRINGS.board.empty.draftStartingButton
-                        : isDraftBusy
-                          ? STRINGS.board.empty.draftRunningButton
-                          : STRINGS.board.empty.draftBoard}
+                      {draftButtonState.label}
                     </button>
                   </div>
                 )}
+
+                {draftFeedback && <div className="board-draft-feedback">{draftFeedback}</div>}
               </div>
             </div>
           ) : (

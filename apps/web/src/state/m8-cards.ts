@@ -186,7 +186,10 @@ export type ComposerSubmissionDecision =
 export type SendConversationMessageFn = (
   text: string,
   anchors: readonly ComposerAnchorChip[],
-  options?: { route?: SendConversationMessageRequest["route"] },
+  options?: {
+    route?: SendConversationMessageRequest["route"];
+    intent?: SendConversationMessageRequest["intent"];
+  },
 ) => Promise<void>;
 
 export type ComposerSubmitResult =

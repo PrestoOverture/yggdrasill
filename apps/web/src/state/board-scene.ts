@@ -662,6 +662,19 @@ export type L2HistoryEntryViewModel = {
   durationLabel: string;
 };
 
+export type L2GroupTestItem = {
+  name: string;
+  status: "failed" | "skipped" | "passed";
+};
+
+export type L2GroupTestsViewModel = {
+  attention: readonly L2GroupTestItem[];
+  passed: readonly L2GroupTestItem[];
+  passedTotal: number;
+  remaining: number;
+  remainingInPassed: boolean;
+};
+
 export type L2RailViewModel = {
   level: "L2";
   boardLocale: UiLocale;
@@ -676,6 +689,7 @@ export type L2RailViewModel = {
   covers?: TestGroup;
   tests?: TestCounts;
   groupDescription: string | null;
+  groupTests: L2GroupTestsViewModel | null;
   testsLine: string | null;
   layer: LayerVisual;
   boundBy: string | null;
@@ -2532,6 +2546,7 @@ export function buildL2RailViewModel(
   const groupDescription = sample.covers ? formatSampleGroupDescription(sample.covers, uiLocale) : null;
   const testsLine =
     sample.covers || testTotal > 1 ? formatSampleGroupCounts(sample.tests, uiLocale) : null;
+  const groupTests = buildL2GroupTestsViewModel(sample.groupTests);
 
   return {
     level: "L2",
@@ -2547,6 +2562,7 @@ export function buildL2RailViewModel(
     ...(sample.covers && { covers: sample.covers }),
     ...(sample.tests && { tests: sample.tests }),
     groupDescription,
+    groupTests,
     testsLine,
     layer: getLayerVisual(sample.layer, uiLocale),
     boundBy,
@@ -2575,6 +2591,31 @@ export function buildL2RailViewModel(
     backIntent,
     zoomOutIntent,
     askAgentIntent,
+  };
+}
+
+export function buildL2GroupTestsViewModel(
+  groupTests: BoardSampleScene["groupTests"],
+): L2GroupTestsViewModel | null {
+  if (!groupTests) return null;
+  const failed: L2GroupTestItem[] = [];
+  const skipped: L2GroupTestItem[] = [];
+  const passed: L2GroupTestItem[] = [];
+  for (const item of groupTests.items) {
+    if (item.status === "failed") failed.push(item);
+    else if (item.status === "skipped") skipped.push(item);
+    else passed.push(item);
+  }
+  const attention = [...failed, ...skipped];
+  const remaining = Math.max(0, groupTests.remaining);
+  if (attention.length === 0 && passed.length === 0 && remaining === 0) return null;
+  const remainingInPassed = passed.length > 0 && remaining > 0;
+  return {
+    attention,
+    passed,
+    passedTotal: passed.length + (remainingInPassed ? remaining : 0),
+    remaining,
+    remainingInPassed,
   };
 }
 
@@ -2867,30 +2908,9 @@ export async function executeBoardSampleVerify(params: {
   return { ok: false, error: result.message };
 }
 
-export type BoardIntentDraftResult =
-  | {
-      status: "started";
-      sessionId: string;
-      profileId?: string;
-      agentId?: string;
-      model?: string;
-    }
-  | { status: "coordinator_required"; message: string }
-  | {
-      status: "error";
-      message: string;
-      code?: string;
-      profileId?: string;
-      agentId?: string;
-      model?: string;
-      sessionId?: string;
-      httpStatus?: number;
-    };
-
 export type BoardIntentApi = {
   runBoardTests(projectId: string): Promise<{ status: "started" | "already_running"; runId: string }>;
   markBoardSeen(projectId: string, payload: MarkBoardSeenRequest): Promise<void>;
-  draftBoard(projectId: string, profileId?: string): Promise<BoardIntentDraftResult>;
   rearrangeBoardGraph(projectId: string, expectedRev: number): Promise<BoardIntentMutationResult>;
   moveBoardFeature(
     projectId: string,
@@ -2911,9 +2931,7 @@ export type BoardIntentContext = {
   setLens: (lens: BoardLens) => void;
   setView: (view: BoardViewMode) => void;
   confirmGraphRearrange: (retry: boolean) => boolean;
-  onDraftStarted: (draft: Extract<BoardIntentDraftResult, { status: "started" }>) => void;
-  onDraftFailed?: (failure: Extract<BoardIntentDraftResult, { status: "error" }>) => void;
-  onCoordinatorRequired?: () => void;
+  onDraftBoard?: () => void | Promise<void>;
   openMoveDialog: (featureId: string, expectedRev: number) => void;
   onAskAgent: (promptText: string, anchor?: BoardAnchorSelection) => void;
   onSceneUpdate?: (scene: BoardScene) => void;
@@ -3042,34 +3060,8 @@ export async function dispatchBoardIntent(
       }
 
     case "draft_board":
-      try {
-        const result = await context.api.draftBoard(
-          context.projectId,
-          intent.params.profileId,
-        );
-        if (result.status === "started") {
-          context.onDraftStarted(result);
-          return { ok: true };
-        }
-        if (result.status === "coordinator_required") {
-          context.onCoordinatorRequired?.();
-          return { ok: false, error: result.message };
-        }
-        if (context.onDraftFailed) {
-          context.onDraftFailed(result);
-        } else {
-          context.onError(result.message);
-        }
-        return { ok: false, error: result.message };
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "Failed to start board draft";
-        if (context.onDraftFailed) {
-          context.onDraftFailed({ status: "error", message });
-        } else {
-          context.onError(message);
-        }
-        return { ok: false, error: message };
-      }
+      await context.onDraftBoard?.();
+      return { ok: true };
 
     case "move_feature": {
       const { featureId, branchId, place, expectedRev } = intent.params;

@@ -136,54 +136,6 @@ export function parseBoardWsMessage(raw: unknown): BoardWsMessage | null {
   };
 }
 
-export function parseDraftBoardResponse(raw: unknown): {
-  sessionId: string;
-  profileId?: string;
-  agentId?: string;
-  model?: string;
-} | null {
-  if (!isRecord(raw)) return null;
-  if (typeof raw.sessionId !== "string" || raw.sessionId.trim().length === 0) return null;
-  return {
-    sessionId: raw.sessionId,
-    ...(typeof raw.profileId === "string" && raw.profileId.trim() ? { profileId: raw.profileId } : {}),
-    ...(typeof raw.agentId === "string" && raw.agentId.trim() ? { agentId: raw.agentId } : {}),
-    ...(typeof raw.model === "string" && raw.model.trim() ? { model: raw.model } : {}),
-  };
-}
-
-export type DraftSessionLike = {
-  session: { id: string; createdAt: string };
-  title: string;
-  status: SessionStatus;
-};
-
-const ACTIVE_SESSION_STATUSES: ReadonlySet<SessionStatus> = new Set([
-  "starting",
-  "running",
-  "awaiting_approval",
-]);
-
-export function findDraftSession<T extends DraftSessionLike>(
-  sessions: readonly T[],
-  trackedSessionId: string | null,
-): T | null {
-  if (trackedSessionId) {
-    const tracked = sessions.find(item => item.session.id === trackedSessionId);
-    if (tracked) return tracked;
-  }
-
-  const candidates = sessions.filter(
-    item =>
-      ACTIVE_SESSION_STATUSES.has(item.status) &&
-      item.title.trim().toLowerCase() === "draft board",
-  );
-  if (candidates.length === 0) return null;
-  return [...candidates].sort((a, b) =>
-    b.session.createdAt.localeCompare(a.session.createdAt),
-  )[0] ?? null;
-}
-
 export type BoardRefetchDecision =
   | { action: "ignore" }
   | { action: "schedule"; projectId: string; rev: number; delayMs: number };

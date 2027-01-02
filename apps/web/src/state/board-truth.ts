@@ -1,9 +1,21 @@
 // What the server already knows about the Board: publication, counts, checks and bindings (board-truth-ui).
 
-import type { BoardScene, BoardSyncIntent, CheckHealth, LandRefusalDetails, TestIdentity, WorkItem } from "@ygg/protocol";
+import type {
+  BoardScene,
+  BoardSyncIntent,
+  CheckHealth,
+  ConversationEntry,
+  ConversationIntent,
+  LandRefusalDetails,
+  ProjectConversation,
+  TestIdentity,
+  WorkItem,
+} from "@ygg/protocol";
 import { getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
 import { isCoordinatorChanged } from "./coordinator-confirm.js";
+import type { ComposerAnchorChip } from "./m8-anchors.js";
 import { formatMergeRefusalPaths, isCoordinatorHandledWorkItem } from "./m8-tasks.js";
+import { formatSendError, type ConnectionStatus } from "./reconnect.js";
 
 // ---- Facts and project-wide lists ----
 
@@ -109,10 +121,11 @@ export type UnboundTestsView = {
   tests: readonly TestIdentity[];
   summary: string;
   message: string;
+  intent: "bind_tests";
+  anchors?: readonly ComposerAnchorChip[];
   requestKey: string;
 };
 
-const MESSAGE_TEST_LIMIT = 10;
 const testKey = (test: TestIdentity) => `${test.file}\n${test.name}`;
 
 /** `featureTitle` is absent for tests no feature can claim. */
@@ -120,15 +133,16 @@ export function buildUnboundTestsView(
   tests: readonly TestIdentity[] | undefined,
   featureTitle: string | undefined,
   locale: UiLocale = getUiLocale(),
+  featureAnchor?: ComposerAnchorChip,
 ): UnboundTestsView | null {
   if (!tests?.length) return null;
   const text = getStrings(locale).boardTruth;
-  const named = tests.slice(0, MESSAGE_TEST_LIMIT).map(test => `- ${test.file} › ${test.name}`);
-  if (tests.length > named.length) named.push(text.moreTests(tests.length - named.length));
   return {
     tests,
     summary: text.unboundCount(tests.length),
-    message: `${featureTitle === undefined ? text.bindProjectMessage : text.bindMessage(featureTitle)}\n${named.join("\n")}`,
+    message: featureTitle === undefined ? text.bindProjectMessage : text.bindMessage(featureTitle),
+    intent: "bind_tests",
+    ...(featureAnchor ? { anchors: [featureAnchor] } : {}),
     requestKey: `bind:${featureTitle ?? ""}:${tests.map(testKey).join("|")}`,
   };
 }
@@ -318,6 +332,15 @@ export function createBoardSyncController(deps: {
 
 // ---- One-click requests to the coordinator ----
 
+export type CoordinatorRequestOptions = {
+  intent?: ConversationIntent;
+  anchors?: readonly ComposerAnchorChip[];
+  /** Allows sending again even if a previous request under this key reached `sent` (e.g. drafting again). */
+  allowRepeat?: boolean;
+  /** Used to format network/disconnected errors identically to the composer. */
+  connectionStatus?: ConnectionStatus;
+};
+
 export type CoordinatorRequestState =
   | { status: "sending" }
   | { status: "sent"; messageId?: string }
@@ -327,12 +350,19 @@ export type CoordinatorRequestState =
       noCoordinator: boolean;
       /** The request as it was refused because the coordinator's profile changed. */
       changedText?: string;
+      changedOptions?: Pick<CoordinatorRequestOptions, "intent" | "anchors">;
     };
 
 export type CoordinatorRequestStore = ReturnType<typeof createCoordinatorRequestStore>;
 
 /** Remembers which problems were already sent, so leaving and reopening the Board cannot send them twice. */
-export function createCoordinatorRequestStore(send: (projectId: string, text: string) => Promise<string | void>) {
+export function createCoordinatorRequestStore(
+  send: (
+    projectId: string,
+    text: string,
+    options?: Pick<CoordinatorRequestOptions, "intent" | "anchors">,
+  ) => Promise<string | void>,
+) {
   let entries: ReadonlyMap<string, CoordinatorRequestState> = new Map();
   const listeners = new Set<() => void>();
   const id = (projectId: string, key: string) => `${projectId}\n${key}`;
@@ -348,21 +378,42 @@ export function createCoordinatorRequestStore(send: (projectId: string, text: st
     },
     snapshot: () => entries,
     get: (projectId: string, key: string) => entries.get(id(projectId, key)),
-    async request(projectId: string, key: string, text: string): Promise<void> {
+    async request(
+      projectId: string,
+      key: string,
+      text: string,
+      options?: CoordinatorRequestOptions,
+    ): Promise<CoordinatorRequestState> {
       const entry = id(projectId, key);
-      const current = entries.get(entry)?.status;
-      if (current === "sending" || current === "sent") return;
+      const current = entries.get(entry);
+      if (current?.status === "sending" || (!options?.allowRepeat && current?.status === "sent")) {
+        return current;
+      }
       set(entry, { status: "sending" });
+      const sendOpts: Pick<CoordinatorRequestOptions, "intent" | "anchors"> | undefined =
+        options?.intent || options?.anchors?.length
+          ? {
+              ...(options.intent ? { intent: options.intent } : {}),
+              ...(options.anchors?.length ? { anchors: options.anchors } : {}),
+            }
+          : undefined;
       try {
-        const messageId = await send(projectId, text);
-        set(entry, { status: "sent", ...(messageId && { messageId }) });
+        const messageId = await send(projectId, text, sendOpts);
+        const next: CoordinatorRequestState = { status: "sent", ...(messageId && { messageId }) };
+        set(entry, next);
+        return next;
       } catch (error) {
-        set(entry, {
+        const noCoordinator = (error as { code?: unknown } | null)?.code === "coordinator_required";
+        const changed = isCoordinatorChanged(error);
+        const formatted = formatSendError(error, options?.connectionStatus);
+        const next: CoordinatorRequestState = {
           status: "failed",
-          message: error instanceof Error ? error.message : String(error),
-          noCoordinator: (error as { code?: unknown } | null)?.code === "coordinator_required",
-          ...(isCoordinatorChanged(error) && { changedText: text }),
-        });
+          message: formatted.message,
+          noCoordinator,
+          ...(changed && { changedText: text, ...(sendOpts && { changedOptions: sendOpts }) }),
+        };
+        set(entry, next);
+        return next;
       }
     },
     /** A coordinator is set now, so "none is set up" is no longer true. */
@@ -381,5 +432,163 @@ export function createCoordinatorRequestStore(send: (projectId: string, text: st
       for (const entry of stale) next.delete(entry);
       commit(next);
     },
+  };
+}
+
+// ---- Drafting the Board through the conversation ----
+
+export const BOARD_DRAFT_REQUEST_KEY = "draft_board";
+
+export type BoardDraftPhase = "idle" | "sending" | "waiting" | "queued" | "running";
+
+export type BoardDraftButtonState = {
+  phase: BoardDraftPhase;
+  busy: boolean;
+  label: string;
+  requestState: CoordinatorRequestState | undefined;
+};
+
+/**
+ * Derives whether a "Draft the board" conversation message is currently sending, waiting,
+ * queued behind another turn, or actively running on the coordinator.
+ */
+export function resolveBoardDraftButtonState(params: {
+  conversation: Pick<ProjectConversation, "coordinator" | "waitingMessageIds"> | null | undefined;
+  entries?: readonly ConversationEntry[];
+  requestState?: CoordinatorRequestState;
+  disconnected?: boolean;
+  idleLabel?: string;
+  locale?: UiLocale;
+}): BoardDraftButtonState {
+  const {
+    conversation,
+    entries = [],
+    requestState,
+    disconnected = false,
+    idleLabel,
+    locale = getUiLocale(),
+  } = params;
+  const strings = getStrings(locale);
+  const emptyStrings = strings.board.empty;
+  const fallbackIdle = idleLabel ?? emptyStrings.draftBoard;
+
+  if (requestState?.status === "sending") {
+    return {
+      phase: "sending",
+      busy: true,
+      label: emptyStrings.draftSendingButton,
+      requestState,
+    };
+  }
+
+  const coordinator = conversation?.coordinator ?? null;
+  const waitingIds = new Set(conversation?.waitingMessageIds ?? []);
+  const sentMessageId = requestState?.status === "sent" ? requestState.messageId : undefined;
+
+  // Check if a draft_board message is waiting in the coordinator queue.
+  const waitingDraft =
+    (sentMessageId !== undefined && waitingIds.has(sentMessageId)) ||
+    entries.some(
+      entry =>
+        entry.kind === "message" &&
+        entry.message.role === "user" &&
+        entry.message.intent === "draft_board" &&
+        !entry.message.stopped &&
+        waitingIds.has(entry.id),
+    );
+
+  if (waitingDraft) {
+    if (coordinator?.status === "starting") {
+      return {
+        phase: "running",
+        busy: true,
+        label: emptyStrings.draftRunningButton,
+        requestState,
+      };
+    }
+    if (coordinator?.status === "running" || coordinator?.status === "awaiting_approval") {
+      return {
+        phase: "queued",
+        busy: true,
+        label: emptyStrings.draftQueuedButton,
+        requestState,
+      };
+    }
+    return {
+      phase: "waiting",
+      busy: true,
+      label: emptyStrings.draftWaitingButton,
+      requestState,
+    };
+  }
+
+  // Check if the coordinator is currently running a turn for a draft_board message.
+  const coordinatorRunning =
+    !disconnected &&
+    coordinator !== null &&
+    (coordinator.status === "starting" ||
+      coordinator.status === "running" ||
+      coordinator.status === "awaiting_approval" ||
+      Boolean(coordinator.activeTurnId));
+
+  if (coordinatorRunning) {
+    const routedToTask = new Set<string>();
+    for (const entry of entries) {
+      if (
+        entry.kind === "card" &&
+        entry.card.kind === "task_routed" &&
+        entry.card.reassignedTo !== "coordinator"
+      ) {
+        routedToTask.add(entry.card.messageId);
+      }
+    }
+
+    let latestActiveUserEntry: Extract<ConversationEntry, { kind: "message" }> | null = null;
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+      const entry = entries[i]!;
+      if (entry.kind !== "message" || entry.message.role !== "user") continue;
+      if (
+        waitingIds.has(entry.id) ||
+        entry.message.stopped ||
+        entry.message.held ||
+        routedToTask.has(entry.id)
+      ) {
+        continue;
+      }
+      latestActiveUserEntry = entry;
+      break;
+    }
+
+    if (
+      latestActiveUserEntry?.message.role === "user" &&
+      latestActiveUserEntry.message.intent === "draft_board"
+    ) {
+      return {
+        phase: "running",
+        busy: true,
+        label: emptyStrings.draftRunningButton,
+        requestState,
+      };
+    }
+
+    // Brief window right after POST succeeded before the entry appears in `entries`.
+    if (
+      sentMessageId !== undefined &&
+      !entries.some(entry => entry.id === sentMessageId)
+    ) {
+      return {
+        phase: "running",
+        busy: true,
+        label: emptyStrings.draftRunningButton,
+        requestState,
+      };
+    }
+  }
+
+  return {
+    phase: "idle",
+    busy: false,
+    label: fallbackIdle,
+    requestState,
   };
 }

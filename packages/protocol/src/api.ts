@@ -35,19 +35,6 @@ export const resolveApprovalRequestSchema = z.object({
 });
 export const sessionEventsQuerySchema = z.object({ after: eventCursorSchema.optional() });
 export const markBoardSeenRequestSchema = boardStateSchema.shape.lastSeen.unwrap().pick({ eventSeq: true, commit: true });
-/** Omit profileId to draft with the project's effective coordinator and model. */
-export const draftBoardRequestSchema = z.object({ profileId: z.string().min(1).optional() });
-export const draftBoardResponseSchema = sessionInfoSchema.pick({ profileId: true, agentId: true, model: true }).extend({
-  sessionId: sessionInfoSchema.shape.id,
-});
-/** A failed startup has a History link only if the session was published. */
-export const draftBoardErrorSchema = apiErrorSchema.extend({
-  ...draftBoardResponseSchema.partial().shape,
-  code: z.string().optional(),
-});
-export type DraftBoardRequest = z.infer<typeof draftBoardRequestSchema>;
-export type DraftBoardResponse = z.infer<typeof draftBoardResponseSchema>;
-export type DraftBoardError = z.infer<typeof draftBoardErrorSchema>;
 export const boardTestRunResponseSchema = z.object({ runId: z.string().min(1) });
 export const boardVerifyRequestSchema = z.strictObject({
   featureId: z.string().min(1), sampleId: z.string().min(1), baseSha: gitShaSchema.optional(),

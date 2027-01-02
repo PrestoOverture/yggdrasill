@@ -8,7 +8,7 @@ import type {
 import type { AgentCatalogEntry } from "../state/catalog.js";
 import { STRINGS } from "../i18n/strings.js";
 import { extractSignInErrorCode, localizeSignInError } from "../state/antigravity-accounts.js";
-import { localizeDraftServerMessage } from "../state/board-draft.js";
+import { localizeServerMessage } from "../state/server-messages.js";
 import { useUiLocale } from "./LanguageSwitcher.js";
 import {
   ANTHROPIC_COMPATIBLE_EXAMPLES,
@@ -195,7 +195,7 @@ export function ProfilesManager({
     } catch (err) {
       setError(
         err instanceof Error
-          ? localizeDraftServerMessage(err.message, uiLocale)
+          ? localizeServerMessage(err.message, uiLocale)
           : STRINGS.profiles.saveFailedFallback,
       );
     } finally {
@@ -217,7 +217,7 @@ export function ProfilesManager({
         extractSignInErrorCode(err)
           ? localizeSignInError(err, uiLocale)
           : err instanceof Error
-            ? localizeDraftServerMessage(err.message, uiLocale)
+            ? localizeServerMessage(err.message, uiLocale)
             : STRINGS.profiles.deleteFailedFallback,
       );
     } finally {
@@ -249,7 +249,7 @@ export function ProfilesManager({
       {(loadError || profilesUnavailable || agentsUnavailable) && (
         <div className="modal-banner">
           {loadError && (
-            <div className="inline-error">{localizeDraftServerMessage(loadError, uiLocale)}</div>
+            <div className="inline-error">{localizeServerMessage(loadError, uiLocale)}</div>
           )}
           {(profilesUnavailable || agentsUnavailable) && (
             <p className="muted-note">{STRINGS.profiles.endpointsUnavailable}</p>

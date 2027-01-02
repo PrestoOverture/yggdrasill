@@ -27,7 +27,7 @@ import type {
   WorkItemDetailResponse,
 } from "@ygg/protocol";
 import { STRINGS } from "../i18n/strings.js";
-import { localizeDraftServerMessage } from "../state/board-draft.js";
+import { localizeServerMessage } from "../state/server-messages.js";
 import { formatDiffStat } from "../state/diff-stat.js";
 import { readCachedModelDisplayNames } from "../state/agent-settings.js";
 import type { AgentCatalogEntry } from "../state/catalog.js";
@@ -387,7 +387,7 @@ export function WorkerTimelineItem({
     case "error":
       return (
         <div className="event-error" role="alert">
-          {localizeDraftServerMessage(stripControlCodes(item.message))}
+          {localizeServerMessage(stripControlCodes(item.message))}
           {item.quota && <AgentQuotaHint {...item.quota} />}
         </div>
       );
@@ -976,7 +976,7 @@ export function TaskPanel({
       await fn();
     } catch (err) {
       setActionError(
-        localizeDraftServerMessage(
+        localizeServerMessage(
           err instanceof Error ? err.message : "Task action failed",
           uiLocale,
         ),
@@ -1052,7 +1052,7 @@ export function TaskPanel({
       setOpenedLineSnapshot(null);
     } catch (err) {
       setLineError(
-        localizeDraftServerMessage(
+        localizeServerMessage(
           err instanceof Error ? err.message : STRINGS.conversation.sendFailedGeneric,
           uiLocale,
         ),
@@ -1450,7 +1450,7 @@ export function TaskPanel({
               )}
               {workItem.detail && !activeConflictMarkers && !activeMergeRefusal && !activeMergeRebuild && !workItem.pendingMerge && (
                 <div className="muted-note">
-                  {localizeDraftServerMessage(stripControlCodes(workItem.detail), uiLocale)}
+                  {localizeServerMessage(stripControlCodes(workItem.detail), uiLocale)}
                 </div>
               )}
             </div>
