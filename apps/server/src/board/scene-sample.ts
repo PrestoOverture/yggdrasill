@@ -140,7 +140,7 @@ export async function createBoardSampleScene(repo: Repository, featureId: string
   };
   return boardSampleSceneSchema.parse({
     // The view above saw only this sample; whether it is planned depends on the feature's other ones.
-    ...boardSampleSceneFields(withPlanned(feature, sampleView, openTasks), board.language),
+    ...boardSampleSceneFields(openTasks ? withPlanned(feature, sampleView, openTasks) : sampleView, board.language),
     version: 1, featureId, language: board.language,
     ...(rows?.length && { groupTests: groupTests(rows) }),
     ...(frozenBindingRev !== undefined && { frozenBindingRev }),

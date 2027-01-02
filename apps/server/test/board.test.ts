@@ -18,8 +18,8 @@ import { claimBoardVerify, runBoardTests } from "../src/board/run.js";
 import { boardStatePath, readBoardState, updateBoardState } from "../src/board/state.js";
 import type { BoardVerificationRecord } from "../src/board/verification.js";
 import { createBoardVerifier, type BoardVerifier } from "../src/board/verify.js";
-import { readBoardScene } from "../src/board/scene-cache.js";
-import { createBoardView } from "../src/board/view.js";
+import { boardSceneCounters, readBoardScene } from "../src/board/scene-cache.js";
+import { applyPlanned, createBoardView } from "../src/board/view.js";
 import { boardUpkeep, remainingUpkeep, runnerRecipes } from "../src/board/upkeep.js";
 import { createRequestHandler } from "../src/http/handler.js";
 import { readBoardM8Snapshot } from "../src/m8/board-snapshot.js";
@@ -1998,6 +1998,7 @@ test("an agreed behaviour that an open Task brings counts against nothing beside
     expect(before.detail("tables")).toMatchObject({ status: { code: "untested" }, withoutTest: 2, sampleCounts: { untested: 2 } });
     expect(before.scene.hud).toMatchObject({ withoutTest: 5, counts: { untested: 3, passed: 0 } });
 
+    const compiled = boardSceneCounters.base;
     for (const state of ["queued", "waiting", "working", "reviewing", "ready", "landing", "failed", "interrupted"]) {
       task(state);
       const { scene, detail, sample } = await read();
@@ -2015,6 +2016,9 @@ test("an agreed behaviour that an open Task brings counts against nothing beside
       expect(detail("unnamed")).toMatchObject({ status: { code: "untested" }, withoutTest: 1 });
     }
 
+    // A change of Tasks alone reuses the Git evidence.
+    expect(boardSceneCounters.base).toBe(compiled);
+
     // With only agreed behaviours beside the tests, the feature, its branch and the overview stay passed.
     board.features[0].samples.pop();
     await write(root, ".yggdrasill/board.json", JSON.stringify(board));
@@ -2029,8 +2033,9 @@ test("an agreed behaviour that an open Task brings counts against nothing beside
     expect(planned.sample("tables", "box").planned!.text).toBe("Planned · Task #1, Task #2");
     expect(planned.scene.hud.counts).toMatchObject({ untested: 2, passed: 1 });
     const alone = { ...board, features: [board.features[0]] };
-    const only = compileBoardScene(await createBoardView(root, alone, readBoardState(await boardStatePath(repo)), new Map(),
-      undefined, [], undefined, undefined, new Map([["tables", [{ workItemId: "task", taskNumber: 1 }]]])));
+    const view = await createBoardView(root, alone, readBoardState(await boardStatePath(repo)), new Map());
+    const only = compileBoardScene({ ...view,
+      features: applyPlanned(view.features, new Map([["tables", [{ workItemId: "task", taskNumber: 1 }]]])) });
     expect(only.map.branches[0]).toMatchObject({ status: { code: "passed_unfalsified" }, tally: "40 passed" });
     expect(only.map.branches[0].statusLine).toBe("1 feature · 1 passed");
 

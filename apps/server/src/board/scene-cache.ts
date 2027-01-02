@@ -2,11 +2,11 @@ import { readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import {
   applyBoardSceneM8, compileBoardScene, compileBoardSceneM8, type Board, type BoardM8Snapshot, type BoardM8TaskContext,
-  type BoardScene, type BoardSceneBase, type BoardRun, type Sample, type WorkItem,
+  type BoardScene, type BoardSceneBase, type BoardRun, type FeatureView, type Sample, type WorkItem,
 } from "@ygg/protocol";
 import { acceptanceSceneConcerns, changedBindingRev } from "../acceptance/board-evidence.js";
 import type { Store } from "../store/index.js";
-import { openTasksByFeature, readBoardActivity } from "./activity.js";
+import { openTasksByFeature, readBoardActivity, type OpenTasks } from "./activity.js";
 import { boardFile, boardPath, isMissing, loadBoard, reportFile } from "./files.js";
 import { bodyHash } from "./body-hash.js";
 import { boundTestMatcher, boundTestResult } from "./junit.js";
@@ -16,7 +16,7 @@ import { boardHead, boardSync, currentBoardRef } from "./ref.js";
 import { matchFeaturesByPaths } from "./pathspecs.js";
 import { getRunningBoardRun, getRunningBoardVerify } from "./run.js";
 import { boardStatePath, readBoardState } from "./state.js";
-import { boardTestClaims, createBoardView, hasLinkedTest, sampleKey } from "./view.js";
+import { applyPlanned, boardTestClaims, createBoardView, hasLinkedTest, sampleKey } from "./view.js";
 
 /** Reads the Board's M8 records (the M8 engine), or nothing when M8 is unavailable. */
 export type BoardM8Source = { boardSnapshot(projectId: string): BoardM8Snapshot };
@@ -38,7 +38,10 @@ type BaseEntry = {
   accepted: Map<string, string[]>;
   passing: Map<string, Promise<string[]>>;
   activity: Activity;
-  compile: (active: Activity["active"]) => BoardScene;
+  /** The features as the open Tasks leave them, which `base` shows. */
+  planned: FeatureView[];
+  plan: (open: OpenTasks) => FeatureView[];
+  compile: (active: Activity["active"], planned: FeatureView[]) => BoardScene;
   ancestors: Map<string, Promise<boolean>>;
   /** Candidate diff feature matches, keyed by target..candidate. Immutable for this base. */
   candidates: Map<string, Promise<string[]>>;
@@ -73,8 +76,6 @@ async function baseKey(repo: Repository, store: Store, projectId: string) {
     key: String(Bun.hash(JSON.stringify([
       repo.root, head, ref.branch, board, state, getRunningBoardRun(repo)?.id ?? null, getRunningBoardVerify(repo) ?? null,
       store.m8.verifications.listAll(projectId),
-      // Which behaviours are planned follows the open Tasks, without HEAD or the Board moving.
-      [...openTasksByFeature(store, projectId)],
     ]))),
   };
 }
@@ -85,8 +86,7 @@ async function compileBase(repo: Repository, store: Store, projectId: string,
   const state = readBoardState(await boardStatePath(repo));
   const verifications = store.m8.verifications.listAll(projectId);
   const activity = await readBoardActivity(repo, board.features, store, projectId);
-  const facts = await createBoardView(repo.root, board, state, activity.active, getRunningBoardRun(repo), verifications,
-    getRunningBoardVerify(repo), undefined, openTasksByFeature(store, projectId));
+  const facts = await createBoardView(repo.root, board, state, activity.active, getRunningBoardRun(repo), verifications, getRunningBoardVerify(repo));
   facts.boardSync = await boardSync(repo.root, facts.head, board.rev, ref);
   const commitShasByFeature = new Map<string, string[]>();
   const changed = new Set(facts.sinceLastSeen?.changedFeatureIds);
@@ -100,7 +100,15 @@ async function compileBase(repo: Repository, store: Store, projectId: string,
   }
   const acceptanceConcerns = await acceptanceSceneConcerns(repo.root, facts.head, facts.features, verifications, state.lastSeen?.commit);
   const options = { hasTestCommand: Boolean(board.testCommand?.trim()), commitShasByFeature, acceptanceConcerns };
-  const base = compileBoardScene(facts, options);
+  const plan = (open: OpenTasks) => applyPlanned(facts.features, open);
+  const compile = (active: Activity["active"], planned: FeatureView[]) => {
+    const features = planned.map(feature => ({
+      ...feature, active: active.has(feature.id), activeBy: active.get(feature.id),
+    }));
+    return compileBoardScene({ ...facts, features }, options);
+  };
+  const planned = plan(openTasksByFeature(store, projectId));
+  const base = compile(activity.active, planned);
   boardSceneCounters.base++;
   const headRun = state.runs.filter(run => run.commit === facts.head && !run.dirty).at(-1);
   const runId = getRunningBoardRun(repo)?.id ?? state.runs.at(-1)?.id ?? null;
@@ -114,13 +122,8 @@ async function compileBase(repo: Repository, store: Store, projectId: string,
         !board.features.some(feature => Object.hasOwn(record.affectedPaths, feature.id)) ? [record.workItemId] : [])),
     lands: new Map(state.runs.filter(run => run.source === "land").map(run => [run.commit, run])),
     finished: await passingFeatures(repo.root, headRun, board.features),
-    passing: new Map(), features: board.features, activity, candidates: new Map(), ancestors: new Map(),
-    compile(active) {
-      const features = facts.features.map(feature => ({
-        ...feature, active: active.has(feature.id), activeBy: active.get(feature.id),
-      }));
-      return compileBoardScene({ ...facts, features }, options);
-    },
+    passing: new Map(), features: board.features, activity, planned, plan, compile,
+    candidates: new Map(), ancestors: new Map(),
     identity: { seq, head: facts.head, boardRev: facts.boardRev, runId, seenCommit: state.lastSeen?.commit ?? null },
   };
 }
@@ -243,10 +246,11 @@ export async function readBoardScene(
   if (fresh || !entry || entry.key !== inputs.key || Date.now() - entry.compiledAt >= BASE_SCENE_MAX_AGE_MS) {
     entry = await compileBase(repo, store, projectId, inputs, seq);
   } else {
-    // Worktree edits and tool locations can change without moving HEAD or changing session status.
+    // Worktree edits, tool locations and the open Tasks can change without moving HEAD or changing session status.
     const activity = await readBoardActivity(repo, entry.features, store, projectId);
-    if (!isDeepStrictEqual(activity, entry.activity)) {
-      entry = { ...entry, base: entry.compile(activity.active), activity, identity: { ...entry.identity, seq } };
+    const planned = entry.plan(openTasksByFeature(store, projectId));
+    if (!isDeepStrictEqual(activity, entry.activity) || !isDeepStrictEqual(planned, entry.planned)) {
+      entry = { ...entry, base: entry.compile(activity.active, planned), activity, planned, identity: { ...entry.identity, seq } };
     }
   }
   const current = bases.get(cacheKey);

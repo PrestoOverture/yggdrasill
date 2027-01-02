@@ -107,11 +107,23 @@ export function groupResult(file: string, rows: readonly TestResult[]): TestResu
  * Marks the agreed behaviours without a test that an open Task names the feature of. Only beside other tests: a feature
  * with nothing else to show stays without tests, and one never looks better than its own tests.
  */
-export function withPlanned(feature: Board["features"][number], sample: SampleView, open?: OpenTasks): SampleView {
-  const tasks = open?.get(feature.id);
+export function withPlanned(feature: Board["features"][number], sample: SampleView, open: OpenTasks): SampleView {
+  const tasks = open.get(feature.id);
   if (!tasks || (sample.layer !== "intent" && sample.layer !== "verdict") || !sample.reasons.includes("no_test_bound") ||
     !feature.samples.some(other => other.test || other.covers)) return sample;
   return { ...sample, planned: { tasks } };
+}
+
+/**
+ * The features of a view with their planned behaviours marked and the states that follow. It reads no Git, so that a
+ * change of Tasks alone can be shown on a view compiled earlier.
+ */
+export function applyPlanned(features: readonly FeatureView[], open: OpenTasks): FeatureView[] {
+  return features.map(feature => {
+    const samples = feature.samples.map(sample => withPlanned(feature, sample, open));
+    if (samples.every((sample, index) => sample === feature.samples[index])) return feature;
+    return { ...feature, samples, status: feature.scope?.state === "deferred" ? feature.status : featureStatus(samples) };
+  });
 }
 
 /** A sample whose tests were only skipped doesn't lower a feature in which another sample passed. */
@@ -201,7 +213,6 @@ export async function createBoardView(
   runningVerify?: RunningBoardVerify,
   /** Sample detail shares the full Board's latest claims so its names and counts cover the same tests. */
   latestClaims?: ReadonlyMap<string, TestResult[]>,
-  openTasks?: OpenTasks,
 ): Promise<BoardView> {
   const head = await boardHead(root);
   const readGit = createGitReader(root);
@@ -296,8 +307,7 @@ export async function createBoardView(
       if (!test) {
         if (sample.covers) return groupSample(sample, sample.covers);
         const acceptance = await readAcceptance(feature, sample.id);
-        return acceptance ? { ...sample, ...acceptance }
-          : withPlanned(feature, { ...sample, status: "untested", reasons: ["no_test_bound"] }, openTasks);
+        return acceptance ? { ...sample, ...acceptance } : { ...sample, status: "untested", reasons: ["no_test_bound"] };
       }
       const results = file ? resultsByFile.get(file) : undefined;
       const matcher = file && (results || verifications.length) ? await boundTestMatcher(test, () => readSource(file)) : undefined;
