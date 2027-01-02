@@ -92,6 +92,7 @@ async function prepare(dir: string, cleanup: (() => unknown)[]) {
       aws: await write(join(home, ".aws/credentials"), "fake credential"),
       npmrc: await write(join(home, ".npmrc"), "//registry.example.test/:_authToken=fake\n"),
       dockerConfig: await write(join(home, ".docker/config.json"), "{}"),
+      uv: await write(join(home, ".local/share/uv/credentials/credentials.toml"), "fake credential"),
       registry: await write(join(data, "agents.json"), "[]"),
       otherData: await write(join(data, "notes/fixture"), "private"),
       acceptance: join(data, "acceptance/packages.json"),

@@ -31,6 +31,7 @@ export type ManagedRole = "coordinator" | "task-worker";
 const serverFiles = ["agents.json", "secrets.json", "ygg.db", "ygg.db-wal", "ygg.db-shm", "ygg.db-journal"];
 export const homeReadDenied = [
   ".ssh", ".aws", ".gnupg", ".config/gh", ".kube", ".netrc", ".npmrc", ".pypirc", ".docker/config.json",
+  ".local/share/uv/credentials",
 ];
 const workerWriteDenied = [".zshrc", ".bashrc", ".profile", ".zprofile", ".gitconfig", "Library/LaunchAgents"];
 /** The folder agy gets for one session, or the folder of an account for its sign-in, sign-out and check. */

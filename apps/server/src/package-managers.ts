@@ -63,6 +63,8 @@ export async function workerPackageEnvironment(checkout: string, scratch: string
     BUN_INSTALL_CACHE_DIR: join(cache, "bun"),
     YARN_GLOBAL_FOLDER: join(cache, "yarn"),
     UV_CACHE_DIR: join(cache, "uv"),
+    // The person's own are closed to it.
+    UV_CREDENTIALS_DIR: join(cache, "uv-credentials"),
     // uv's default, whatever the server was started with. uv writes a .gitignore into it, so Git never counts it.
     UV_PROJECT_ENVIRONMENT: ".venv",
     // A store-dir in the person's pnpm settings would otherwise win over PNPM_HOME.
