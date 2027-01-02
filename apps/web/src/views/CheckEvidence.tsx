@@ -1,5 +1,6 @@
 import type {
   AcceptanceSummary,
+  CheckSkips,
   FalsificationSummary,
   WorkItemCandidateDiffFlags,
   WorkItemCheck,
@@ -19,9 +20,11 @@ import {
   type ConflictMarkersSummary,
 } from "../state/m8-cards.js";
 import {
+  buildCheckSkipsViewModel,
   buildFalsificationViewModel,
   buildReviewVerdictViewModel,
   formatCheckCounts,
+  formatCleanPartialCheckSummary,
   formatReworkCount,
   formatSetupDuration,
   getActiveDiffFlags,
@@ -31,21 +34,160 @@ import {
   getCheckSetup,
   getHostCheckDetail,
   getSetupOutcomeLabel,
+  isCleanPartialCheck,
   type FailedCheckEvidence,
   type PendingHostCheckConfirmation,
   type PendingLandConfirmation,
+  type SkippedTestViewModel,
 } from "../state/m8-checks.js";
 import { normalizeMergeNote } from "../state/merge-note.js";
 import { stripCheckOutput, stripControlCodes } from "../state/terminal-text.js";
 import { InlineCodeText } from "./MarkdownText.js";
 
+function SkippedTestsList({
+  tests,
+  omittedLabel,
+}: {
+  tests: readonly SkippedTestViewModel[];
+  omittedLabel: string | null;
+}) {
+  if (tests.length === 0 && !omittedLabel) return null;
+  return (
+    <ul className="m8-skips-list">
+      {tests.map(test => (
+        <li
+          key={test.key}
+          className="m8-skips-item"
+          data-skip-change={test.change}
+        >
+          {test.changeLabel && (
+            <span className="m8-skips-change" data-skip-change={test.change}>
+              {test.changeLabel}
+            </span>
+          )}
+          <span className="m8-skips-name">
+            {test.displayName}
+            {test.count > 1 && <span className="m8-skips-count"> ×{test.count}</span>}
+          </span>
+          {test.file && <code className="m8-skips-file">{test.file}</code>}
+        </li>
+      ))}
+      {omittedLabel && <li className="m8-skips-more muted-note">{omittedLabel}</li>}
+    </ul>
+  );
+}
+
+export function CheckSkipsEvidence({
+  skips,
+  targetBranch,
+  clean = false,
+  compact = false,
+  locale,
+}: {
+  skips: CheckSkips | undefined;
+  targetBranch?: string;
+  clean?: boolean;
+  compact?: boolean;
+  locale?: UiLocale;
+}) {
+  const vm = buildCheckSkipsViewModel(skips, targetBranch, locale);
+  if (!vm) return null;
+
+  if (vm.state === "compared") {
+    if (clean) {
+      if (vm.knownCount === 0) return null;
+      return (
+        <div
+          className={`m8-skips-block is-clean ${compact ? "is-compact" : ""}`}
+          data-check-skips="clean"
+        >
+          {vm.knownTests.length > 0 && vm.knownListToggle ? (
+            <details className="m8-skips-known-details" data-skips-section="known">
+              <summary>{vm.knownListToggle}</summary>
+              <SkippedTestsList tests={vm.knownTests} omittedLabel={vm.knownOmittedLabel} />
+            </details>
+          ) : vm.knownListToggle ? (
+            <div className="muted-note" data-skips-section="known">
+              {vm.knownListToggle}
+            </div>
+          ) : null}
+        </div>
+      );
+    }
+
+    return (
+      <div
+        className={`m8-skips-block ${compact ? "is-compact" : ""}`}
+        data-check-skips="compared"
+      >
+        {vm.newCount > 0 && (
+          <div className="m8-skips-section" data-skips-section="new">
+            {vm.newHeading && <div className="m8-skips-heading">{vm.newHeading}</div>}
+            <SkippedTestsList tests={vm.newTests} omittedLabel={vm.newOmittedLabel} />
+          </div>
+        )}
+        {vm.knownCount > 0 && vm.moreKnownLabel && (
+          vm.knownTests.length > 0 ? (
+            <details className="m8-skips-known-details" data-skips-section="known">
+              <summary>{vm.moreKnownLabel}</summary>
+              <SkippedTestsList tests={vm.knownTests} omittedLabel={vm.knownOmittedLabel} />
+            </details>
+          ) : (
+            <div className="muted-note" data-skips-section="known">
+              {vm.moreKnownLabel}
+            </div>
+          )
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`m8-skips-block is-uncompared ${compact ? "is-compact" : ""}`}
+      data-check-skips="not_compared"
+      data-skips-reason={vm.reason}
+    >
+      <p className="m8-skips-reason">{vm.reasonText}</p>
+      {(vm.tests.length > 0 || vm.omittedLabel) && (
+        vm.tests.length > 6 ? (
+          <details className="m8-skips-known-details" data-skips-section="uncompared">
+            <summary>{vm.listHeading}</summary>
+            <SkippedTestsList tests={vm.tests} omittedLabel={vm.omittedLabel} />
+          </details>
+        ) : (
+          <div className="m8-skips-section" data-skips-section="uncompared">
+            <SkippedTestsList tests={vm.tests} omittedLabel={vm.omittedLabel} />
+          </div>
+        )
+      )}
+    </div>
+  );
+}
+
 export function CheckStatusPill({
   checks,
   showCounts = true,
+  targetBranch,
+  locale,
 }: {
   checks: WorkItemCheck;
   showCounts?: boolean;
+  targetBranch?: string;
+  locale?: UiLocale;
 }) {
+  const cleanPartial = isCleanPartialCheck(checks);
+  if (cleanPartial) {
+    return (
+      <span
+        className="m8-checks-pill"
+        data-outcome="passed"
+        data-clean-check="true"
+      >
+        {formatCleanPartialCheckSummary(checks.counts, targetBranch, locale)}
+      </span>
+    );
+  }
   const counts = showCounts ? getCheckCounts(checks) : undefined;
   return (
     <>
@@ -54,7 +196,7 @@ export function CheckStatusPill({
       </span>
       {counts && (
         <span className="m8-checks-counts" data-outcome={checks.outcome}>
-          {formatCheckCounts(counts)}
+          {formatCheckCounts(counts, locale)}
         </span>
       )}
     </>
@@ -265,6 +407,8 @@ export function CheckDetailsCard({
   showBoundaryLabel = false,
   diffFlags,
   note,
+  targetBranch,
+  locale,
 }: {
   check: WorkItemCheck | WorkItemHostCheck;
   boundary: "confined" | "host";
@@ -272,6 +416,8 @@ export function CheckDetailsCard({
   showBoundaryLabel?: boolean;
   diffFlags?: WorkItemCandidateDiffFlags;
   note?: string;
+  targetBranch?: string;
+  locale?: UiLocale;
 }) {
   const hostCheck =
     boundary === "host" && "boundary" in check && check.boundary === "host" ? check : undefined;
@@ -312,12 +458,16 @@ export function CheckDetailsCard({
   const checkCounts = getCheckCounts(check);
   const checkFailureKind = getCheckFailureKind(check);
   const checkSetup = getCheckSetup(check);
+  const cleanPartial = isCleanPartialCheck(check);
+  const displayOutcome = cleanPartial ? "passed" : check.outcome;
+  const checkSkips = check.outcome === "partial" ? check.skips : undefined;
 
   return (
     <div
       className={`m8-checks-card ${boundary === "host" ? "m8-host-check-card" : ""}`}
       data-boundary={boundary}
-      data-outcome={check.outcome}
+      data-outcome={displayOutcome}
+      data-clean-check={cleanPartial ? "true" : undefined}
     >
       <div className="m8-card-meta-row">
         {(showBoundaryLabel || boundary === "host") && (
@@ -327,36 +477,49 @@ export function CheckDetailsCard({
               : STRINGS.checks.confinedBoundaryLabel}
           </span>
         )}
-        <CheckStatusPill checks={check} showCounts={false} />
+        <CheckStatusPill
+          checks={check}
+          showCounts={false}
+          targetBranch={targetBranch}
+          locale={locale}
+        />
         <FailureKindPill failureKind={checkFailureKind} />
         <code className="board-sha" title={check.candidateSha}>
           {formatShortSha(check.candidateSha)}
         </code>
       </div>
-      {check.outcome === "partial" && boundary === "confined" && (
+      {check.outcome === "partial" && !cleanPartial && !checkSkips && boundary === "confined" && (
         <p className="m8-checks-partial-note">
           {isLanded
             ? STRINGS.task.checksPartialLandedBody(check.counts.skipped)
             : STRINGS.task.checksPartialBody(check.counts.skipped)}
         </p>
       )}
+      {checkSkips && (
+        <CheckSkipsEvidence
+          skips={checkSkips}
+          targetBranch={targetBranch}
+          clean={cleanPartial}
+          locale={locale}
+        />
+      )}
       {note && (
         <p
           className={
-            check.outcome === "passed" ? "m8-host-check-passed-text" : "m8-checks-partial-note"
+            displayOutcome === "passed" ? "m8-host-check-passed-text" : "m8-checks-partial-note"
           }
         >
           {note}
         </p>
       )}
       {hostCheck && <HostCheckDetailBlock hostCheck={hostCheck} />}
-      <DiffFlagChips diffFlags={diffFlags} />
+      <DiffFlagChips diffFlags={diffFlags} locale={locale} />
       <div className="m8-kv-list">
         {checkCounts && (
           <div className="m8-kv-row">
             <span>{STRINGS.task.checksCountsLabel}</span>
-            <span className="m8-checks-counts" data-outcome={check.outcome}>
-              {formatCheckCounts(checkCounts)}
+            <span className="m8-checks-counts" data-outcome={displayOutcome}>
+              {formatCheckCounts(checkCounts, locale)}
             </span>
           </div>
         )}
@@ -542,7 +705,17 @@ export function LandConfirmationBox({
         aria-label={strings.task.landPartialChecksConfirmTitle}
       >
         <strong>{strings.task.landPartialChecksConfirmTitle}</strong>
-        <p>{strings.task.landPartialChecksConfirmBody(confirmation.skippedCount, shortSha)}</p>
+        {!confirmation.skips && (
+          <p>{strings.task.landPartialChecksConfirmBody(confirmation.skippedCount, shortSha)}</p>
+        )}
+        {confirmation.skips && (
+          <CheckSkipsEvidence
+            skips={confirmation.skips}
+            targetBranch={confirmation.targetBranch}
+            compact
+            locale={locale}
+          />
+        )}
         <div className="m8-confirm-sha">
           <span>{strings.task.landConfirmCandidateLabel}:</span>
           <code className="board-sha" title={confirmation.candidateSha}>

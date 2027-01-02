@@ -24,8 +24,8 @@
 ## 4. Gemini: web
 
 - [ ] 4.1 "Draft the Board" and "Ask the coordinator to bind" send one line; progress and Stop on the Board; no draft banner
-- [ ] 4.2 A sample that stands for many tests; counts beside every state
-- [ ] 4.3 Skipped tests by name in the Checks tab and at Merge; automatic falsification that is off isn't shown
+- [x] 4.2 A sample that stands for many tests; counts beside every state
+- [x] 4.3 Skipped tests by name in the Checks tab and at Merge; automatic falsification that is off isn't shown
 - [ ] 4.4 Demo states and web tests in both languages; web checks green
 
 ## 5. Claude: review and acceptance

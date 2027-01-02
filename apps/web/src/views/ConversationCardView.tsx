@@ -544,7 +544,10 @@ export function ConversationCardView({
             <code className="board-sha" title={card.candidate.candidateSha}>
               {formatShortSha(card.candidate.candidateSha)}
             </code>
-            <CheckStatusPill checks={card.candidate.checks} />
+            <CheckStatusPill
+              checks={card.candidate.checks}
+              targetBranch={liveWorkItem?.targetBranch}
+            />
             {actions.hostCheckRunning ? (
               <HostCheckRunningPill />
             ) : (
@@ -679,6 +682,7 @@ export function ConversationCardView({
                   effectiveHostCheck,
                   liveWorkItem?.state,
                   readyAcceptance,
+                  liveWorkItem?.targetBranch,
                 );
                 if (initialConfirm) {
                   setPendingLandConfirm(initialConfirm);

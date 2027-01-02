@@ -16,6 +16,8 @@ import {
   type RunningBoardVerify,
   type SampleStatus,
   type SampleVerification,
+  type TestCounts,
+  type TestGroup,
   type TestResultFailureKind,
   type WorkItem,
 } from "@ygg/protocol";
@@ -38,6 +40,9 @@ import {
 import {
   BOARD_MAX_PX_PER_GU,
   computeCubicEdgeGeometry,
+  formatBoardTally,
+  formatSampleGroupCounts,
+  formatSampleGroupDescription,
   getEdgeKey,
   getEdgeStrokeWidthPx,
   getSampleDotVisual,
@@ -258,6 +263,7 @@ export type HudViewModel = {
   running: boolean;
   runningVerify: RunningBoardVerify | null;
   coverageGap: number;
+  tally: string | null;
   lastRun: { text: string; startedAt: string; isFailure: boolean } | null;
   lensControls: readonly HudLensControl[];
   actionControls: readonly HudActionControl[];
@@ -409,6 +415,7 @@ export type FeatureNodeViewModel = {
   place: number;
   name: string;
   fullTitle: string;
+  tally: string | null;
   sampleCount: number;
   hasOutgoingTwig: boolean;
   rawSalience: SalienceCode;
@@ -461,6 +468,7 @@ export type BranchRailLeafViewModel = {
   name: string;
   place: number;
   status: { token: { code: SceneStatusCode; text: string }; visual: StatusVisual };
+  tally: string | null;
   line: string | null;
   intent: BoardIntent;
 };
@@ -504,6 +512,9 @@ export type L1SampleViewModel = {
   text: string;
   input?: string;
   output?: string;
+  covers?: TestGroup;
+  tests?: TestCounts;
+  testsLine: string | null;
   layer: LayerVisual;
   status: { token: { code: SceneStatusCode; text: string }; visual: StatusVisual };
   reasons: readonly { code: string; text: string }[];
@@ -542,6 +553,7 @@ export type L1RailViewModel = {
     branch: { text: string; intent: BoardIntent };
     summary: string | null;
     status: { token: { code: SceneStatusCode; text: string }; visual: StatusVisual };
+    tally: string | null;
     sampleCounts: readonly L1SampleCountItem[];
     sampleCountTotals: BoardScene["rail"]["features"][number]["sampleCounts"];
     primaryReason: { code: string; text: string } | null;
@@ -661,6 +673,10 @@ export type L2RailViewModel = {
   text: string;
   input?: string;
   output?: string;
+  covers?: TestGroup;
+  tests?: TestCounts;
+  groupDescription: string | null;
+  testsLine: string | null;
   layer: LayerVisual;
   boundBy: string | null;
   status: { token: { code: SceneStatusCode; text: string }; visual: StatusVisual };
@@ -1145,6 +1161,7 @@ export function formatLocalizedBranchStatusLine(
   verifiedSamples: number,
   unfalsifiedSamples: number,
   locale: UiLocale = getUiLocale(),
+  skippedTests = 0,
 ): string {
   const strings = getStrings(locale);
   const parts: string[] = [strings.board.featureCount(featureCount)];
@@ -1152,6 +1169,9 @@ export function formatLocalizedBranchStatusLine(
     if (featureStatusCounts[status] > 0) {
       parts.push(strings.board.branchStatusCount(featureStatusCounts[status], status));
     }
+  }
+  if (skippedTests > 0) {
+    parts.push(strings.board.branchSkippedTests(skippedTests));
   }
   const passedSamples = verifiedSamples + unfalsifiedSamples;
   if (passedSamples > 0) {
@@ -1335,6 +1355,7 @@ export function buildHudViewModel(
     running: scene.hud.running,
     runningVerify,
     coverageGap: scene.hud.coverageGap,
+    tally: formatBoardTally(scene.hud, uiLocale),
     lastRun,
     lensControls,
     actionControls,
@@ -1531,6 +1552,7 @@ export function buildTrunkNodeViewModel(
   const controls: TrunkNodeControl[] = [];
   if (selectIntent) controls.push({ role: "select", intent: selectIntent });
 
+  const uiLocale = getUiLocale();
   return {
     label,
     status: {
@@ -1543,7 +1565,7 @@ export function buildTrunkNodeViewModel(
     effectiveSalience: resolveSalience(node.salience, lens),
     selectIntent,
     controls,
-    ariaLabel: `${label} — ${node.status.text}`,
+    ariaLabel: `${label} — ${localizeBoardStatusText(node.status.code, uiLocale)}`,
   };
 }
 
@@ -1591,6 +1613,7 @@ export function buildBranchNodeViewModels(
       verifiedSamples,
       unfalsifiedSamples,
       uiLocale,
+      branch.tests?.skipped ?? 0,
     );
     const selectIntent =
       branch.intents.find(
@@ -1669,7 +1692,7 @@ export function buildFeatureNodeViewModels(
           dotVisual: getSampleDotVisual(feature.status.code),
           display: "symbol_only",
           visibleText: null,
-          accessibleLabel: feature.status.text,
+          accessibleLabel: localizedStatusText,
         },
       },
     ];
@@ -1693,7 +1716,7 @@ export function buildFeatureNodeViewModels(
     if (moveIntent) controls.push({ role: "move", intent: moveIntent });
 
     const samples: SampleNodeViewModel[] = feature.samples.map(sample => {
-      const meta = resolveSampleMetadata(scene, feature.featureId, sample.sampleId);
+      const meta = resolveSampleMetadata(scene, feature.featureId, sample.sampleId, uiLocale);
       const sampleSelectIntent =
         sample.intents.find(
           (intent): intent is Extract<BoardIntent, { code: "zoom_to_sample" }> =>
@@ -1725,6 +1748,7 @@ export function buildFeatureNodeViewModels(
     });
 
     const fullTitle = railTitles.get(feature.featureId) ?? feature.name;
+    const tally = feature.scope?.state === "deferred" ? null : formatBoardTally(feature, uiLocale);
     const concern = getBoardConcern(scene.rail.attention, feature.featureId, feature.concern);
     const markers = buildFeatureMarkersViewModel(feature.markers, uiLocale);
     const showSamples = Boolean(
@@ -1753,6 +1777,7 @@ export function buildFeatureNodeViewModels(
     const ariaLabel = [
       fullTitle,
       localizedStatusText,
+      tally,
       concern?.label,
       markers?.needsYou?.text,
       markers?.upcoming?.text,
@@ -1766,6 +1791,7 @@ export function buildFeatureNodeViewModels(
       place: feature.place,
       name: feature.name,
       fullTitle,
+      tally,
       sampleCount: feature.sampleCount,
       hasOutgoingTwig: feature.twigs.length > 0,
       rawSalience: adjustedRawSalience,
@@ -1887,16 +1913,24 @@ export function buildBranchRailViewModel(
       const staleActive =
         rawSignal?.code === "active" && !isFeatureActivelyWorking(scene, leaf.featureId, workItemsById);
       const localizedSignal = staleActive ? null : rawSignal;
+      const isDeferred = mapFeature?.scope?.state === "deferred";
+      const tally = isDeferred ? null : formatBoardTally(leaf, uiLocale);
       const localizedReason = railFeature?.primaryReason
         ? localizeBoardReason(railFeature.primaryReason, uiLocale)
         : null;
-      const line = localizedSignal?.text ?? localizedReason?.text ?? (staleActive ? null : leaf.line);
+      const serverLineIsTally = Boolean(
+        leaf.line !== null && leaf.tally !== undefined && leaf.line === leaf.tally,
+      );
+      const line =
+        localizedSignal?.text ??
+        (serverLineIsTally ? null : localizedReason?.text ?? (staleActive ? null : leaf.line));
       return {
         featureId: leaf.featureId,
         name: leaf.name,
         concern: getBoardConcern(scene.rail.attention, leaf.featureId, leaf.concern),
         place,
         status: { token: leaf.status, visual: getStatusVisual(leaf.status.code) },
+        tally,
         line,
         intent: leaf.intent,
       };
@@ -1943,6 +1977,7 @@ export function buildBranchRailViewModel(
       sampleCountTotals.passed_verified,
       sampleCountTotals.passed_unfalsified,
       uiLocale,
+      branch.tests?.skipped ?? 0,
     ),
     status: { token: branch.status, visual: getStatusVisual(branch.status.code) },
     sampleCounts,
@@ -2157,6 +2192,7 @@ export function buildL1RailViewModel(
       branch: localizedBranch,
       summary,
       status: { token: feature.status, visual: getStatusVisual(feature.status.code) },
+      tally: feature.scope?.state === "deferred" ? null : formatBoardTally(feature, uiLocale),
       sampleCounts,
       sampleCountTotals: feature.sampleCounts,
       primaryReason,
@@ -2190,6 +2226,11 @@ export function buildL1RailViewModel(
       visibleCount: feature.samples.visibleCount,
       items: feature.samples.items.map(sample => {
         const localizedReasons = sample.reasons.map(r => localizeBoardReason(r, uiLocale));
+        const testTotal = sample.tests
+          ? sample.tests.passed + sample.tests.failed + sample.tests.skipped
+          : 0;
+        const testsLine =
+          sample.covers || testTotal > 1 ? formatSampleGroupCounts(sample.tests, uiLocale) : null;
         let summaryText = sample.summary && stripCheckOutput(sample.summary);
         if (summaryText === "The test failed." || summaryText === "测试失败。") {
           summaryText = strings.board.testFailed;
@@ -2200,15 +2241,23 @@ export function buildL1RailViewModel(
         ) {
           summaryText = localizedReasons[0]?.text ?? summaryText;
         }
+        const skipOnlyGroup =
+          Boolean(testsLine) &&
+          sample.status.code !== "failed" &&
+          sample.reasons[0]?.code === "skipped" &&
+          Boolean(sample.tests && sample.tests.passed === 0 && sample.tests.failed === 0);
         return {
           id: sample.id,
           text: sample.text,
           ...(sample.input !== undefined && { input: sample.input }),
           ...(sample.output !== undefined && { output: sample.output }),
+          ...(sample.covers && { covers: sample.covers }),
+          ...(sample.tests && { tests: sample.tests }),
+          testsLine,
           layer: getLayerVisual(sample.layer, uiLocale),
           status: { token: sample.status, visual: getStatusVisual(sample.status.code) },
           reasons: localizedReasons,
-          summary: summaryText ?? localizedReasons[0]?.text ?? null,
+          summary: skipOnlyGroup ? null : (summaryText ?? localizedReasons[0]?.text ?? null),
           intent:
             sample.intents.find(
               (intent): intent is Extract<BoardIntent, { code: "zoom_to_sample" }> =>
@@ -2463,6 +2512,13 @@ export function buildL2RailViewModel(
       ? l2Strings.bindingAuthorUnknown
       : sample.boundBy;
 
+  const testTotal = sample.tests
+    ? sample.tests.passed + sample.tests.failed + sample.tests.skipped
+    : 0;
+  const groupDescription = sample.covers ? formatSampleGroupDescription(sample.covers, uiLocale) : null;
+  const testsLine =
+    sample.covers || testTotal > 1 ? formatSampleGroupCounts(sample.tests, uiLocale) : null;
+
   return {
     level: "L2",
     boardLocale: uiLocale,
@@ -2474,6 +2530,10 @@ export function buildL2RailViewModel(
     text: sample.text,
     ...(sample.input !== undefined && { input: sample.input }),
     ...(sample.output !== undefined && { output: sample.output }),
+    ...(sample.covers && { covers: sample.covers }),
+    ...(sample.tests && { tests: sample.tests }),
+    groupDescription,
+    testsLine,
     layer: getLayerVisual(sample.layer, uiLocale),
     boundBy,
     status: { token: sample.status, visual: getStatusVisual(sample.status.code) },

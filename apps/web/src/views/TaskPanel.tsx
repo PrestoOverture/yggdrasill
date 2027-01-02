@@ -55,6 +55,7 @@ import {
   getActiveConflictMarkersFailure,
 } from "../state/m8-cards.js";
 import {
+  buildFalsificationViewModel,
   createHostCheckConfirmation,
   executeLandAttempt,
   executeLandConfirmation,
@@ -63,6 +64,7 @@ import {
   getInitialLandConfirmation,
   getMatchingHostCheck,
   getWorkItemDiffFlags,
+  isCleanCheck,
   isReadyUnreviewed,
   isReviewStopped,
   resolveVisibleHostCheckConfirmation,
@@ -125,6 +127,7 @@ import {
 } from "../state/viewModels.js";
 import {
   CheckDetailsCard,
+  CheckSkipsEvidence,
   CheckStatusPill,
   ConflictMarkersEvidence,
   DiffFlagChips,
@@ -1794,9 +1797,11 @@ export function TaskPanel({
                 />
               </div>
             )}
-            {!workItem.checks && !activeConflictMarkers && !workItem.falsification && (
-              <p className="muted-note">{STRINGS.task.checksEmpty}</p>
-            )}
+            {!workItem.checks &&
+              !activeConflictMarkers &&
+              !buildFalsificationViewModel(workItem.falsification) && (
+                <p className="muted-note">{STRINGS.task.checksEmpty}</p>
+              )}
             {workItem.checks && (
               <>
                 <CheckDetailsCard
@@ -1806,9 +1811,10 @@ export function TaskPanel({
                   showBoundaryLabel={Boolean(
                     workItem.hostCheckRunning ||
                       matchingHostCheck ||
-                      workItem.checks.outcome === "partial",
+                      (workItem.checks.outcome === "partial" && !isCleanCheck(workItem.checks)),
                   )}
                   diffFlags={workItemDiffFlags}
+                  targetBranch={workItem.targetBranch}
                 />
 
                 <FrozenBindingNote
@@ -1932,7 +1938,10 @@ export function TaskPanel({
                   <div className="m8-kv-row">
                     <span>{STRINGS.task.landChecksLabel}</span>
                     <span className="m8-land-checks-value">
-                      <CheckStatusPill checks={workItem.checks} />
+                      <CheckStatusPill
+                        checks={workItem.checks}
+                        targetBranch={workItem.targetBranch}
+                      />
                     </span>
                   </div>
                 )}
@@ -2033,7 +2042,15 @@ export function TaskPanel({
                 workItem.checks.outcome === "partial" && (
                   <div className="m8-checks-partial-card">
                     <strong>{STRINGS.task.checksPartialTitle}</strong>
-                    <p>{STRINGS.task.checksPartialBody(workItem.checks.counts.skipped)}</p>
+                    {workItem.checks.skips ? (
+                      <CheckSkipsEvidence
+                        skips={workItem.checks.skips}
+                        targetBranch={workItem.targetBranch}
+                        compact
+                      />
+                    ) : (
+                      <p>{STRINGS.task.checksPartialBody(workItem.checks.counts.skipped)}</p>
+                    )}
                     {matchingHostCheck && matchingHostCheck.outcome !== "passed" && (
                       <p>{STRINGS.checks.hostFailedKeepsPartial}</p>
                     )}
@@ -2169,6 +2186,7 @@ export function TaskPanel({
                           workItem.hostCheck,
                           workItem.state,
                           workItem.acceptance,
+                          workItem.targetBranch,
                         );
                         if (initialConfirm) {
                           setPendingLandConfirm({

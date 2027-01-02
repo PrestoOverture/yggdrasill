@@ -268,13 +268,29 @@ export function StatusTokenBadge({
   );
 }
 
-export function SampleTooltipContent({ meta }: { meta: SampleTooltipViewModel }) {
+export function SampleTooltipContent({
+  meta,
+  locale,
+}: {
+  meta: SampleTooltipViewModel;
+  locale?: UiLocale;
+}) {
   return (
     <>
       <div className="board-sample-tooltip-top">
         <span className="board-sample-tooltip-text">{meta.text}</span>
-        <StatusTokenBadge token={meta.status.token} visual={meta.status.visual} compact />
+        <StatusTokenBadge
+          token={meta.status.token}
+          visual={meta.status.visual}
+          locale={locale}
+          compact
+        />
       </div>
+      {meta.testsLine && (
+        <div className="board-sample-tooltip-counts" data-sample-group-counts="true">
+          {meta.testsLine}
+        </div>
+      )}
       {meta.detailLine && <div className="board-sample-tooltip-reason">{meta.detailLine}</div>}
     </>
   );

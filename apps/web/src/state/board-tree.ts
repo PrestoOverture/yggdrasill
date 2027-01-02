@@ -1,4 +1,5 @@
-import type { BoardIntent, BoardScene, SampleStatus } from "@ygg/protocol";
+import type { BoardIntent, BoardScene, SampleStatus, TestCounts, TestGroup } from "@ygg/protocol";
+import { getStrings, getUiLocale, type UiLocale } from "../i18n/strings.js";
 import { stripCheckOutput } from "./terminal-text.js";
 
 export const BOARD_MIN_PX_PER_GU = 24;
@@ -459,11 +460,85 @@ export function getTreeNodeActivationIntent(
   }
 }
 
+export function formatBoardTally(
+  input: { tests?: TestCounts; withoutTest?: number; tally?: string } | null | undefined,
+  locale: UiLocale = getUiLocale(),
+): string | null {
+  if (!input) return null;
+  if (input.tests || input.withoutTest) {
+    const formatted = getStrings(locale).board.tally({
+      ...input.tests,
+      withoutTest: input.withoutTest,
+    });
+    return formatted || null;
+  }
+  const fallback = input.tally?.trim();
+  return fallback || null;
+}
+
+export function formatSampleGroupCounts(
+  tests: TestCounts | undefined,
+  locale: UiLocale = getUiLocale(),
+): string | null {
+  if (!tests) return null;
+  const total = tests.passed + tests.failed + tests.skipped;
+  if (total <= 0) return null;
+  const g = getStrings(locale).board.sampleGroup;
+  if (tests.failed > 0) {
+    const base = g.failedOfTotal(tests.failed, total);
+    return tests.skipped > 0 ? `${base} · ${g.skippedCount(tests.skipped)}` : base;
+  }
+  if (tests.passed > 0 && tests.skipped > 0) {
+    return g.passedAndSkipped(tests.passed, tests.skipped);
+  }
+  if (tests.passed > 0) {
+    return g.allPassed(tests.passed);
+  }
+  return g.allSkipped(tests.skipped);
+}
+
+export function formatSampleGroupDescription(
+  covers: TestGroup,
+  locale: UiLocale = getUiLocale(),
+): string {
+  const g = getStrings(locale).board.sampleGroup;
+  if (!covers.suite && !covers.prefix) {
+    return g.allTestsInFile(covers.file);
+  }
+  const parts: string[] = [covers.file];
+  if (covers.suite) {
+    parts.push(covers.file.endsWith(".py") ? g.classLabel(covers.suite) : g.suiteLabel(covers.suite));
+  }
+  if (covers.prefix) {
+    parts.push(g.prefixLabel(covers.prefix));
+  }
+  return parts.join(" · ");
+}
+
+function localizedStatusWord(code: SceneStatusCode, locale: UiLocale): string {
+  const s = getStrings(locale).boardStatus;
+  switch (code) {
+    case "failed":
+      return s.failed;
+    case "stale":
+      return s.recheck;
+    case "untested":
+      return s.untested;
+    case "passed_unfalsified":
+      return s.passedUnfalsified;
+    case "passed_verified":
+      return s.passedVerified;
+  }
+}
+
 export type SampleTooltipViewModel = {
   featureId: string;
   sampleId: string;
   featureName: string;
   text: string;
+  covers?: TestGroup;
+  tests?: TestCounts;
+  testsLine: string | null;
   status: {
     token: { code: SceneStatusCode; text: string };
     visual: StatusVisual;
@@ -482,6 +557,7 @@ export function resolveSampleMetadata(
   scene: BoardScene,
   featureId: string,
   sampleId: string,
+  locale: UiLocale = getUiLocale(),
 ): SampleTooltipViewModel | null {
   const mapFeature = scene.map.features.find(feature => feature.featureId === featureId);
   const mapSample = mapFeature?.samples.find(sample => sample.sampleId === sampleId);
@@ -491,14 +567,32 @@ export function resolveSampleMetadata(
   const railSample = railFeature?.samples.items.find(sample => sample.id === sampleId);
 
   const text = railSample?.text ?? sampleId;
+  const covers = railSample?.covers;
+  const tests = railSample?.tests;
+  const testTotal = tests ? tests.passed + tests.failed + tests.skipped : 0;
+  const testsLine = covers || testTotal > 1 ? formatSampleGroupCounts(tests, locale) : null;
   const primaryReason = railSample?.reasons[0]?.text ?? null;
-  const detailLine = primaryReason ?? (railSample?.summary ? stripCheckOutput(railSample.summary) : null);
+  const summaryText = railSample?.summary ? stripCheckOutput(railSample.summary) : null;
+  const detailLine =
+    mapSample.status.code === "failed"
+      ? (summaryText ?? primaryReason)
+      : testsLine &&
+          railSample?.reasons[0]?.code === "skipped" &&
+          tests &&
+          tests.passed === 0 &&
+          tests.failed === 0
+        ? null
+        : (primaryReason ?? summaryText);
+  const statusWord = localizedStatusWord(mapSample.status.code, locale);
 
   return {
     featureId,
     sampleId,
     featureName: railFeature?.title ?? mapFeature.name,
     text,
+    ...(covers ? { covers } : {}),
+    ...(tests ? { tests } : {}),
+    testsLine,
     status: {
       token: mapSample.status,
       visual: getStatusVisual(mapSample.status.code),
@@ -506,9 +600,7 @@ export function resolveSampleMetadata(
     },
     primaryReason,
     detailLine,
-    ariaLabel: detailLine
-      ? `${text} — ${mapSample.status.text} — ${detailLine}`
-      : `${text} — ${mapSample.status.text}`,
+    ariaLabel: [text, statusWord, testsLine, detailLine].filter(Boolean).join(" — "),
   };
 }
 

@@ -139,8 +139,19 @@
  *                                               `confirm` puts partial checks on #3 so the line
  *                                               button is replaced by a reason naming #3; `stop`
  *                                               lands #2 and stops at #3 on local edits
+ *
+ * Existing project (existing-project 4.2 & 4.3):
+ *
+ *   board=groups                                4 branches, 8 features, 6 grouped samples each
+ *                                               (~549 tests): passes with skips, 1 without a test
+ *                                               beside 98 passes, 1 failing group naming its first
+ *                                               failing test, skipped-only feature, no Docker
+ *   skips=all | clean | new | uncompared        Ready Tasks on master: clean check with 31 known
+ *                                               skips (passes, not orange, 1-click Merge, off
+ *                                               falsification hidden), 2 new skips + 31 known,
+ *                                               and uncompared (target timed out)
  */
-import { boardSyncSchema, reportProblem, type BoardSync, type BoardSyncIntent, type BoardView } from "@ygg/protocol";
+import { boardSyncSchema, reportProblem, type BoardSync, type BoardSyncIntent, type BoardView, type TestCounts } from "@ygg/protocol";
 import { formatBoardSyncRefusal, type BoardSyncActionResult } from "../state/board-truth.js";
 
 export type DemoCoordinatorTrouble =
@@ -168,6 +179,8 @@ export type DemoBoardOptions = {
   diff?: "rich";
   chain?: "line" | "line-5" | "confirm" | "stop";
   see?: "work";
+  board?: "groups";
+  skips?: "all" | "clean" | "new" | "uncompared";
 };
 
 const CHOICES = {
@@ -190,6 +203,8 @@ const CHOICES = {
   diff: ["rich"],
   chain: ["line", "line-5", "confirm", "stop"],
   see: ["work"],
+  board: ["groups"],
+  skips: ["all", "clean", "new", "uncompared"],
 } as const;
 
 export function parseDemoBoardOptions(params: URLSearchParams): DemoBoardOptions {
@@ -337,6 +352,333 @@ export function applyDemoBoard(view: BoardView, options: DemoBoardOptions): void
       if (feature.status === "passed_verified") feature.status = "passed_unfalsified";
     }
   }
+  if (options.board === "groups") {
+    applyDemoGroupsBoard(view);
+  }
+}
+
+function sumCounts(list: readonly (TestCounts | undefined)[]): TestCounts {
+  return list.reduce<TestCounts>(
+    (acc, cur) =>
+      cur
+        ? {
+            passed: acc.passed + cur.passed,
+            failed: acc.failed + cur.failed,
+            skipped: acc.skipped + cur.skipped,
+          }
+        : acc,
+    { passed: 0, failed: 0, skipped: 0 },
+  );
+}
+
+/**
+ * 4 branches × 2 features × 6 grouped samples (= 8 features, 48 samples, ~549 tests)
+ * modelling an existing Python table-formatting library without hidden acceptance.
+ */
+function applyDemoGroupsBoard(view: BoardView): void {
+  const sample = (
+    id: string,
+    text: string,
+    place: number,
+    covers: { file: string; suite?: string; prefix?: string } | undefined,
+    tests: TestCounts | undefined,
+    opts?: {
+      status?: "passed_unfalsified" | "failed" | "untested";
+      reasons?: string[];
+      failureMessage?: string;
+      failureName?: string;
+    },
+  ): BoardView["features"][number]["samples"][number] => {
+    const status =
+      opts?.status ??
+      (!covers
+        ? "untested"
+        : tests && tests.failed > 0
+          ? "failed"
+          : tests && tests.passed > 0
+            ? "passed_unfalsified"
+            : "untested");
+    const reasons =
+      opts?.reasons ??
+      (!covers
+        ? ["no_test_bound"]
+        : status === "untested" && tests && tests.skipped > 0
+          ? ["skipped"]
+          : []);
+    return {
+      id,
+      text,
+      layer: "intent",
+      place,
+      ...(covers ? { covers } : {}),
+      ...(tests ? { tests } : {}),
+      status,
+      reasons,
+      ...(covers && tests
+        ? {
+            result: {
+              file: covers.file,
+              name: opts?.failureName ?? covers.prefix ?? covers.suite ?? covers.file,
+              status: tests.failed > 0 ? "failed" : tests.passed > 0 ? "passed" : "skipped",
+              ...(tests.failed > 0
+                ? {
+                    failureKind: "assertion" as const,
+                    message:
+                      opts?.failureMessage ??
+                      `${opts?.failureName ?? "test_case"}: AssertionError: expected output to match`,
+                  }
+                : {}),
+              durationMs: 42,
+            },
+          }
+        : {}),
+      runCommit: view.head,
+    };
+  };
+
+  view.trunk =
+    "Format tabular data into readable plain-text, grid, markup and CLI tables with optional CJK wide-character alignment.";
+  view.branches = [
+    { id: "parse", name: "Data parsing & formatting", summary: "Accept sequences, dicts and headers, infer types and align columns." },
+    { id: "formats", name: "Table output formats", summary: "Render plain, grid, box and markup table layouts." },
+    { id: "wide", name: "Wrapping & wide characters", summary: "Measure East Asian width, wrap cells and keep ANSI sequences intact." },
+    { id: "cli", name: "Command line & options", summary: "CLI flags, column selection and optional integrations." },
+  ];
+
+  const features: BoardView["features"] = [
+    {
+      id: "input-headers",
+      title: "Input & header parsing",
+      shortName: "Input & headers",
+      summary: "Accept lists, dicts, iterators, and explicit or first-row headers.",
+      branchId: "parse",
+      place: 0,
+      paths: ["tabulate/__init__.py", "test/test_input.py"],
+      behaviours: [
+        { id: "b1", text: "Normalizes lists of lists, dicts of iterables, and generators into uniform rows.", layer: "intent" },
+        { id: "b2", text: "Preserves explicit headers and row indices when requested.", layer: "intent" },
+      ],
+      samples: [
+        sample("in-lists", "Lists, tuples, and iterators", 0, { file: "test/test_input.py", prefix: "test_list_" }, { passed: 24, failed: 0, skipped: 0 }),
+        sample("in-dicts", "Dicts of iterables and key headers", 1, { file: "test/test_input.py", prefix: "test_dict_" }, { passed: 22, failed: 0, skipped: 0 }),
+        sample("in-headers", "Explicit and firstrow headers", 2, { file: "test/test_input.py", prefix: "test_headers_" }, { passed: 18, failed: 0, skipped: 0 }),
+        sample("in-index", "Row index generation and custom indices", 3, { file: "test/test_input.py", prefix: "test_showindex_" }, { passed: 16, failed: 0, skipped: 0 }),
+        sample("in-missing", "Missing values and ragged rows", 4, { file: "test/test_input.py", prefix: "test_missing_" }, { passed: 18, failed: 0, skipped: 1 }),
+        sample("in-pandas", "DataFrame and NumPy inputs (optional deps)", 5, { file: "test/test_input.py", prefix: "test_optional_" }, { passed: 0, failed: 0, skipped: 2 }),
+      ],
+      status: "passed_unfalsified",
+      tests: { passed: 98, failed: 0, skipped: 3 },
+      changedSinceSeen: false,
+      active: false,
+    },
+    {
+      id: "types-align",
+      title: "Type inference & column alignment",
+      shortName: "Types & alignment",
+      summary: "Infer column data types, format numbers, and align decimals.",
+      branchId: "parse",
+      place: 1,
+      paths: ["tabulate/__init__.py", "test/test_internal.py"],
+      behaviours: [
+        { id: "b3", text: "Detects int, float, bool, and text columns automatically.", layer: "intent" },
+        { id: "b4", text: "Aligns decimal points and supports custom floatfmt strings.", layer: "intent" },
+      ],
+      samples: [
+        sample("ty-infer", "Column type inference", 0, { file: "test/test_internal.py", prefix: "test_type_" }, { passed: 24, failed: 0, skipped: 0 }),
+        sample("ty-num", "Numeric parsing and disable_numparse", 1, { file: "test/test_internal.py", prefix: "test_numparse_" }, { passed: 22, failed: 0, skipped: 0 }),
+        sample("ty-float", "Float and integer formatting", 2, { file: "test/test_internal.py", prefix: "test_floatfmt_" }, { passed: 20, failed: 0, skipped: 0 }),
+        sample("ty-align", "Decimal, right, center, and left alignment", 3, { file: "test/test_internal.py", prefix: "test_align_" }, { passed: 18, failed: 0, skipped: 0 }),
+        sample("ty-bool", "Boolean and None formatting", 4, { file: "test/test_internal.py", prefix: "test_bool_" }, { passed: 14, failed: 0, skipped: 0 }),
+        sample("ty-locale-dec", "Locale-aware decimal separator formatting", 5, undefined, undefined),
+      ],
+      status: "untested",
+      tests: { passed: 98, failed: 0, skipped: 0 },
+      changedSinceSeen: false,
+      active: false,
+    },
+    {
+      id: "plain-grid",
+      title: "Plain & grid border formats",
+      shortName: "Plain & grid",
+      summary: "Render simple, plain, grid, fancy_grid, outline, and box_cn borders.",
+      branchId: "formats",
+      place: 0,
+      paths: ["tabulate/__init__.py", "test/test_output.py"],
+      behaviours: [
+        { id: "b5", text: "Draws aligned borders for plain, simple, grid, and Unicode box tables.", layer: "intent" },
+      ],
+      samples: [
+        sample("fg-simple", "Simple and plain tables", 0, { file: "test/test_output.py", prefix: "test_simple_" }, { passed: 26, failed: 0, skipped: 0 }),
+        sample("fg-grid", "ASCII grid and fancy_grid tables", 1, { file: "test/test_output.py", prefix: "test_grid_" }, { passed: 28, failed: 0, skipped: 0 }),
+        sample("fg-outline", "Outline and rounded border formats", 2, { file: "test/test_output.py", prefix: "test_outline_" }, { passed: 22, failed: 0, skipped: 0 }),
+        sample("fg-box", "Full-width box_cn and double-line formats", 3, { file: "test/test_output.py", prefix: "test_box_" }, { passed: 20, failed: 0, skipped: 0 }),
+        sample("fg-sep", "Separating lines inside multi-section tables", 4, { file: "test/test_output.py", prefix: "test_separating_" }, { passed: 20, failed: 0, skipped: 0 }),
+        sample("fg-empty", "Empty tables and single-column edge cases", 5, { file: "test/test_output.py", prefix: "test_empty_" }, { passed: 20, failed: 0, skipped: 0 }),
+      ],
+      status: "passed_unfalsified",
+      tests: { passed: 136, failed: 0, skipped: 0 },
+      changedSinceSeen: false,
+      active: false,
+    },
+    {
+      id: "markup",
+      title: "Markup & safe escaping",
+      shortName: "Markup & escape",
+      summary: "Render GitHub Markdown, HTML, LaTeX, RST, MediaWiki, and Org tables.",
+      branchId: "formats",
+      place: 1,
+      paths: ["tabulate/__init__.py", "test/test_markup.py"],
+      behaviours: [
+        { id: "b6", text: "Escapes special markup characters in HTML and LaTeX outputs.", layer: "intent" },
+      ],
+      samples: [
+        sample("mk-pipe", "Pipe and GitHub Markdown tables", 0, { file: "test/test_markup.py", suite: "TestMarkdown", prefix: "test_pipe_" }, { passed: 22, failed: 0, skipped: 0 }),
+        sample("mk-html", "HTML and unsafehtml escaping", 1, { file: "test/test_markup.py", suite: "TestMarkup", prefix: "test_html_" }, { passed: 20, failed: 0, skipped: 1 }),
+        sample("mk-latex", "LaTeX and booktabs tables", 2, { file: "test/test_markup.py", suite: "TestMarkup", prefix: "test_latex_" }, { passed: 18, failed: 0, skipped: 1 }),
+        sample("mk-rst", "reStructuredText and Jira tables", 3, { file: "test/test_markup.py", suite: "TestMarkup", prefix: "test_rst_" }, { passed: 14, failed: 0, skipped: 0 }),
+        sample("mk-wiki", "MediaWiki, Textile, and Org-mode tables", 4, { file: "test/test_markup.py", suite: "TestMarkup", prefix: "test_wiki_" }, { passed: 12, failed: 0, skipped: 1 }),
+        sample("mk-tsv", "TSV and CSV-safe quoting", 5, { file: "test/test_markup.py", suite: "TestMarkup", prefix: "test_tsv_" }, { passed: 8, failed: 0, skipped: 1 }),
+      ],
+      status: "passed_unfalsified",
+      tests: { passed: 94, failed: 0, skipped: 4 },
+      changedSinceSeen: false,
+      active: false,
+    },
+    {
+      id: "wide-chars",
+      title: "Wide chars & Unicode width",
+      shortName: "Wide chars",
+      summary: "Measure CJK double-width glyphs, combining marks, and emoji.",
+      branchId: "wide",
+      place: 0,
+      paths: ["tabulate/__init__.py", "test/test_wide.py"],
+      behaviours: [
+        { id: "b7", text: "Aligns Chinese, Japanese, and Korean cells without requiring wcwidth.", layer: "intent" },
+      ],
+      samples: [
+        sample("wc-cjk", "CJK wide-character alignment", 0, { file: "test/test_wide.py", suite: "TestWideChars", prefix: "test_cjk_" }, { passed: 14, failed: 0, skipped: 0 }),
+        sample("wc-emoji", "Emoji and grapheme width alignment", 1, { file: "test/test_wide.py", suite: "TestWideChars", prefix: "test_wide_" }, { passed: 10, failed: 1, skipped: 1 }, {
+          failureName: "test_wide_emoji_align",
+          failureMessage: "test_wide_emoji_align: AssertionError: expected display width 4, got 2",
+        }),
+        sample("wc-combining", "Zero-width combining marks", 2, { file: "test/test_wide.py", suite: "TestWideChars", prefix: "test_combining_" }, { passed: 10, failed: 0, skipped: 0 }),
+        sample("wc-fallback", "Stdlib fallback without wcwidth installed", 3, { file: "test/test_no_wcwidth.py" }, { passed: 10, failed: 0, skipped: 0 }),
+        sample("wc-mixed", "Mixed Latin and CJK headers", 4, { file: "test/test_wide.py", suite: "TestWideChars", prefix: "test_mixed_" }, { passed: 8, failed: 0, skipped: 1 }),
+        sample("wc-fullwidth", "Full-width punctuation and digits", 5, { file: "test/test_wide.py", suite: "TestWideChars", prefix: "test_fullwidth_" }, { passed: 6, failed: 0, skipped: 1 }),
+      ],
+      status: "failed",
+      tests: { passed: 58, failed: 1, skipped: 3 },
+      changedSinceSeen: false,
+      active: false,
+    },
+    {
+      id: "wrap-ansi",
+      title: "Line wrapping & ANSI codes",
+      shortName: "Wrap & ANSI",
+      summary: "Wrap long cells by maxcolwidths while keeping ANSI/OSC escape sequences.",
+      branchId: "wide",
+      place: 1,
+      paths: ["tabulate/__init__.py", "test/test_wrapping.py"],
+      behaviours: [
+        { id: "b8", text: "Wraps multiline cells without counting ANSI colour escapes in column width.", layer: "intent" },
+      ],
+      samples: [
+        sample("wa-maxcol", "Per-column maxcolwidths wrapping", 0, { file: "test/test_wrapping.py", prefix: "test_maxcolwidths_" }, { passed: 14, failed: 0, skipped: 0 }),
+        sample("wa-multiline", "Embedded newline cells across formats", 1, { file: "test/test_wrapping.py", prefix: "test_multiline_" }, { passed: 12, failed: 0, skipped: 0 }),
+        sample("wa-ansi", "ANSI color sequences width stripping", 2, { file: "test/test_wrapping.py", prefix: "test_ansi_" }, { passed: 12, failed: 0, skipped: 0 }),
+        sample("wa-osc", "OSC-8 hyperlinks inside cells", 3, { file: "test/test_wrapping.py", prefix: "test_osc_" }, { passed: 10, failed: 0, skipped: 1 }),
+        sample("wa-header-wrap", "Multi-line header wrapping", 4, { file: "test/test_wrapping.py", prefix: "test_headerwrap_" }, { passed: 8, failed: 0, skipped: 0 }),
+        sample("wa-cjk-wrap", "Wrapping CJK text at display width", 5, { file: "test/test_wrapping.py", prefix: "test_cjk_wrap_" }, { passed: 8, failed: 0, skipped: 1 }),
+      ],
+      status: "passed_unfalsified",
+      tests: { passed: 64, failed: 0, skipped: 2 },
+      changedSinceSeen: false,
+      active: false,
+    },
+    {
+      id: "cli-flags",
+      title: "CLI flags & column filter",
+      shortName: "CLI & --columns",
+      summary: "Parse CSV/TSV input from stdin/files and filter columns with --columns.",
+      branchId: "cli",
+      place: 0,
+      paths: ["tabulate/cli.py", "test/test_cli.py"],
+      behaviours: [
+        { id: "b9", text: "Supports --format, --header, --sep, and --columns on the command line.", layer: "intent" },
+      ],
+      samples: [
+        sample("cli-stdin", "Reading stdin and file paths", 0, { file: "test/test_cli.py", prefix: "test_stdin_" }, { passed: 9, failed: 0, skipped: 0 }),
+        sample("cli-format", "Selecting output formats via -f/--format", 1, { file: "test/test_cli.py", prefix: "test_format_" }, { passed: 9, failed: 0, skipped: 0 }),
+        sample("cli-sep", "Custom delimiters and quoting", 2, { file: "test/test_cli.py", prefix: "test_sep_" }, { passed: 8, failed: 0, skipped: 0 }),
+        sample("cli-cols", "Selecting and reordering with --columns", 3, { file: "test/test_cli.py", prefix: "test_columns_" }, { passed: 10, failed: 0, skipped: 0 }),
+        sample("cli-spaces", "Whitespace around commas in --columns", 4, { file: "test/test_cli.py", prefix: "test_columns_spaces_" }, { passed: 7, failed: 0, skipped: 0 }),
+        sample("cli-errors", "Exit code 3 on invalid column names", 5, { file: "test/test_cli.py", prefix: "test_error_" }, { passed: 6, failed: 0, skipped: 0 }),
+      ],
+      status: "passed_unfalsified",
+      tests: { passed: 49, failed: 0, skipped: 0 },
+      changedSinceSeen: false,
+      active: false,
+    },
+    {
+      id: "optional-deps",
+      title: "Optional package integrations",
+      shortName: "Optional deps",
+      summary: "Optional pandas, numpy, and dataclasses adapters skipped when uninstalled.",
+      branchId: "cli",
+      place: 1,
+      paths: ["tabulate/__init__.py", "test/test_optional.py"],
+      behaviours: [
+        { id: "b10", text: "Supports optional pandas DataFrame and NumPy record arrays when installed.", layer: "intent" },
+      ],
+      samples: [
+        sample("opt-pandas", "pandas DataFrame tables", 0, { file: "test/test_optional.py", prefix: "test_pandas_" }, { passed: 0, failed: 0, skipped: 4 }),
+        sample("opt-numpy", "NumPy structured arrays", 1, { file: "test/test_optional.py", prefix: "test_numpy_" }, { passed: 0, failed: 0, skipped: 3 }),
+        sample("opt-wcwidth", "External wcwidth parity", 2, { file: "test/test_optional.py", prefix: "test_wcwidth_" }, { passed: 0, failed: 0, skipped: 3 }),
+        sample("opt-attrs", "attrs class instances", 3, { file: "test/test_optional.py", prefix: "test_attrs_" }, { passed: 0, failed: 0, skipped: 3 }),
+        sample("opt-namedtuple", "Typed namedtuples", 4, { file: "test/test_optional.py", prefix: "test_namedtuple_" }, { passed: 0, failed: 0, skipped: 3 }),
+        sample("opt-polars", "Polars table adapter", 5, { file: "test/test_optional.py", prefix: "test_polars_" }, { passed: 0, failed: 0, skipped: 2 }),
+      ],
+      status: "untested",
+      tests: { passed: 0, failed: 0, skipped: 18 },
+      changedSinceSeen: false,
+      active: false,
+    },
+  ];
+
+  view.features = features;
+  view.relations = [
+    { featureId: "plain-grid", reliesOn: "input-headers", text: "Grid rendering formats normalized rows from input parsing.", evidence: [], verified: true },
+    { featureId: "markup", reliesOn: "types-align", text: "Markup escaping uses aligned cell strings.", evidence: [], verified: true },
+    { featureId: "cli-flags", reliesOn: "plain-grid", text: "CLI passes parsed rows to table border renderers.", evidence: [], verified: true },
+  ];
+  view.graphPlaces = {
+    "input-headers": { col: 0, row: 0 },
+    "types-align": { col: 0, row: 1 },
+    "plain-grid": { col: 1, row: 0 },
+    markup: { col: 1, row: 1 },
+    "wide-chars": { col: 2, row: 0 },
+    "wrap-ansi": { col: 2, row: 1 },
+    "cli-flags": { col: 3, row: 0 },
+    "optional-deps": { col: 3, row: 1 },
+  };
+  view.unboundTests = [];
+  delete view.runningRun;
+  delete view.runningVerify;
+  const allTests = sumCounts(features.map(f => f.tests));
+  const branchTests: Record<string, TestCounts> = {};
+  for (const branch of view.branches) {
+    branchTests[branch.id] = sumCounts(
+      features.filter(f => f.branchId === branch.id).map(f => f.tests),
+    );
+  }
+  view.tests = { all: allTests, branches: branchTests };
+  view.lastRun = {
+    id: "run-groups-1",
+    commit: view.head,
+    startedAt: "2027-01-02T08:59:00.000Z",
+    exitCode: 1,
+    resultCount: allTests.passed + allTests.failed + allTests.skipped,
+  };
 }
 
 const changed = (): BoardSyncActionResult => ({

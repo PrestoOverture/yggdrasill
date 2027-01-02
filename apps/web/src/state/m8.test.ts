@@ -4121,7 +4121,7 @@ describe("M9.2 falsification block, autoFalsify settings, and demo fixtures (15.
       finishedAt: "2026-12-03T10:07:00.000Z",
       cases: [],
     });
-    expect(skipped!.tone).toBe("neutral");
+    expect(skipped).toBeNull();
 
     const errored = buildFalsificationViewModel(
       {
