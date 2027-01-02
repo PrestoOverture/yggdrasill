@@ -520,3 +520,10 @@ While an agent thinks, the coordinator's bar and the row of a Task SHALL tell re
 #### Scenario: Nothing arrives
 - **WHEN** no sign of any kind arrived for 80 seconds
 - **THEN** the text says that nothing came for 1 minute
+
+### Requirement: Stop stays in place
+Stop SHALL keep its place in the live bar for the whole turn, whatever the text beside it says.
+
+#### Scenario: Longer text
+- **WHEN** the bar changes from "Thinking · 5 s" to a longer line
+- **THEN** Stop is where it was
