@@ -17,6 +17,7 @@ import { isCoordinatorChanged } from "./coordinator-confirm.js";
 import type { ComposerAnchorChip } from "./m8-anchors.js";
 import { formatMergeRefusalPaths, isCoordinatorHandledWorkItem } from "./m8-tasks.js";
 import { formatSendError, type ConnectionStatus } from "./reconnect.js";
+import { stripCheckOutput } from "./terminal-text.js";
 
 // ---- Facts and project-wide lists ----
 
@@ -27,7 +28,6 @@ export function buildDecisionSummary(
   scene: BoardScene,
   locale: UiLocale = getUiLocale(),
   workItemsById?: ReadonlyMap<string, WorkItem>,
-  options?: { drafting?: boolean },
 ): { title: string; facts: BoardFact[] } | null {
   const summary = scene.m8?.decisionSummary;
   if (!summary) return null;
@@ -45,18 +45,13 @@ export function buildDecisionSummary(
     failedTasks = Math.max(0, failedTasks - handledFailedIds.size);
   }
   const notRunYet = boardHasNotRunYet(scene);
-  const untested = options?.drafting
-    ? summary.untestedFeatureIds.filter(
-        id => (scene.rail.features.find(f => f.featureId === id)?.samples.count ?? 0) > 0,
-      ).length
-    : summary.untested;
   const facts: BoardFact[] = [
     { key: "failed", count: failedTasks, text: text.failedTasks(failedTasks) },
     { key: "planned", count: summary.planned, text: text.planned(summary.planned) },
     {
       key: "untested",
-      count: untested,
-      text: notRunYet ? text.notRunYet(untested) : text.untested(untested),
+      count: summary.untested,
+      text: notRunYet ? text.notRunYet(summary.untested) : text.untested(summary.untested),
     },
   ];
   return { title: text.noDecisions, facts: facts.filter(fact => fact.count > 0) };
@@ -125,13 +120,14 @@ export type CheckHealthView = {
   requestKey: string;
 };
 
+const GENERIC_RUNNER_ERROR = /^(?:The check (?:runner|run) failed\.?|检查运行出错)$/u;
+
 export function buildCheckHealthView(
   scene: BoardScene,
   locale: UiLocale = getUiLocale(),
-  options?: { drafting?: boolean },
 ): CheckHealthView | null {
   const health = scene.hud.checkHealth;
-  if (!health || (options?.drafting && health.state === "not_set_up")) return null;
+  if (!health) return null;
   const text = getStrings(locale).boardTruth;
   const base = { state: health.state };
   if (health.state === "not_set_up") {
@@ -141,10 +137,23 @@ export function buildCheckHealthView(
     };
   }
   const title = health.state === "report_problem" ? reportProblemTitle(health, text) : text.runnerError;
+  const runError =
+    health.state === "runner_error" && scene.hud.lastRun?.error
+      ? stripCheckOutput(scene.hud.lastRun.error).trim()
+      : "";
+  const healthText = stripCheckOutput(health.text).trim();
+  const detail =
+    health.state === "runner_error"
+      ? runError ||
+        (!healthText || healthText === title || GENERIC_RUNNER_ERROR.test(healthText)
+          ? null
+          : healthText)
+      : health.text;
+  const messageDetail = detail ?? health.text;
   return {
-    ...base, title, detail: health.text, action: text.askFix,
-    message: text.fixMessage(title, health.text),
-    requestKey: `checks:${health.state}:${health.text}`,
+    ...base, title, detail, action: text.askFix,
+    message: text.fixMessage(title, messageDetail),
+    requestKey: `checks:${health.state}:${messageDetail.replace(/\s+/g, " ")}`,
   };
 }
 

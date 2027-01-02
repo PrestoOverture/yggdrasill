@@ -173,10 +173,10 @@ export type DemoCoordinatorTrouble =
 export type DemoBoardOptions = {
   sync?: "pending" | "blocked" | "diverged" | "moved" | "local" | "local-blocked";
   commit?: "fallback" | "signing" | "both" | "legacy" | "refuse-queued" | "refuse-private" | "refuse-changed";
-  checks?: "missing" | "report" | "unlocated" | "runner";
+  checks?: "missing" | "report" | "unlocated" | "runner" | "error";
   coordinator?: "none" | "offline" | DemoCoordinatorTrouble;
   decisions?: "none" | "confirm" | "short-answer" | "two-questions" | "long-question" | "answered-long";
-  projects?: "same-name";
+  projects?: "same-name" | "many";
   setup?: "new";
   verified?: "none" | "off";
   merged?: "clone" | "recent";
@@ -197,10 +197,10 @@ export type DemoBoardOptions = {
 const CHOICES = {
   sync: ["pending", "blocked", "diverged", "moved", "local", "local-blocked"],
   commit: ["fallback", "signing", "both", "legacy", "refuse-queued", "refuse-private", "refuse-changed"],
-  checks: ["missing", "report", "unlocated", "runner"],
+  checks: ["missing", "report", "unlocated", "runner", "error"],
   coordinator: ["none", "offline", "error", "error-empty", "quota", "quota-empty", "waiting", "waiting-slow", "changed", "changed-wake", "changed-busy", "changed-empty", "quota-reset", "error-reply", "stopped-held", "running-queued"],
   decisions: ["none", "confirm", "short-answer", "two-questions", "long-question", "answered-long"],
-  projects: ["same-name"],
+  projects: ["same-name", "many"],
   setup: ["new"],
   verified: ["none", "off"],
   merged: ["clone", "recent"],
@@ -322,6 +322,15 @@ export function applyDemoBoard(view: BoardView, options: DemoBoardOptions): void
   if (options.checks === "runner" && view.lastRun) {
     view.lastRun.timedOut = true;
     view.lastRun.timeoutSec = 600;
+  }
+  if (options.checks === "error" && view.lastRun) {
+    view.lastRun.exitCode = 1;
+    view.lastRun.resultCount = 0;
+    view.lastRun.counts = undefined;
+    view.lastRun.unlinkedCount = 0;
+    view.lastRun.runnerError = true;
+    view.lastRun.error =
+      "ERR_PNPM_BAD_PM_VERSION This project is configured to use v10.33.2 of pnpm.\nYour current pnpm is v9.0.0.";
   }
   if (options.decisions === "none") {
     view.features.push({

@@ -41,6 +41,7 @@ import {
   BOARD_MAX_PX_PER_GU,
   boardHasNotRunYet,
   computeCubicEdgeGeometry,
+  draftUntestedLabel,
   formatBoardTally,
   formatPlannedSampleLabel,
   formatSampleGroupCounts,
@@ -50,6 +51,7 @@ import {
   getSampleDotVisual,
   getStatusVisual,
   hasRecordedBoardRun,
+  isDraftingScene,
   isFeatureNoTest,
   isFeatureNotRunYet,
   isSampleNoTest,
@@ -1264,7 +1266,7 @@ function localizeBoardLastRunText(
   run: NonNullable<BoardScene["hud"]["lastRun"]>,
   timestampOptions: FormatBoardTimestampOptions,
   locale: UiLocale = getUiLocale(),
-  options?: { omitResultCount?: boolean },
+  options?: { omitResultCount?: boolean; omitError?: boolean },
 ): string {
   const strings = getStrings(locale);
   const startedAtLabel = formatBoardTimestamp(run.startedAt, timestampOptions);
@@ -1274,7 +1276,7 @@ function localizeBoardLastRunText(
     exitCode: run.exitCode,
     timedOut: run.timedOut,
     timeoutSec: run.timeoutSec,
-    error: run.error,
+    ...(options?.omitError ? {} : { error: run.error }),
     resultCount: run.resultCount,
     ...(options?.omitResultCount ? { omitResultCount: true } : {}),
   });
@@ -1314,7 +1316,6 @@ export function buildHudViewModel(
   lens: BoardLens,
   timestampOptions?: FormatBoardTimestampOptions,
   activeFilter: BoardFilterKey | null = null,
-  drafting: boolean = false,
 ): HudViewModel {
   const rawCounts = scene.hud.counts;
   const verifiedCount = rawCounts.passed_verified ?? 0;
@@ -1408,13 +1409,16 @@ export function buildHudViewModel(
       : { ...timestampOptions, locale: uiLocale };
 
   const hasRunCounts = lastRunHasCounts(scene.hud.lastRun);
+  const checkHealthShowsError = Boolean(
+    scene.hud.checkHealth && scene.hud.checkHealth.state !== "not_set_up",
+  );
   const lastRun = scene.hud.lastRun
     ? {
         text: localizeBoardLastRunText(
           scene.hud.lastRun,
           effectiveTimestampOptions,
           uiLocale,
-          { omitResultCount: hasRunCounts },
+          { omitResultCount: hasRunCounts, omitError: checkHealthShowsError },
         ),
         startedAt: scene.hud.lastRun.startedAt,
         isFailure: Boolean(
@@ -1425,7 +1429,7 @@ export function buildHudViewModel(
       }
     : null;
 
-  const filterHud = buildBoardFilterHud(scene, activeFilter, STRINGS, drafting);
+  const filterHud = buildBoardFilterHud(scene, activeFilter, STRINGS);
   const tally = hasRunCounts
     ? formatBoardTally(
         {
@@ -1465,9 +1469,8 @@ export function buildBoardHeaderViewModel(
   sampleScene: BoardSampleScene | null = null,
   timestampOptions?: FormatBoardTimestampOptions,
   activeFilter: BoardFilterKey | null = null,
-  drafting: boolean = false,
 ): BoardHeaderViewModel {
-  const hud = buildHudViewModel(scene, lens, timestampOptions, activeFilter, drafting);
+  const hud = buildHudViewModel(scene, lens, timestampOptions, activeFilter);
 
   const rootSegment = (isCurrent: boolean, intent: BoardIntent | null): BoardBreadcrumbSegment => ({
     kind: "root",
@@ -1635,7 +1638,6 @@ export function buildTrunkNodeViewModel(
   scene: BoardScene,
   lens: BoardLens,
   projectName?: string | null,
-  drafting: boolean = false,
 ): TrunkNodeViewModel {
   const label = projectName?.trim() || "Board";
   const node = scene.map.trunkNode;
@@ -1648,11 +1650,10 @@ export function buildTrunkNodeViewModel(
 
   const uiLocale = getUiLocale();
   const trunkStatusText =
-    node.status.code === "untested" && boardHasNotRunYet(scene)
+    draftUntestedLabel(scene, node.status.code, uiLocale) ??
+    (node.status.code === "untested" && boardHasNotRunYet(scene)
       ? getStrings(uiLocale).boardStatus.notRunYet
-      : drafting && node.status.code === "untested"
-        ? getStrings(uiLocale).boardStatus.drafting
-        : localizeBoardStatusText(node.status.code, uiLocale);
+      : localizeBoardStatusText(node.status.code, uiLocale));
   return {
     label,
     status: {
@@ -1672,10 +1673,10 @@ export function buildTrunkNodeViewModel(
 export function buildBranchNodeViewModels(
   scene: BoardScene,
   lens: BoardLens,
-  drafting: boolean = false,
 ): readonly BranchNodeViewModel[] {
   const uiLocale = getUiLocale();
   const strings = getStrings(uiLocale);
+  const drafting = isDraftingScene(scene);
   const hasRun = hasRecordedBoardRun(scene);
   const railNames = new Map(scene.rail.branches.map(branch => [branch.branchId, branch.name]));
   const railFeaturesById = new Map(scene.rail.features.map(f => [f.featureId, f] as const));
@@ -1705,15 +1706,14 @@ export function buildBranchNodeViewModels(
     let noTestFeatures = 0;
     for (const f of branchFeatures) {
       if (f.scope?.state === "deferred") continue;
-      const detail = railFeaturesById.get(f.featureId);
-      const draftingEmpty = drafting && f.status.code === "untested" && (detail?.samples.count ?? 0) === 0;
-      if (!draftingEmpty) {
+      if (!(drafting && f.status.code === "untested")) {
         featureStatusCounts[f.status.code] += 1;
       }
+      const detail = railFeaturesById.get(f.featureId);
       if (detail) {
         verifiedSamples += detail.sampleCounts.passed_verified ?? 0;
         unfalsifiedSamples += detail.sampleCounts.passed_unfalsified;
-        if (!hasRun && !draftingEmpty && f.status.code === "untested") {
+        if (!hasRun && f.status.code === "untested") {
           if (isFeatureNotRunYet(detail, false)) notRunYetFeatures += 1;
           else if (isFeatureNoTest(detail, false)) noTestFeatures += 1;
         }
@@ -1729,15 +1729,14 @@ export function buildBranchNodeViewModels(
       !hasRun ? { notRunYet: notRunYetFeatures, noTest: noTestFeatures } : undefined,
     );
     const branchStatusText =
-      !hasRun && branch.status.code === "untested"
+      draftUntestedLabel(scene, branch.status.code, uiLocale) ??
+      (!hasRun && branch.status.code === "untested"
         ? notRunYetFeatures > 0
           ? strings.boardStatus.notRunYet
           : noTestFeatures > 0
             ? strings.boardStatus.noTest
-            : drafting
-              ? strings.boardStatus.drafting
-              : localizeBoardStatusText(branch.status.code, uiLocale)
-        : localizeBoardStatusText(branch.status.code, uiLocale);
+            : localizeBoardStatusText(branch.status.code, uiLocale)
+        : localizeBoardStatusText(branch.status.code, uiLocale));
     const selectIntent =
       branch.intents.find(
         (intent): intent is Extract<BoardIntent, { code: "zoom_to_branch" }> =>
@@ -1787,7 +1786,6 @@ export function buildFeatureNodeViewModels(
   disconnected: boolean = false,
   revealedSampleFeatureIds?: ReadonlySet<string>,
   workItemsById?: ReadonlyMap<string, WorkItem>,
-  drafting: boolean = false,
 ): readonly FeatureNodeViewModel[] {
   const uiLocale = getUiLocale();
   const hasRun = hasRecordedBoardRun(scene);
@@ -1807,15 +1805,13 @@ export function buildFeatureNodeViewModels(
       rawLocalizedSignal?.code === "active" && !workStatus.isWorking
         ? null
         : rawLocalizedSignal;
-    const draftingEmpty =
-      drafting && feature.status.code === "untested" && (railFeature?.samples.count ?? 0) === 0;
-    const localizedStatusText = draftingEmpty
-      ? boardStrings.boardStatus.drafting
-      : isFeatureNotRunYet(railFeature, hasRun)
+    const localizedStatusText =
+      draftUntestedLabel(scene, feature.status.code, uiLocale) ??
+      (isFeatureNotRunYet(railFeature, hasRun)
         ? boardStrings.boardStatus.notRunYet
         : isFeatureNoTest(railFeature, hasRun)
           ? boardStrings.boardStatus.noTest
-          : localizeBoardStatusText(feature.status.code, uiLocale);
+          : localizeBoardStatusText(feature.status.code, uiLocale));
     const visibleLines: FeatureVisibleLine[] = [
       {
         line: 1,
@@ -1912,7 +1908,7 @@ export function buildFeatureNodeViewModels(
     const mapFilter = featureFilter(activeFilter);
     const filterDimmed =
       mapFilter !== null &&
-      !doesFeatureMatchBoardFilter(scene, feature.featureId, mapFilter, drafting);
+      !doesFeatureMatchBoardFilter(scene, feature.featureId, mapFilter);
     const filterMatch = mapFilter !== null && !filterDimmed;
     const adjustedRawSalience: SalienceCode =
       feature.salience === "active" && !workStatus.isWorking ? "normal" : feature.salience;
@@ -1989,11 +1985,17 @@ export function buildL0RailViewModel(
     timestampOptions?.locale !== undefined
       ? timestampOptions
       : { ...timestampOptions, locale: uiLocale };
+  const checkHealthShowsError = Boolean(
+    scene.hud.checkHealth && scene.hud.checkHealth.state !== "not_set_up",
+  );
   const lastRunLine = scene.hud.lastRun
     ? localizeBoardLastRunText(scene.hud.lastRun, effectiveTimestampOptions, uiLocale, {
         omitResultCount: lastRunHasCounts(scene.hud.lastRun),
+        omitError: checkHealthShowsError,
       })
-    : strings.board.noRunsYet;
+    : isDraftingScene(scene)
+      ? strings.board.empty.draftBranchesProgress
+      : strings.board.noRunsYet;
   return {
     level: "L0",
     boardLocale: uiLocale,
@@ -2017,12 +2019,12 @@ export function buildBranchRailViewModel(
   scene: BoardScene,
   branchId: string,
   workItemsById?: ReadonlyMap<string, WorkItem>,
-  drafting: boolean = false,
 ): BranchRailViewModel | null {
   const branch = scene.rail.branches.find(entry => entry.branchId === branchId);
   if (!branch) return null;
   const uiLocale = getUiLocale();
   const strings = getStrings(uiLocale);
+  const drafting = isDraftingScene(scene);
   const hasRun = hasRecordedBoardRun(scene);
 
   const summary = branch.summary?.trim()
@@ -2057,9 +2059,7 @@ export function buildBranchRailViewModel(
       const mapFeature = mapFeatureById.get(leaf.featureId);
       const railFeature = railFeatureById.get(leaf.featureId);
       const isDeferred = mapFeature?.scope?.state === "deferred";
-      const draftingEmpty =
-        drafting && leaf.status.code === "untested" && (railFeature?.samples.count ?? 0) === 0;
-      if (!isDeferred && !draftingEmpty) {
+      if (!isDeferred && !(drafting && leaf.status.code === "untested")) {
         leafStatusCounts[leaf.status.code] += 1;
         if (!hasRun && leaf.status.code === "untested") {
           if (isFeatureNotRunYet(railFeature, false)) notRunYetFeatures += 1;
@@ -2080,13 +2080,13 @@ export function buildBranchRailViewModel(
       const line =
         localizedSignal?.text ??
         (serverLineIsTally ? null : localizedReason?.text ?? (staleActive ? null : leaf.line));
-      const leafStatusLabel = draftingEmpty
-        ? strings.boardStatus.drafting
-        : isFeatureNotRunYet(railFeature, hasRun)
+      const leafStatusLabel =
+        draftUntestedLabel(scene, leaf.status.code, uiLocale) ??
+        (isFeatureNotRunYet(railFeature, hasRun)
           ? strings.boardStatus.notRunYet
           : isFeatureNoTest(railFeature, hasRun)
             ? strings.boardStatus.noTest
-            : undefined;
+            : undefined);
       return {
         featureId: leaf.featureId,
         name: leaf.name,
@@ -2152,15 +2152,14 @@ export function buildBranchRailViewModel(
   const backIntent = branch.intents.find(intent => intent.code === "zoom_to_map") ?? null;
   const zoomOutIntent = branch.intents.find(intent => intent.code === "zoom_out") ?? null;
   const branchStatusLabel =
-    !hasRun && branch.status.code === "untested"
+    draftUntestedLabel(scene, branch.status.code, uiLocale) ??
+    (!hasRun && branch.status.code === "untested"
       ? notRunYetFeatures > 0
         ? strings.boardStatus.notRunYet
         : noTestFeatures > 0
           ? strings.boardStatus.noTest
-          : drafting
-            ? strings.boardStatus.drafting
-            : undefined
-      : undefined;
+          : undefined
+      : undefined);
 
   return {
     level: "branch",
@@ -2213,7 +2212,6 @@ export function buildL1RailViewModel(
   scene: BoardScene,
   featureId: string,
   workItemsById?: ReadonlyMap<string, WorkItem>,
-  drafting: boolean = false,
 ): L1RailViewModel | null {
   const feature = scene.rail.features.find(entry => entry.featureId === featureId);
   if (!feature) return null;
@@ -2233,17 +2231,15 @@ export function buildL1RailViewModel(
     ? feature.summary.trim().replace(/\s+/gu, " ")
     : null;
 
-  const featureDraftingEmpty =
-    drafting && feature.status.code === "untested" && feature.samples.count === 0;
   const featureNotRunYet = isFeatureNotRunYet(feature, hasRun);
   const featureNoTest = isFeatureNoTest(feature, hasRun);
-  const headerStatusLabel = featureDraftingEmpty
-    ? strings.boardStatus.drafting
-    : featureNotRunYet
+  const headerStatusLabel =
+    draftUntestedLabel(scene, feature.status.code, uiLocale) ??
+    (featureNotRunYet
       ? strings.boardStatus.notRunYet
       : featureNoTest
         ? strings.boardStatus.noTest
-        : undefined;
+        : undefined);
 
   const sampleCounts: L1SampleCountItem[] = (
     ["failed", "stale", "untested", "passed_verified", "passed_unfalsified"] as const
@@ -2289,7 +2285,7 @@ export function buildL1RailViewModel(
   const presentSampleCount = feature.samples.items.filter(sample => !sample.planned).length;
   const statusTotal = presentSampleCount > 0 ? presentSampleCount : feature.samples.count;
   const statusSentence =
-    feature.samples.count > 0
+    feature.samples.count > 0 && statusCount > 0
       ? featureNotRunYet
         ? strings.board.statusSentenceNotRunYet(statusCount, statusTotal)
         : featureNoTest
@@ -2314,9 +2310,9 @@ export function buildL1RailViewModel(
     ...group,
     items: group.items.map(item => {
       const targetFeature = railFeatureById.get(item.featureId);
-      const statusLabel = isFeatureNotRunYet(targetFeature, hasRun)
-        ? strings.boardStatus.notRunYet
-        : undefined;
+      const statusLabel =
+        (targetFeature ? draftUntestedLabel(scene, targetFeature.status.code, uiLocale) : undefined) ??
+        (isFeatureNotRunYet(targetFeature, hasRun) ? strings.boardStatus.notRunYet : undefined);
       return {
         ...item,
         ...(statusLabel ? { statusLabel } : {}),
@@ -2502,11 +2498,12 @@ export function buildL1RailViewModel(
           Boolean(sample.tests && sample.tests.passed === 0 && sample.tests.failed === 0);
         const sampleStatusLabel = sample.planned
           ? formatPlannedSampleLabel(sample.planned, uiLocale)
-          : isSampleNotRunYet(sample, hasRun)
-            ? strings.boardStatus.notRunYet
-            : isSampleNoTest(sample, hasRun)
-              ? strings.boardStatus.noTest
-              : undefined;
+          : draftUntestedLabel(scene, sample.status.code, uiLocale) ??
+            (isSampleNotRunYet(sample, hasRun)
+              ? strings.boardStatus.notRunYet
+              : isSampleNoTest(sample, hasRun)
+                ? strings.boardStatus.noTest
+                : undefined);
         return {
           id: sample.id,
           text: sample.text,

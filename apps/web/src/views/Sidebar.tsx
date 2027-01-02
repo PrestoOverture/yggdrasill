@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState, type RefObject } from "react";
 import type { ConversationEntry, PendingDecisionEntry, Project, WorkItem } from "@ygg/protocol";
 import type { ConnectionStatus } from "../api/socket.js";
 import { STRINGS } from "../i18n/strings.js";
@@ -274,10 +274,12 @@ export function SidebarContent({
   onShowApproval,
   onOpenSettings,
   onCollapse,
+  activeProjectRef,
   connectionStatus,
   isDemoMode,
 }: Omit<SidebarProps, "sidebarMode" | "canToggleExpandInPlace" | "onToggleExpandInPlace"> & {
   onCollapse: () => void;
+  activeProjectRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const effectiveNowMs = nowMs;
   const disconnected = isConnectionDisconnected(connectionStatus, isDemoMode);
@@ -326,7 +328,10 @@ export function SidebarContent({
       </div>
 
       <div className="m8-sidebar-scroll">
-        <section className="m8-sidebar-section" aria-label={STRINGS.sidebar.projectsHeading}>
+        <section
+          className="m8-sidebar-section m8-sidebar-projects"
+          aria-label={STRINGS.sidebar.projectsHeading}
+        >
           <div className="m8-sidebar-section-header">
             <span>{STRINGS.sidebar.projectsHeading}</span>
             {projects.length > 0 && (
@@ -359,49 +364,52 @@ export function SidebarContent({
               {addProjectBusy ? busyLabel : STRINGS.shell.addProjectCta}
             </button>
           ) : (
-            <ul className="m8-sidebar-list">
-              {projects.map(project => {
-                const active = project.id === selectedProjectId;
-                const waiting =
-                  active && selectedProjectWaitingCount !== undefined
-                    ? selectedProjectWaitingCount
-                    : project.waiting
-                      ? waitingCount(project.waiting)
-                      : 0;
-                const parent = projectParents.get(project.id) ?? null;
-                const displayName = formatProjectDisplayName(project.name, parent);
-                const ariaLabel = waiting
-                  ? `${displayName} · ${STRINGS.waiting.project(waiting)}`
-                  : parent
-                    ? displayName
-                    : undefined;
-                return (
-                  <li key={project.id}>
-                    <button
-                      type="button"
-                      className={`m8-project-row ${active ? "is-active" : ""}`}
-                      onClick={() => onSelectProject(project.id)}
-                      title={project.path}
-                      aria-label={ariaLabel}
-                    >
-                      <span className="m8-project-label">
-                        <span className="m8-project-name">{project.name}</span>
-                        {parent && (
-                          <span className="m8-project-parent" data-project-parent={parent}>
-                            {parent}
+            <div className="m8-sidebar-section-scroll" data-sidebar-scroll="projects">
+              <ul className="m8-sidebar-list">
+                {projects.map(project => {
+                  const active = project.id === selectedProjectId;
+                  const waiting =
+                    active && selectedProjectWaitingCount !== undefined
+                      ? selectedProjectWaitingCount
+                      : project.waiting
+                        ? waitingCount(project.waiting)
+                        : 0;
+                  const parent = projectParents.get(project.id) ?? null;
+                  const displayName = formatProjectDisplayName(project.name, parent);
+                  const ariaLabel = waiting
+                    ? `${displayName} · ${STRINGS.waiting.project(waiting)}`
+                    : parent
+                      ? displayName
+                      : undefined;
+                  return (
+                    <li key={project.id}>
+                      <button
+                        ref={active ? activeProjectRef : undefined}
+                        type="button"
+                        className={`m8-project-row ${active ? "is-active" : ""}`}
+                        onClick={() => onSelectProject(project.id)}
+                        title={project.path}
+                        aria-label={ariaLabel}
+                      >
+                        <span className="m8-project-label">
+                          <span className="m8-project-name">{project.name}</span>
+                          {parent && (
+                            <span className="m8-project-parent" data-project-parent={parent}>
+                              {parent}
+                            </span>
+                          )}
+                        </span>
+                        {waiting > 0 && (
+                          <span className="m8-project-waiting" data-project-waiting={waiting} title={STRINGS.waiting.project(waiting)}>
+                            {waiting}
                           </span>
                         )}
-                      </span>
-                      {waiting > 0 && (
-                        <span className="m8-project-waiting" data-project-waiting={waiting} title={STRINGS.waiting.project(waiting)}>
-                          {waiting}
-                        </span>
-                      )}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
           )}
           {addProjectError && (
             <div className="inline-error m8-sidebar-error" role="alert">
@@ -420,12 +428,16 @@ export function SidebarContent({
           )}
         </section>
 
-        <section className="m8-sidebar-section" aria-label={STRINGS.sidebar.tasksHeading}>
+        <section
+          className="m8-sidebar-section m8-sidebar-tasks"
+          aria-label={STRINGS.sidebar.tasksHeading}
+        >
           <div className="m8-sidebar-section-header">
             <span>{STRINGS.sidebar.tasksHeading}</span>
             <span className="m8-sidebar-count">{totalTasks}</span>
           </div>
 
+          <div className="m8-sidebar-section-scroll" data-sidebar-scroll="tasks">
           {!hasAnySidebarItems ? (
             <p className="m8-sidebar-muted">{STRINGS.sidebar.noTasks}</p>
           ) : (
@@ -547,6 +559,7 @@ export function SidebarContent({
               )}
             </div>
           )}
+          </div>
         </section>
       </div>
 
@@ -563,6 +576,7 @@ export function SidebarContent({
 export type SidebarViewProps = SidebarProps & {
   drawerOpen: boolean;
   onSetDrawerOpen: (next: boolean | ((open: boolean) => boolean)) => void;
+  activeProjectRef?: RefObject<HTMLButtonElement | null>;
 };
 
 export function SidebarView(props: SidebarViewProps) {
@@ -764,7 +778,22 @@ export function SidebarView(props: SidebarViewProps) {
 
 export function Sidebar(props: SidebarProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const activeProjectRef = useRef<HTMLButtonElement | null>(null);
   const { sidebarMode, modalOpen = false, onDrawerOpenChange } = props;
+
+  const hasTasks =
+    props.taskGroups.needsYou.length +
+      props.taskGroups.working.length +
+      props.taskGroups.upNext.length +
+      props.taskGroups.ready.length +
+      props.taskGroups.done.length +
+      props.taskGroups.closed.length +
+      (props.taskGroups.needsYouDecisions?.length ?? 0) >
+    0;
+
+  useEffect(() => {
+    activeProjectRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [props.selectedProjectId, props.projects.length, hasTasks, sidebarMode, drawerOpen]);
 
   useEffect(() => {
     if (sidebarMode === "expanded" && drawerOpen) {
@@ -792,6 +821,7 @@ export function Sidebar(props: SidebarProps) {
       {...props}
       drawerOpen={drawerOpen}
       onSetDrawerOpen={setDrawerOpen}
+      activeProjectRef={activeProjectRef}
     />
   );
 }

@@ -338,6 +338,7 @@ export function BoardM8DecisionCard({
             requestKey={decision.cardId}
             taskConfirmation={confirmationTitle !== undefined}
             shortAnswer={resolvedShortAnswer}
+            canDecline={!decision.task}
             ariaLabelledBy={headlineId}
             busy={disabledAll}
             canAnswer={decision.intent.enabled}

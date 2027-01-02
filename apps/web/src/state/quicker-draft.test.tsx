@@ -33,6 +33,7 @@ import {
   buildL1RailViewModel,
   buildL2RailViewModel,
   dispatchBoardIntent,
+  sceneForDraft,
 } from "./board-scene.js";
 import { buildCheckHealthView, buildDecisionSummary } from "./board-truth.js";
 import { trapDialogFocus } from "./focus.js";
@@ -171,34 +172,35 @@ describe("quicker-draft web (SC5)", () => {
       },
     };
 
-    // During draft: checkHealth "not_set_up" is suppressed; after draft it returns.
-    expect(buildCheckHealthView(midDraftScene, locale, { drafting: true })).toBeNull();
-    expect(buildCheckHealthView(midDraftScene, locale, { drafting: false })?.state).toBe("not_set_up");
+    // During draft: sceneForDraft hides checkHealth "not_set_up" and untested facts/labels; after draft they return.
+    const draftScene = sceneForDraft(midDraftScene);
+    expect(buildCheckHealthView(draftScene, locale)).toBeNull();
+    expect(buildCheckHealthView(midDraftScene, locale)?.state).toBe("not_set_up");
 
-    // During draft: sampleless feature is not called "untested" / "no test" on branch, node, L1, or L0 summary.
-    const summaryDrafting = buildDecisionSummary(midDraftScene, locale, undefined, { drafting: true })!;
-    expect(summaryDrafting.facts.find(f => f.key === "untested")?.count).toBe(1);
+    // During draft: no feature is called "untested" / "not run yet" / "no test" on branch, node, L1, or L0 summary.
+    const summaryDrafting = buildDecisionSummary(draftScene, locale)!;
+    expect(summaryDrafting.facts.find(f => f.key === "untested")).toBeUndefined();
 
-    const nodesDrafting = buildFeatureNodeViewModels(midDraftScene, "all", null, false, undefined, undefined, true);
+    const nodesDrafting = buildFeatureNodeViewModels(draftScene, "all");
     const samplelessNode = nodesDrafting.find(f => f.featureId === secondFeatureId)!;
     expect(samplelessNode.ariaLabel).toContain(strings.boardStatus.drafting);
     expect(samplelessNode.ariaLabel).not.toContain(strings.boardStatus.untested);
     expect(samplelessNode.ariaLabel).not.toContain(strings.boardStatus.noTest);
 
-    const branchesDrafting = buildBranchNodeViewModels(midDraftScene, "all", true);
+    const branchesDrafting = buildBranchNodeViewModels(draftScene, "all");
     const samplelessBranchId = midDraftScene.map.features.find(f => f.featureId === secondFeatureId)!.branchId;
     const samplelessBranch = branchesDrafting.find(b => b.branchId === samplelessBranchId)!;
     expect(samplelessBranch.statusLine).not.toContain("untested");
     expect(samplelessBranch.statusLine).not.toContain("没测");
     expect(samplelessBranch.statusLine).not.toContain("没有测试");
 
-    const branchRailDrafting = buildBranchRailViewModel(midDraftScene, samplelessBranchId, undefined, true);
+    const branchRailDrafting = buildBranchRailViewModel(draftScene, samplelessBranchId);
     if (branchRailDrafting) {
       const leaf = branchRailDrafting.leaves.find(l => l.featureId === secondFeatureId);
       if (leaf) expect(leaf.status.label).toBe(strings.boardStatus.drafting);
     }
 
-    const l1Drafting = buildL1RailViewModel(midDraftScene, secondFeatureId, undefined, true)!;
+    const l1Drafting = buildL1RailViewModel(draftScene, secondFeatureId)!;
     expect(l1Drafting.header.status.label).toBe(strings.boardStatus.drafting);
 
     const stub = createM8StubRuntime();

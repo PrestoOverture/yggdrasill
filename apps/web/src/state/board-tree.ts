@@ -460,6 +460,79 @@ export function getTreeNodeActivationIntent(
   }
 }
 
+const DRAFTING_SCENES = new WeakSet<BoardScene>();
+
+export const isDraftingScene = (scene: BoardScene): boolean => DRAFTING_SCENES.has(scene);
+
+export function draftUntestedLabel(
+  scene: BoardScene,
+  code: SceneStatusCode,
+  locale: UiLocale = getUiLocale(),
+): string | undefined {
+  return code === "untested" && isDraftingScene(scene) ? getStrings(locale).boardStatus.drafting : undefined;
+}
+
+/**
+ * Turns a Board scene into what is shown while the coordinator drafts it: drops Run tests,
+ * unbound/unlinked tests, withoutTest, untested facts/counts/reasons, and `not_set_up` health.
+ */
+export function sceneForDraft(scene: BoardScene): BoardScene {
+  const withoutRunTests = <T extends { code: string }>(intents: readonly T[]): T[] =>
+    intents.filter(intent => intent.code !== "run_tests");
+  const clearWithoutTest = <T extends { tests?: TestCounts; withoutTest?: number; tally?: string }>(item: T): T => ({
+    ...item,
+    withoutTest: undefined,
+    ...(item.tests ? {} : { tally: undefined }),
+  });
+  const draft: BoardScene = {
+    ...scene,
+    hud: {
+      ...scene.hud,
+      counts: { ...scene.hud.counts, untested: 0 },
+      withoutTest: undefined,
+      unboundTests: undefined,
+      checkHealth: scene.hud.checkHealth?.state === "not_set_up" ? undefined : scene.hud.checkHealth,
+      lastRun: scene.hud.lastRun ? { ...scene.hud.lastRun, unlinkedCount: undefined } : null,
+      intents: withoutRunTests(scene.hud.intents),
+    },
+    map: { ...scene.map, features: scene.map.features.map(clearWithoutTest) },
+    rail: {
+      ...scene.rail,
+      branches: scene.rail.branches.map(branch => ({
+        ...branch,
+        leaves: branch.leaves.map(leaf => ({
+          ...clearWithoutTest(leaf),
+          ...(leaf.status.code === "untested" ? { line: null } : {}),
+        })),
+      })),
+      features: scene.rail.features.map(feature => ({
+        ...clearWithoutTest(feature),
+        intents: withoutRunTests(feature.intents),
+        unboundTests: undefined,
+        ...(feature.status.code === "untested"
+          ? { primaryReason: undefined, sampleCounts: { ...feature.sampleCounts, untested: 0 } }
+          : {}),
+        samples: {
+          ...feature.samples,
+          items: feature.samples.items.map(s =>
+            !s.planned && s.status.code === "untested" ? { ...s, reasons: [], summary: null } : s,
+          ),
+        },
+      })),
+    },
+    ...(scene.m8?.decisionSummary
+      ? {
+          m8: {
+            ...scene.m8,
+            decisionSummary: { ...scene.m8.decisionSummary, untested: 0, untestedFeatureIds: [] },
+          },
+        }
+      : {}),
+  };
+  DRAFTING_SCENES.add(draft);
+  return draft;
+}
+
 export function hasRecordedBoardRun(scene: Pick<BoardScene, "hud">): boolean {
   return scene.hud.lastRun !== null;
 }
@@ -671,11 +744,12 @@ export function resolveSampleMetadata(
         : (primaryReason ?? summaryText);
   const statusLabel = planned
     ? formatPlannedSampleLabel(planned, locale)
-    : isSampleNotRunYet(railSample, hasRun)
-      ? strings.boardStatus.notRunYet
-      : isSampleNoTest(railSample, hasRun)
-        ? strings.boardStatus.noTest
-        : undefined;
+    : draftUntestedLabel(scene, mapSample.status.code, locale) ??
+      (isSampleNotRunYet(railSample, hasRun)
+        ? strings.boardStatus.notRunYet
+        : isSampleNoTest(railSample, hasRun)
+          ? strings.boardStatus.noTest
+          : undefined);
   const statusWord = statusLabel ?? localizedStatusWord(mapSample.status.code, locale);
 
   return {
