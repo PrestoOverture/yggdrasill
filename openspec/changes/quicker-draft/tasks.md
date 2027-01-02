@@ -10,9 +10,9 @@
 
 ## 2. Gemini: web
 
-- [ ] 2.1 Waiting for a draft; number of features; Not tested in the menu; "all tests in"
-- [ ] 2.2 Lines of an example; Stop in place; Tab through the settings; click on a feature with a Task open; no old numbers after a Merge
-- [ ] 2.3 Web tests in both languages for Success Condition 5; web checks green
+- [x] 2.1 Waiting for a draft; number of features; Not tested in the menu; "all tests in"
+- [x] 2.2 Lines of an example; Stop in place; Tab through the settings; click on a feature with a Task open; no old numbers after a Merge
+- [x] 2.3 Web tests in both languages for Success Condition 5; web checks green
 
 ## 3. Claude: review and acceptance
 

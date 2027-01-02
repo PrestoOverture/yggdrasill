@@ -407,38 +407,18 @@ export function ConversationLiveBar({
           {hasMainRow && (
             <div className="m8-live-bar-main">
               <div className="m8-live-bar-left-stack">
-                {hasCoordinatorRow && (
+                {liveBar.activityText && (
                   <div className="m8-live-bar-left">
-                    {liveBar.activityText && (
-                      <div className="m8-live-bar-activity">
-                        <span
-                          className={`m8-live-bar-dot ${
-                            liveBar.activityAnimated && !liveBar.disconnected ? "is-animated" : ""
-                          }`}
-                          data-disconnected={liveBar.disconnected ? "true" : undefined}
-                          aria-hidden="true"
-                        />
-                        <span className="m8-live-bar-activity-text">{liveBar.activityText}</span>
-                      </div>
-                    )}
-                    {showStopButton && (
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-subtle m8-live-bar-stop-btn"
-                        data-action="stop-coordinator"
-                        data-turn-id={liveBar.activeTurnId ?? undefined}
-                        aria-disabled={stopping || undefined}
-                        // The click gives the focus to the composer. A second press must not take it back.
-                        onMouseDown={event => event.preventDefault()}
-                        onClick={() => {
-                          if (!stopping && liveBar.activeTurnId && onStop) {
-                            onStop(liveBar.activeTurnId);
-                          }
-                        }}
-                      >
-                        {stopping ? STRINGS.conversation.stopping : STRINGS.conversation.stop}
-                      </button>
-                    )}
+                    <div className="m8-live-bar-activity">
+                      <span
+                        className={`m8-live-bar-dot ${
+                          liveBar.activityAnimated && !liveBar.disconnected ? "is-animated" : ""
+                        }`}
+                        data-disconnected={liveBar.disconnected ? "true" : undefined}
+                        aria-hidden="true"
+                      />
+                      <span className="m8-live-bar-activity-text">{liveBar.activityText}</span>
+                    </div>
                   </div>
                 )}
                 {hasRunningTasks && (
@@ -571,6 +551,24 @@ export function ConversationLiveBar({
               </div>
               {liveBar.countsText && (
                 <span className="m8-live-bar-counts">{liveBar.countsText}</span>
+              )}
+              {showStopButton && (
+                <button
+                  type="button"
+                  className="btn btn-xs btn-subtle m8-live-bar-stop-btn"
+                  data-action="stop-coordinator"
+                  data-turn-id={liveBar.activeTurnId ?? undefined}
+                  aria-disabled={stopping || undefined}
+                  // The click gives the focus to the composer. A second press must not take it back.
+                  onMouseDown={event => event.preventDefault()}
+                  onClick={() => {
+                    if (!stopping && liveBar.activeTurnId && onStop) {
+                      onStop(liveBar.activeTurnId);
+                    }
+                  }}
+                >
+                  {stopping ? STRINGS.conversation.stopping : STRINGS.conversation.stop}
+                </button>
               )}
             </div>
           )}

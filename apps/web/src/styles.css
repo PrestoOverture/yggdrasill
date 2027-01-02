@@ -3025,8 +3025,18 @@ pre {
 }
 
 .board-layer-text {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: 12.5px;
+  white-space: pre-wrap;
   word-break: break-word;
+}
+
+.board-layer-text.is-multiline,
+.board-sample-text.is-multiline,
+.board-detail-title.is-multiline {
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
 }
 
 .board-sample-item {
@@ -3052,6 +3062,7 @@ pre {
 .board-sample-text {
   font-weight: 600;
   font-size: 12.5px;
+  white-space: pre-wrap;
   word-break: break-word;
 }
 
@@ -3249,6 +3260,11 @@ pre {
   white-space: nowrap;
 }
 
+.board-io-in,
+.board-io-out {
+  white-space: pre-wrap;
+}
+
 .board-io-arrow {
   color: var(--text-subtle);
   font-weight: 700;
@@ -3321,6 +3337,11 @@ pre {
   gap: 10px;
 }
 
+.board-l2-io.is-multiline {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+}
+
 .board-kv-label {
   display: block;
   font-size: 10px;
@@ -3334,6 +3355,7 @@ pre {
 .board-kv-val {
   font-family: var(--font-mono);
   font-size: 12px;
+  white-space: pre-wrap;
   word-break: break-word;
 }
 
@@ -4797,6 +4819,9 @@ pre {
 }
 
 .board-counts-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 11px;
   font-weight: 600;
   color: var(--text);
@@ -4805,6 +4830,12 @@ pre {
   margin-right: 2px;
   border-right: 1px solid var(--border);
   line-height: 1;
+}
+
+.board-draft-progress {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--accent);
 }
 
 .board-counts-group .board-filter-pill {

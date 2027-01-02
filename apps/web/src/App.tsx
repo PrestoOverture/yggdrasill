@@ -2407,6 +2407,7 @@ export function App({
                 unsavedCommitTaskIds={unsavedCommitTaskIds}
                 rightPanelOverride={renderRightPanelContent(true)}
                 rightPanelWide={hasOpenRightPanelItem && rightPanelWide}
+                onDismissRightPanel={handleCloseRightPanel}
                 targetAnchor={targetBoardAnchor}
                 targetNav={targetBoardNav}
                 onNavChange={handleBoardNavChange}

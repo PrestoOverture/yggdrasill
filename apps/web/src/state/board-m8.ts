@@ -205,9 +205,6 @@ export function reconcilePostMergeUpdate(
   },
 ): BoardPostMergeState {
   if (!current.updating) return current;
-  if (current.preMergeHead !== null && result.head !== current.preMergeHead) {
-    return { updating: false, preMergeHead: null, generation: current.generation };
-  }
   if (result.kind === "full_scene" && result.startedAtGeneration >= current.generation) {
     return { updating: false, preMergeHead: null, generation: current.generation };
   }
@@ -1445,6 +1442,9 @@ export function createBoardSceneSyncController<Handle = ReturnType<typeof setTim
     }
     if (result.status === "ok") {
       cancelRetry();
+      if (postMerge.updating && startedAtGeneration < postMerge.generation) {
+        return;
+      }
       setPostMerge(
         projectId,
         reconcilePostMergeUpdate(postMerge, {
@@ -1503,14 +1503,9 @@ export function createBoardSceneSyncController<Handle = ReturnType<typeof setTim
     }
     if (result.status === "ok") {
       cancelRetry();
-      setPostMerge(
-        projectId,
-        reconcilePostMergeUpdate(postMerge, {
-          kind: "m8_refresh",
-          head: result.data.scene.hud.head,
-          startedAtGeneration,
-        }),
-      );
+      if (postMerge.updating) {
+        return;
+      }
       const prev = heldState;
       const next = applyBoardSceneM8Refresh(prev, {
         kind: "m8_refresh",
