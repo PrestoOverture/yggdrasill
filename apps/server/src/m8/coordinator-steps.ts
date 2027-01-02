@@ -1,4 +1,6 @@
+import { isDeepStrictEqual } from "node:util";
 import { toolKindSchema, type AgentEvent, type CoordinatorStep, type ProjectCoordinatorActivity, type ToolKind } from "@ygg/protocol";
+import { signIntervalMs } from "./task-activity.js";
 
 const stepsByTool: Record<string, CoordinatorStep["kind"]> = {
   get_board: "looked", inspect: "looked", list_tasks: "looked", get_task: "looked", list_profiles: "looked",
@@ -13,7 +15,16 @@ const stepsByTool: Record<string, CoordinatorStep["kind"]> = {
 const looking = new Set<ToolKind>(["read", "search", "fetch", "execute"]);
 
 type Call = { toolKind?: ToolKind; own: boolean };
-type Turn = { calls: Map<string, Call>; startedAt?: string; lastStep?: CoordinatorStep; testing?: true };
+type Turn = { calls: Map<string, Call>; startedAt?: string; lastStep?: CoordinatorStep; lastSignAt?: string; testing?: true };
+
+/** Whether the clients are told: every change at once, but a newer last sign alone only after a while. */
+export function tellsMore(sent: ProjectCoordinatorActivity | undefined, next: ProjectCoordinatorActivity) {
+  if (!sent) return true;
+  const { lastSignAt: before, ...was } = sent;
+  const { lastSignAt: after, ...is } = next;
+  if (!isDeepStrictEqual(was, is)) return true;
+  return after !== undefined && (before === undefined || Date.parse(after) - Date.parse(before) >= signIntervalMs);
+}
 
 /**
  * What the coordinator does now and finished last in its turn. The server's own tools say what they did. The agent's
@@ -54,7 +65,12 @@ export function createCoordinatorSteps(date: () => string) {
       const current = turn(sessionId);
       for (const call of current.calls.values()) call.own = true;
       current.lastStep = { kind, at: date() };
+      current.lastSignAt = current.lastStep.at;
       return true;
+    },
+    /** Something arrived from the coordinator, whatever it holds. */
+    sign(sessionId: string) {
+      turn(sessionId).lastSignAt = date();
     },
     /** The server runs the tests for this turn, or stopped doing it. */
     testing(sessionId: string, running: boolean) {
@@ -65,6 +81,7 @@ export function createCoordinatorSteps(date: () => string) {
       const times = {
         ...(current?.startedAt && { turnStartedAt: current.startedAt }),
         ...(current?.lastStep && { lastStep: current.lastStep }),
+        ...(current?.lastSignAt && { lastSignAt: current.lastSignAt }),
       };
       if (current?.testing) return { kind: "tool", toolKind: "execute", testing: true, ...times };
       const call = current && [...current.calls.values()].at(-1);

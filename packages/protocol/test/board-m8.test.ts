@@ -138,9 +138,7 @@ test("work status links executing and paused Tasks to scope, and landed Tasks on
   const section = scene.m8!;
   expect(boardSceneSchema.parse(scene)).toEqual(scene);
   expect(compileBoardSceneM8(compileBoardScene(facts), m8)).toEqual(section);
-  // Ready Tasks have their own tests. Here they only mustn't count as running.
-  expect(section.working?.filter(ref => ref.ready).every(ref => !ref.executing)).toBeTrue();
-  expect(section.working?.filter(ref => !ref.ready)).toMatchObject([
+  expect(section.working).toMatchObject([
     { featureId: "move", task: { workItemId: worker.id }, declared: true, observed: true, executing: true },
     { featureId: "draft", task: { workItemId: "review" }, declared: true, observed: false, executing: false },
     { featureId: "draft", task: { workItemId: "landing" }, declared: true, observed: false, executing: true },
@@ -554,7 +552,7 @@ test("what is being worked on leaves Planned, unless the scope is partial or a f
     .toMatchObject({ working: [move.id, save.id], planned: [move.id, save.id, draft.id] });
 });
 
-test("Ready Tasks are in progress, not planned, and each names only its own features", async () => {
+test("a Ready Task is neither in progress nor planned, and each names only its own features", async () => {
   const facts = await view();
   const ready = (await snapshot()).workItems.find(item => item.state === "ready")!;
   const features = facts.features.slice(0, 3);
@@ -572,10 +570,10 @@ test("Ready Tasks are in progress, not planned, and each names only its own feat
   const m8 = compile(items, items.map(item => [item.id, shared]));
 
   expect(m8.ready.map(entry => entry.featureIds)).toEqual([[move], [save], [draft]]);
-  expect(m8.filterFeatureIds).toMatchObject({ working: [move, save, draft], planned: [] });
-  expect(m8.filterCounts).toMatchObject({ working: 3, planned: 0 });
-  expect(m8.working?.map(ref => [ref.featureId, ref.task.number, ref.ready, ref.executing]))
-    .toEqual([[move, 1, true, false], [save, 2, true, false], [draft, 3, true, false]]);
+  // Each feature names its Ready Task, and neither the name nor the checkout counts it as being worked on.
+  expect(m8.filterFeatureIds).toMatchObject({ working: [], planned: [] });
+  expect(m8.filterCounts).toMatchObject({ working: 0, planned: 0 });
+  expect(m8.working).toEqual([]);
   expect(m8.alsoTouched).toEqual([
     { workItemId: "one", featureIds: [save, draft] }, { workItemId: "two", featureIds: [move, draft] },
     { workItemId: "three", featureIds: [move, save] },
@@ -586,7 +584,13 @@ test("Ready Tasks are in progress, not planned, and each names only its own feat
   // A Task that names none lists what it touches.
   const unnamed = compile([task("unnamed", 4, [])], [["unnamed", { observedFeatureIds: [save, move] }]]);
   expect(unnamed.ready[0].featureIds).toEqual([move, save]);
-  expect(unnamed.filterFeatureIds?.working).toEqual([move, save]);
+  expect(unnamed.filterFeatureIds).toMatchObject({ working: [], planned: [draft] });
+
+  // A second Task that works on one of them puts that one back.
+  const worker = (await snapshot()).workItems.find(item => item.state === "working")!;
+  const second = compile([items[0], task("two", 2, [save]), workItemSchema.parse({ ...worker, id: "more", number: 5, featureIds: [move] })]);
+  expect(second.filterFeatureIds).toMatchObject({ working: [move], planned: [draft] });
+  expect(second.working?.map(ref => [ref.featureId, ref.task.number])).toEqual([[move, 5]]);
 });
 
 test("the Board shows a Merge that waits for its rebuild, and why an earlier one did not happen", async () => {

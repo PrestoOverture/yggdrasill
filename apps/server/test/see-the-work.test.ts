@@ -6,7 +6,7 @@ import { taskActivitySignalSchema, workItemDetailResponseSchema, type TaskActivi
 import { git, gitFields, gitLine, openRepository } from "../src/board/git.js";
 import { runBoardTests } from "../src/board/run.js";
 import { runnerRecipes } from "../src/board/upkeep.js";
-import { createCoordinatorSteps } from "../src/m8/coordinator-steps.js";
+import { createCoordinatorSteps, tellsMore } from "../src/m8/coordinator-steps.js";
 import { openTaskWorktree } from "../src/m8/task-git.js";
 import { failTurns, harness, sandboxTest, until, type Harness } from "./fixtures/coordinator-harness.js";
 import { isolateServerTemp } from "./fixtures/temp-root.js";
@@ -102,6 +102,75 @@ test("the coordinator's last step comes from the server's tools, or from a look 
   expect(JSON.stringify(steps.activity("s"))).not.toContain("secret");
   steps.start("s");
   expect(steps.activity("s")).not.toHaveProperty("lastStep");
+});
+
+test("a newer sign alone tells the clients only five seconds after the one they have", () => {
+  let now = Date.parse("2027-01-02T10:00:00.000Z");
+  const steps = createCoordinatorSteps(() => new Date(now).toISOString());
+  steps.start("s");
+  let sent = steps.activity("s");
+  const after = (ms: number) => {
+    now += ms;
+    steps.sign("s");
+    const next = steps.activity("s");
+    const told = tellsMore(sent, next);
+    if (told) sent = next;
+    return told;
+  };
+  // The first sign of a turn goes out at once.
+  expect(sent).not.toHaveProperty("lastSignAt");
+  expect([after(100), after(1000), after(3900), after(100), after(4999), after(1)]).toEqual([true, false, false, true, false, true]);
+  // What changes goes out at once, also right after a sign.
+  steps.toolCall("s", { kind: "tool_call", toolCallId: "1", toolKind: "read", status: "in_progress", title: "secret" });
+  expect(tellsMore(sent, steps.activity("s"))).toBeTrue();
+});
+
+sandboxTest("the coordinator's thoughts and text move the time of its last sign, without their content", async () => {
+  const h = await harness();
+  try {
+    await h.select("small");
+    await h.send("Hello");
+    await h.status("idle");
+    await h.listen();
+    const marker = join(h.dataDir, "think");
+    let steps = 0;
+    const step = async (next: object | "end") => {
+      const file = `${marker}.${++steps}`;
+      await writeFile(`${file}.part`, JSON.stringify(next));
+      await rename(`${file}.part`, file);
+    };
+    const chunk = (sessionUpdate: string) => ({ sessionUpdate, content: { type: "text", text: "SECRET-THOUGHT" } });
+    await h.send(`think until ${marker}`);
+    const running = await h.status("running");
+    expect(running.coordinator!.activity).not.toHaveProperty("lastSignAt");
+    const signs = () => h.conversations().flatMap(({ coordinator }) => coordinator?.activity?.lastSignAt ?? []);
+    const newSign = (count: number) => until("a new sign", () => signs().length > count || undefined);
+
+    await step(chunk("agent_thought_chunk"));
+    await newSign(0);
+    const first = signs().at(-1)!;
+    // Further thoughts within five seconds are not sent on their own.
+    const events = () => h.store.listSessions(h.project.id).filter(session => session.role === "coordinator")
+      .flatMap(session => h.store.replayEvents(0, session.id)).filter(({ event }) => event.kind === "agent_thought").length;
+    await step(chunk("agent_thought_chunk"));
+    await until("the second thought", () => events() === 2 || undefined);
+    expect(new Set(signs())).toEqual(new Set([first]));
+    h.advance(6000);
+    let count = signs().length;
+    await step(chunk("agent_thought_chunk"));
+    await newSign(count);
+    expect(Date.parse(signs().at(-1)!) - Date.parse(first)).toBeGreaterThanOrEqual(6000);
+
+    // Text counts the same way.
+    h.advance(6000);
+    const before = signs().at(-1)!;
+    await step(chunk("agent_message_chunk"));
+    await until("the text's sign", () => signs().at(-1)! > before || undefined);
+    expect(JSON.stringify(h.conversations().map(({ coordinator }) => coordinator?.activity))).not.toContain("SECRET");
+    await step("end");
+    await h.status("idle");
+    expect((await h.conversation()).coordinator).not.toHaveProperty("activity");
+  } finally { await h.close(); }
 });
 
 const suite = (file: string, ...names: string[]) =>

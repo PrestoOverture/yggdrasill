@@ -673,6 +673,16 @@ const connection = new AgentApp()
           title: "Private search title" });
         await update({ sessionUpdate: "tool_call_update", toolCallId: "find", status: "completed" });
         await message("Search finished");
+      } else if (command.startsWith("think until ")) {
+        // The test writes each step, as for a worker's "activity steps".
+        const marker = command.slice("think until ".length);
+        for (let step = 1; ; step++) {
+          const file = Bun.file(`${marker}.${step}`);
+          while (!(await file.exists())) await Bun.sleep(10);
+          const next = await file.json();
+          if (next === "end") break;
+          await update(next);
+        }
       } else if (prompt.text === "reply with white space") {
         await message("\n");
         await permission("read");

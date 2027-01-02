@@ -3,8 +3,9 @@ import { expect, test } from "bun:test";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { checkSkipsSchema, type CheckSkips, type WorkItem } from "@ygg/protocol";
-import { gitLine } from "../src/board/git.js";
-import { compareSkips, tallyTests } from "../src/m8/skips.js";
+import { gitLine, openRepository } from "../src/board/git.js";
+import { boardStatePath, readBoardState } from "../src/board/state.js";
+import { compareSkips, createSkipComparison, tallyTests } from "../src/m8/skips.js";
 import { isolateServerTemp } from "./fixtures/temp-root.js";
 import { mergeTest, readText, until, type MergeHarness, type MergeServer } from "./fixtures/merge-harness.js";
 
@@ -42,6 +43,36 @@ test("tests that are gone count only while the number of skips rose", () => {
   expect(compare(cases(["x", "passed", "TestA"], ["x", "skipped", "TestB"]),
     cases(["x", "skipped", "TestA"], ["x", "passed", "TestB"])))
     .toEqual({ known: 0, new: 1, changed: [["x", "newly_skipped", 1]] });
+});
+
+test("a skipped test in the list says why, redacted and cut, and a target's stored result says nothing", async () => {
+  const saved: unknown[] = [];
+  const db = { commitTests: {
+    get: () => ({ state: "ready", tests: tallyTests([{ name: "gone", status: "passed" }, { name: "old", status: "skipped" }]).tests }),
+    save: (...args: unknown[]) => saved.push(args),
+  } } as unknown as Parameters<typeof createSkipComparison>[0];
+  const skips = createSkipComparison(db, "/unused", () => "2027-01-02T00:00:00.000Z");
+  const cases = [
+    { name: "works", status: "passed" as const },
+    { name: "old", status: "skipped" as const, message: "needs token hunter2\nTraceback" },
+    { name: "new", status: "skipped" as const, message: `${"x".repeat(195)}hunter2` },
+    { name: "silent", status: "skipped" as const },
+  ];
+  const checks = { outcome: "partial" as const, counts: { passed: 1, failed: 0, skipped: 3 } } as Parameters<typeof skips.compare>[2];
+  const check = { command: "test", cwd: ".", timeoutSec: 1 } as Parameters<typeof skips.compare>[1]["check"];
+  const result = await skips.compare({} as Parameters<typeof skips.compare>[0], { targetSha: "a".repeat(40), check }, checks, cases, {
+    signal: new AbortController().signal, redact: text => text.replaceAll("hunter2", "••••"), onRun: () => {},
+  });
+  expect(checkSkipsSchema.parse(result)).toEqual(result);
+  expect(result.tests).toEqual([
+    { name: "new", count: 1, change: "added", message: `${"x".repeat(195)}••••` },
+    { name: "silent", count: 1, change: "added" },
+    { name: "gone", count: 1, change: "missing" },
+    { name: "old", count: 1, message: "needs token ••••" },
+  ]);
+  skips.remember("project", "b".repeat(40), check, checks as Parameters<typeof skips.remember>[3], cases);
+  expect(saved).toHaveLength(1);
+  expect(JSON.stringify(saved)).not.toContain("hunter2");
 });
 
 /** One case per file below tests/, skipped when the file says so. */
@@ -121,6 +152,23 @@ mergeTest("skips the target has too are clean: dependents start, and one click e
   // The first candidate's own result is the stored one for its commit: #2 and #3 build on it, without a run.
   expect(await checkoutsAt(h, first.candidateSha!)).toBe(2);
 }, project);
+
+mergeTest("why a test is skipped reaches the Ready Task and, after Merge, the Board's run", async h => {
+  await useProjectTests(h);
+  await h.finished("Silence", { "tests/a": "skip\n" });
+  const server = await h.start();
+  const ready = await server.state(1, "ready");
+  expect(skipsOf(ready).tests.map(({ name, message }) => [name, message]))
+    .toEqual([["tests/a", "needs the network"], ["tests/b", "needs the network"]]);
+  await server.click(1, { confirmPartialChecks: true });
+  const landed = await server.state(1, "landed");
+  const statePath = await boardStatePath(await openRepository(h.root));
+  const run = await until("the recorded run", async () =>
+    readBoardState(statePath).runs.find(run => run.commit === landed.candidateSha));
+  // The script's report names no file, so its results are kept beside the located ones.
+  expect(run.unlocatedResults!.map(({ name, message }) => [name, message]))
+    .toEqual([["tests/a", "needs the network"], ["tests/b", "needs the network"]]);
+}, { ...project, "report.sh": project["report.sh"].replace("<skipped/>", '<skipped message="needs the network"/>') });
 
 mergeTest("a silenced test is named, and the person confirms it", async h => {
   const main = await useProjectTests(h);

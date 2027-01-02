@@ -145,7 +145,7 @@ export const boardM8WorkingSchema = z.strictObject({
   blockedBy: reviewBlockerSchema.optional(),
   /** The person clicked Merge. The Task merges by itself once its rebuild passes. */
   pendingMerge: pendingMergeSchema.optional(),
-  /** The Task is Ready and also listed in `ready`, so a list of running work next to that group leaves it out. */
+  /** No longer set: a Ready Task is only in `ready`. */
   ready: z.literal(true).optional(),
 }).refine(ref => ref.declared || ref.observed, "Working scope must be declared or observed");
 export const boardM8MergedSchema = z.strictObject({ featureId: id, task: mergedTaskRefSchema });
@@ -554,6 +554,7 @@ export function compileBoardSceneM8(
   let failedTasks = 0;
   let candidateHealth: { finishedAt: string; health: CheckHealth } | undefined;
   const merged: BoardM8Merged[] = [];
+  const awaitingMerge = new Set<string>();
   for (const item of byNumber) {
     const facts = context(item.id);
     const task = taskRef(item, text);
@@ -619,16 +620,16 @@ export function compileBoardSceneM8(
           (complete || facts?.mergedFeatureIds?.includes(featureId)));
         (qualifies ? merged : touched).push({ featureId, task: landed });
       }
-    } else if (isRunning(item) || item.state === "ready") {
-      // Work that waits for the Merge is still in progress, not planned.
-      const ready = item.state === "ready";
+    } else if (item.state === "ready") {
+      // Work that waits for the Merge is done and in `ready`: it is neither being worked on nor only planned.
+      for (const featureId of featureIds) awaitingMerge.add(featureId);
+    } else if (isRunning(item)) {
       const declared = new Set(item.featureIds);
       const observed = new Set(facts?.observedFeatureIds);
       for (const featureId of featureIds) {
         working.push({
           featureId, task: taskRef(item, text), declared: declared.has(featureId), observed: observed.has(featureId),
-          executing: !ready && executing, ...(blockedBy && { blockedBy }),
-          ...(item.pendingMerge && { pendingMerge: item.pendingMerge }), ...(ready && { ready: true as const }),
+          executing, ...(blockedBy && { blockedBy }), ...(item.pendingMerge && { pendingMerge: item.pendingMerge }),
         });
       }
     }
@@ -639,11 +640,11 @@ export function compileBoardSceneM8(
   // Agreed scope that is being worked on is no longer only planned. Partial scope says that more is to come.
   const planned = visible([...upcoming.flatMap(item => item.featureIds),
     ...features.filter(({ featureId, scope }) => scope && !mergedIds.includes(featureId) &&
-      (scope.state === "partial" || !workingIds.has(featureId))).map(f => f.featureId)]);
+      (scope.state === "partial" || (!workingIds.has(featureId) && !awaitingMerge.has(featureId)))).map(f => f.featureId)]);
   const filterFeatureIds = {
     working: visible(working.map(ref => ref.featureId)), planned, merged: mergedIds,
     problems: visible(problems.flatMap(problem => problem.featureIds)),
-    verified: features.filter(f => f.sampleCount > 0 && f.samples.every(s => s.status.code === "passed_verified"))
+    verified: features.filter(f => f.sampleCount > 0 && f.samples.every(s => s.planned || s.status.code === "passed_verified"))
       .map(f => f.featureId),
   };
   const filterCounts = {

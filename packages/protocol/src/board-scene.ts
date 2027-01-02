@@ -5,11 +5,12 @@ import {
   boardViewSchema, featureScopeSchema, checkHealthSchema, testIdentitySchema, graphCellSchema, GRAPH_COLS, layerSchema, placeBoardFeatures, placeBoardSamples,
   relationViewSchema, resolveBoardRowSpans, runningBoardVerifySchema, SAMPLES_PER_ROW, sampleStatusSchema, sampleVerificationSchema,
   MAX_JUNIT_DEPTH, MAX_JUNIT_REPORTS, testCountsSchema, testGroupSchema, testResultFailureKindSchema, testResultSchema,
-  UNSORTED_BRANCH_ID, validBoardRelations,
+  UNSORTED_BRANCH_ID, plannedSampleSchema, validBoardRelations,
   type Behaviour, type BoardView, type FeatureView, type ReportProblem, type SampleStatus, type SampleView, type TestCounts,
   type UnlocatedResult,
 } from "./board.js";
 import { resolveGraphPlaces } from "./board-graph-places.js";
+import { MAX_SKIP_MESSAGE } from "./work-items.js";
 import {
   boardM8IntentCodeSchema, boardM8MarkersSchema, boardM8RailFeatureFieldsSchema, boardSceneM8Schema, compileBoardSceneM8,
   type BoardM8Snapshot, type BoardSceneM8,
@@ -91,6 +92,8 @@ const sampleCountsSchema = z.object({
 const itemSchema = z.object({
   id: z.string(), text: z.string(), layer: layerTokenSchema,
 });
+/** Set on an agreed behaviour that comes with an open Task. Its status stays "untested" and counts nowhere. */
+const plannedTokenSchema = plannedSampleSchema.extend({ text: z.string() });
 const sampleSceneFields = itemSchema.extend({
   input: z.string().optional(), output: z.string().optional(), status: statusTokenSchema,
   reasons: z.array(reasonTokenSchema),
@@ -98,6 +101,7 @@ const sampleSceneFields = itemSchema.extend({
   covers: testGroupSchema.optional(),
   /** Tests of the last run behind the sample. */
   tests: testCountsSchema.optional(),
+  planned: plannedTokenSchema.optional(),
 });
 /**
  * The numbers beside a state: the last run's tests, the samples that have no test, and both as one line in the Board's
@@ -150,6 +154,7 @@ const nodeSchema = z.object({ rect: rectSchema, status: statusTokenSchema, salie
 const mapSampleSchema = z.object({
   sampleId: z.string(), place: z.int().nonnegative(), point: pointSchema,
   status: statusTokenSchema, salience: salienceSchema, intents: intentsSchema,
+  planned: plannedTokenSchema.optional(),
 });
 const mapEdgeSchema = z.discriminatedUnion("kind", [
   branchParams.extend({ kind: z.literal("trunk_branch") }),
@@ -240,7 +245,11 @@ export const boardSampleSceneSchema = sampleSceneFields.extend({
   language: z.string().optional(),
   /** Public tests behind this group's counts, with suite-qualified names. Failures first, then skips, then passes. */
   groupTests: z.object({
-    items: z.array(z.object({ name: z.string(), status: testResultSchema.shape.status })).max(MAX_SAMPLE_GROUP_TESTS),
+    items: z.array(z.object({
+      name: z.string(), status: testResultSchema.shape.status,
+      /** Why a skipped test was skipped, if the report says. */
+      message: z.string().max(MAX_SKIP_MESSAGE).optional(),
+    })).max(MAX_SAMPLE_GROUP_TESTS),
     remaining: z.int().nonnegative(),
   }).optional(),
   boundBy: z.string().nullable(),
@@ -354,6 +363,7 @@ const TEXT = {
     verifiedCount: (count: number) => `${count} verified`,
     noSamples: "No samples yet.",
     skippedTests: (count: number) => `${count} ${count === 1 ? "test" : "tests"} skipped`,
+    planned: (numbers: number[]) => `Planned · ${numbers.map(number => `Task #${number}`).join(", ")}`,
     tally: ({ withoutTest, failed, passed, skipped }: Tally) => [
       withoutTest && `${withoutTest} without a test`, failed && `${failed} failed`,
       passed && `${passed} passed`, skipped && `${skipped} skipped`,
@@ -445,6 +455,7 @@ const TEXT = {
     verifiedCount: (count: number) => `${count} 个样例有独立验收证明`,
     noSamples: "暂无样例。",
     skippedTests: (count: number) => `${count} 项测试跳过`,
+    planned: (numbers: number[]) => `计划中 · ${numbers.map(number => `任务 #${number}`).join("、")}`,
     tally: ({ withoutTest, failed, passed, skipped }: Tally) => [
       withoutTest && `${withoutTest} 项没有测试`, failed && `${failed} 项失败`,
       passed && `${passed} 项通过`, skipped && `${skipped} 项跳过`,
@@ -554,6 +565,9 @@ function sampleFields(sample: SampleView, text: SceneText) {
     status: statusToken(sample.status, text), reasons: reasons(sample, text),
     ...(sample.covers && !sample.test && { covers: sample.covers }),
     ...(sample.tests && { tests: sample.tests }),
+    ...(sample.planned && { planned: {
+      ...sample.planned, text: text.planned(sample.planned.tasks.map(task => task.taskNumber)),
+    } }),
   };
 }
 
@@ -992,8 +1006,10 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
     }
     const params = { featureId, branchId, place, expectedRev: view.boardRev };
     const sampleCounts = { failed: 0, stale: 0, untested: 0, passed_unfalsified: 0, passed_verified: 0 };
+    // Planned behaviours come with an open Task, so no number or state says anything about them yet.
+    const present = feature.samples.filter(sample => !sample.planned);
     const samples = feature.samples.map(sample => {
-      sampleCounts[sample.status]++;
+      if (!sample.planned) sampleCounts[sample.status]++;
       const fields = sampleFields(sample, text);
       const sampleZoom = zoomToSample(featureId, sample.id);
       if (!deferred && sample.status === "failed") {
@@ -1003,7 +1019,7 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
       return { ...fields, summary: summary ? oneLine(summary) : null, intents: [sampleZoom] };
     });
     const primaryReason = deferred ? { code: "deferred", text: language === "zh" ? "已推迟。" : "Deferred." } :
-      samples.find(sample => sample.status.code === status && sample.reasons.length)?.reasons[0] ??
+      samples.find(sample => !sample.planned && sample.status.code === status && sample.reasons.length)?.reasons[0] ??
       (status !== "untested" ? null : !samples.length ? { code: "no_samples", text: text.noSamples }
         : { code: "not_in_last_run", text: text.reasons.not_in_last_run });
     const ownedFailure = status === "failed" && !samples.length;
@@ -1016,7 +1032,7 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
         intent: zoomToSample(featureId, sampleId) }] : [];
     });
 
-    const withoutTest = feature.samples.filter(sample => sample.reasons.includes("no_test_bound")).length;
+    const withoutTest = present.filter(sample => sample.reasons.includes("no_test_bound")).length;
     const tally = tallyOf(feature.tests, withoutTest, text);
 
     const commits = commitsFor(feature, view, opts);
@@ -1048,6 +1064,7 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
       .map(({ sampleId }) => sampleId));
     const mapSamples: MapSampleDraft[] = feature.samples.map(({ id: sampleId, place, status }, index) => ({
       sampleId, place, status: samples[index].status,
+      ...(samples[index].planned && { planned: samples[index].planned }),
       salience: status === "failed" ? "urgent" : changedSampleIds.has(sampleId) ? "changed" : "normal",
       intents: samples[index].intents,
     }));
@@ -1068,7 +1085,7 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
       ...(scope && { scope }),
       ...(feature.unboundTests && { unboundTests: feature.unboundTests }),
       statusSentence: deferred ? primaryReason!.text : ownedFailure ? failureText : samples.length
-        ? text.statusSentence(sampleCounts[status], samples.length, status, primaryReason?.text) : text.noSamples,
+        ? text.statusSentence(sampleCounts[status], present.length, status, primaryReason?.text) : text.noSamples,
       branch: { text: branchNames.get(branchId)!, intent: zoomToBranch(branchId) },
       summary: feature.summary ?? null, sampleCounts, ...tally, primaryReason,
       intents: [
@@ -1098,7 +1115,8 @@ function compileBaseScene(view: BoardView, opts: Omit<BoardSceneOptions, "m8">):
 
   const counted = view.features.filter(feature => feature.scope?.state !== "deferred");
   const totals = tallyOf(view.tests ? view.tests.all : sumTests(counted.map(feature => feature.tests)),
-    counted.reduce((sum, feature) => sum + feature.samples.filter(sample => sample.reasons.includes("no_test_bound")).length, 0),
+    counted.reduce((sum, feature) =>
+      sum + feature.samples.filter(sample => !sample.planned && sample.reasons.includes("no_test_bound")).length, 0),
     text);
   const attention = [...failures, ...concerns, ...active, ...changed];
   const run = view.lastRun;

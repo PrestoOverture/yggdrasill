@@ -38,6 +38,11 @@ const coordinatorTurnFields = {
   turnStartedAt: z.iso.datetime().optional(),
   /** The last step of this turn. Missing before the first one. Never text or tool input. */
   lastStep: coordinatorStepSchema.optional(),
+  /**
+   * When anything last arrived from the coordinator in this turn: a thought, text, a tool or a plan. Missing before
+   * the first. A newer one alone is sent at most every five seconds.
+   */
+  lastSignAt: z.iso.datetime().optional(),
 };
 
 export const projectCoordinatorActivitySchema = z.discriminatedUnion("kind", [

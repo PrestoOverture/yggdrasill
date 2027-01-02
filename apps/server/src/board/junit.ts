@@ -1,7 +1,7 @@
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import {
-  incompleteReports, reportProblem, type BoardRun, type TestGroup, type TestIdentity, type TestResult, type UnlocatedResult,
+  incompleteReports, MAX_SKIP_MESSAGE, reportProblem, type BoardRun, type TestGroup, type TestIdentity, type TestResult, type UnlocatedResult,
   type WorkItemCheckCounts,
 } from "@ygg/protocol";
 import { SaxesParser } from "saxes";
@@ -39,6 +39,23 @@ function junitParser() {
 
 // Older versions of Node's reporter escape quotes twice.
 const nodeText = (text: string) => text.replaceAll("&quot;", '"');
+
+const firstLine = (text: string) => text.trim().split(/\r?\n/, 1)[0].trim();
+
+/**
+ * The first line of why a test was skipped, short enough for a Board with hundreds of them. Redact before this: a
+ * secret that is cut in two would no longer be found.
+ */
+export function skipReason(message: string | undefined): string | undefined {
+  const line = firstLine(message ?? "");
+  if (!line) return;
+  return line.length <= MAX_SKIP_MESSAGE ? line
+    : line.slice(0, MAX_SKIP_MESSAGE - 1).replace(/[\uD800-\uDBFF]$/u, "") + "…";
+}
+
+/** Of the text of a result, only a skipped test's reason is kept cut; a failure's stays whole. */
+const kept = <T extends { status: TestResult["status"]; message?: string }>(result: T): T =>
+  result.status === "skipped" && result.message !== undefined ? { ...result, message: skipReason(result.message) } : result;
 
 /** Node reports every failure alike. Its text shows the kind of the test's failure and then, one level deeper, the cause. */
 function nodeFailureKind(type: string | undefined, text: string): NonNullable<TestResult["failureKind"]> {
@@ -135,6 +152,7 @@ export function parseJUnitReport(xml: string, root: string, options: ParseJUnitO
   const parser = junitParser();
   let current: JUnitCase | undefined;
   let failure: { message?: string; text: string; nodeType?: string } | undefined;
+  let skip: { message?: string; text: string } | undefined;
   let bun = false;
   let bareRoot = false;
   let node = false;
@@ -191,17 +209,25 @@ export function parseJUnitReport(xml: string, root: string, options: ParseJUnitO
       }
     } else if (current && parent === "testcase" && name === "skipped" && current.status !== "failed") {
       current.status = "skipped";
+      // Node says "true" where a test gave no reason.
+      skip = { message: node && attributes.message === "true" ? undefined : attributes.message, text: "" };
     }
   });
 
   function appendFailureText(text: string) {
     if (failure) failure.text += text;
+    if (skip) skip.text += text;
   }
   parser.on("text", appendFailureText);
   parser.on("cdata", appendFailureText);
   parser.on("closetag", ({ name }) => {
     tags.pop();
     if (name === "testsuite") suites.pop();
+    if (current && skip && name === "skipped" && tags.at(-1) === "testcase") {
+      const reason = firstLine(skip.message?.trim() ? skip.message : skip.text);
+      if (reason) current.message = node ? nodeText(reason) : reason;
+      skip = undefined;
+    }
     if (current && failure && tags.at(-1) === "testcase" && (name === "failure" || name === "error")) {
       if (failure.nodeType !== undefined) current.failureKind = nodeFailureKind(failure.nodeType, failure.text);
       const message = failure.nodeType !== undefined && failure.message ? nodeText(failure.message) : failure.message || failure.text.trim();
@@ -295,13 +321,13 @@ export function boundTestResult(
 
 /** What a run keeps of its report: the results with a file, and the named ones that can't be tied to one. */
 export function recordedResults(cases: readonly JUnitCase[]): Pick<BoardRun, "results" | "unlocatedResults"> {
-  const unlocated = cases.flatMap(({ file, name, candidates, suite, status, failureKind, message, packageFailure }):
+  const unlocated = cases.map(kept).flatMap(({ file, name, candidates, suite, status, failureKind, message, packageFailure }):
     UnlocatedResult[] => file || !name ? [] : [{
       name, files: candidates ?? [], status, ...(failureKind && { failureKind }), ...(message !== undefined && { message }),
       ...(suite !== undefined && { suite }), ...(packageFailure && { packageFailure }),
     }]);
   return {
-    results: cases.filter((row): row is TestResult => Boolean(row.file && row.name)),
+    results: cases.filter((row): row is TestResult => Boolean(row.file && row.name)).map(kept),
     ...(unlocated.length && { unlocatedResults: unlocated }),
   };
 }

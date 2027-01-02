@@ -266,7 +266,16 @@ export const boardStateSchema = z.object({
   }).optional(),
 });
 
+/**
+ * The open Tasks that name the feature of an agreed behaviour without a test. Present only if the feature has other
+ * tests: then the behaviour is planned and counts in no state or number of the feature, its branch or the overview.
+ */
+export const plannedSampleSchema = z.object({
+  tasks: z.array(z.object({ workItemId: z.string().min(1), taskNumber: z.int().positive() })).min(1),
+});
+
 export const sampleViewSchema = sampleSchema.extend({
+  planned: plannedSampleSchema.optional(),
   status: sampleStatusSchema,
   reasons: z.array(z.string()),
   result: testResultSchema.optional(),
@@ -347,6 +356,7 @@ export type FalsificationCase = z.infer<typeof falsificationCaseSchema>;
 export type FalsificationSummary = z.infer<typeof falsificationSummarySchema>;
 export type BoardState = z.infer<typeof boardStateSchema>;
 export type SampleStatus = z.infer<typeof sampleStatusSchema>;
+export type PlannedSample = z.infer<typeof plannedSampleSchema>;
 export type SampleView = z.infer<typeof sampleViewSchema>;
 export type FeatureView = z.infer<typeof featureViewSchema>;
 export type BoardView = z.infer<typeof boardViewSchema>;

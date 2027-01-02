@@ -1961,3 +1961,98 @@ test("a fresh clone counts features as Merged once every agreed sample passes in
     expect(await filters()).toMatchObject(unfinished);
   });
 });
+
+test("an agreed behaviour that an open Task brings counts against nothing beside the feature's other tests", async () => {
+  await withRepository(async ({ root, store }) => {
+    const agreed = (id: string, extra: Partial<Sample> = {}): Sample => ({ id, text: id, layer: "intent", ...extra });
+    const feature = (id: string, samples: Sample[]) => ({ id, title: id, branchId: "main", paths: [], behaviours: [], samples });
+    const board: Board = {
+      version: 1, rev: 1, branches: [{ id: "main", name: "Main" }],
+      features: [
+        feature("tables", [agreed("existing", { covers: { file: testFile, prefix: "case " } }), agreed("box"),
+          agreed("guess", { layer: "inference" })]),
+        feature("fresh", [agreed("first"), agreed("second")]),
+        feature("unnamed", [agreed("also", { covers: { file: testFile, prefix: "case " } }), agreed("later")]),
+      ],
+    };
+    await write(root, ".yggdrasill/board.json", JSON.stringify(board));
+    const head = await commit(root, "Agreed behaviours");
+    const repo = await openRepository(root);
+    updateBoardState(await boardStatePath(repo), state => {
+      state.runs.push({
+        id: "run", commit: head, dirty: false, startedAt: "2027-01-02T00:00:00.000Z", exitCode: 0,
+        results: Array.from({ length: 40 }, (_, i) => ({ file: testFile, name: `case ${i}`, status: "passed" as const })),
+      });
+    });
+    const { project } = store.addProject(root);
+    const task = (state: string, id = "task", number = 1) => store.m8.tasks.set(project.id, id,
+      { item: { id, number, state, featureIds: ["tables", "fresh"] } } as unknown as TaskRecord);
+    const read = async () => {
+      const { scene } = await readBoardScene(repo, store, project.id, undefined, { fresh: false });
+      const detail = (id: string) => scene.rail.features.find(feature => feature.featureId === id)!;
+      return { scene, detail, sample: (feature: string, id: string) => detail(feature).samples.items.find(item => item.id === id)! };
+    };
+
+    // Without a Task the gap shows. The inferred sample is no agreed behaviour, with or without one.
+    const before = await read();
+    expect(before.detail("tables")).toMatchObject({ status: { code: "untested" }, withoutTest: 2, sampleCounts: { untested: 2 } });
+    expect(before.scene.hud).toMatchObject({ withoutTest: 5, counts: { untested: 3, passed: 0 } });
+
+    for (const state of ["queued", "waiting", "working", "reviewing", "ready", "landing", "failed", "interrupted"]) {
+      task(state);
+      const { scene, detail, sample } = await read();
+      expect(sample("tables", "box")).toMatchObject({
+        status: { code: "untested" }, planned: { text: "Planned · Task #1", tasks: [{ workItemId: "task", taskNumber: 1 }] },
+      });
+      expect(sample("tables", "guess")).not.toHaveProperty("planned");
+      // Only the inferred sample is left to say that something is missing.
+      expect(detail("tables")).toMatchObject({ status: { code: "untested" }, withoutTest: 1, sampleCounts: { untested: 1 } });
+      expect(scene.hud).toMatchObject({ withoutTest: 4 });
+      expect(scene.map.features.find(feature => feature.featureId === "tables")!.samples.map(sample => Boolean(sample.planned)))
+        .toEqual([false, true, false]);
+      // Nothing else to show, or a Task that doesn't name the feature: as today.
+      expect(detail("fresh")).toMatchObject({ status: { code: "untested" }, withoutTest: 2 });
+      expect(detail("unnamed")).toMatchObject({ status: { code: "untested" }, withoutTest: 1 });
+    }
+
+    // With only agreed behaviours beside the tests, the feature, its branch and the overview stay passed.
+    board.features[0].samples.pop();
+    await write(root, ".yggdrasill/board.json", JSON.stringify(board));
+    task("ready");
+    task("queued", "second", 2);
+    const planned = await read();
+    expect(planned.detail("tables")).toMatchObject({
+      status: { code: "passed_unfalsified" }, statusSentence: "1 of 1 sample passed without independent acceptance proof.",
+      primaryReason: null, sampleCounts: { untested: 0, passed_unfalsified: 1 }, tests: { passed: 40 }, tally: "40 passed",
+    });
+    expect(planned.detail("tables")).not.toHaveProperty("withoutTest");
+    expect(planned.sample("tables", "box").planned!.text).toBe("Planned · Task #1, Task #2");
+    expect(planned.scene.hud.counts).toMatchObject({ untested: 2, passed: 1 });
+    const alone = { ...board, features: [board.features[0]] };
+    const only = compileBoardScene(await createBoardView(root, alone, readBoardState(await boardStatePath(repo)), new Map(),
+      undefined, [], undefined, undefined, new Map([["tables", [{ workItemId: "task", taskNumber: 1 }]]])));
+    expect(only.map.branches[0]).toMatchObject({ status: { code: "passed_unfalsified" }, tally: "40 passed" });
+    expect(only.map.branches[0].statusLine).toBe("1 feature · 1 passed");
+
+    // The single sample says the same as the Board, although it is read by itself.
+    const handle = createRequestHandler({ store, token, webRoot: "" });
+    const response = (await handle(new Request(`${origin}/api/projects/${project.id}/board/scene/samples/tables/box`,
+      { headers: { Authorization: `Bearer ${token}`, Origin: origin } }), { origin, upgrade: () => false }))!;
+    expect(response.status).toBe(200);
+    expect(boardSampleSceneSchema.parse(await response.json()).planned?.tasks).toHaveLength(2);
+
+    // After the Merge, or given up, today's rule holds.
+    for (const state of ["landed", "cancelled", "discarded"]) {
+      task(state);
+      task(state, "second", 2);
+      const { detail, sample } = await read();
+      expect(detail("tables")).toMatchObject({ status: { code: "untested" }, withoutTest: 1 });
+      expect(sample("tables", "box")).not.toHaveProperty("planned");
+    }
+
+    // A failure stays a failure.
+    task("working");
+    updateBoardState(await boardStatePath(repo), state => { state.runs[0].results[0].status = "failed"; });
+    expect((await read()).detail("tables").status.code).toBe("failed");
+  });
+});

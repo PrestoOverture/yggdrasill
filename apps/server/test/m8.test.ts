@@ -9101,9 +9101,9 @@ sandboxTest("27.2 live scope, watchdog, approvals, review and actual landed diff
     expect(ready.phase).toBeUndefined();
     const waiting = (await h.boardRefresh()).scene.m8!;
     expect(waiting.merged).toEqual([]);
-    // Ready work stays in progress, and its entry keeps to the features the Task names.
-    expect(waiting.working?.map(ref => [ref.featureId, ref.ready, ref.executing]))
-      .toEqual([["one", true, false], ["unmapped", true, false]]);
+    // Ready work isn't in progress any more, and its entry keeps to the features the Task names.
+    expect(waiting.working).toEqual([]);
+    expect(waiting.filterCounts).toMatchObject({ working: 0 });
     expect(waiting.ready.map(entry => entry.featureIds)).toEqual([["one", "unmapped"]]);
     await h.land(ready);
     await h.card("task_landed");
