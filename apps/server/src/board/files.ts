@@ -147,8 +147,9 @@ export async function loadBoard(root: string, { checkSamplePaths = true, sha }: 
   await Promise.all((board.coverageIgnore ?? []).map(pathspec => validatePathspec(root, pathspec)));
   for (const feature of board.features) {
     await Promise.all(feature.paths.map(pathspec => validatePathspec(root, pathspec)));
-    if (checkSamplePaths) await Promise.all(feature.samples.map(async ({ test }) => {
+    if (checkSamplePaths) await Promise.all(feature.samples.map(async ({ test, covers }) => {
       if (test) await boardPath(root, test.file);
+      if (covers) await boardPath(root, covers.file);
     }));
   }
   return board;

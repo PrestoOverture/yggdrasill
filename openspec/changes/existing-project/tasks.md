@@ -2,10 +2,10 @@
 
 ## 1. Server: groups of tests and what a feature promises (Codex's seat; Sonnet 5.6 while Codex is out)
 
-- [ ] 1.1 `covers` in the protocol, matching, counts, precedence; pytest classes and expanded names; Success Condition 1
-- [ ] 1.2 Unbound tests as groups with counts; a write returns what each group caught; Success Condition 2
-- [ ] 1.3 Skips beside the state of a feature, a branch and the overview; Success Condition 3
-- [ ] 1.4 Affected server and protocol suites and the typecheck; all green
+- [x] 1.1 `covers` in the protocol, matching, counts, precedence; pytest classes and expanded names; Success Condition 1
+- [x] 1.2 Unbound tests as groups with counts; a write returns what each group caught; Success Condition 2
+- [x] 1.3 Skips beside the state of a feature, a branch and the overview; Success Condition 3
+- [x] 1.4 Affected server and protocol suites and the typecheck; all green
 
 ## 2. Server: skipped tests and Merge
 

@@ -180,9 +180,13 @@ test("Board view shares git reads across 800 samples while preserving results an
         lastRun: { id: run.id, commit: runCommit, startedAt: run.startedAt, exitCode: 0, resultCount: results.length },
         features: features.map(feature => ({
           ...feature, status: "passed_unfalsified", active: false, changedSinceSeen: false,
+          tests: { passed: 20, failed: 0, skipped: 0 },
           samples: samples.map((sample, index) => ({ ...sample, status: "passed_unfalsified", reasons: [],
-            result: results[index], runCommit, verification: { ...provenance, state: "verified" } })),
+            result: results[index], tests: { passed: 1, failed: 0, skipped: 0 }, runCommit,
+            verification: { ...provenance, state: "verified" } })),
         })),
+        // 40 features show the same 20 tests.
+        tests: { all: { passed: 20, failed: 0, skipped: 0 }, branches: { _unsorted: { passed: 20, failed: 0, skipped: 0 } } },
       });
       expect(trace.commands.length).toBeLessThan(20);
       expect(trace.commands.filter(([command]) => command === "cat-file")).toEqual([["cat-file", "blob", `${runCommit}:${testFile}`]]);

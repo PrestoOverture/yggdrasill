@@ -1337,7 +1337,7 @@ test("get_board over HTTP returns the current board view and selects a feature b
     const featureFields = [
       { id: "card-0", title: "Card 0", branchId: "_unsorted", place: 0, paths: [], status: "untested" },
       { id: "card-2", title: "Card 2", summary: "Board checks", branchId: "_unsorted", shortName: "Checks",
-        place: 1, paths: ["checks/**"], status: "failed" },
+        place: 1, paths: ["checks/**"], status: "failed", tests: { passed: 2, failed: 1, skipped: 0 } },
       { id: "card-3", title: "Card 3", branchId: "_unsorted", place: 2, paths: [], status: "untested" },
     ];
     const behaviours = [{ id: "fact", text: "Existing fact", layer: "fact" }];

@@ -135,6 +135,9 @@ export async function makeAcceptanceLand(root: string, board: Board | undefined 
     if (withheld || anchor.outcome !== "pass") continue;
     const feature = features.find(feature => feature.id === anchor.featureId);
     if (!feature || !acceptanceAnchorMatches(feature, anchor)) continue;
+    // A sample that stands for a group gets no independent proof.
+    const proven = feature.samples.find(sample => sample.id === anchor.sampleId);
+    if (proven?.covers && !proven.test) continue;
     const redOn = (report: AcceptanceRunReport, name: string) =>
       report.outcome !== "infra_error" && !report.infraError &&
       report.tests.some(test => test.test === name && test.kind === "new" && test.outcome === "fail");

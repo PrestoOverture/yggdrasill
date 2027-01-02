@@ -3,17 +3,18 @@ import { severalReportsGuidance } from "../board/reports.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
-  featureScopeSchema, behaviourSchema, layerSchema, placeBoardSamples, relationEvidenceSchema, sampleSchema, testIdentitySchema, testTimeoutSecSchema,
-  UNSORTED_BRANCH_ID,
+  featureScopeSchema, behaviourSchema, layerSchema, placeBoardSamples, relationEvidenceSchema, sampleSchema, testGroupSchema,
+  testIdentitySchema, testTimeoutSecSchema, UNSORTED_BRANCH_ID,
   type Behaviour, type Board, type Feature, type Layer, type SampleStatus, type SampleView,
 } from "@ygg/protocol";
 import { z } from "zod";
 import { inspectTestBinding } from "../board/body-hash.js";
-import { boardDir, boardPath, isMissing, loadBoard, validatePathspec } from "../board/files.js";
+import { boardDir, boardPath, isMissing, loadBoard, readTestSource, reportFile, validatePathspec } from "../board/files.js";
 import { BoardError, openRepository } from "../board/git.js";
+import { countTests, emptyGroupReason, listTestGroups } from "../board/groups.js";
 import { relationIndex, removeRelation, upsertRelation } from "../board/relations.js";
 import { boardStatePath, readBoardState } from "../board/state.js";
-import { createBoardView, MAX_AGENT_UNMAPPED_FILES } from "../board/view.js";
+import { boardTestClaims, createBoardView, MAX_AGENT_UNMAPPED_FILES, sampleKey } from "../board/view.js";
 import type { BoardVerificationRecord } from "../board/verification.js";
 import { requireBoardBranch, updateBoard } from "../board/write.js";
 
@@ -25,7 +26,12 @@ const commitSummary = z.string().max(120).refine(value => value.trim().length > 
 const boardWriteFields = { expectedRev, commitSummary };
 const editableLayer = layerSchema.extract(["intent", "inference", "hypothesis"]);
 const editableBehaviour = behaviourSchema.extend({ id, layer: editableLayer }).strict();
-const editableSample = sampleSchema.omit({ test: true, place: true }).extend({ id, layer: editableLayer }).strict();
+const covers = testGroupSchema.strict().describe('A group of existing tests instead of one. {file} is every test of the file; '
+  + 'suite narrows to a pytest class or a describe path joined with " > "; prefix to the tests whose own name starts with it, '
+  + 'ending at _ or another separator, such as "test_grid_". Each test counts for one sample: an exact test binding first, then '
+  + "the longest prefix, the suite, the file. The write returns how many tests each group caught and refuses one that catches none.");
+const editableSample = sampleSchema.omit({ test: true, place: true })
+  .extend({ id, layer: editableLayer, covers: covers.optional() }).strict();
 const testCommand = z.string()
   .min(1, "Test command must not be empty")
   .max(500, "Test command must be at most 500 characters")
@@ -63,7 +69,8 @@ const setMappingFields = { featureId: id, paths: z.array(z.string().min(1)) };
 const bindSampleFields = {
   featureId: id,
   sampleId: id,
-  test: testIdentitySchema.extend({ file: id, name: id }).strict(),
+  test: testIdentitySchema.extend({ file: id, name: id }).strict().optional(),
+  covers: covers.optional(),
 };
 const setTestCommandFields = { testCommand, testCwd, junitPath, testTimeoutSec };
 
@@ -84,6 +91,9 @@ const boardChangeSchema = z.discriminatedUnion("op", [
 type BoardChange = z.infer<typeof boardChangeSchema>;
 type BoardChangeError = { index: number; op: BoardChange["op"]; error: string; status?: number };
 type BindingResult = { verified: boolean };
+/** A sample whose group a write set, with the change that set it. */
+type WrittenGroup = { featureId: string; sampleId: string; index: number };
+type CaughtGroup = { featureId: string; sampleId: string; tests?: number; skipped?: number; failed?: number; note?: string };
 
 class BatchBoardError extends Error {
   constructor(readonly errors: BoardChangeError[]) {
@@ -135,6 +145,8 @@ function upsertFeature(
     id: args.featureId,
     paths: [], behaviours: [], samples: [],
   };
+  // A group takes the place of the one test that a sample was bound to.
+  const grouped = new Set(args.samples?.flatMap(sample => sample.covers ? [sample.id] : []));
   const updated: Feature = {
     ...feature,
     branchId, place,
@@ -143,7 +155,8 @@ function upsertFeature(
     ...(args.summary === undefined ? {} : { summary: args.summary }),
     ...(args.shortName === undefined ? {} : { shortName: args.shortName }),
     behaviours: args.behaviours ? mergeItems(feature.behaviours, args.behaviours) : feature.behaviours,
-    samples: args.samples ? placeBoardSamples(mergeItems(feature.samples, args.samples)) : feature.samples,
+    samples: args.samples ? placeBoardSamples(mergeItems(feature.samples, args.samples)
+      .map(({ test, ...sample }) => grouped.has(sample.id) || !test ? sample : { ...sample, test })) : feature.samples,
   };
   features[index < 0 ? features.length : index] = updated;
   return updated;
@@ -232,14 +245,22 @@ async function bindSample(
   projectPath: string,
   features: Feature[],
   args: Omit<Extract<BoardChange, { op: "bind_sample" }>, "op">,
-): Promise<BindingResult> {
+): Promise<BindingResult | void> {
   const index = features.findIndex(feature => feature.id === args.featureId);
   const feature = requireFeature(index < 0 ? undefined : features[index]);
   const sampleIndex = feature.samples.findIndex(sample => sample.id === args.sampleId);
   if (sampleIndex === -1) throw new BoardError(404, "Sample not found");
   const sample = feature.samples[sampleIndex];
   requireEditableLayer(sample.layer);
-  const { file, name } = args.test;
+  if (!args.test === !args.covers) throw new BoardError(400, "Give test (one test) or covers (a group of tests)");
+  if (args.covers) {
+    const { test: _, ...rest } = sample;
+    const samples = [...feature.samples];
+    samples[sampleIndex] = { ...rest, covers: args.covers };
+    features[index] = { ...feature, samples };
+    return;
+  }
+  const { file, name } = args.test!;
   let source: string;
   try {
     const path = await boardPath(projectPath, file);
@@ -259,9 +280,10 @@ async function bindSample(
     }`);
   }
   const samples = [...feature.samples];
+  const { covers: _, ...rest } = sample;
   samples[sampleIndex] = {
-    ...sample,
-    test: { ...args.test, ...(binding.bodyHash && { bodyHash: binding.bodyHash }) },
+    ...rest,
+    test: { ...args.test!, ...(binding.bodyHash && { bodyHash: binding.bodyHash }) },
   };
   features[index] = { ...feature, samples };
   return { verified: binding.verified };
@@ -320,6 +342,50 @@ async function applyBoardChange(projectPath: string, draft: Board, change: Board
   }
 }
 
+function writtenGroups(change: BoardChange, index: number): WrittenGroup[] {
+  const ids = change.op === "bind_sample" ? (change.covers ? [change.sampleId] : [])
+    : change.op === "upsert_feature" ? (change.samples ?? []).flatMap(sample => sample.covers ? [sample.id] : []) : [];
+  return ids.map(sampleId => ({ featureId: (change as { featureId: string }).featureId, sampleId, index }));
+}
+
+/** Checks the groups that a write set against the whole Board and the last run, and says what each caught. */
+async function checkGroups(projectPath: string, board: Board, written: readonly WrittenGroup[]) {
+  const caught: CaughtGroup[] = [];
+  const errors: (WrittenGroup & { error: string })[] = [];
+  if (!written.length) return { caught, errors };
+  const targets = [];
+  for (const target of written) {
+    const sample = board.features.find(feature => feature.id === target.featureId)
+      ?.samples.find(sample => sample.id === target.sampleId);
+    // A later change of the same write can have removed or rebound it.
+    if (!sample?.covers || sample.test) continue;
+    const file = reportFile(projectPath, sample.covers.file);
+    const path = file && await boardPath(projectPath, file).catch(() => undefined);
+    const info = path ? await stat(path).catch(() => undefined) : undefined;
+    if (!file || !info?.isFile()) errors.push({ ...target, error: `Test file does not exist: ${sample.covers.file}` });
+    else {
+      // The Board stores the file as the reports name it.
+      sample.covers = { ...sample.covers, file };
+      targets.push({ ...target, group: sample.covers });
+    }
+  }
+  const repo = await openRepository(projectPath);
+  const run = readBoardState(await boardStatePath(repo)).runs.at(-1);
+  const results = run?.results ?? [];
+  const claims = await boardTestClaims(repo.root, board.features, results, file => readTestSource(repo.root, file));
+  for (const { group, ...target } of targets) {
+    const { featureId, sampleId } = target;
+    const rows = claims.get(sampleKey(featureId, sampleId)) ?? [];
+    if (rows.length) {
+      const { failed, skipped } = countTests(rows);
+      caught.push({ featureId, sampleId, tests: rows.length, ...(failed && { failed }), ...(skipped && { skipped }) });
+    } else if (!results.length || run?.unlocatedResults?.some(row => row.files.includes(group.file))) {
+      caught.push({ featureId, sampleId, note: "Not counted: no run of the tests names this file yet" });
+    } else errors.push({ ...target, error: emptyGroupReason(group, results) });
+  }
+  return { caught, errors };
+}
+
 function junitWarning(board: Board) {
   return board.junitPath || /\$(?:YGG_JUNIT_(?:PATH|DIR)\b|\{YGG_JUNIT_(?:PATH|DIR)\})/.test(board.testCommand ?? "") ? {} : {
     warning: "Configure a JUnit reporter writing to $YGG_JUNIT_PATH or set junitPath. Exit status alone supplies no Board evidence.",
@@ -358,6 +424,10 @@ export async function readBoardTool(projectPath: string, detail: "summary" | "fu
   }
   const { runs } = readBoardState(await boardStatePath(repo));
   const view = await createBoardView(repo.root, board, { runs }, new Map(), undefined, verifications);
+  const results = runs.at(-1)?.results ?? [];
+  const claimed = new Set([...(await boardTestClaims(repo.root, board.features, results,
+    file => readTestSource(repo.root, file))).values()].flat());
+  const unbound = results.filter(result => !claimed.has(result));
   const selectedIds = new Set(featureIds ?? (featureId === undefined ? [] : [featureId]));
   const features = view.features.filter(feature => !selectedIds.size || selectedIds.has(feature.id));
   const relations = (view.relations ?? []).filter(({ featureId, reliesOn }) =>
@@ -372,17 +442,19 @@ export async function readBoardTool(projectPath: string, detail: "summary" | "fu
     ...boardMeta(board),
     branches: board.branches ?? [],
     coverageGap: { ...view.coverageGap, paths: view.coverageGap.paths.slice(0, MAX_AGENT_UNMAPPED_FILES) },
+    ...(unbound.length && { unbound: listTestGroups(unbound) }),
     relations: summaryOnly
       ? relations.map(({ evidence, ...relation }) => ({ ...relation, ...(!relation.verified && { evidence }) }))
       : relations,
-    features: features.map(({ id, title, summary, branchId, shortName, place, paths, behaviours, samples, status, scope, unboundTests }) => ({
-      ...(scope && { scope }), ...(unboundTests && { unboundTests: unboundTests.slice(0, 20) }),
+    features: features.map(({ id, title, summary, branchId, shortName, place, paths, behaviours, samples, status, scope, tests }) => ({
+      ...(scope && { scope }), ...(tests && { tests }),
       id, title, ...(summary !== undefined && { summary }), branchId,
       ...(shortName !== undefined && { shortName }), place, paths,
       ...(summaryOnly ? { status, behaviourCount: behaviours.length, ...summarizeSamples(samples) } : {
         behaviours, status,
-        samples: samples.map(({ id, text, layer, place, test, status, reasons, verification }) => ({
-          id, text, layer, place, ...(test !== undefined && { test }), status, reasons, ...(verification && { verification }),
+        samples: samples.map(({ id, text, layer, place, test, covers, status, reasons, verification, tests }) => ({
+          id, text, layer, place, ...(test !== undefined && { test }), ...(covers && !test && { covers }), status, reasons,
+          ...(verification && { verification }), ...(covers && tests && { tests }),
         })),
       }),
     })),
@@ -392,7 +464,9 @@ export async function readBoardTool(projectPath: string, detail: "summary" | "fu
 export function registerBoardReadTool(server: McpServer, projectPath: string, authorize = () => {},
   verifications?: () => readonly BoardVerificationRecord[]): void {
   server.registerTool("get_board", {
-    description: 'Read the board with detail: "summary" first, then use featureIds for full details on the features you plan to change.',
+    description: 'Read the board with detail: "summary" first, then use featureIds for full details on the features you plan to change. '
+      + "unbound lists the last run's tests that no sample holds, as files, suites (pytest classes) and shared name prefixes with "
+      + "counts; give samples covers for them.",
     inputSchema: z.strictObject({
       detail: z.enum(["summary", "full"]).default("full"),
       featureId: z.string().optional(),
@@ -433,12 +507,16 @@ export function registerBoardTools(
     summary: string,
     update: (board: Board) => void | Promise<BindingResult | void>,
     includeErrorStatus = false,
+    groups: WrittenGroup[] = [],
   ) {
     try {
       authorize();
-      const result: Partial<BindingResult> = {};
+      const result: Partial<BindingResult> & { groups?: CaughtGroup[] } = {};
       const { board, conflict } = await updateBoard(projectPath, rev, async board => {
         Object.assign(result, await update(board));
+        const { caught, errors } = await checkGroups(projectPath, board, groups);
+        if (errors.length) throw new BoardError(400, errors.map(({ error }) => error).join(" "));
+        if (caught.length) result.groups = caught;
       }, onBoardWrite, subject(commitSummary, summary), authorize);
       return toolResult({
         ...(conflict && { error: "Revision mismatch" }),
@@ -497,9 +575,10 @@ export function registerBoardTools(
     board => ({ relation: board.relations?.[relationIndex(board, args)] ?? null })));
 
   server.registerTool("upsert_feature", {
-    description: describe("Create or update a feature immediately. A feature added to a branch is placed at its end. Behaviours and samples are merged by ID."),
+    description: describe("Create or update a feature immediately. A feature added to a branch is placed at its end. Behaviours and samples are merged by ID. A sample with covers stands for a group of tests."),
     inputSchema: z.strictObject({ ...boardWriteFields, ...upsertFeatureFields }),
-  }, args => write(args, `upsert feature ${args.featureId}`, board => { upsertFeature(board, args); }, args.branchId !== undefined));
+  }, args => write(args, `upsert feature ${args.featureId}`, board => { upsertFeature(board, args); }, args.branchId !== undefined,
+    writtenGroups({ op: "upsert_feature", ...args }, 0)));
 
   server.registerTool("remove_item", {
     description: describe("Remove a behaviour or sample by ID. Supply kind when the ID is shared. Fact and verdict items are protected."),
@@ -517,9 +596,10 @@ export function registerBoardTools(
   }, args => write(args, `set path mapping for ${args.featureId}`, async ({ features }) => { await setMapping(projectPath, features, args); }));
 
   server.registerTool("bind_sample", {
-    description: describe("Bind an existing sample to a repository-relative test file and full test name."),
+    description: describe("Bind an existing sample to one test (test: repository-relative file and full test name) or to a group of tests (covers). Give one of the two."),
     inputSchema: z.strictObject({ ...boardWriteFields, ...bindSampleFields }),
-  }, args => write(args, `bind sample ${args.sampleId} in ${args.featureId}`, ({ features }) => bindSample(projectPath, features, args)));
+  }, args => write(args, `bind sample ${args.sampleId} in ${args.featureId}`, ({ features }) => bindSample(projectPath, features, args),
+    false, writtenGroups({ op: "bind_sample", ...args }, 0)));
 
   server.registerTool("no_semantic_change", {
     description: describe("Acknowledge a feature at the expected board revision without changing its contents."),
@@ -556,12 +636,13 @@ export function registerBoardTools(
   });
 
   server.registerTool("apply_board_changes", {
-    description: describe(`Apply feature, item, mapping, test command, binding, board metadata, branch, and relation changes atomically in one write and revision bump. A relation means "featureId relies on reliesOn". Use upsert_relation to write it. ${relationEvidenceRule} For set_test_command: ${severalReportsGuidance}`),
+    description: describe(`Apply feature, item, mapping, test command, binding, board metadata, branch, and relation changes atomically in one write and revision bump. Bind many tests with samples that carry covers, not one sample per test. A relation means "featureId relies on reliesOn". Use upsert_relation to write it. ${relationEvidenceRule} For set_test_command: ${severalReportsGuidance}`),
     inputSchema: z.strictObject({ ...boardWriteFields, changes: z.array(boardChangeSchema).min(1) }),
   }, async args => {
     try {
       authorize();
       let verified: boolean | undefined;
+      let groups: CaughtGroup[] = [];
       const { board, conflict } = await updateBoard(projectPath, args.expectedRev, async board => {
         const draft = structuredClone(board);
         const errors: BoardChangeError[] = [];
@@ -579,6 +660,11 @@ export function registerBoardTools(
                 || (change.op === "upsert_feature" && change.branchId !== undefined)) && { status: error.status }),
             });
           }
+        }
+        if (errors.length === 0) {
+          const checked = await checkGroups(projectPath, draft, args.changes.flatMap(writtenGroups));
+          errors.push(...checked.errors.map(({ index, error }) => ({ index, op: args.changes[index].op, error })));
+          groups = checked.caught;
         }
         if (errors.length > 0) throw new BatchBoardError(errors);
         Object.assign(board, draft);
@@ -609,6 +695,7 @@ export function registerBoardTools(
         ...fields,
         features: board.features.filter(feature => touchedIds.has(feature.id)),
         ...(verified !== undefined && { verified }),
+        ...(groups.length && { groups }),
         ...(touchedTestCommand && {
           ...junitWarning(board),
           testCommand: board.testCommand,

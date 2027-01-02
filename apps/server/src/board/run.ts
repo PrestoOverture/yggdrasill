@@ -8,6 +8,7 @@ import {
 import { noBrowserEnv } from "../no-browser.js";
 import { boardDir, boardPath } from "./files.js";
 import { BoardError, git, gitLine, parsePorcelainDirtyFiles, repositoryEnv, type Repository } from "./git.js";
+import { publicBindings } from "./groups.js";
 import { recordedResults, validateReport } from "./junit.js";
 import { createReportFolder, readReports, reportStamp } from "./reports.js";
 import { appendBoardRun, boardStatePath } from "./state.js";
@@ -170,9 +171,7 @@ export async function startBoardTestRun(
   const id = randomUUID();
   const startedAt = new Date().toISOString();
   const { timeoutMs, timeoutSec } = resolveBoardTestTimeout(board, options.timeoutMs);
-  const bindings = board.features.flatMap(feature =>
-    feature.samples.flatMap(sample => sample.test ? [sample.test] : []),
-  );
+  const bindings = publicBindings(board.features);
 
   const done = Promise.resolve().then(async (): Promise<BoardRun> => {
     let temporaryDir: string | undefined;

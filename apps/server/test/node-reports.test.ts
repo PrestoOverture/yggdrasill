@@ -299,7 +299,8 @@ test("reports of other runners are not read as Node's", async () => {
     // pytest names the class of a test in test.py "test" as well.
     const { cases } = await read(`<testsuites><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" hostname="fixture">
       <testcase classname="test" name="one"><failure message="assert 1 == 2">AssertionError</failure></testcase></testsuite></testsuites>`, root);
-    expect(cases).toEqual([{ file: undefined, name: "pytest > one", status: "failed", failureKind: "assertion" }]);
+    // The class name is the module's path, so the file is known although the report doesn't name it.
+    expect(cases).toEqual([{ file: "test.py", name: "pytest > one", status: "failed", failureKind: "assertion" }]);
   });
 });
 

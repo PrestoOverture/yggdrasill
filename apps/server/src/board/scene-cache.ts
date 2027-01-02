@@ -10,12 +10,13 @@ import { readBoardActivity } from "./activity.js";
 import { boardFile, boardPath, isMissing, loadBoard, reportFile } from "./files.js";
 import { bodyHash } from "./body-hash.js";
 import { boundTestMatcher, boundTestResult } from "./junit.js";
+import { worstResult } from "./groups.js";
 import { git, gitFields, isBoardMetadataPath, readCommittedSource, type Repository } from "./git.js";
 import { boardHead, boardSync, currentBoardRef } from "./ref.js";
 import { matchFeaturesByPaths } from "./pathspecs.js";
 import { getRunningBoardRun, getRunningBoardVerify } from "./run.js";
 import { boardStatePath, readBoardState } from "./state.js";
-import { createBoardView, hasLinkedTest } from "./view.js";
+import { boardTestClaims, createBoardView, hasLinkedTest, sampleKey } from "./view.js";
 
 /** Reads the Board's M8 records (the M8 engine), or nothing when M8 is unavailable. */
 export type BoardM8Source = { boardSnapshot(projectId: string): BoardM8Snapshot };
@@ -135,10 +136,16 @@ function candidateFeatures(entry: BaseEntry, targetSha: string, candidateSha: st
 }
 
 /** Features whose every agreed sample is bound and passes in this clean, successful run. */
-async function passingFeatures(root: string, run: BoardRun | undefined, features: Board["features"]) {
+async function passingFeatures(root: string, run: BoardRun | undefined, features: Board["features"], all = features) {
   if (!run || run.exitCode !== 0 || run.dirty) return [];
   const files = new Set(run.results.map(row => row.file));
-  const passes = async ({ test }: Sample) => {
+  let claims: ReturnType<typeof boardTestClaims> | undefined;
+  const passes = async (featureId: string, { id, test, covers }: Sample) => {
+    if (!test && covers) {
+      claims ??= boardTestClaims(root, all, run.results, file => readCommittedSource(root, run.commit, file));
+      const rows = (await claims).get(sampleKey(featureId, id)) ?? [];
+      return worstResult(rows)?.status === "passed";
+    }
     const file = test && reportFile(root, test.file);
     if (!test || !file || !files.has(file)) return false;
     let source: Promise<string | undefined> | undefined;
@@ -151,7 +158,9 @@ async function passingFeatures(root: string, run: BoardRun | undefined, features
   for (const feature of features) {
     // Other layers describe what the code does, so they neither establish nor block completion.
     const agreed = feature.samples.filter(({ layer }) => layer === "intent" || layer === "verdict");
-    if (agreed.length && (await Promise.all(agreed.map(passes))).every(Boolean)) passing.push(feature.id);
+    if (agreed.length && (await Promise.all(agreed.map(sample => passes(feature.id, sample)))).every(Boolean)) {
+      passing.push(feature.id);
+    }
   }
   return passing;
 }
@@ -189,7 +198,7 @@ async function observe(entry: BaseEntry, snapshot: BoardM8Snapshot, store: Store
       if (await inHistory(entry, item.candidateSha)) {
         const touchedFeatureIds = await candidateFeatures(entry, item.targetSha, item.candidateSha);
         const passing = entry.passing.get(item.candidateSha) ?? passingFeatures(entry.root, entry.lands.get(item.candidateSha),
-          entry.features.filter(feature => touchedFeatureIds.includes(feature.id)));
+          entry.features.filter(feature => touchedFeatureIds.includes(feature.id)), entry.features);
         entry.passing.set(item.candidateSha, passing);
         const proved = new Set([...await passing, ...entry.accepted.get(item.candidateSha) ?? []]);
         tasks.set(item.id, { touchedFeatureIds, mergedFeatureIds: touchedFeatureIds.filter(id => proved.has(id)),

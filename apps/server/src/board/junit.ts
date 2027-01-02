@@ -1,11 +1,13 @@
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import {
-  incompleteReports, reportProblem, type BoardRun, type TestIdentity, type TestResult, type UnlocatedResult, type WorkItemCheckCounts,
+  incompleteReports, reportProblem, type BoardRun, type TestGroup, type TestIdentity, type TestResult, type UnlocatedResult,
+  type WorkItemCheckCounts,
 } from "@ygg/protocol";
 import { SaxesParser } from "saxes";
 import { testDeclaration } from "./body-hash.js";
 import { readTestSource, reportFile, within } from "./files.js";
+import { inSuiteAndPrefix, worstResult } from "./groups.js";
 import { locateNodeCases, type UnlocatedCase } from "./node-results.js";
 import type { Reports } from "./reports.js";
 
@@ -89,6 +91,39 @@ export function parseJUnitReport(xml: string, root: string, options: ParseJUnitO
     return options.packageReport ? undefined : candidate;
   }
 
+  /** A dotted Python class name: the module's path and then the classes. The files that can be that module. */
+  function pythonModules(className: string): { file: string; suite: string }[] {
+    if (options.packageReport && !options.testCwd) return [];
+    const parts = className.split(".");
+    if (!parts.every(part => /^[\p{L}\p{N}_-]+$/u.test(part))) return [];
+    const paths = parts.map((_, i) => ({ path: `${parts.slice(0, i + 1).join("/")}.py`, suite: parts.slice(i + 1).join(" > ") }));
+    for (const base of cwd === root ? [root] : [cwd, root]) {
+      const found = paths.flatMap(({ path, suite }) => {
+        const file = reportFile(root, path, base);
+        return file && existsInRepo(file) ? [{ file, suite }] : [];
+      });
+      if (found.length) return found;
+    }
+    // Like other missing paths, a unique file among the bound ones can be meant.
+    return paths.flatMap(({ path, suite }) => {
+      const matches = sampleFiles.filter(sample => sample === path || sample.endsWith(`/${path}`));
+      return matches.length === 1 && (!options.packageReport || existsInRepo(matches[0])) ? [{ file: matches[0], suite }] : [];
+    });
+  }
+
+  /** The classes that a Python case's class name has beyond its file. */
+  function pythonClasses(rawFile: string, className: string | undefined): string | undefined {
+    if (!className || !rawFile.endsWith(".py")) return;
+    const module = rawFile.slice(0, -3).replace(/^(?:\.\/)+/, "").split(/[\\/]/).join(".");
+    if (module === className) return "";
+    // The path can be longer than the module, as with a src layout.
+    const parts = className.split(".");
+    for (let i = parts.length; i > 0; i--) {
+      const head = parts.slice(0, i).join(".");
+      if (module === head || module.endsWith(`.${head}`)) return parts.slice(i).join(" > ");
+    }
+  }
+
   const cases: JUnitCase[] = [];
   const unlocated: UnlocatedCase[] = [];
   const counts: WorkItemCheckCounts = { passed: 0, failed: 0, skipped: 0 };
@@ -117,7 +152,11 @@ export function parseJUnitReport(xml: string, root: string, options: ParseJUnitO
       const classFile = className && /[\\/]|\.[cm]?[jt]sx?$/.test(className) ? className : undefined;
       const suiteFile = suites.at(-1)?.file;
       const rawFile = attributes.file || suiteFile || classFile;
-      const file = rawFile ? resolveFile(rawFile) : undefined;
+      // pytest's default report names no file, only the module and classes.
+      const modules = !rawFile && className ? pythonModules(className) : [];
+      const module = modules.length === 1 ? modules[0] : undefined;
+      const file = rawFile ? resolveFile(rawFile) : module?.file;
+      const classes = rawFile ? pythonClasses(rawFile, className) : module?.suite;
 
       const parents = suites.flatMap(suite => {
         if (node) return suite.name ? [nodeText(suite.name)] : [];
@@ -129,7 +168,8 @@ export function parseJUnitReport(xml: string, root: string, options: ParseJUnitO
       const title = node && attributes.name ? nodeText(attributes.name) : attributes.name;
       const fullName = title ? [...parents, title].join(" > ") : undefined;
       const duration = Number(attributes.time);
-      current = { file, name: fullName, status: "passed" };
+      current = { file, name: fullName, status: "passed", ...(classes !== undefined && { suite: classes }) };
+      if (modules.length > 1) current.candidates = modules.map(module => module.file);
       // Preserve the boundary when an expanded case contains the suite separator. Vitest names the file as the class
       // and puts the suites into the case's name, so there the boundary isn't known.
       const suitesInTitle = classFile && !attributes.file && !suiteFile && !parents.length;
@@ -215,6 +255,11 @@ export function testTemplateMatcher(name: string, caseName?: string): ((result: 
 }
 
 export async function boundTestMatcher(test: TestIdentity, readSource: () => Promise<string | undefined>) {
+  // pytest reports a parametrised function once per case, as `name[parameters]`.
+  if (test.file.endsWith(".py") && !test.name.endsWith("]")) {
+    return (result: ReportedTest) => result.name === test.name ||
+      (result.name.startsWith(`${test.name}[`) && result.name.endsWith("]"));
+  }
   if (!testTemplateMatcher(test.name, test.name)) return;
   const source = await readSource();
   const declaration = source === undefined ? undefined : testDeclaration(test.file, source, test.name);
@@ -225,15 +270,12 @@ export async function boundTestMatcher(test: TestIdentity, readSource: () => Pro
 export function boundTestResult(
   results: readonly TestResult[], test: TestIdentity, matches?: (result: TestResult) => boolean,
 ): TestResult | undefined {
+  // A report that doesn't tell two tests of one name apart shows the worse of them.
   if (!matches) {
-    for (let i = results.length - 1; i >= 0; i--) {
-      if (results[i].file === test.file && results[i].name === test.name) return results[i];
-    }
-    return;
+    return worstResult(results.filter(result => result.file === test.file && result.name === test.name).reverse());
   }
   const cases = results.filter(result => result.file === test.file && matches(result));
-  const representative = cases.find(result => result.status === "failed")
-    ?? cases.find(result => result.status === "passed") ?? cases[0];
+  const representative = worstResult(cases);
   if (!representative) return;
   const durations = cases.flatMap(result => result.durationMs === undefined ? [] : [result.durationMs]);
   return {
@@ -246,9 +288,10 @@ export function boundTestResult(
 
 /** What a run keeps of its report: the results with a file, and the named ones that can't be tied to one. */
 export function recordedResults(cases: readonly JUnitCase[]): Pick<BoardRun, "results" | "unlocatedResults"> {
-  const unlocated = cases.flatMap(({ file, name, candidates, status, failureKind, message }): UnlocatedResult[] =>
+  const unlocated = cases.flatMap(({ file, name, candidates, suite, status, failureKind, message }): UnlocatedResult[] =>
     file || !name ? [] : [{
       name, files: candidates ?? [], status, ...(failureKind && { failureKind }), ...(message !== undefined && { message }),
+      ...(suite !== undefined && { suite }),
     }]);
   return {
     results: cases.filter((row): row is TestResult => Boolean(row.file && row.name)),
@@ -258,7 +301,7 @@ export function recordedResults(cases: readonly JUnitCase[]): Pick<BoardRun, "re
 
 /** A suite can pass as a command while providing no evidence for any Board sample. */
 export async function validateReport(read: () => Promise<string | Reports | undefined>, root: string,
-  testCwd: string | undefined, bindings: TestIdentity[], language?: string): Promise<{
+  testCwd: string | undefined, bindings: readonly (TestIdentity | TestGroup)[], language?: string): Promise<{
     report?: { counts: WorkItemCheckCounts; cases: JUnitCase[] };
     problem?: ReturnType<typeof reportProblem>;
   }> {
@@ -295,6 +338,10 @@ export async function validateReport(read: () => Promise<string | Reports | unde
     for (const test of bindings) {
       const file = reportFile(root, test.file);
       if (!file || !files.has(file)) continue;
+      if (!("name" in test)) {
+        if (results.some(result => result.file === file && inSuiteAndPrefix(test, result))) return { report };
+        continue;
+      }
       const matcher = await boundTestMatcher(test, () => readTestSource(root, file).catch(() => undefined));
       if (boundTestResult(results, { file, name: test.name }, matcher)) return { report };
     }
