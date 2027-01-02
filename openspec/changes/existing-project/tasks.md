@@ -16,14 +16,17 @@
 
 ## 3. Server: drafting through the conversation (after `heard-at-once`)
 
+Two commits, because the web still calls the old route: first everything additive in `packages/protocol` (the intent on a message, 3.4), then the server with the removal. The old request and response schemas in `packages/protocol` go with the web in group 4.
+
 - [ ] 3.1 Intent on a message for drafting and for binding; instructions added by the server, rewritten for groups
 - [ ] 3.2 The draft route, schemas and session kind go; Success Condition 5
 - [ ] 3.3 The coordinator names the Board when it speaks of "Run tests"
-- [ ] 3.4 Affected server and protocol suites and the typecheck; all green
+- [ ] 3.4 The detail of a sample that covers a group names its tests, a bounded list with failed and skipped ones first and a count of what is left out (additive in the sample's own scene)
+- [ ] 3.5 Affected server and protocol suites and the typecheck; all green
 
 ## 4. Gemini: web
 
-- [ ] 4.1 "Draft the Board" and "Ask the coordinator to bind" send one line; progress and Stop on the Board; no draft banner
+- [ ] 4.1 (also removes the old draft request and its schemas from the client and `packages/protocol`, and shows the names of 3.4) "Draft the Board" and "Ask the coordinator to bind" send one line; progress and Stop on the Board; no draft banner
 - [x] 4.2 A sample that stands for many tests; counts beside every state
 - [x] 4.3 Skipped tests by name in the Checks tab and at Merge; automatic falsification that is off isn't shown
 - [ ] 4.4 Demo states and web tests in both languages; web checks green
