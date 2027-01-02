@@ -467,13 +467,21 @@ test("Board requests authorize Board edits, read through inspect and bind groups
     expect(prompt).toContain("through inspect only");
     expect(prompt).toContain('get_board({ detail: "summary" }) first, then get_board({ featureIds: [...] })');
     expect(prompt).toContain("Use the returned feature and sample IDs and rev");
-    expect(prompt).toContain("one apply_board_changes call per branch");
+    expect(prompt).toMatch(/one apply_board_changes call (?:per branch|for the outline and then one per branch)/);
     expect(prompt).toContain("Write in the Board language");
     expect(prompt).toContain("unbound.groups");
     expect(prompt).toContain('covers: { file: "test/test_output.py", prefix: "test_grid_" }');
     expect(prompt).toContain("exact test, longest prefix, suite, file");
     expect(prompt).toContain("a few samples in plain words");
   }
+  expect(bindTestsPrompt).toContain("one apply_board_changes call per branch");
+  // Only a draft writes an outline first and runs the tests at its end.
+  expect(draftBoardPrompt).toContain("Write an outline first");
+  expect(draftBoardPrompt).toContain("planning one branch at a time. Relations come last.");
+  expect(draftBoardPrompt).toContain("After the last write, call run_tests once");
+  expect(draftBoardPrompt).toContain("the person pressed Stop");
+  expect(bindTestsPrompt).not.toContain("outline");
+  expect(bindTestsPrompt).not.toContain("run_tests");
   expect(bindTestsPrompt).toContain("Focus on the requested feature");
   expect(bindTestsPrompt).not.toContain("set_test_command");
   expect(draftBoardPrompt).toContain("5–12 user-visible features in 3–6 branches");

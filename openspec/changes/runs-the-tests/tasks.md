@@ -6,7 +6,7 @@
 - [x] 1.2 A complete run of the configured command counts on the Board; Success Condition 3
 - [x] 1.3 Guidance: asked about the tests, run them and answer with the numbers; never ask the person to install a reporter; a command without a report is better than none
 - [x] 1.5 For the Board's numbers: counts of the whole run, results not linked to a feature in the same unit, Tasks without a card in a project's waiting count
-- [ ] 1.6 Draft instructions: outline first, a run of the tests at the end
+- [x] 1.6 Draft instructions: outline first, a run of the tests at the end
 - [ ] 1.4 Affected server and protocol suites and the typecheck; all green
 
 ## 2. Codex: Go

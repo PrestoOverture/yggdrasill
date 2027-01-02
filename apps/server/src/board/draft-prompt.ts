@@ -1,9 +1,9 @@
 import type { ConversationIntent } from "@ygg/protocol";
 import { severalReportsGuidance } from "./reports.js";
 
-const boardRequest = `This request is the person's go-ahead to write the Board now. Do not ask for confirmation or create Tasks for it. Read this repository (docs, source, tests and build configuration) through inspect only. It needs no approval. Do not use your own shell, edit project files or run the tests.
+const boardRequest = (runs: string, writes: string) => `This request is the person's go-ahead to write the Board now. Do not ask for confirmation or create Tasks for it. Read this repository (docs, source, tests and build configuration) through inspect only. It needs no approval. Do not use your own shell, edit project files or ${runs}.
 
-The live Board can have local edits absent from the checkout. Call get_board({ detail: "summary" }) first, then get_board({ featureIds: [...] }) for existing features you plan to change. Use the returned feature and sample IDs and rev. On "Board not found" start with expectedRev: 0. Write only through the Board tools, one apply_board_changes call per branch, carrying forward the returned rev as expectedRev. Changes take effect immediately. Preserve facts and human verdicts.
+The live Board can have local edits absent from the checkout. Call get_board({ detail: "summary" }) first, then get_board({ featureIds: [...] }) for existing features you plan to change. Use the returned feature and sample IDs and rev. On "Board not found" start with expectedRev: 0. Write only through the Board tools, ${writes}, carrying forward the returned rev as expectedRev. Changes take effect immediately. Preserve facts and human verdicts.
 
 Write in the Board language even when it differs from the conversation. For a new Board set language with set_board_meta to the language of the person's line above. Reply in their language. Use layer "intent" for expected behaviours and samples that illustrate them, "inference" for observations and "hypothesis" for conjectures.`;
 
@@ -13,7 +13,13 @@ Put covers directly on each sample in upsert_feature, e.g. { id: "grid", text: "
 
 Keep working bindings. A behaviour needing independent proof needs its own sample with a single test. Use bind_sample with test: { file, name } instead of covers for that. Copy the full name, joining enclosing titles with " > " and using the template for test.each or it.each. Leave samples without matching tests unbound.`;
 
-export const draftBoardPrompt = `Draft the Board and bind its tests. ${boardRequest}
+// The person watches the Board while it is drafted, so a draft writes what it knows as soon as it knows it.
+const draftRequest = boardRequest("run the tests before the last write",
+  "one apply_board_changes call for the outline and then one per branch");
+
+export const draftBoardPrompt = `Draft the Board and bind its tests. ${draftRequest}
+
+Write an outline first, as soon as you know the README, the list of files and the list of tests, and before you plan any branch in detail: language, trunk, every branch, and every feature with its title, short name and branch. Then one write per branch with its behaviours, samples, covers and mappings, planning one branch at a time. Relations come last.
 
 Map 5–12 user-visible features in 3–6 branches by what people can do and the outcomes they see. Avoid modules and directory names. Set a one-sentence trunk with set_board_meta. Use upsert_branch, then upsert_feature with branchId, title and shortName. Limit feature short names to 6 CJK or 20 Latin characters and branch names to 8 CJK or 24 Latin characters.
 
@@ -25,9 +31,11 @@ ${groupBindings}
 
 Start from the project's own test command (for example the test script in package.json). Preserve its flags, working directory, file patterns and exclusions. Add only a report of each test. If it selects src/*.test.ts, do not add src/adapters/*.test.ts or use recursive discovery. Leave tests outside that selection unbound.
 
-Where the runner can write a report of each test, configure it in a branch's batch with { op: "set_test_command", testCommand, testCwd?, junitPath?, testTimeoutSec? }. Write to the absolute "$YGG_JUNIT_PATH" (e.g. pytest --junitxml="$YGG_JUNIT_PATH" -o junit_family=xunit1, bun test --reporter=junit --reporter-outfile="$YGG_JUNIT_PATH" or go test -json ./... > "$YGG_JUNIT_PATH") or a repository-relative junitPath. Set testCwd to a repository-relative directory instead of putting \`cd ...\` in testCommand. ${severalReportsGuidance} Where the runner writes no report without another tool, set its plain command: the exit code counts. Never ask the person to install a report tool, and don't propose a converter or script for one. Saving the command does not run it. It gates every open Task. If there is no test runner, leave testCommand unset and explain why.`;
+Where the runner can write a report of each test (JUnit XML, or Go's event stream), configure it in a branch's batch with { op: "set_test_command", testCommand, testCwd?, junitPath?, testTimeoutSec? }. Write to the absolute "$YGG_JUNIT_PATH" (e.g. pytest --junitxml="$YGG_JUNIT_PATH" -o junit_family=xunit1, bun test --reporter=junit --reporter-outfile="$YGG_JUNIT_PATH" or go test -json ./... > "$YGG_JUNIT_PATH") or a repository-relative junitPath. Set testCwd to a repository-relative directory instead of putting \`cd ...\` in testCommand. ${severalReportsGuidance} Where the runner writes no report without another tool, set its plain command: the exit code counts. Never ask the person to install a report tool, and don't propose a converter or script for one. Saving the command does not run it. It gates every open Task. If there is no test runner, leave testCommand unset and explain why.
 
-export const bindTestsPrompt = `Bind the unbound tests to the Board. ${boardRequest}
+After the last write, call run_tests once, so that the Board shows results, and mention only failures. Skip it if you set no test command or the person pressed Stop.`;
+
+export const bindTestsPrompt = `Bind the unbound tests to the Board. ${boardRequest("run the tests", "one apply_board_changes call per branch")}
 
 Focus on the requested feature if named or anchored. Otherwise match the unbound groups across the project. Reuse fitting samples and add missing ones. If the Board is empty, create the needed branches, user-visible features and mappings. Leave unrelated features and test settings alone.
 
