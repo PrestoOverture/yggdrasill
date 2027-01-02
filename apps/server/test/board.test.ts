@@ -20,7 +20,7 @@ import type { BoardVerificationRecord } from "../src/board/verification.js";
 import { createBoardVerifier, type BoardVerifier } from "../src/board/verify.js";
 import { readBoardScene } from "../src/board/scene-cache.js";
 import { createBoardView } from "../src/board/view.js";
-import { boardUpkeep, runnerRecipes } from "../src/board/upkeep.js";
+import { boardUpkeep, remainingUpkeep, runnerRecipes } from "../src/board/upkeep.js";
 import { createRequestHandler } from "../src/http/handler.js";
 import { readBoardM8Snapshot } from "../src/m8/board-snapshot.js";
 import { falsificationRecord, testCaseKey } from "../src/m8/falsification.js";
@@ -1752,6 +1752,29 @@ test("upkeep counts the omitted new tests for each Merge after deduplication", a
     const upkeep = await boardUpkeep(root, 2, target, candidate, [...results, results[0]]);
     expect(upkeep?.merges[0].newTests).toEqual(results.slice(0, 100));
     expect(upkeep?.merges[0]).toMatchObject({ omittedNewTests: 7 });
+    await write(root, ".yggdrasill/board.json", JSON.stringify({ version: 1, rev: 1, features: [{ id: "many", title: "Many",
+      paths: [], behaviours: [], samples: [{ id: "all", layer: "intent", text: "All examples", covers: { file } }] }] }));
+    expect(await remainingUpkeep(root, upkeep!, () => ({ targetSha: target, tests: results }), text => text)).toBeUndefined();
+  });
+});
+
+test("resuming upkeep checks individual, group and parameterized bindings without exposing the report", async () => {
+  await withRepository(async ({ root }) => {
+    const target = await commit(root, "Before");
+    const file = "cart.test.ts";
+    await write(root, file, 'describe("cart", () => { test.each(["a > b"])("saves %s", () => {}); });');
+    const candidate = await commit(root, "Cart tests");
+    const results = parseJUnit(`<testsuite name="cart" file="${file}">
+      <testcase name="saves a &gt; b"/><testcase name="adds"/><testcase name="edits price"/><testcase name="keeps"/>
+    </testsuite>`, root);
+    const upkeep = await boardUpkeep(root, 1, target, candidate, results);
+    const bindings = [{ test: { file, name: "cart > saves %s" } }, { test: { file, name: "cart > adds" } },
+      { covers: { file, suite: "cart", prefix: "edits" } }];
+    await write(root, ".yggdrasill/board.json", JSON.stringify({ version: 1, rev: 1, features: [{ id: "cart", title: "Cart",
+      paths: [], behaviours: [], samples: bindings.map((binding, i) => ({ id: String(i), layer: "intent", text: "Cart", ...binding })) }] }));
+    const left = await remainingUpkeep(root, upkeep!, () => ({ targetSha: target, tests: results }), text => text);
+    expect(left?.merges[0].newTests).toEqual([{ file, name: "cart > keeps" }]);
+    expect(left?.publicTests).toEqual(left!.merges[0].newTests!);
   });
 });
 

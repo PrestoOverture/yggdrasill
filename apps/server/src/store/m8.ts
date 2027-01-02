@@ -35,6 +35,8 @@ export type CoordinatorTurn = {
   signals?: { taskNumber: number; detail: string; report?: string; readyCandidateSha?: string }[];
   acceptanceSignals?: PackageWake[];
   upkeep?: BoardUpkeep;
+  /** An update made way for the person. Recheck these bindings against the Board before delivery. */
+  resumeUpkeep?: BoardUpkeep;
   review?: { workItemId: string; candidateSha: string; attempt: number; nudge: boolean };
   lastActivityAt?: number;
   stallCancelAt?: number;

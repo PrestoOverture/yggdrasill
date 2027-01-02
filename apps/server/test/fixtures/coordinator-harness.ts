@@ -11,6 +11,7 @@ import { loadAgentRegistry } from "../../src/agents/registry.js";
 import { gitLine } from "../../src/board/git.js";
 import { startServer } from "../../src/index.js";
 import { openStore } from "../../src/store/index.js";
+import type { CoordinatorTurn } from "../../src/store/m8.js";
 import { FakePackageEngine } from "./fake-package-engine.js";
 import { testAgentEnvironment } from "./server-env.js";
 
@@ -125,12 +126,12 @@ exec "${process.execPath}" "${fixture}" --m8-role=coordinator --models $modes
       return saved;
     },
     /** Hands the coordinator's turns to the server as wakes, which the person did not start, until the result is called. */
-    treatTurnsAsWakes() {
+    treatTurnsAsWakes(extra: Partial<CoordinatorTurn> = {}) {
       const { m8 } = store;
       const read = m8.project;
       m8.project = id => {
         const state = read(id);
-        return state.turn ? { ...state, turn: { ...state.turn, kind: "wake" } } : state;
+        return state.turn ? { ...state, turn: { ...state.turn, kind: "wake", ...extra } } : state;
       };
       return () => { m8.project = read; };
     },
