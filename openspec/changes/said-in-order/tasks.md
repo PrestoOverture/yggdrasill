@@ -12,6 +12,10 @@
 - [x] 1b.1 An update ends after its current tool call when the person writes, and its later words don't appear; Success Condition 4
 - [x] 1b.2 Affected server suites and the typecheck; all green
 
+## 1c. Claude: a message is never lost in a long result
+
+- [x] 1c.1 One limit in bytes for the result and the messages with it; the coordinator is asked to answer them; Success Condition 6
+
 ## 2. Gemini: web
 
 - [x] 2.1 The short answer as one button on the card

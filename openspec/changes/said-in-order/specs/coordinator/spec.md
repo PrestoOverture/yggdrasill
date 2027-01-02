@@ -24,3 +24,20 @@ When the person writes while the coordinator handles a Task update, the server S
 #### Scenario: Board edit not finished
 - **WHEN** the turn ended before all tests of the Merge were bound
 - **THEN** the remaining ones are handed over again in a later update
+
+## MODIFIED Requirements
+
+### Requirement: Messages during a turn
+While a turn runs that the person's messages started, a further message or answer to the coordinator SHALL come with the result of the next server tool it calls, in order and once, with the request to say what comes of it. From then on it belongs to that turn. Without another tool call it waits for the next turn. So does one that together with the result is so long that an agent might cut it or put it into a file, or that the agent no longer awaits. Reviews and Task updates take in no messages.
+
+#### Scenario: Second wish after ten seconds
+- **WHEN** the person sends a second wish while the coordinator reads the project for the first
+- **THEN** the coordinator learns of it in the same turn and plans both together
+
+#### Scenario: Long result
+- **WHEN** the next tool result has nine kilobytes
+- **THEN** it comes alone, and the message comes with a later result or gets the next turn
+
+#### Scenario: Stop after the handover
+- **WHEN** the person presses Stop after the second message was handed over
+- **THEN** both messages are marked as stopped
