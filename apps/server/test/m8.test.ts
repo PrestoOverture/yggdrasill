@@ -9226,7 +9226,6 @@ for (const second of [true, false]) {
       await h.create({ title: "Cart", brief: "add cart tests", featureIds: ["one"] });
       await h.land(await h.ready(1));
       await h.item(1, item => item.state === "landed");
-      h.engine.coordinator.acceptanceWake(h.project, { packageId: "acc_earlier", version: 1, state: "frozen" }, "earlier");
       await writeFile(`${h.briefingGate}.bind`, "");
       h.advance(2100);
       const gate = await h.card("approval", card => card.kind === "approval" && card.title === "Before binding");
